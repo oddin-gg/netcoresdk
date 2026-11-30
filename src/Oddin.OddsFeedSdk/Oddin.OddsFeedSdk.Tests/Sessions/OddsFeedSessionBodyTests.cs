@@ -1,10 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Globalization;
 using System.Reflection;
 using System.Text;
 using Oddin.OddsFeedSdk.AMQP.EventArguments;
 using Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions;
+using Microsoft.Extensions.Logging;
+using Oddin.OddsFeedSdk.AMQP;
 using Oddin.OddsFeedSdk.AMQP.Messages;
 using Oddin.OddsFeedSdk.API.Entities.Abstractions;
 using Oddin.OddsFeedSdk.Common;
@@ -19,9 +22,11 @@ namespace Oddin.OddsFeedSdk.Tests.Sessions;
 
 // Drives the session's delivery handler without a broker. The producer manager stub knows no
 // producer, so a body that parses stops at the producer filter; the stub records that it got there.
+[Collection(SerialOutputCollection.Name)]
 public class OddsFeedSessionBodyTests
 {
     private const string RoutingKey = "hi.pre.-.alive.-.-.-.-";
+    private const string DecodeFailureKey = "hi.pre.-.odds_change.1.od:match.123.-";
     private const string AliveXml = "<alive product=\"7\" timestamp=\"1700000000000\" subscribed=\"1\"/>";
 
     [Fact]
@@ -63,21 +68,39 @@ public class OddsFeedSessionBodyTests
         var gzip = Gzip(AliveXml);
         var truncated = gzip[..(gzip.Length - 3)]; // inside the trailer: the XML itself is complete
 
-        var run = Deliver(truncated, "gzip");
+        var run = Deliver(truncated, "gzip", DecodeFailureKey);
 
         Assert.Empty(run.ProducerLookups);
-        Assert.Single(run.Unparsable);
         Assert.Empty(run.Raw);
+        AssertReportedAsReceived(run, truncated);
     }
 
     [Fact]
     public void GzipBodyDecodingToMoreThanTheCapRaisesTheUnparsableEvent()
     {
-        var run = Deliver(GzipPadded(MessageBodyDecoder.MaxDecodedBytes + 1), "gzip");
+        var body = GzipPadded(MessageBodyDecoder.MaxDecodedBytes + 1);
+
+        var run = Deliver(body, "gzip", DecodeFailureKey);
 
         Assert.Empty(run.ProducerLookups);
-        Assert.Single(run.Unparsable);
         Assert.Empty(run.Raw);
+        AssertReportedAsReceived(run, body);
+    }
+
+    // The event carries the bytes as received (still compressed), read back through the same
+    // UTF-8 accessor, and the message type, producer and event id of the delivery's routing key.
+    private static void AssertReportedAsReceived(Run run, byte[] received)
+    {
+        var unparsable = Assert.Single(run.Unparsable);
+
+        Assert.Equal(Encoding.UTF8.GetString(received), unparsable.GetRawMessage());
+        Assert.Equal(MessageType.ODDS_CHANGE, unparsable.MessageType);
+        Assert.Equal(TopicParsingHelper.GetProducer(DecodeFailureKey), unparsable.Producer);
+        Assert.Equal(TopicParsingHelper.GetEventId(DecodeFailureKey), unparsable.EventId);
+        Assert.False(string.IsNullOrEmpty(unparsable.EventId));
+
+        Assert.Contains(TestSdkLogger.Logger.Entries,
+            e => e.Level == LogLevel.Warning && e.Message.Contains(DecodeFailureKey) && e.Message.Contains("gzip"));
     }
 
     [Fact]
@@ -112,7 +135,7 @@ public class OddsFeedSessionBodyTests
         Assert.Equal(body, Assert.Single(run.Unparsable).GetRawMessage());
     }
 
-    private static Run Deliver(byte[] body, string contentEncoding)
+    private static Run Deliver(byte[] body, string contentEncoding, string routingKey = RoutingKey)
     {
         var producers = new RecordingProducerManager();
         var session = new OddsFeedSession(
@@ -133,7 +156,7 @@ public class OddsFeedSessionBodyTests
 
         var properties = PropertiesProxy.Create(contentEncoding);
 
-        session.OnReceived(null, new BasicDeliverEventArgs("tag", 1, false, "exchange", RoutingKey, properties, body));
+        session.OnReceived(null, new BasicDeliverEventArgs("tag", 1, false, "exchange", routingKey, properties, body));
         return run;
     }
 

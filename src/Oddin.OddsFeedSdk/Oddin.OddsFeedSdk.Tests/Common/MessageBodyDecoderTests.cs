@@ -29,6 +29,21 @@ public class MessageBodyDecoderTests
         Assert.Same(Text, decoded);
     }
 
+    // The cap is written out here, not read from MaxDecodedBytes, so changing the constant fails these.
+    [Fact]
+    public void DefaultCapAcceptsABodyOfExactly16MiB()
+    {
+        Assert.True(MessageBodyDecoder.TryDecode(TestGzip.Compress(new byte[16 * 1024 * 1024]), "gzip", out var decoded));
+        Assert.Equal(16 * 1024 * 1024, decoded.Length);
+    }
+
+    [Fact]
+    public void DefaultCapRejectsABodyOf16MiBPlusOneByte()
+    {
+        Assert.False(MessageBodyDecoder.TryDecode(TestGzip.Compress(new byte[16 * 1024 * 1024 + 1]), "gzip", out var decoded));
+        Assert.Null(decoded);
+    }
+
     [Fact]
     public void BodyOfExactlyTheCapDecodes()
     {
@@ -70,6 +85,56 @@ public class MessageBodyDecoderTests
 
         for (var cut = 1; cut <= 8; cut++)
             Assert.False(MessageBodyDecoder.TryDecode(gzip[..(gzip.Length - cut)], "gzip", out _), $"cut {cut}");
+    }
+
+    // On .NET 6 GZipStream accepts a body cut at any point, so the trailer check is what rejects it.
+    [Fact]
+    public void GZipStreamAloneAcceptsEveryTruncationOfABody()
+    {
+        var gzip = TestGzip.Compress(Text);
+
+        for (var cut = 1; cut < gzip.Length; cut++)
+        {
+            using var stream = new MemoryStream(gzip[..(gzip.Length - cut)]);
+            Assert.True(MessageBodyDecoder.TryDecodeGzip(stream, 1000, out _), $"cut {cut}");
+        }
+    }
+
+    [Fact]
+    public void EveryTruncationOfABodyIsRejected()
+    {
+        var gzip = TestGzip.Compress(Text);
+
+        for (var cut = 1; cut < gzip.Length; cut++)
+            Assert.False(MessageBodyDecoder.TryDecode(gzip[..(gzip.Length - cut)], "gzip", out _), $"cut {cut}");
+    }
+
+    [Fact]
+    public void Crc32MatchesTheStandardCheckValue()
+    {
+        Assert.Equal(0xCBF43926u, MessageBodyDecoder.Crc32(Encoding.ASCII.GetBytes("123456789")));
+    }
+
+    [Fact]
+    public void TrailerWithTheRightSizeAndAWrongCrcIsRejected()
+    {
+        var gzip = TestGzip.Compress(Text);
+
+        Assert.True(MessageBodyDecoder.HasIntactTrailer(gzip, Text));
+
+        var other = (byte[])Text.Clone();
+        other[0] ^= 1; // same length, different content, so only the CRC field differs from the trailer
+
+        Assert.False(MessageBodyDecoder.HasIntactTrailer(gzip, other));
+    }
+
+    [Fact]
+    public void TrailerWithTheRightCrcAndAWrongSizeIsRejected()
+    {
+        var gzip = TestGzip.Compress(Text);
+        gzip[^4] ^= 1; // the size field only; the CRC field still matches the decoded bytes
+
+        Assert.False(MessageBodyDecoder.HasIntactTrailer(gzip, Text));
     }
 
     [Fact]

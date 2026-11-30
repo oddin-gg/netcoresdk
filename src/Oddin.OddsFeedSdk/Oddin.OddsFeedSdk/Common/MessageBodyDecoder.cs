@@ -16,6 +16,8 @@ internal static class MessageBodyDecoder
 
     private const string GzipEncoding = "gzip";
 
+    private static readonly uint[] Crc32Table = BuildCrc32Table();
+
     /// <summary>
     ///     Returns the body ready to be read as text. An empty or unknown content encoding leaves the body as it is.
     ///     Returns false when the body is declared gzip but cannot be decoded within the size limit.
@@ -69,10 +71,10 @@ internal static class MessageBodyDecoder
         }
     }
 
-    // GZipStream reports a body cut inside the 8-byte trailer as a normal end of data, so the
-    // trailer (CRC-32 and size of the decoded data, little-endian) is checked here. A body of
+    // On .NET 6 GZipStream reports a body cut anywhere, the trailer included, as a normal end of data,
+    // so the trailer (CRC-32 and size of the decoded data, little-endian) is checked here. A body of
     // several concatenated gzip members has more than one trailer and is not accepted.
-    private static bool HasIntactTrailer(byte[] body, byte[] decoded)
+    internal static bool HasIntactTrailer(byte[] body, byte[] decoded)
     {
         if (body.Length < 18)
             return false;
@@ -88,17 +90,28 @@ internal static class MessageBodyDecoder
         return size == (uint)decoded.Length && crc == Crc32(decoded);
     }
 
-    private static uint Crc32(byte[] data)
+    internal static uint Crc32(byte[] data)
     {
         var crc = 0xFFFFFFFFu;
         foreach (var b in data)
-        {
-            crc ^= b;
-            for (var bit = 0; bit < 8; bit++)
-                crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320u : crc >> 1;
-        }
+            crc = Crc32Table[(crc ^ b) & 0xFF] ^ (crc >> 8);
 
         return ~crc;
+    }
+
+    private static uint[] BuildCrc32Table()
+    {
+        var table = new uint[256];
+        for (uint n = 0; n < table.Length; n++)
+        {
+            var c = n;
+            for (var bit = 0; bit < 8; bit++)
+                c = (c & 1) != 0 ? (c >> 1) ^ 0xEDB88320u : c >> 1;
+
+            table[n] = c;
+        }
+
+        return table;
     }
 
     private static bool IsGzip(string contentEncoding) =>
