@@ -15,19 +15,6 @@ internal static class XmlHelper
             using var xmlReader = XmlReader.Create(stringReader);
 
             var serializer = new XmlSerializer(typeof(T));
-#if DEBUG
-            serializer.UnknownAttribute += (s, args) =>
-                Console.WriteLine(
-                    $"[{typeof(T)}] Unknown attribute {args.Attr.Name}='{args.Attr.Value}' Raw XML:{xml}");
-            serializer.UnknownNode += (s, args) =>
-                Console.WriteLine($"[{typeof(T)}] Unknown Node:{args.Name}  {args.Text} Raw XML:{xml}");
-            serializer.UnknownElement += (s, args) =>
-                Console.WriteLine(
-                    $"[{typeof(T)}] Unknown Element:{args.Element.Name} | {args.Element.InnerXml} Raw XML:{xml}");
-            serializer.UnreferencedObject += (s, args) =>
-                Console.WriteLine(
-                    $"[{typeof(T)}] Unreferenced Object:{args.UnreferencedId} | {args.UnreferencedObject} Raw XML:{xml}");
-#endif
             if (serializer.CanDeserialize(xmlReader) == false)
             {
                 result = default;
@@ -39,9 +26,6 @@ internal static class XmlHelper
         }
         catch (Exception e) when (e is InvalidOperationException or XmlException)
         {
-#if DEBUG
-            Console.WriteLine($"[{typeof(T)}] Exception when Deserializing {e}");
-#endif
             result = default;
             return false;
         }
