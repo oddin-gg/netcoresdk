@@ -37,7 +37,7 @@ internal static class XmlHelper
             result = (T)serializer.Deserialize(xmlReader);
             return true;
         }
-        catch (InvalidOperationException e)
+        catch (Exception e) when (e is InvalidOperationException or XmlException)
         {
 #if DEBUG
             Console.WriteLine($"[{typeof(T)}] Exception when Deserializing {e}");
