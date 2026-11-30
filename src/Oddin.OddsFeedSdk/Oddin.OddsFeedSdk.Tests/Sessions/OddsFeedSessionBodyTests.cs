@@ -9,6 +9,10 @@ using Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions;
 using Microsoft.Extensions.Logging;
 using Oddin.OddsFeedSdk.AMQP;
 using Oddin.OddsFeedSdk.AMQP.Messages;
+using Oddin.OddsFeedSdk.API;
+using Oddin.OddsFeedSdk.API.Abstractions;
+using Oddin.OddsFeedSdk.API.Entities;
+using Oddin.OddsFeedSdk.Managers.Recovery;
 using Oddin.OddsFeedSdk.API.Entities.Abstractions;
 using Oddin.OddsFeedSdk.Common;
 using Oddin.OddsFeedSdk.Configuration.Abstractions;
@@ -103,6 +107,62 @@ public class OddsFeedSessionBodyTests
             e => e.Level == LogLevel.Warning && e.Message.Contains(DecodeFailureKey) && e.Message.Contains("gzip"));
     }
 
+    private const string BetStopKey = "hi.pre.-.bet_stop.42.-.123.-";
+
+    private const string BetStopXml =
+        "<bet_stop product=\"7\" event_id=\"od:match:123\" timestamp=\"1700000000000\" groups=\"all\" market_status=\"1\"/>";
+
+    [Fact]
+    public void TypedPathReceivesTheDecodedBodyOfAGzipDeliveryAsItsPlainTwinDoes()
+    {
+        var plain = Deliver(Encoding.UTF8.GetBytes(BetStopXml), null, BetStopKey, true);
+        var gzip = Deliver(Gzip(BetStopXml), "gzip", BetStopKey, true);
+
+        var expected = Assert.Single(plain.Mapper.BetStopRawMessages);
+        Assert.Equal(Encoding.UTF8.GetBytes(BetStopXml), expected);
+        Assert.Equal(expected, Assert.Single(gzip.Mapper.BetStopRawMessages));
+        Assert.Empty(gzip.Unparsable);
+    }
+
+    [Fact]
+    public void GzipBodyWithMalformedXmlReportsTheDecodedTextToBothEvents()
+    {
+        const string text = "this is not xml at all";
+
+        var run = Deliver(Gzip(text), "gzip");
+
+        Assert.Equal(text, Assert.Single(run.Raw).GetRawMessage());
+        Assert.Equal(text, Assert.Single(run.Unparsable).GetRawMessage());
+        Assert.Empty(run.ProducerLookups);
+    }
+
+    [Fact]
+    public void RoutingKeyWithLineBreaksIsLoggedOnOneLine()
+    {
+        const string key = "hi.pre.-.odds_change.1.od:match.1\r\nforged log line\u0007.-";
+        TestSdkLogger.Logger.Clear();
+
+        Deliver(Gzip(AliveXml)[..10], "gzip", key);
+
+        var warning = Assert.Single(TestSdkLogger.Logger.Entries, e => e.Level == LogLevel.Warning);
+        Assert.DoesNotContain('\r', warning.Message);
+        Assert.DoesNotContain('\n', warning.Message);
+        Assert.Contains("od:match.1??forged log line?.-", warning.Message);
+    }
+
+    [Fact]
+    public void LongRoutingKeyIsCutInTheLog()
+    {
+        var key = "hi.pre.-.odds_change.1.od:match.1." + new string('x', 5000);
+        TestSdkLogger.Logger.Clear();
+
+        Deliver(Gzip(AliveXml)[..10], "gzip", key);
+
+        var warning = Assert.Single(TestSdkLogger.Logger.Entries, e => e.Level == LogLevel.Warning);
+        Assert.True(warning.Message.Length < 600, $"{warning.Message.Length} characters");
+        Assert.DoesNotContain(new string('x', 300), warning.Message);
+    }
+
     [Fact]
     public void BodyWithAnUnknownEncodingTakesThePlainPath()
     {
@@ -135,22 +195,37 @@ public class OddsFeedSessionBodyTests
         Assert.Equal(body, Assert.Single(run.Unparsable).GetRawMessage());
     }
 
-    private static Run Deliver(byte[] body, string contentEncoding, string routingKey = RoutingKey)
+    private static Run Deliver(byte[] body, string contentEncoding, string routingKey = RoutingKey,
+        bool producerIsEnabled = false)
     {
         var producers = new RecordingProducerManager();
+        var mapper = new RecordingMapper();
+        var configuration = new StubConfiguration();
+        RecoveryManager recovery = null;
+        CacheManager cache = null;
+        if (producerIsEnabled)
+        {
+            // Enough of the real collaborators for a message that passes the producer filter to reach the mapper.
+            producers.Known = new Producer(new ProducerData(7, "producer", "producer", true, "http://localhost",
+                "live|prematch", 10));
+            recovery = new RecoveryManager(configuration, producers, DispatchProxy.Create<IApiClient, NoApiClient>(),
+                new FixedRequestIds());
+            cache = new CacheManager(null, null, null, null, null, null, null, null, null);
+        }
+
         var session = new OddsFeedSession(
             null,
-            new StubConfiguration(),
-            new StubMapper(),
+            configuration,
+            mapper,
             MessageInterest.AllMessages,
             producers,
-            null,
-            null,
+            recovery,
+            cache,
             null,
             null,
             null,
             null);
-        var run = new Run(producers);
+        var run = new Run(producers, mapper);
         session.OnRawFeedMessageReceived += (_, e) => run.Raw.Add(e);
         session.OnUnparsableMessageReceived += (_, e) => run.Unparsable.Add(e);
 
@@ -194,7 +269,13 @@ public class OddsFeedSessionBodyTests
     {
         private readonly RecordingProducerManager _producers;
 
-        public Run(RecordingProducerManager producers) => _producers = producers;
+        public Run(RecordingProducerManager producers, RecordingMapper mapper)
+        {
+            _producers = producers;
+            Mapper = mapper;
+        }
+
+        public RecordingMapper Mapper { get; }
 
         public List<RawMessageEventArgs> Raw { get; } = new();
 
@@ -207,12 +288,14 @@ public class OddsFeedSessionBodyTests
     {
         public List<int> Lookups { get; } = new();
 
+        public IProducer Known { get; set; }
+
         public IReadOnlyCollection<IProducer> Producers => Array.Empty<IProducer>();
 
         public IProducer Get(int id)
         {
             Lookups.Add(id);
-            return null;
+            return Known;
         }
 
         public IProducer Get(string name) => null;
@@ -230,13 +313,30 @@ public class OddsFeedSessionBodyTests
         public void Lock() { }
     }
 
-    private sealed class StubMapper : IFeedMessageMapper
+    private sealed class FixedRequestIds : IRequestIdFactory
+    {
+        public long GetNext() => 1;
+    }
+
+    // Answers every call with the default value; the typed path under test never calls the API.
+    private class NoApiClient : DispatchProxy
+    {
+        protected override object Invoke(MethodInfo targetMethod, object[] args) => null;
+    }
+
+    private sealed class RecordingMapper : IFeedMessageMapper
     {
         public IOddsChange<T> MapOddsChange<T>(odds_change message, IEnumerable<CultureInfo> cultures, byte[] rawMessage)
             where T : ISportEvent => throw new NotSupportedException();
 
+        public List<byte[]> BetStopRawMessages { get; } = new();
+
         public IBetStop<T> MapBetStop<T>(bet_stop message, IEnumerable<CultureInfo> cultures, byte[] rawMessage)
-            where T : ISportEvent => throw new NotSupportedException();
+            where T : ISportEvent
+        {
+            BetStopRawMessages.Add(rawMessage);
+            return null;
+        }
 
         public IBetSettlement<T> MapBetSettlement<T>(bet_settlement message, IEnumerable<CultureInfo> cultures,
             byte[] rawMessage) where T : ISportEvent => throw new NotSupportedException();
