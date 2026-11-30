@@ -150,6 +150,46 @@ public class OddsFeedSessionBodyTests
         Assert.Contains("od:match.1??forged log line?.-", warning.Message);
     }
 
+    [Theory]
+    [InlineData('\u2028')]
+    [InlineData('\u2029')]
+    public void RoutingKeyWithUnicodeSeparatorsIsLoggedWithoutThem(char separator)
+    {
+        var key = "hi.pre.-.odds_change.1.od:match.1" + separator + "forged.-";
+        TestSdkLogger.Logger.Clear();
+
+        Deliver(Gzip(AliveXml)[..10], "gzip", key);
+
+        var warning = Assert.Single(TestSdkLogger.Logger.Entries, e => e.Level == LogLevel.Warning);
+        Assert.DoesNotContain(separator, warning.Message);
+        Assert.Contains("od:match.1?forged.-", warning.Message);
+    }
+
+    [Fact]
+    public void GzipBodyWithAnInvalidDeflateBlockRaisesTheUnparsableEvent()
+    {
+        var body = Gzip(AliveXml);
+        body[10] = 0x07; // final block of the reserved type 3: the inflater throws
+
+        var run = Deliver(body, "gzip", DecodeFailureKey);
+
+        Assert.Empty(run.ProducerLookups);
+        Assert.Empty(run.Raw);
+        AssertReportedAsReceived(run, body);
+    }
+
+    [Fact]
+    public void GzipBodyWithACorruptedDeflateStreamRaisesTheUnparsableEvent()
+    {
+        var body = Gzip(string.Concat(Enumerable.Range(0, 400).Select(i => $"<odds id=\"{i * 7919 % 1000}\"/>")));
+        body[10 + (body.Length - 18) / 2] ^= 0xFF;
+
+        var run = Deliver(body, "gzip", DecodeFailureKey);
+
+        Assert.Empty(run.ProducerLookups);
+        AssertReportedAsReceived(run, body);
+    }
+
     [Fact]
     public void LongRoutingKeyIsCutInTheLog()
     {
