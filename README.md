@@ -75,6 +75,17 @@ var sports = await sportsInfoManager.GetSportsAsync();
 var tournaments = sportsInfoManager.GetActiveTournaments("Dota 2");
 ```
 
+### Message bodies
+
+From the next version on, the SDK accepts feed message bodies that arrive gzip-compressed (AMQP content encoding
+`gzip`, matched without regard to case). The body is decompressed before anything else happens, so
+`OnRawFeedMessageReceived` and the typed events carry the decoded message. A body that decodes to more than 16 MiB, or
+that is truncated or corrupt, is not decoded; it is reported through `OnUnparsableMessageReceived` instead. Bodies
+without a content encoding, or with any other one, are read as before.
+
+A body that cannot be parsed always raises `OnUnparsableMessageReceived`, including text that is not XML at all.
+Earlier versions dropped such a body without any event.
+
 ### Replay
 
 You can use replay feature to receive data from previously played events. You need to build a replay session via session

@@ -35,12 +35,67 @@ public class OddsFeedSessionBodyTests
     }
 
     [Fact]
+    public void GzipBodyIsHandledLikeItsPlainTwin()
+    {
+        var plain = Deliver(Encoding.UTF8.GetBytes(AliveXml), null);
+        var gzip = Deliver(Gzip(AliveXml), "gzip");
+
+        Assert.Equal(plain.ProducerLookups, gzip.ProducerLookups);
+        Assert.Empty(gzip.Unparsable);
+        Assert.Equal(AliveXml, Assert.Single(gzip.Raw).GetRawMessage());
+    }
+
+    [Theory]
+    [InlineData("GZIP")]
+    [InlineData("  Gzip ")]
+    public void ContentEncodingIsMatchedIgnoringCaseAndWhitespace(string contentEncoding)
+    {
+        var run = Deliver(Gzip(AliveXml), contentEncoding);
+
+        Assert.Equal(new[] { 7 }, run.ProducerLookups);
+        Assert.Empty(run.Unparsable);
+        Assert.Equal(AliveXml, Assert.Single(run.Raw).GetRawMessage());
+    }
+
+    [Fact]
+    public void TruncatedGzipBodyRaisesTheUnparsableEvent()
+    {
+        var gzip = Gzip(AliveXml);
+        var truncated = gzip[..(gzip.Length - 3)]; // inside the trailer: the XML itself is complete
+
+        var run = Deliver(truncated, "gzip");
+
+        Assert.Empty(run.ProducerLookups);
+        Assert.Single(run.Unparsable);
+        Assert.Empty(run.Raw);
+    }
+
+    [Fact]
+    public void GzipBodyDecodingToMoreThanTheCapRaisesTheUnparsableEvent()
+    {
+        var run = Deliver(GzipPadded(MessageBodyDecoder.MaxDecodedBytes + 1), "gzip");
+
+        Assert.Empty(run.ProducerLookups);
+        Assert.Single(run.Unparsable);
+        Assert.Empty(run.Raw);
+    }
+
+    [Fact]
     public void BodyWithAnUnknownEncodingTakesThePlainPath()
     {
         var run = Deliver(Encoding.UTF8.GetBytes(AliveXml), "br");
 
         Assert.Equal(new[] { 7 }, run.ProducerLookups);
         Assert.Empty(run.Unparsable);
+    }
+
+    [Fact]
+    public void GzipBytesWithoutTheGzipEncodingTakeThePlainPathAndAreUnparsable()
+    {
+        var run = Deliver(Gzip(AliveXml), null);
+
+        Assert.Empty(run.ProducerLookups);
+        Assert.Single(run.Unparsable);
     }
 
     [Theory]
@@ -81,6 +136,12 @@ public class OddsFeedSessionBodyTests
         session.OnReceived(null, new BasicDeliverEventArgs("tag", 1, false, "exchange", RoutingKey, properties, body));
         return run;
     }
+
+    private static byte[] Gzip(string text) => TestGzip.Compress(Encoding.UTF8.GetBytes(text));
+
+    // Valid XML that decodes to exactly the given length: trailing whitespace is allowed after the root.
+    private static byte[] GzipPadded(int length) =>
+        TestGzip.Compress(Encoding.UTF8.GetBytes(AliveXml.PadRight(length)));
 
     // The broker client's BasicProperties class is not public: answer every property with its
     // default and ContentEncoding with the value under test.

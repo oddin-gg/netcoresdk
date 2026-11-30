@@ -288,6 +288,15 @@ internal class OddsFeedSession : DispatcherBase, IOddsFeedSession
         var receivedAt = Timestamp.Now();
         var body = eventArgs.Body.ToArray();
 
+        if (MessageBodyDecoder.TryDecode(body, eventArgs.BasicProperties?.ContentEncoding, out var decoded) == false)
+        {
+            _log.LogWarning(
+                $"A message with routing key {eventArgs.RoutingKey} has a gzip body that cannot be decoded within {MessageBodyDecoder.MaxDecodedBytes} bytes!");
+            PublishUnparsableMessage(body, eventArgs.RoutingKey);
+            return;
+        }
+
+        body = decoded;
         var xml = body == null ? "" : Encoding.UTF8.GetString(body);
 
         // publish to raw message handler
