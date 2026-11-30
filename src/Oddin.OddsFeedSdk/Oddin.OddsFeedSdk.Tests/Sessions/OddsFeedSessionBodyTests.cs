@@ -1,0 +1,191 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Reflection;
+using System.Text;
+using Oddin.OddsFeedSdk.AMQP.EventArguments;
+using Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions;
+using Oddin.OddsFeedSdk.AMQP.Messages;
+using Oddin.OddsFeedSdk.API.Entities.Abstractions;
+using Oddin.OddsFeedSdk.Common;
+using Oddin.OddsFeedSdk.Configuration.Abstractions;
+using Oddin.OddsFeedSdk.Managers.Abstractions;
+using Oddin.OddsFeedSdk.Sessions;
+using RabbitMQ.Client;
+using RabbitMQ.Client.Events;
+using Xunit;
+
+namespace Oddin.OddsFeedSdk.Tests.Sessions;
+
+// Drives the session's delivery handler without a broker. The producer manager stub knows no
+// producer, so a body that parses stops at the producer filter; the stub records that it got there.
+public class OddsFeedSessionBodyTests
+{
+    private const string RoutingKey = "hi.pre.-.alive.-.-.-.-";
+    private const string AliveXml = "<alive product=\"7\" timestamp=\"1700000000000\" subscribed=\"1\"/>";
+
+    [Fact]
+    public void PlainBodyIsParsedAndRaisesNoUnparsableEvent()
+    {
+        var run = Deliver(Encoding.UTF8.GetBytes(AliveXml), null);
+
+        Assert.Equal(new[] { 7 }, run.ProducerLookups);
+        Assert.Empty(run.Unparsable);
+        Assert.Equal(AliveXml, Assert.Single(run.Raw).GetRawMessage());
+    }
+
+    [Fact]
+    public void BodyWithAnUnknownEncodingTakesThePlainPath()
+    {
+        var run = Deliver(Encoding.UTF8.GetBytes(AliveXml), "br");
+
+        Assert.Equal(new[] { 7 }, run.ProducerLookups);
+        Assert.Empty(run.Unparsable);
+    }
+
+    [Theory]
+    [InlineData("this is not xml at all")]
+    [InlineData("")]
+    [InlineData("<alive product=\"7\"")]
+    [InlineData("<alive product=\"not a number\" timestamp=\"1\" subscribed=\"1\"/>")]
+    [InlineData("<unknown/>")]
+    public void PlainBodyThatCannotBeParsedRaisesTheUnparsableEvent(string body)
+    {
+        var run = Deliver(Encoding.UTF8.GetBytes(body), null);
+
+        Assert.Empty(run.ProducerLookups);
+        Assert.Equal(body, Assert.Single(run.Unparsable).GetRawMessage());
+    }
+
+    private static Run Deliver(byte[] body, string contentEncoding)
+    {
+        var producers = new RecordingProducerManager();
+        var session = new OddsFeedSession(
+            null,
+            new StubConfiguration(),
+            new StubMapper(),
+            MessageInterest.AllMessages,
+            producers,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null);
+        var run = new Run(producers);
+        session.OnRawFeedMessageReceived += (_, e) => run.Raw.Add(e);
+        session.OnUnparsableMessageReceived += (_, e) => run.Unparsable.Add(e);
+
+        var properties = PropertiesProxy.Create(contentEncoding);
+
+        session.OnReceived(null, new BasicDeliverEventArgs("tag", 1, false, "exchange", RoutingKey, properties, body));
+        return run;
+    }
+
+    // The broker client's BasicProperties class is not public: answer every property with its
+    // default and ContentEncoding with the value under test.
+    private class PropertiesProxy : DispatchProxy
+    {
+        private string _contentEncoding;
+
+        internal static IBasicProperties Create(string contentEncoding)
+        {
+            var proxy = Create<IBasicProperties, PropertiesProxy>();
+            ((PropertiesProxy)(object)proxy)._contentEncoding = contentEncoding;
+            return proxy;
+        }
+
+        protected override object Invoke(MethodInfo targetMethod, object[] args) =>
+            targetMethod.Name switch
+            {
+                "get_ContentEncoding" => _contentEncoding,
+                "IsContentEncodingPresent" => _contentEncoding != null,
+                _ => targetMethod.ReturnType.IsValueType && targetMethod.ReturnType != typeof(void)
+                    ? Activator.CreateInstance(targetMethod.ReturnType)
+                    : null
+            };
+    }
+
+    private sealed class Run
+    {
+        private readonly RecordingProducerManager _producers;
+
+        public Run(RecordingProducerManager producers) => _producers = producers;
+
+        public List<RawMessageEventArgs> Raw { get; } = new();
+
+        public List<UnparsableMessageEventArgs> Unparsable { get; } = new();
+
+        public IReadOnlyList<int> ProducerLookups => _producers.Lookups;
+    }
+
+    private sealed class RecordingProducerManager : IProducerManager
+    {
+        public List<int> Lookups { get; } = new();
+
+        public IReadOnlyCollection<IProducer> Producers => Array.Empty<IProducer>();
+
+        public IProducer Get(int id)
+        {
+            Lookups.Add(id);
+            return null;
+        }
+
+        public IProducer Get(string name) => null;
+
+        public void DisableProducer(int id) { }
+
+        public bool Exists(int id) => false;
+
+        public bool Exists(string name) => false;
+
+        public void AddTimestampBeforeDisconnect(int id, DateTime timestamp) { }
+
+        public void RemoveTimestampBeforeDisconnect(int id) { }
+
+        public void Lock() { }
+    }
+
+    private sealed class StubMapper : IFeedMessageMapper
+    {
+        public IOddsChange<T> MapOddsChange<T>(odds_change message, IEnumerable<CultureInfo> cultures, byte[] rawMessage)
+            where T : ISportEvent => throw new NotSupportedException();
+
+        public IBetStop<T> MapBetStop<T>(bet_stop message, IEnumerable<CultureInfo> cultures, byte[] rawMessage)
+            where T : ISportEvent => throw new NotSupportedException();
+
+        public IBetSettlement<T> MapBetSettlement<T>(bet_settlement message, IEnumerable<CultureInfo> cultures,
+            byte[] rawMessage) where T : ISportEvent => throw new NotSupportedException();
+
+        public IRollbackBetSettlement<T> MapRollbackBetSettlement<T>(rollback_bet_settlement message,
+            IEnumerable<CultureInfo> cultures, byte[] rawMessage) where T : ISportEvent =>
+            throw new NotSupportedException();
+
+        public IRollbackBetCancel<T> MapRollbackBetCancel<T>(rollback_bet_cancel message,
+            IEnumerable<CultureInfo> cultures, byte[] rawMessage) where T : ISportEvent =>
+            throw new NotSupportedException();
+
+        public IBetCancel<T> MapBetCancel<T>(bet_cancel message, IEnumerable<CultureInfo> cultures, byte[] rawMessage)
+            where T : ISportEvent => throw new NotSupportedException();
+
+        public IFixtureChange<T> MapFixtureChange<T>(fixture_change message, IEnumerable<CultureInfo> cultures,
+            byte[] rawMessage) where T : ISportEvent => throw new NotSupportedException();
+    }
+
+    private sealed class StubConfiguration : IFeedConfiguration
+    {
+        public string AccessToken => "token";
+        public CultureInfo DefaultLocale => new("en");
+        public int MaxInactivitySeconds => 20;
+        public int MaxRecoveryExecutionMinutes => 60;
+        public int? NodeId => null;
+        public ExceptionHandlingStrategy ExceptionHandlingStrategy => ExceptionHandlingStrategy.CATCH;
+        public string Host => "localhost";
+        public int Port => 5672;
+        public bool UseSsl => false;
+        public string ApiHost => "localhost";
+        public bool UseApiSsl => false;
+        public int HttpClientTimeout => 10;
+        public int InitialSnapshotTimeInMinutes => 5;
+    }
+}

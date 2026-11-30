@@ -283,10 +283,11 @@ internal class OddsFeedSession : DispatcherBase, IOddsFeedSession
         return true;
     }
 
-    private void OnReceived(object sender, BasicDeliverEventArgs eventArgs)
+    internal void OnReceived(object sender, BasicDeliverEventArgs eventArgs)
     {
         var receivedAt = Timestamp.Now();
         var body = eventArgs.Body.ToArray();
+
         var xml = body == null ? "" : Encoding.UTF8.GetString(body);
 
         // publish to raw message handler
