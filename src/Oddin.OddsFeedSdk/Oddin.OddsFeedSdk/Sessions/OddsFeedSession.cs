@@ -291,7 +291,7 @@ internal class OddsFeedSession : DispatcherBase, IOddsFeedSession
         if (MessageBodyDecoder.TryDecode(body, eventArgs.BasicProperties?.ContentEncoding, out var decoded) == false)
         {
             _log.LogWarning(
-                $"A message with routing key {eventArgs.RoutingKey} has a gzip body that cannot be decoded within {MessageBodyDecoder.MaxDecodedBytes} bytes!");
+                $"A message with routing key {LogText.Sanitize(eventArgs.RoutingKey)} has a gzip body that cannot be decoded within {MessageBodyDecoder.MaxDecodedBytes} bytes!");
             PublishUnparsableMessage(body, eventArgs.RoutingKey);
             return;
         }

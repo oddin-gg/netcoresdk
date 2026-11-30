@@ -10,11 +10,15 @@ namespace Oddin.OddsFeedSdk.Common;
 internal static class MessageBodyDecoder
 {
     /// <summary>
-    ///     The most bytes a gzip-encoded body may decode to. A larger body is rejected, not inflated.
+    ///     The most bytes (8 MiB) a gzip-encoded body may decode to. A larger body is rejected, not inflated.
     /// </summary>
-    internal const int MaxDecodedBytes = 16 * 1024 * 1024;
+    internal const int MaxDecodedBytes = 8 * 1024 * 1024;
 
     private const string GzipEncoding = "gzip";
+    private const int TrailerLength = 8;
+
+    // More than the 8 KiB the deflate reader asks for at a time.
+    private const int TailWindow = 16 * 1024;
 
     private static readonly uint[] Crc32Table = BuildCrc32Table();
 
@@ -41,39 +45,136 @@ internal static class MessageBodyDecoder
         return false;
     }
 
-    internal static bool TryDecodeGzip(Stream compressed, int maxDecodedBytes, out byte[] decoded)
+    /// <summary>
+    ///     Inflates a body that has to be exactly one gzip member: a header, the deflate data and an 8-byte trailer,
+    ///     with nothing before or after. GZipStream ignores trailing bytes and treats a cut body as complete, so the
+    ///     deflate data is read through a stream that tells where it ended (see <see cref="TailAwareReadStream" />).
+    ///     The trailer is checked separately.
+    /// </summary>
+    internal static bool TryDecodeGzip(Stream source, int maxDecodedBytes, out byte[] decoded)
     {
+        decoded = null;
         try
         {
-            using var gzip = new GZipStream(compressed, CompressionMode.Decompress, true);
+            if (!SkipHeader(source))
+                return false;
+
+            using var inflater = new DeflateStream(new TailAwareReadStream(source), CompressionMode.Decompress, true);
             using var output = new MemoryStream();
             var buffer = new byte[8192];
 
             int read;
-            while ((read = gzip.Read(buffer, 0, buffer.Length)) > 0)
+            while ((read = inflater.Read(buffer, 0, buffer.Length)) > 0)
             {
                 if (output.Length + read > maxDecodedBytes)
-                {
-                    decoded = null;
                     return false;
-                }
 
                 output.Write(buffer, 0, read);
             }
+
+            if (source.Position != source.Length - TrailerLength)
+                return false;
 
             decoded = output.ToArray();
             return true;
         }
         catch (Exception e) when (e is InvalidDataException or EndOfStreamException or IOException)
         {
-            decoded = null;
             return false;
         }
     }
 
-    // On .NET 6 GZipStream reports a body cut anywhere, the trailer included, as a normal end of data,
-    // so the trailer (CRC-32 and size of the decoded data, little-endian) is checked here. A body of
-    // several concatenated gzip members has more than one trailer and is not accepted.
+    private static bool SkipHeader(Stream source)
+    {
+        var header = new byte[10];
+        if (source.Read(header, 0, header.Length) != header.Length)
+            return false;
+
+        const int fhcrc = 2, fextra = 4, fname = 8, fcomment = 16, reserved = 0xE0;
+        var flags = header[3];
+        if (header[0] != 0x1F || header[1] != 0x8B || header[2] != 8 || (flags & reserved) != 0)
+            return false;
+
+        if ((flags & fextra) != 0)
+        {
+            var length = source.ReadByte() | (source.ReadByte() << 8);
+            if (length < 0 || source.Position + length > source.Length)
+                return false;
+
+            source.Position += length;
+        }
+
+        if ((flags & fname) != 0 && !SkipZeroTerminated(source))
+            return false;
+
+        if ((flags & fcomment) != 0 && !SkipZeroTerminated(source))
+            return false;
+
+        if ((flags & fhcrc) != 0)
+        {
+            if (source.Position + 2 > source.Length)
+                return false;
+
+            source.Position += 2;
+        }
+
+        return true;
+    }
+
+    private static bool SkipZeroTerminated(Stream source)
+    {
+        int b;
+        while ((b = source.ReadByte()) > 0)
+        {
+        }
+
+        return b == 0;
+    }
+
+    /// <summary>
+    ///     Hands the compressed body to the deflate reader in large pieces, except for the last bytes before the
+    ///     trailer, which go one at a time. The reader never holds input it has not used when it asks for the next
+    ///     byte, so once it has finished, the source position is exactly where the deflate data ended. If it finished
+    ///     while the large pieces were still being handed out, the position is short of the trailer, which also
+    ///     tells that something follows the data. Only the short tail is read byte by byte, so the cost stays small.
+    /// </summary>
+    private sealed class TailAwareReadStream : Stream
+    {
+        private readonly long _bulkEnd;
+        private readonly Stream _inner;
+
+        internal TailAwareReadStream(Stream inner)
+        {
+            _inner = inner;
+            _bulkEnd = inner.Length - TrailerLength - TailWindow;
+        }
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            var bulk = _bulkEnd - _inner.Position;
+            var take = bulk > 0 ? (int)Math.Min(count, bulk) : Math.Min(count, 1);
+            return _inner.Read(buffer, offset, take);
+        }
+
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+
+    // The trailer is the CRC-32 and the size of the decoded data, little-endian.
     internal static bool HasIntactTrailer(byte[] body, byte[] decoded)
     {
         if (body.Length < 18)

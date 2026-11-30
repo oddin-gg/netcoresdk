@@ -79,8 +79,8 @@ var tournaments = sportsInfoManager.GetActiveTournaments("Dota 2");
 
 From the next version on, the SDK accepts feed message bodies that arrive gzip-compressed (AMQP content encoding
 `gzip`, matched without regard to case). The body is decompressed before anything else happens, so
-`OnRawFeedMessageReceived` and the typed events carry the decoded message. A body that decodes to more than 16 MiB, or
-that is truncated or corrupt, is not decoded; it is reported through `OnUnparsableMessageReceived` instead. Bodies
+`OnRawFeedMessageReceived` and the typed events carry the decoded message. A body that decodes to more than 8 MiB, or
+that is truncated, corrupt or not exactly one gzip member, is not decoded; it is reported through `OnUnparsableMessageReceived` instead. Bodies
 without a content encoding, or with any other one, are read as before.
 
 A body that cannot be parsed always raises `OnUnparsableMessageReceived`, including text that is not XML at all.

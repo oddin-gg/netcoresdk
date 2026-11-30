@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.IO.Compression;
+using System.Linq;
 using System.Text;
 using Oddin.OddsFeedSdk.Common;
 using Oddin.OddsFeedSdk.Tests.Sessions;
@@ -31,16 +33,16 @@ public class MessageBodyDecoderTests
 
     // The cap is written out here, not read from MaxDecodedBytes, so changing the constant fails these.
     [Fact]
-    public void DefaultCapAcceptsABodyOfExactly16MiB()
+    public void DefaultCapAcceptsABodyOfExactly8MiB()
     {
-        Assert.True(MessageBodyDecoder.TryDecode(TestGzip.Compress(new byte[16 * 1024 * 1024]), "gzip", out var decoded));
-        Assert.Equal(16 * 1024 * 1024, decoded.Length);
+        Assert.True(MessageBodyDecoder.TryDecode(TestGzip.Compress(new byte[8 * 1024 * 1024]), "gzip", out var decoded));
+        Assert.Equal(8 * 1024 * 1024, decoded.Length);
     }
 
     [Fact]
-    public void DefaultCapRejectsABodyOf16MiBPlusOneByte()
+    public void DefaultCapRejectsABodyOf8MiBPlusOneByte()
     {
-        Assert.False(MessageBodyDecoder.TryDecode(TestGzip.Compress(new byte[16 * 1024 * 1024 + 1]), "gzip", out var decoded));
+        Assert.False(MessageBodyDecoder.TryDecode(TestGzip.Compress(new byte[8 * 1024 * 1024 + 1]), "gzip", out var decoded));
         Assert.Null(decoded);
     }
 
@@ -96,7 +98,9 @@ public class MessageBodyDecoderTests
         for (var cut = 1; cut < gzip.Length; cut++)
         {
             using var stream = new MemoryStream(gzip[..(gzip.Length - cut)]);
-            Assert.True(MessageBodyDecoder.TryDecodeGzip(stream, 1000, out _), $"cut {cut}");
+            using var framework = new GZipStream(stream, CompressionMode.Decompress);
+            using var sink = new MemoryStream();
+            framework.CopyTo(sink); // does not throw
         }
     }
 
@@ -147,6 +151,49 @@ public class MessageBodyDecoderTests
     }
 
     [Fact]
+    public void TwoGzipMembersInOneBodyAreRejected()
+    {
+        var both = TestGzip.Compress(Text).Concat(TestGzip.Compress(Text)).ToArray();
+
+        Assert.False(MessageBodyDecoder.TryDecode(both, "gzip", out _));
+    }
+
+    [Fact]
+    public void AMemberFollowedByAnEmptyMemberIsRejected()
+    {
+        var both = TestGzip.Compress(Text).Concat(TestGzip.Compress(Array.Empty<byte>())).ToArray();
+
+        Assert.False(MessageBodyDecoder.TryDecode(both, "gzip", out _));
+    }
+
+    [Theory]
+    [InlineData(3)]
+    [InlineData(8)]
+    [InlineData(20)]
+    [InlineData(40000)]
+    public void AMemberFollowedByGarbageIsRejected(int garbageLength)
+    {
+        var garbage = Enumerable.Range(1, garbageLength).Select(i => (byte)(i * 7 + 3));
+
+        Assert.False(MessageBodyDecoder.TryDecode(TestGzip.Compress(Text).Concat(garbage).ToArray(), "gzip", out _));
+    }
+
+    // Trailing bytes that repeat the member's own trailer would pass a check of the last 8 bytes alone.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AMemberFollowedByACopyOfItsTrailerIsRejected(bool largeMember)
+    {
+        var payload = largeMember ? Enumerable.Range(0, 100_000).Select(i => (byte)(i * 31 % 251)).ToArray() : Text;
+        var member = TestGzip.Compress(payload);
+        var withCopy = member.Concat(member.Skip(member.Length - 8)).ToArray();
+
+        Assert.True(MessageBodyDecoder.TryDecode(member, "gzip", out var decoded));
+        Assert.Equal(payload, decoded);
+        Assert.False(MessageBodyDecoder.TryDecode(withCopy, "gzip", out _));
+    }
+
+    [Fact]
     public void BodyThatIsNotGzipIsRejected()
     {
         Assert.False(MessageBodyDecoder.TryDecode(Text, "gzip", out _));
@@ -168,7 +215,7 @@ public class MessageBodyDecoderTests
         public override long Position
         {
             get => _inner.Position;
-            set => throw new NotSupportedException();
+            set => _inner.Position = value;
         }
 
         public override int Read(byte[] buffer, int offset, int count)
