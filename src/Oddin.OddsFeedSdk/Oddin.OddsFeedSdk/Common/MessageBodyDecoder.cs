@@ -17,8 +17,8 @@ internal static class MessageBodyDecoder
     private const string GzipEncoding = "gzip";
     private const int TrailerLength = 8;
 
-    // More than the 8 KiB the deflate reader asks for at a time.
-    private const int TailWindow = 16 * 1024;
+    // Any value above zero keeps the check exact (see TailAwareReadStream); this one only has to be small.
+    internal const int TailWindow = 16 * 1024;
 
     private static readonly uint[] Crc32Table = BuildCrc32Table();
 
