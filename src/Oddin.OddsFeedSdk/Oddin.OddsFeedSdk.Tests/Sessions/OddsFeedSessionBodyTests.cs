@@ -103,8 +103,9 @@ public class OddsFeedSessionBodyTests
         Assert.Equal(TopicParsingHelper.GetEventId(DecodeFailureKey), unparsable.EventId);
         Assert.False(string.IsNullOrEmpty(unparsable.EventId));
 
-        Assert.Contains(TestSdkLogger.Logger.Entries,
-            e => e.Level == LogLevel.Warning && e.Message.Contains(DecodeFailureKey) && e.Message.Contains("gzip"));
+        var warning = Assert.Single(TestSdkLogger.Logger.Entries, e => e.Level == LogLevel.Warning);
+        Assert.Contains(DecodeFailureKey, warning.Message);
+        Assert.Contains("gzip", warning.Message);
     }
 
     private const string BetStopKey = "hi.pre.-.bet_stop.42.-.123.-";
@@ -238,6 +239,7 @@ public class OddsFeedSessionBodyTests
     private static Run Deliver(byte[] body, string contentEncoding, string routingKey = RoutingKey,
         bool producerIsEnabled = false)
     {
+        TestSdkLogger.Logger.Clear(); // the entries seen afterwards are this delivery's
         var producers = new RecordingProducerManager();
         var mapper = new RecordingMapper();
         var configuration = new StubConfiguration();
