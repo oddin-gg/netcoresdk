@@ -20,20 +20,34 @@ public class GzipMemberTests
 
     private static byte[] Zero(string text) => Encoding.ASCII.GetBytes(text).Append((byte)0).ToArray();
 
-    private static readonly byte[] HeaderCrc = { 0x12, 0x34 };
+    // The header CRC is the low 16 bits of the CRC-32 of every header byte before it, little-endian.
+    private static byte[] WithHeaderCrc(byte flags, byte[] fields)
+    {
+        var covered = Member[..10].Concat(fields).ToArray();
+        covered[3] = flags;
+        var crc = MessageBodyDecoder.Crc32(covered);
+        return fields.Append((byte)crc).Append((byte)(crc >> 8)).ToArray();
+    }
+
+    private static byte[] MemberWithHeaderCrc(byte flags, byte[] fields) =>
+        TestGzip.Splice(Member, flags, WithHeaderCrc(flags, fields));
 
     public static TheoryData<string, byte[]> ValidMembers => new()
     {
         { "text flag", TestGzip.Splice(Member, FText) },
         { "extra field", TestGzip.Splice(Member, FExtra, Extra(1, 2, 3, 0, 0, 5)) },
+        { "extra field of 255 bytes", TestGzip.Splice(Member, FExtra, Extra(new byte[255])) },
+        { "extra field of 256 bytes", TestGzip.Splice(Member, FExtra, Extra(new byte[256])) },
+        { "extra field of 300 bytes", TestGzip.Splice(Member, FExtra, Extra(new byte[300])) },
+        { "extra field of 65535 bytes", TestGzip.Splice(Member, FExtra, Extra(new byte[65535])) },
         { "empty extra field", TestGzip.Splice(Member, FExtra, Extra()) },
         { "name", TestGzip.Splice(Member, FName, Zero("file.xml")) },
         { "comment", TestGzip.Splice(Member, FComment, Zero("a comment")) },
-        { "header crc", TestGzip.Splice(Member, FHCrc, HeaderCrc) },
+        { "header crc", MemberWithHeaderCrc(FHCrc, Array.Empty<byte>()) },
         {
             "all four",
-            TestGzip.Splice(Member, FExtra | FName | FComment | FHCrc,
-                Extra(9, 9).Concat(Zero("file.xml")).Concat(Zero("a comment")).Concat(HeaderCrc).ToArray())
+            MemberWithHeaderCrc(FExtra | FName | FComment | FHCrc,
+                Extra(9, 9).Concat(Zero("file.xml")).Concat(Zero("a comment")).ToArray())
         }
     };
 
@@ -43,6 +57,48 @@ public class GzipMemberTests
     {
         Assert.True(MessageBodyDecoder.TryDecode(body, "gzip", out var decoded), name);
         Assert.Equal(Text, decoded);
+    }
+
+    // The extra field's length is two bytes, low byte first: a length of 256 or more has a non-zero high byte.
+    [Fact]
+    public void ExtraFieldWhoseHighLengthByteIsMissingIsRejected()
+    {
+        var body = TestGzip.Splice(Member, FExtra, 0x00)[..11];
+
+        Assert.False(MessageBodyDecoder.TryDecode(body, "gzip", out _));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void HeaderCrcThatDoesNotMatchIsRejectedWhicheverByteDiffers(int index)
+    {
+        var fields = WithHeaderCrc(FHCrc, Array.Empty<byte>());
+        fields[index] ^= 0x01;
+
+        Assert.False(MessageBodyDecoder.TryDecode(TestGzip.Splice(Member, FHCrc, fields), "gzip", out _));
+    }
+
+    [Fact]
+    public void HeaderCrcOfOtherHeaderBytesIsRejected()
+    {
+        // a right CRC for the header as it was before the name was put in: the name makes it wrong
+        var crcOfPlainHeader = WithHeaderCrc(FHCrc, Array.Empty<byte>());
+        var body = TestGzip.Splice(Member, FHCrc | FName, Zero("file.xml").Concat(crcOfPlainHeader).ToArray());
+
+        Assert.False(MessageBodyDecoder.TryDecode(body, "gzip", out _));
+    }
+
+    [Fact]
+    public void HeaderCrcThatIsTheHighHalfOfTheCrc32IsRejected()
+    {
+        var covered = Member[..10];
+        covered[3] = FHCrc;
+        var crc = MessageBodyDecoder.Crc32(covered);
+        Assert.NotEqual(crc & 0xFFFF, crc >> 16);
+        var body = TestGzip.Splice(Member, FHCrc, (byte)(crc >> 16), (byte)(crc >> 24));
+
+        Assert.False(MessageBodyDecoder.TryDecode(body, "gzip", out _));
     }
 
     [Fact]
@@ -182,25 +238,29 @@ public class GzipMemberTests
         Assert.Equal(payload, decoded);
     }
 
-    // The deflate data ends 8 bytes before the trailer; the bulk reads stop one window before the end
-    // of the body. With a suffix of window length the data ends exactly where the bulk reads stop; one
-    // byte less or more puts it on either side. Each suffix ends in a copy of the member's own trailer.
+    // The deflate data ends 8 bytes before the trailer; the bulk reads stop one window before the end of
+    // the body. A suffix of window length puts the end of the data exactly where the bulk reads stop; one
+    // byte less or more puts it on either side. A suffix of 8 bytes or more ends in a copy of the member's
+    // own trailer; a shorter one is only junk bytes.
     [Theory]
-    [InlineData(-8)]
+    [InlineData(-MessageBodyDecoder.TailWindow + 1)]
     [InlineData(-1)]
     [InlineData(0)]
     [InlineData(1)]
-    [InlineData(8)]
     [InlineData(MessageBodyDecoder.TailWindow)]
+    [InlineData(2 * MessageBodyDecoder.TailWindow)]
     public void MemberFollowedBySuffixesAroundTheWindowIsRejected(int offsetFromWindow)
     {
         var (_, member) = LargeMember();
         var trailer = member.Skip(member.Length - 8).ToArray();
         var suffixLength = MessageBodyDecoder.TailWindow + offsetFromWindow;
-        var junk = Enumerable.Range(1, suffixLength - 8).Select(i => (byte)(i * 13 + 5));
-        var body = member.Concat(junk).Concat(trailer).ToArray();
+        var junkLength = suffixLength >= 8 ? suffixLength - 8 : suffixLength;
+        var junk = Enumerable.Range(1, junkLength).Select(i => (byte)(i * 13 + 5));
+        var suffix = suffixLength >= 8 ? junk.Concat(trailer) : junk;
 
-        Assert.False(MessageBodyDecoder.TryDecode(body, "gzip", out _), $"suffix of {suffixLength} bytes");
+        Assert.True(suffixLength > 0);
+        Assert.False(MessageBodyDecoder.TryDecode(member.Concat(suffix).ToArray(), "gzip", out _),
+            $"suffix of {suffixLength} bytes");
     }
 
     [Fact]
