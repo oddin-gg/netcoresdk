@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Threading;
@@ -26,6 +27,10 @@ internal class RecoveryManager : DispatcherBase, ISdkRecoveryManager
     private static readonly ILogger _log = SdkLoggerFactory.GetLogger(typeof(RecoveryManager));
     private readonly IApiClient _apiClient;
     private readonly object _lock = new();
+
+    // events queued while _lock is held, raised once it is released; _raiseLock keeps them in order
+    private readonly Queue<Action> _queuedEvents = new();
+    private readonly object _raiseLock = new();
     private readonly ConcurrentDictionary<Guid, long> _messageProcessingTimes;
     private readonly IFeedConfiguration _oddsFeedConfiguration;
     private readonly IProducerManager _producerManager;
@@ -140,23 +145,31 @@ internal class RecoveryManager : DispatcherBase, ISdkRecoveryManager
         var messageInterest = eventArgs.MessageInterest;
         var isSubscribed = eventArgs.IsSubscribed;
 
-        lock (_lock)
+        try
         {
-            var producerRecoveryData = FindOrMakeProducerRecoveryData(producerId);
+            lock (_lock)
+            {
+                var producerRecoveryData = FindOrMakeProducerRecoveryData(producerId);
 
-            if (producerRecoveryData.IsDisabled)
-            {
-                return;
-            }
+                if (producerRecoveryData.IsDisabled)
+                {
+                    return;
+                }
 
-            if (messageInterest.MessageInterestType == MessageInterest.SystemAliveOnlyMessages.MessageInterestType)
-            {
-                SystemSessionAliveReceived(timestamp, isSubscribed, producerRecoveryData);
+                if (messageInterest.MessageInterestType ==
+                    MessageInterest.SystemAliveOnlyMessages.MessageInterestType)
+                {
+                    SystemSessionAliveReceived(timestamp, isSubscribed, producerRecoveryData);
+                }
+                else
+                {
+                    producerRecoveryData.LastUserSessionAliveReceivedTimestamp = timestamp.Created;
+                }
             }
-            else
-            {
-                producerRecoveryData.LastUserSessionAliveReceivedTimestamp = timestamp.Created;
-            }
+        }
+        finally
+        {
+            RaiseQueuedEvents();
         }
     }
 
@@ -166,44 +179,51 @@ internal class RecoveryManager : DispatcherBase, ISdkRecoveryManager
         var requestId = eventArgs.RequestId;
         var messageInterest = eventArgs.MessageInterest;
 
-        lock (_lock)
+        try
         {
-            // an alive-only session gets no producer's messages, so its snapshot_complete does not say
-            // that recovered messages have arrived; it counts only in a feed with no other session
-            if (messageInterest.MessageInterestType == MessageInterestType.SystemAlive && !_aliveOnlySessions)
+            lock (_lock)
             {
-                return;
-            }
+                // an alive-only session gets no producer's messages, so its snapshot_complete does not say
+                // that recovered messages have arrived; it counts only in a feed with no other session
+                if (messageInterest.MessageInterestType == MessageInterestType.SystemAlive && !_aliveOnlySessions)
+                {
+                    return;
+                }
 
-            if (!_producerRecoveryData.TryGetValue(producerId, out var producerRecoveryData))
-            {
-                return;
-            }
+                if (!_producerRecoveryData.TryGetValue(producerId, out var producerRecoveryData))
+                {
+                    return;
+                }
 
-            if (producerRecoveryData.IsDisabled)
-            {
-                _log.LogInformation($"Received snapshot recovery complete for disabled producer {producerId}");
+                if (producerRecoveryData.IsDisabled)
+                {
+                    _log.LogInformation($"Received snapshot recovery complete for disabled producer {producerId}");
+                }
+                else if (!producerRecoveryData.IsKnownRecovery(requestId))
+                {
+                    _log.LogInformation(
+                        $"Unknown snapshot recovery complete received for request {requestId} and producer {producerId}"
+                    );
+                }
+                else if (producerRecoveryData.ValidateSnapshotComplete(requestId, messageInterest))
+                {
+                    SnapshotRecoveryFinished(
+                        requestId,
+                        producerRecoveryData
+                    );
+                }
+                else if (producerRecoveryData.ValidateEventSnapshotComplete(requestId, messageInterest))
+                {
+                    EventRecoveryFinished(
+                        requestId,
+                        producerRecoveryData
+                    );
+                }
             }
-            else if (!producerRecoveryData.IsKnownRecovery(requestId))
-            {
-                _log.LogInformation(
-                    $"Unknown snapshot recovery complete received for request {requestId} and producer {producerId}"
-                );
-            }
-            else if (producerRecoveryData.ValidateSnapshotComplete(requestId, messageInterest))
-            {
-                SnapshotRecoveryFinished(
-                    requestId,
-                    producerRecoveryData
-                );
-            }
-            else if (producerRecoveryData.ValidateEventSnapshotComplete(requestId, messageInterest))
-            {
-                EventRecoveryFinished(
-                    requestId,
-                    producerRecoveryData
-                );
-            }
+        }
+        finally
+        {
+            RaiseQueuedEvents();
         }
     }
 
@@ -262,10 +282,10 @@ internal class RecoveryManager : DispatcherBase, ISdkRecoveryManager
             $"Event {eventRecovery.EventId} recovery finished for request {requestId} in {finished - started} ms"
         );
 
-        var eventArgs = new EventRecoveryCompletedEventArgs(requestId, eventRecovery.EventId);
-        Dispatch(EventRecoveryCompleted, eventArgs, nameof(EventRecoveryCompleted));
-
         producerRecoveryData.EventRecoveryCompleted(requestId);
+
+        var eventArgs = new EventRecoveryCompletedEventArgs(requestId, eventRecovery.EventId);
+        QueueEvent(EventRecoveryCompleted, eventArgs, nameof(EventRecoveryCompleted));
     }
 
 
@@ -469,6 +489,36 @@ internal class RecoveryManager : DispatcherBase, ISdkRecoveryManager
                 }
             }
         }
+
+        RaiseQueuedEvents();
+    }
+
+    // Called with _lock held: the handlers run later, in RaiseQueuedEvents.
+    private void QueueEvent<TEventArgs>(EventHandler<TEventArgs> handler, TEventArgs eventArgs, string name) =>
+        _queuedEvents.Enqueue(() => Dispatch(handler, eventArgs, name));
+
+    // Called without _lock held, so a handler may wait for a thread that calls this manager. The events
+    // are raised one at a time in the order they were queued, whichever thread queued them.
+    private void RaiseQueuedEvents()
+    {
+        lock (_raiseLock)
+        {
+            while (true)
+            {
+                Action raise;
+                lock (_lock)
+                {
+                    if (_queuedEvents.Count == 0)
+                    {
+                        return;
+                    }
+
+                    raise = _queuedEvents.Dequeue();
+                }
+
+                raise();
+            }
+        }
     }
 
     private void ProducerDown(ProducerRecoveryData producerRecoveryData, ProducerDownReason downReason)
@@ -521,11 +571,11 @@ internal class RecoveryManager : DispatcherBase, ISdkRecoveryManager
 
         if (producerRecoveryData.IsFlaggedDown)
         {
-            Dispatch(EventProducerDown, eventArgs, nameof(EventProducerDown));
+            QueueEvent(EventProducerDown, eventArgs, nameof(EventProducerDown));
         }
         else
         {
-            Dispatch(EventProducerUp, eventArgs, nameof(EventProducerUp));
+            QueueEvent(EventProducerUp, eventArgs, nameof(EventProducerUp));
         }
     }
 
