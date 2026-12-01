@@ -5,6 +5,7 @@ using System.Linq;
 using System.Net;
 using System.Reflection;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions;
 using Oddin.OddsFeedSdk.API;
@@ -189,6 +190,102 @@ public class EventRecoveryCompletedTests
         {
             h.Recovery.Close();
         }
+    }
+
+    // The handler waits for a lock that another thread holds while it calls the recovery manager. The
+    // delivery has to finish: the handler must not run while the delivery holds the manager's lock.
+    [Fact]
+    public void AnEventRecoveryCompletedHandlerCanWaitForAThreadThatCallsTheManager()
+    {
+        var h = new Harness("live|prematch");
+        var requestId = h.Initiate(EventId, false);
+        var (handler, client) = LockedClient(h);
+        h.Recovery.EventRecoveryCompleted += handler;
+
+        var delivery = Task.Run(() => h.Deliver(MessageInterest.AllMessages, SnapshotComplete(requestId)));
+
+        Assert.True(delivery.Wait(TimeSpan.FromSeconds(10)), "the delivery is deadlocked");
+        Assert.True(client.Join(TimeSpan.FromSeconds(10)), "the client thread is deadlocked");
+        Assert.Equal(requestId, h.Completed[0].GetRequestId());
+    }
+
+    [Fact]
+    public void AProducerUpHandlerCanWaitForAThreadThatCallsTheManager()
+    {
+        var h = new Harness("live|prematch");
+        h.Recovery.Open(false, false);
+        try
+        {
+            var requestId = h.StartProducerRecovery();
+            var (handler, client) = LockedClient(h);
+            h.Recovery.EventProducerUp += (s, _) => handler(s, null);
+
+            var delivery = Task.Run(() => h.Deliver(MessageInterest.AllMessages, SnapshotComplete(requestId)));
+
+            Assert.True(delivery.Wait(TimeSpan.FromSeconds(10)), "the delivery is deadlocked");
+            Assert.True(client.Join(TimeSpan.FromSeconds(10)), "the client thread is deadlocked");
+            Assert.Equal(1, h.ProducerUps);
+        }
+        finally
+        {
+            h.Recovery.Close();
+        }
+    }
+
+    // Two deliveries on two threads: the second event is raised only after the handler of the first returns.
+    [Fact]
+    public void EventsQueuedOnDifferentThreadsAreRaisedInOrder()
+    {
+        var h = new Harness("live|prematch");
+        var first = h.Initiate(EventId, false);
+        var second = h.Initiate(OtherEventId, false);
+        var started = new List<long>();
+        var firstRuns = new ManualResetEventSlim();
+        var release = new ManualResetEventSlim();
+        h.Recovery.EventRecoveryCompleted += (_, e) =>
+        {
+            lock (started) started.Add(e.GetRequestId());
+            if (e.GetRequestId() != first) return;
+            firstRuns.Set();
+            release.Wait(TimeSpan.FromSeconds(10));
+        };
+
+        var a = Task.Run(() => h.Deliver(MessageInterest.AllMessages, SnapshotComplete(first)));
+        Assert.True(firstRuns.Wait(TimeSpan.FromSeconds(10)));
+        var b = Task.Run(() => h.Deliver(MessageInterest.AllMessages, SnapshotComplete(second)));
+        b.Wait(TimeSpan.FromMilliseconds(500));
+        lock (started) Assert.Equal(new[] { first }, started);
+
+        release.Set();
+        Assert.True(Task.WaitAll(new[] { a, b }, TimeSpan.FromSeconds(10)));
+        Assert.Equal(new[] { first, second }, started);
+    }
+
+    // A client thread takes its own lock and, once the returned handler runs, calls the recovery
+    // manager while still holding it; the handler waits for that lock.
+    private static (EventHandler<EventRecoveryCompletedEventArgs> Handler, Thread Client) LockedClient(Harness h)
+    {
+        var clientLock = new object();
+        var locked = new ManualResetEventSlim();
+        var handlerRuns = new ManualResetEventSlim();
+        var client = new Thread(() =>
+        {
+            lock (clientLock)
+            {
+                locked.Set();
+                handlerRuns.Wait();
+                h.Recovery.InitiateEventOddsMessagesRecovery(h.Producer, OtherEventId);
+            }
+        }) { IsBackground = true };
+        client.Start();
+        Assert.True(locked.Wait(TimeSpan.FromSeconds(10)));
+        return ((_, _) =>
+        {
+            handlerRuns.Set();
+            lock (clientLock)
+            {
+            }
+        }, client);
     }
 
     private static MessageInterest Interest(string name) => name switch
