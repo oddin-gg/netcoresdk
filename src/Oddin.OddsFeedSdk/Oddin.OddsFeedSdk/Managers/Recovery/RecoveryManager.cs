@@ -32,6 +32,7 @@ internal class RecoveryManager : DispatcherBase, ISdkRecoveryManager
 
     private readonly ConcurrentDictionary<int, ProducerRecoveryData> _producerRecoveryData;
     private readonly IRequestIdFactory _requestIdFactory;
+    private bool _aliveOnlySessions;
     private bool _isOpened;
     private Timer _timer;
 
@@ -56,10 +57,12 @@ internal class RecoveryManager : DispatcherBase, ISdkRecoveryManager
     public event EventHandler<ProducerStatusChangeEventArgs> EventProducerDown;
     public event EventHandler<ProducerStatusChangeEventArgs> EventProducerUp;
 
-    public void Open(bool replayOnly)
+    public void Open(bool replayOnly, bool aliveOnlySessions)
     {
         lock (_lock)
         {
+            _aliveOnlySessions = aliveOnlySessions;
+
             if (replayOnly)
             {
                 return;
@@ -165,6 +168,13 @@ internal class RecoveryManager : DispatcherBase, ISdkRecoveryManager
 
         lock (_lock)
         {
+            // an alive-only session gets no producer's messages, so its snapshot_complete does not say
+            // that recovered messages have arrived; it counts only in a feed with no other session
+            if (messageInterest.MessageInterestType == MessageInterestType.SystemAlive && !_aliveOnlySessions)
+            {
+                return;
+            }
+
             if (!_producerRecoveryData.TryGetValue(producerId, out var producerRecoveryData))
             {
                 return;
