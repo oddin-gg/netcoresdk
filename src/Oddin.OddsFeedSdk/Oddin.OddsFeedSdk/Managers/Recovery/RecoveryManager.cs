@@ -650,13 +650,7 @@ internal class ProducerRecoveryData
             return false;
         }
 
-        if (!IsSnapshotValidationNeeded(messageInterest))
-        {
-            return true;
-        }
-
-        var interests = _currentRecovery.SnapshotComplete(messageInterest);
-        return ValidateProducerSnapshotCompletes(interests);
+        return IsSnapshotCompleted(_currentRecovery, messageInterest);
     }
 
     internal bool ValidateEventSnapshotComplete(long recoveryId, MessageInterest messageInterest)
@@ -667,12 +661,19 @@ internal class ProducerRecoveryData
             return false;
         }
 
-        if (IsSnapshotValidationNeeded(messageInterest))
+        return IsSnapshotCompleted(eventRecovery, messageInterest);
+    }
+
+    // A snapshot_complete from a session that gets all messages completes the recovery at once; from
+    // live-only and prematch-only sessions, the recovery completes once every scope of the producer has one.
+    private bool IsSnapshotCompleted(RecoveryData recovery, MessageInterest messageInterest)
+    {
+        if (!IsSnapshotValidationNeeded(messageInterest))
         {
-            return false;
+            return true;
         }
 
-        var interests = eventRecovery.SnapshotComplete(messageInterest);
+        var interests = recovery.SnapshotComplete(messageInterest);
         return ValidateProducerSnapshotCompletes(interests);
     }
 
