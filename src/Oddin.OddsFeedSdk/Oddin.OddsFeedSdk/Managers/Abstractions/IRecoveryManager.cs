@@ -15,7 +15,7 @@ public interface IRecoveryManager
 
 internal interface ISdkRecoveryManager : IRecoveryManager
 {
-    void Open(bool replayOnly);
+    void Open(bool replayOnly, bool aliveOnlySessions);
 
     void OnMessageProcessingStarted(Guid sessionId, int producerId, long timestamp);
     public void OnMessageProcessingEnded(Guid sessionId, int producerId, long? timestamp);
