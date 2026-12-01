@@ -76,7 +76,7 @@ public class OddsFeedSessionBodyTests
 
         Assert.Empty(run.ProducerLookups);
         Assert.Empty(run.Raw);
-        AssertReportedAsReceived(run, truncated);
+        AssertReportedAsReceived(run, truncated, MessageBodyDecoder.CutBody);
     }
 
     [Fact]
@@ -88,12 +88,61 @@ public class OddsFeedSessionBodyTests
 
         Assert.Empty(run.ProducerLookups);
         Assert.Empty(run.Raw);
-        AssertReportedAsReceived(run, body);
+        AssertReportedAsReceived(run, body, MessageBodyDecoder.OverTheCap);
+    }
+
+    [Fact]
+    public void GzipBodyWithTwoMembersRaisesTheUnparsableEventAndLogsWhy()
+    {
+        var body = Gzip(AliveXml).Concat(Gzip(AliveXml)).ToArray();
+
+        var run = Deliver(body, "gzip", DecodeFailureKey);
+
+        Assert.Empty(run.Raw);
+        AssertReportedAsReceived(run, body, MessageBodyDecoder.BytesAfterTheMember);
+    }
+
+    [Fact]
+    public void GzipBodyWithAWrongTrailerRaisesTheUnparsableEventAndLogsWhy()
+    {
+        var body = Gzip(AliveXml);
+        body[^6] ^= 0xFF;
+
+        var run = Deliver(body, "gzip", DecodeFailureKey);
+
+        Assert.Empty(run.Raw);
+        AssertReportedAsReceived(run, body, MessageBodyDecoder.TrailerMismatch);
+    }
+
+    [Fact]
+    public void GzipBodyWithACutHeaderRaisesTheUnparsableEventAndLogsWhy()
+    {
+        var body = Gzip(AliveXml)[..6];
+
+        var run = Deliver(body, "gzip", DecodeFailureKey);
+
+        Assert.Empty(run.Raw);
+        AssertReportedAsReceived(run, body, MessageBodyDecoder.BadHeader);
+    }
+
+    // A complete member of an empty payload is a valid gzip body: it decodes to zero bytes, which then go
+    // the way an empty plain body goes.
+    [Fact]
+    public void GzipMemberOfAnEmptyPayloadIsHandledLikeAnEmptyPlainBody()
+    {
+        var plain = Deliver(Array.Empty<byte>(), null);
+        var gzip = Deliver(Oddin.OddsFeedSdk.Tests.Common.MessageBodyDecoderTests.EmptyMember, "gzip");
+
+        Assert.Empty(gzip.ProducerLookups);
+        Assert.Equal(plain.Raw.Count, gzip.Raw.Count);
+        Assert.Equal("", Assert.Single(gzip.Raw).GetRawMessage());
+        Assert.Equal("", Assert.Single(gzip.Unparsable).GetRawMessage());
+        Assert.Empty(TestSdkLogger.Logger.Entries.Where(e => e.Level == LogLevel.Warning));
     }
 
     // The event carries the bytes as received (still compressed), read back through the same
     // UTF-8 accessor, and the message type, producer and event id of the delivery's routing key.
-    private static void AssertReportedAsReceived(Run run, byte[] received)
+    private static void AssertReportedAsReceived(Run run, byte[] received, string reason)
     {
         var unparsable = Assert.Single(run.Unparsable);
 
@@ -106,7 +155,22 @@ public class OddsFeedSessionBodyTests
         var warning = Assert.Single(TestSdkLogger.Logger.Entries, e => e.Level == LogLevel.Warning);
         Assert.Contains(DecodeFailureKey, warning.Message);
         Assert.Contains("gzip", warning.Message);
+
+        // the line says why the body was refused, in one line and without any of its bytes
+        Assert.Contains(reason, warning.Message);
+        foreach (var other in AllReasons.Where(r => r != reason))
+            Assert.DoesNotContain(other, warning.Message);
+        Assert.DoesNotContain('\n', warning.Message);
+        Assert.DoesNotContain('\r', warning.Message);
+        Assert.DoesNotContain(Convert.ToBase64String(received), warning.Message);
+        Assert.True(warning.Message.Length < 300, $"{warning.Message.Length} characters");
     }
+
+    private static readonly string[] AllReasons =
+    {
+        MessageBodyDecoder.BadHeader, MessageBodyDecoder.CorruptData, MessageBodyDecoder.CutBody,
+        MessageBodyDecoder.BytesAfterTheMember, MessageBodyDecoder.OverTheCap, MessageBodyDecoder.TrailerMismatch
+    };
 
     private const string BetStopKey = "hi.pre.-.bet_stop.42.-.123.-";
 
@@ -176,7 +240,7 @@ public class OddsFeedSessionBodyTests
 
         Assert.Empty(run.ProducerLookups);
         Assert.Empty(run.Raw);
-        AssertReportedAsReceived(run, body);
+        AssertReportedAsReceived(run, body, MessageBodyDecoder.CorruptData);
     }
 
     [Fact]
@@ -187,8 +251,12 @@ public class OddsFeedSessionBodyTests
 
         var run = Deliver(body, "gzip", DecodeFailureKey);
 
+        // a flipped byte either breaks the deflate structure or inflates to other bytes that the trailer exposes
+        Assert.False(MessageBodyDecoder.TryDecode(body, "gzip", out _, out var reason));
+        Assert.Contains(reason, new[] { MessageBodyDecoder.CorruptData, MessageBodyDecoder.TrailerMismatch });
+
         Assert.Empty(run.ProducerLookups);
-        AssertReportedAsReceived(run, body);
+        AssertReportedAsReceived(run, body, reason);
     }
 
     [Fact]
