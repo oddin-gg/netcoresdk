@@ -156,6 +156,16 @@ public class EventRecoveryCompletedTests
             h.Deliver(interest, SnapshotComplete(requestId));
 
         Assert.Equal(producerCompleted ? 1 : 0, h.Completed.Count);
+
+        // Today both recoveries complete on the first snapshot_complete, and a later one emits nothing more.
+        Assert.True(producerCompleted);
+        var first = new Harness(producerScopes);
+        var firstRequest = first.Initiate(EventId, false);
+        first.Deliver(sequence[0], SnapshotComplete(firstRequest));
+        Assert.Equal(firstRequest, Assert.Single(first.Completed).GetRequestId());
+        foreach (var interest in sequence.Skip(1))
+            first.Deliver(interest, SnapshotComplete(firstRequest));
+        Assert.Single(first.Completed);
     }
 
     [Fact]
