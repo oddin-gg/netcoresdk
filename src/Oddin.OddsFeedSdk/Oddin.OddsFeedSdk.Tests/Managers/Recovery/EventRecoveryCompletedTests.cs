@@ -41,6 +41,10 @@ public class EventRecoveryCompletedTests
         ("live|prematch", "prematch", false),
         ("live|prematch", "live,prematch", true),
         ("live|prematch", "prematch,live", true),
+        ("live|prematch", "live,live", false),
+        ("live|prematch", "prematch,prematch", false),
+        ("live|prematch", "live,live,prematch", true),
+        ("live|prematch", "live,prematch,live", true),
         ("live", "all", true),
         ("live", "live", true),
         ("live", "prematch", false),
@@ -129,11 +133,68 @@ public class EventRecoveryCompletedTests
         Assert.Equal(first, Assert.Single(h.Completed).GetRequestId());
     }
 
+    // Sessions that get no live or prematch scope: an alive-only session, and a session for another event.
+    // Whatever their snapshot_complete does to a producer recovery, it does the same to an event recovery.
+    [Theory]
+    [InlineData("live|prematch", "alive")]
+    [InlineData("live|prematch", "alive,live")]
+    [InlineData("live", "alive")]
+    [InlineData("prematch", "alive")]
+    [InlineData("live|prematch", "other-event")]
+    [InlineData("live", "other-event")]
+    [InlineData("prematch", "other-event")]
+    public void SessionsWithoutAScopeCompleteAnEventRecoveryAsTheyDoAProducerRecovery(string producerScopes,
+        string interests)
+    {
+        var sequence = interests.Split(',').Select(Interest).ToArray();
+
+        var producerCompleted = RunProducerRecovery(producerScopes, sequence);
+
+        var h = new Harness(producerScopes);
+        var requestId = h.Initiate(EventId, false);
+        foreach (var interest in sequence)
+            h.Deliver(interest, SnapshotComplete(requestId));
+
+        Assert.Equal(producerCompleted ? 1 : 0, h.Completed.Count);
+    }
+
+    [Fact]
+    public void ProducerAndEventRecoveriesCompleteOnlyOnTheirOwnRequestIds()
+    {
+        var h = new Harness("live|prematch");
+        h.Recovery.Open(false);
+        try
+        {
+            var producerRequest = h.StartProducerRecovery();
+            var eventRequest = h.Initiate(EventId, false);
+
+            h.Deliver(MessageInterest.LiveMessagesOnly, SnapshotComplete(eventRequest));
+            h.Deliver(MessageInterest.PrematchMessagesOnly, SnapshotComplete(producerRequest));
+            Assert.Equal(0, h.ProducerUps);
+            Assert.Empty(h.Completed);
+
+            h.Deliver(MessageInterest.PrematchMessagesOnly, SnapshotComplete(eventRequest));
+            Assert.Equal(eventRequest, Assert.Single(h.Completed).GetRequestId());
+            Assert.Equal(0, h.ProducerUps);
+
+            h.Deliver(MessageInterest.LiveMessagesOnly, SnapshotComplete(producerRequest));
+            Assert.Equal(1, h.ProducerUps);
+            Assert.Single(h.Completed);
+        }
+        finally
+        {
+            h.Recovery.Close();
+        }
+    }
+
     private static MessageInterest Interest(string name) => name switch
     {
         "all" => MessageInterest.AllMessages,
         "live" => MessageInterest.LiveMessagesOnly,
         "prematch" => MessageInterest.PrematchMessagesOnly,
+        "alive" => MessageInterest.SystemAliveOnlyMessages,
+        // a session for another event than the one recovered
+        "other-event" => MessageInterest.SpecificEventsOnly(new[] { OtherEventId }),
         _ => throw new ArgumentException(name)
     };
 
@@ -144,16 +205,10 @@ public class EventRecoveryCompletedTests
         h.Recovery.Open(false);
         try
         {
-            var up = 0;
-            h.Recovery.EventProducerUp += (_, _) => up++;
-            // an unsubscribed system alive makes the manager start a producer snapshot recovery
-            h.Deliver(MessageInterest.SystemAliveOnlyMessages,
-                $"<alive product=\"{ProducerId}\" timestamp=\"{Timestamp.Now()}\" subscribed=\"0\"/>",
-                "-.-.-.alive.-.-.-.-");
-            var requestId = h.LastRequestId;
+            var requestId = h.StartProducerRecovery();
             foreach (var interest in sequence)
                 h.Deliver(interest, SnapshotComplete(requestId));
-            return up > 0;
+            return h.ProducerUps > 0;
         }
         finally
         {
@@ -181,7 +236,17 @@ public class EventRecoveryCompletedTests
             Recovery.EventRecoveryCompleted += (_, e) => Completed.Add(e);
         }
 
-        public long LastRequestId => _ids.Last;
+        public int ProducerUps { get; private set; }
+
+        // an unsubscribed system alive makes the manager start a producer snapshot recovery
+        public long StartProducerRecovery()
+        {
+            Recovery.EventProducerUp += (_, _) => ProducerUps++;
+            Deliver(MessageInterest.SystemAliveOnlyMessages,
+                $"<alive product=\"{ProducerId}\" timestamp=\"{Timestamp.Now()}\" subscribed=\"0\"/>",
+                "-.-.-.alive.-.-.-.-");
+            return _ids.Last;
+        }
 
         public long Initiate(URN eventId, bool stateful)
         {
