@@ -168,9 +168,7 @@ public class Feed : DispatcherBase, IOddsFeed
             throw;
         }
 
-        var aliveOnlySessions = _sessions.All(s =>
-            s.MessageInterest.MessageInterestType == MessageInterest.SystemAliveOnlyMessages.MessageInterestType);
-        _recoveryManager.Open(replayOnly, aliveOnlySessions);
+        _recoveryManager.Open(replayOnly);
     }
 
     public void Close()
