@@ -86,6 +86,20 @@ without a content encoding, or with any other one, are read as before.
 A body that cannot be parsed always raises `OnUnparsableMessageReceived`, including text that is not XML at all.
 Earlier versions dropped such a body without any event.
 
+### Dota 2 heroes
+
+Market specifiers name a Dota 2 hero only by its key (for example `hero=pudge`). `Feed.HeroManager` maps the key to the
+hero's name and icon. The list is global (it has no language), is loaded on first use and is refreshed at most once an
+hour. If a refresh fails or returns no heroes, the list already loaded is kept.
+
+```c#
+var heroes = feed.HeroManager.GetHeroes();     // all heroes; empty until the list could be loaded
+var hero = feed.HeroManager.GetHeroByKey("pudge"); // hero.Id, hero.Name, hero.Key, hero.IconPath; null for an unknown key
+```
+
+`HeroManager` is a member of `Feed`, not of `IOddsFeed`, so that code that implements or mocks `IOddsFeed` keeps
+compiling.
+
 ### Replay
 
 You can use replay feature to receive data from previously played events. You need to build a replay session via session
