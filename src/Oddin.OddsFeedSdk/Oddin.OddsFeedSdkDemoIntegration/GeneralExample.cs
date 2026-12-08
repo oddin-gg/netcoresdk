@@ -62,6 +62,7 @@ internal static class GeneralExample
             WorkWithProducers(feed),
             WorkWithSportDataProvider(feed),
             WorkWithMarketDescriptionManager(feed),
+            WorkWithHeroes(feed),
             WorkWithBookmakerDetails(feed),
             ctrlCPressed.Task
         };
@@ -223,6 +224,19 @@ internal static class GeneralExample
         foreach (var voidReason in marketVoidReasons)
             Console.WriteLine(
                 $"Void reason: [id={voidReason.Id}; name='{voidReason.Name}'; description='{voidReason.Description}'; template='{voidReason.Template}'; params='{string.Join(",", voidReason.Params)}']");
+
+        return Task.CompletedTask;
+    }
+
+    private static Task WorkWithHeroes(Feed feed)
+    {
+        var heroManager = feed.HeroManager;
+        foreach (var hero in heroManager.GetHeroes())
+            Console.WriteLine($"Hero: [id={hero.Id}; name='{hero.Name}'; key='{hero.Key}'; icon='{hero.IconPath}']");
+
+        // A market specifier such as hero=pudge names a hero by its key; an unknown key gives null.
+        var pudge = heroManager.GetHeroByKey("pudge");
+        Console.WriteLine($"Hero with the key 'pudge': {pudge?.Name ?? "unknown"}");
 
         return Task.CompletedTask;
     }

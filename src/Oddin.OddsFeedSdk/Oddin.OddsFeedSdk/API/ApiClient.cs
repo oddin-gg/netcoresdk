@@ -13,7 +13,7 @@ using Oddin.OddsFeedSdk.Configuration.Abstractions;
 
 namespace Oddin.OddsFeedSdk.API;
 
-internal class ApiClient : IApiClient
+internal class ApiClient : IApiClient, IHeroesApiClient
 {
     private readonly IApiModelMapper _apiModelMapper;
     private readonly CultureInfo _defaultCulture;
@@ -224,6 +224,13 @@ internal class ApiClient : IApiClient
     {
         var route = "v1/descriptions/void_reasons";
         var response = await _restClient.SendRequestAsync<MarketVoidReasonsModel>(route, HttpMethod.Get);
+        return response.Data;
+    }
+
+    public async Task<HeroesModel> GetHeroesAsync()
+    {
+        var route = "v1/descriptions/heroes";
+        var response = await _restClient.SendRequestAsync<HeroesModel>(route, HttpMethod.Get);
         return response.Data;
     }
 

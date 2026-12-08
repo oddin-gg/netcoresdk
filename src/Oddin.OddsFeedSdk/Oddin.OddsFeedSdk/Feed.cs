@@ -87,6 +87,13 @@ public class Feed : DispatcherBase, IOddsFeed
     public IMarketDescriptionManager MarketDescriptionManager =>
         Services.GetService<IMarketDescriptionManager>() ?? throw new NullReferenceException();
 
+    /// <summary>
+    ///     The Dota 2 heroes. A member of this class and not of <see cref="IOddsFeed" />, so that code that implements
+    ///     or mocks <see cref="IOddsFeed" /> keeps compiling.
+    /// </summary>
+    public IHeroManager HeroManager =>
+        Services.GetService<IHeroManager>() ?? throw new NullReferenceException();
+
     public IBookmakerDetails BookmakerDetails
     {
         get
@@ -199,6 +206,7 @@ public class Feed : DispatcherBase, IOddsFeed
             .AddSingleton<IApiModelMapper, ApiModelMapper>()
             .AddSingleton<IFeedMessageMapper, FeedMessageMapper>()
             .AddSingleton<IApiClient, ApiClient>()
+            .AddSingleton<IHeroesApiClient>(services => (IHeroesApiClient)services.GetRequiredService<IApiClient>())
             .AddSingleton<IProducerManager, ProducerManager>()
             .AddSingleton<IRequestIdFactory, RequestIdFactory>()
             .AddSingleton<ISdkRecoveryManager, RecoveryManager>()
@@ -220,6 +228,8 @@ public class Feed : DispatcherBase, IOddsFeed
             .AddSingleton<IMarketDescriptionFactory, MarketDescriptionFactory>()
             .AddSingleton<IReplayManager, ReplayManager>()
             .AddSingleton<IMarketVoidReasonsCache, MarketVoidReasonsCache>()
+            .AddSingleton<IHeroesCache, HeroesCache>()
+            .AddSingleton<IHeroManager, HeroManager>()
             .AddSingleton(exchangeNameProvider)
             .BuildServiceProvider();
 
