@@ -7,10 +7,12 @@ using System.Net.Sockets;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using Oddin.OddsFeedSdk.AMQP;
 using Oddin.OddsFeedSdk.API;
 using Oddin.OddsFeedSdk.API.Abstractions;
+using Oddin.OddsFeedSdk.API.Entities.Abstractions;
 using Oddin.OddsFeedSdk.API.Models;
 using Oddin.OddsFeedSdk.Common;
 using Oddin.OddsFeedSdk.Configuration.Abstractions;
@@ -116,14 +118,127 @@ public class HeroesTests
     }
 
     [Fact]
-    public void TheDefaultClockIsTheRealOne()
+    public void TheDefaultClockIsTheCurrentUtcTime()
+    {
+        var cache = new HeroesCache(new FakeHeroesApi(Model((1, "Anti-Mage", "antimage", null))));
+        var field = typeof(HeroesCache).GetField("_utcNow", BindingFlags.Instance | BindingFlags.NonPublic);
+        var clock = (Func<DateTime>)field.GetValue(cache);
+
+        var before = DateTime.UtcNow;
+        var read = clock();
+        var after = DateTime.UtcNow;
+
+        Assert.Equal(DateTimeKind.Utc, read.Kind);
+        Assert.InRange(read, before, after);
+        Assert.NotEqual(clock(), new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+    }
+
+    [Fact]
+    public void TheListIsAReadOnlyViewNotTheInternalList()
+    {
+        var cache = new HeroesCache(new FakeHeroesApi(Model((1, "Anti-Mage", "antimage", null))), new Clock().Now);
+
+        var heroes = cache.GetHeroes();
+
+        Assert.IsNotType<List<IHero>>(heroes);
+        var list = Assert.IsAssignableFrom<IList<IHero>>(heroes);
+        Assert.True(list.IsReadOnly);
+        Assert.Throws<NotSupportedException>(() => list.Add(null));
+        Assert.Throws<NotSupportedException>(() => list.Clear());
+        Assert.Single(cache.GetHeroes());
+        Assert.NotNull(cache.GetHeroByKey("antimage"));
+    }
+
+    [Fact]
+    public void TheEmptyListBeforeAnySuccessIsReadOnlyToo()
+    {
+        var cache = new HeroesCache(new FakeHeroesApi(null) { Throw = true }, new Clock().Now);
+
+        var list = Assert.IsAssignableFrom<IList<IHero>>(cache.GetHeroes());
+
+        Assert.True(list.IsReadOnly);
+    }
+
+    [Fact]
+    public void TheRetryHoldOffCountsFromTheFailureNotFromTheStartOfTheRequest()
+    {
+        var clock = new Clock();
+        var api = new FakeHeroesApi(null) { Throw = true, OnCall = () => clock.Advance(TimeSpan.FromSeconds(30)) };
+        var cache = new HeroesCache(api, clock.Now);
+        Assert.Empty(cache.GetHeroes());
+        Assert.Equal(1, api.Calls);
+
+        // 30 s of request plus 59 s: a minute counted from the start would be over, from the failure it is not
+        clock.Advance(TimeSpan.FromSeconds(59));
+        Assert.Empty(cache.GetHeroes());
+        Assert.Equal(1, api.Calls);
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Empty(cache.GetHeroes());
+        Assert.Equal(2, api.Calls);
+    }
+
+    [Fact]
+    public void AFailedRefreshWithAHeldListHoldsOffTheNextAttemptAndKeepsServingTheList()
     {
         var api = new FakeHeroesApi(Model((1, "Anti-Mage", "antimage", null)));
-        var cache = new HeroesCache(api);
+        var clock = new Clock();
+        var cache = new HeroesCache(api, clock.Now);
+        Assert.Single(cache.GetHeroes());
+        api.Throw = true;
+        clock.Advance(HeroesCache.RefreshInterval);
 
+        for (var i = 0; i < 5; i++)
+        {
+            Assert.Single(cache.GetHeroes());
+            Assert.NotNull(cache.GetHeroByKey("antimage"));
+        }
+        Assert.Equal(2, api.Calls);
+
+        clock.Advance(HeroesCache.RetryInterval);
         Assert.Single(cache.GetHeroes());
-        Assert.Single(cache.GetHeroes());
+        Assert.Equal(3, api.Calls);
+    }
+
+    [Fact]
+    public void ConcurrentFirstCallsOfGetHeroesMakeOneApiCall()
+    {
+        var api = new FakeHeroesApi(Model((1, "Anti-Mage", "antimage", null))) { Delay = TimeSpan.FromMilliseconds(300) };
+        var cache = new HeroesCache(api, new Clock().Now);
+
+        var counts = RunOnDedicatedThreads(8, () => cache.GetHeroes().Count);
+
+        Assert.All(counts, c => Assert.Equal(1, c));
         Assert.Equal(1, api.Calls);
+    }
+
+    [Fact]
+    public void ConcurrentFirstCallsOfGetHeroByKeyMakeOneApiCall()
+    {
+        var api = new FakeHeroesApi(Model((1, "Anti-Mage", "antimage", null))) { Delay = TimeSpan.FromMilliseconds(300) };
+        var cache = new HeroesCache(api, new Clock().Now);
+
+        var found = RunOnDedicatedThreads(8, () => cache.GetHeroByKey("antimage") is null ? 0 : 1);
+
+        Assert.All(found, f => Assert.Equal(1, f));
+        Assert.Equal(1, api.Calls);
+    }
+
+    // Dedicated threads, not pool tasks: the cache blocks a thread while it holds the lock.
+    private static int[] RunOnDedicatedThreads(int count, Func<int> work)
+    {
+        var results = new int[count];
+        using var start = new ManualResetEventSlim(false);
+        var threads = Enumerable.Range(0, count).Select(i => new Thread(() =>
+        {
+            start.Wait();
+            results[i] = work();
+        })).ToList();
+        threads.ForEach(t => t.Start());
+        start.Set();
+        foreach (var thread in threads)
+            Assert.True(thread.Join(TimeSpan.FromSeconds(30)));
+        return results;
     }
 
     [Fact]
@@ -195,6 +310,18 @@ public class HeroesTests
 
         Assert.Single(cache.GetHeroes());
         Assert.NotNull(cache.GetHeroByKey("antimage"));
+    }
+
+    [Fact]
+    public void AnAnswerWithANonOkResponseCodeIsNoList()
+    {
+        var model = Model((1, "Anti-Mage", "antimage", null));
+        model.response_code = ResponseCode.FORBIDDEN;
+        model.response_codeSpecified = true;
+        var cache = new HeroesCache(new FakeHeroesApi(model), new Clock().Now);
+
+        Assert.Empty(cache.GetHeroes());
+        Assert.Null(cache.GetHeroByKey("antimage"));
     }
 
     [Fact]
@@ -364,11 +491,17 @@ public class HeroesTests
 
         public HeroesModel Next { get; set; }
         public bool Throw { get; set; }
-        public int Calls { get; private set; }
+        public TimeSpan Delay { get; set; }
+        public Action OnCall { get; set; }
+        private int _calls;
+        public int Calls => Volatile.Read(ref _calls);
 
         public Task<HeroesModel> GetHeroesAsync()
         {
-            Calls++;
+            Interlocked.Increment(ref _calls);
+            if (Delay > TimeSpan.Zero)
+                Thread.Sleep(Delay);
+            OnCall?.Invoke();
             if (Throw)
                 throw new InvalidOperationException("api down");
             return Task.FromResult(Next);

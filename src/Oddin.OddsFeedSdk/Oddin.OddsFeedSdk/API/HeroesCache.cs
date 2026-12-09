@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Linq;
 using Microsoft.Extensions.Logging;
 using Oddin.OddsFeedSdk.API.Abstractions;
@@ -23,7 +24,8 @@ internal class HeroesCache : IHeroesCache
     private readonly Func<DateTime> _utcNow;
     private readonly object _lock = new();
 
-    private IReadOnlyCollection<IHero> _heroes = Array.Empty<IHero>();
+    // Never changed after it is built, a refresh swaps it; callers get this read-only view.
+    private ReadOnlyCollection<IHero> _heroes = new List<IHero>().AsReadOnly();
     private IReadOnlyDictionary<string, IHero> _heroesByKey = new Dictionary<string, IHero>();
     private DateTime _nextLoad = DateTime.MinValue;
 
@@ -61,18 +63,20 @@ internal class HeroesCache : IHeroesCache
 
     private void RefreshIfDue()
     {
-        var now = _utcNow();
-        if (now < _nextLoad)
+        if (_utcNow() < _nextLoad)
             return;
 
         var loaded = Load();
+
+        // Read after the request: a slow failing request must not eat into the hold-off.
+        var now = _utcNow();
         if (loaded is null)
         {
             _nextLoad = now + RetryInterval;
             return;
         }
 
-        _heroes = loaded;
+        _heroes = loaded.AsReadOnly();
         _heroesByKey = loaded
             .Where(hero => string.IsNullOrEmpty(hero.Key) == false)
             .GroupBy(hero => hero.Key)
@@ -94,6 +98,12 @@ internal class HeroesCache : IHeroesCache
         catch (Exception e)
         {
             _log.LogError($"Unable to get heroes from api {e}");
+            return null;
+        }
+
+        if (model is { response_codeSpecified: true } && model.response_code != ResponseCode.OK)
+        {
+            _log.LogWarning($"The api answered the heroes with {model.response_code}, keeping the list already loaded");
             return null;
         }
 
