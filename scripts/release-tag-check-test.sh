@@ -27,9 +27,9 @@ g init -q "$work"
 cd "$work"
 g remote add origin "$remote"
 
-g commit -q --allow-empty -m main
+g commit -q --allow-empty -m base
 g branch -M main
-main_sha=$(g rev-parse HEAD)
+base_sha=$(g rev-parse HEAD)
 
 g checkout -q -b release/1.1
 g commit -q --allow-empty -m release11
@@ -43,7 +43,10 @@ g checkout -q -b side main
 g commit -q --allow-empty -m side
 side_sha=$(g rev-parse HEAD)
 
+# One commit that only main holds, so that a case for main cannot pass through next.
 g checkout -q main
+g commit -q --allow-empty -m main
+main_sha=$(g rev-parse HEAD)
 g push -q origin main release/1.1 next side
 g fetch -q origin
 
@@ -82,6 +85,8 @@ run_case() {
 run_case 0 "" "$work" 2 v2.0.0-rc.1 "$next_sha"
 run_case 0 "" "$work" 2 v2.0.0-rc.1 "$main_sha"
 run_case 0 "" "$work" 2 v2.0.0 "$main_sha"
+# a commit below the tip of the branch
+run_case 0 "" "$work" 2 v2.0.0 "$base_sha"
 run_case 1 "refused" "$work" 2 v2.0.0 "$next_sha"
 run_case 1 "refused" "$work" 2 v2.0.0-rc.1 "$side_sha"
 run_case 1 "refused" "$work" 2 v2.0.0 "$rel11_sha"
@@ -111,6 +116,13 @@ g update-ref refs/remotes/origin/next "$blob_sha"
 run_case 2 "merge-base failed" "$work" 2 v2.0.0-rc.1 "$main_sha"
 g update-ref -d refs/remotes/origin/next
 g fetch -q origin
+
+# show-ref fails for another reason than a missing branch
+real_git=$(command -v git)
+mkdir "$tmp/bin"
+printf '#!/usr/bin/env bash\n[[ "$1" == show-ref ]] && exit 128\nexec %q "$@"\n' "$real_git" > "$tmp/bin/git"
+chmod +x "$tmp/bin/git"
+PATH="$tmp/bin:$PATH" run_case 2 "cannot check branch" "$work" 2 v2.0.0-rc.1 "$main_sha"
 
 # Tag form, all refused
 run_case 1 "refused" "$work" 2 v1.1.40 "$main_sha"
