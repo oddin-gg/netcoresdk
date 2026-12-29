@@ -130,6 +130,7 @@ jobs:
         with:
           fetch-depth: 0
 
+      # this workflow publishes the 1.1 line only; the 2.x branch passes its own line here
       - name: Check Tag Matches Release Line
         run: scripts/release-tag-check.sh 1.1 "$GITHUB_REF_NAME" "$GITHUB_SHA"
 

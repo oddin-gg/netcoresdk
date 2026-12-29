@@ -62,8 +62,12 @@ git rev-parse --verify --quiet "${commit}^{commit}" >/dev/null 2>&1 || fail_git 
 
 existing=()
 for branch in "${allowed_branches[@]}"; do
-  if git show-ref --verify --quiet "$branch"; then
+  rc=0
+  git show-ref --verify --quiet "$branch" || rc=$?
+  if [[ $rc -eq 0 ]]; then
     existing+=("$branch")
+  elif [[ $rc -ne 1 ]]; then
+    fail_git "git cannot check branch '$branch'"
   fi
 done
 
