@@ -251,6 +251,13 @@ internal sealed class OffendingRandomShared
 internal sealed class OffendingGuidNewGuid
 {
     internal static Guid New() => Guid.NewGuid();
+
+    internal static Guid Version7() => Guid.CreateVersion7();
+}
+
+internal sealed class OffendingParallelLinq
+{
+    internal static int Run() => ParallelEnumerable.Range(0, 100).Count();
 }
 
 internal sealed class OffendingBlockingCollection
@@ -318,13 +325,38 @@ internal sealed class OffendingTcsSet
     internal static void Complete(TaskCompletionSource<long?> reply) => reply.SetResult(1);
 }
 
-internal interface IStoppedInterface
+internal interface IOffendingDefaultMethod
 {
     void Call() => Console.WriteLine("x");
 }
 
-internal sealed class StoppedInterfaceUser : IStoppedInterface
+internal sealed class OffendingDefaultMethod : IOffendingDefaultMethod
 {
+}
+
+internal interface IOffendingStaticMethod
+{
+    static void Call() => Console.WriteLine("x");
+}
+
+internal sealed class OffendingStaticInterfaceMethod
+{
+    internal static void Run() => IOffendingStaticMethod.Call();
+}
+
+internal interface IOutput
+{
+    void Write();
+}
+
+internal sealed class ConsoleOutput : IOutput
+{
+    public void Write() => Console.WriteLine("x");
+}
+
+internal sealed class InterfaceUser
+{
+    internal static void Run(IOutput output) => output.Write();
 }
 
 internal sealed class StoppedType
@@ -353,7 +385,7 @@ internal sealed class CleanDependency
         var text = string.Create(
             CultureInfo.InvariantCulture,
             $"{id}:{count}:{next}:{at.ToUnixTimeMilliseconds()}");
-        var length = text.Length + Environment.NewLine.Length;
+        var length = text.Length;
         var compared = Interlocked.CompareExchange(ref _value, length, 0);
         var slot = Interlocked.CompareExchange(ref _slot, new object(), null);
         var seen = Volatile.Read(ref _value);
@@ -364,15 +396,14 @@ internal sealed class CleanDependency
         var items = _byId.Values.SelectMany(list => list).Where(s => s.Length > 0).ToList();
         var hash = HashCode.Combine(id, count, next);
         var tuple = (id, done);
-        var guid = Guid.Empty.GetHashCode();
         var builder = new StringBuilder();
-        builder.Append(text).Append(Environment.NewLine);
+        builder.Append(text).Append('\n');
         var empty = Array.Empty<long>();
         var immutable = _seen.Add(id);
         Func<long, bool> positive = value => value > 0;
         var ok = positive(id) && immutable.Contains(id) && empty.Length == 0;
         var typeName = typeof(CleanDependency).Name;
-        return math + items.Count + hash + tuple.Item1 + guid + builder.Length + typeName.Length +
+        return math + items.Count + hash + tuple.Item1 + builder.Length + typeName.Length +
                (ok ? 1 : 0);
     }
 }

@@ -41,6 +41,14 @@ public class RequestIdsTest
     }
 
     [Fact]
+    public void AnIdInFlightIsSkippedOnBothSidesOfTheEndOfTheRange()
+    {
+        var ids = new RequestIds(Seeds(RequestIds.Max - 1, 0));
+
+        Assert.Equal(2, ids.Next(id => id is RequestIds.Max or 1));
+    }
+
+    [Fact]
     public void TheSeedIsDrawnFromThePositive31BitRange()
     {
         var bounds = new List<long>();
