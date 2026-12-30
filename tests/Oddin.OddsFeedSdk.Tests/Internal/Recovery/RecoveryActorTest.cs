@@ -1,0 +1,554 @@
+using System.Collections.Concurrent;
+using System.Threading.Channels;
+using Oddin.OddsFeedSdk.Internal.Clock;
+using Oddin.OddsFeedSdk.Internal.Producers;
+using Oddin.OddsFeedSdk.Internal.Recovery;
+using Oddin.OddsFeedSdk.Sessions;
+using Oddin.OddsFeedSdk.TestFakes;
+using Xunit;
+
+namespace Oddin.OddsFeedSdk.Tests.Internal.Recovery;
+
+/// <summary>
+/// The actor around the state machine, on its own thread with fake workers: facts posted from other
+/// threads reach it in order, requests run on the workers and their answers come back, a full queue
+/// drops and counts instead of waiting, and closing answers whoever still waits.
+/// </summary>
+public class RecoveryActorTest
+{
+    private static readonly string[] StrayLogLines =
+    {
+        "DEBUG A snapshot complete of request 53059000, which this feed did not ask for, is dropped, 1 so far",
+        "INFO A snapshot complete of request 53059000 arrived which this feed did not ask for: another instance of this bookmaker asked for it. A feed without a node id takes the completions of the others: set a distinct node id on every instance (SetNodeId). They are dropped and counted (recovery.unknown_completions), and logged at DEBUG",
+        "DEBUG A snapshot complete of request 53059001, which this feed did not ask for, is dropped, 2 so far",
+        "DEBUG A snapshot complete of request 53059002, which this feed did not ask for, is dropped, 3 so far",
+        "DEBUG A snapshot complete of request 53059003, which this feed did not ask for, is dropped, 4 so far",
+        "DEBUG A snapshot complete of request 53059004, which this feed did not ask for, is dropped, 5 so far"
+    };
+
+    private static readonly string[] NodeStrayLogLines =
+    {
+        "INFO A snapshot complete of request 11 arrived which this feed did not ask for: another instance of this bookmaker asked for it, one with this feed's node id 7 or, for a session of message interest ALL, one without a node id. Set a distinct node id on every instance (SetNodeId). They are dropped and counted (recovery.unknown_completions), and logged at DEBUG"
+    };
+
+    private static readonly string[] CompleteThenMessage = { "complete", "message" };
+
+    [Fact]
+    public async Task AnAliveLeadsToARequestOnAWorkerAndItsSnapshotCompleteToTheProducerUp()
+    {
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(clock: clock);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        long started = harness.FeedClock.MonoNanos();
+        harness.Actor.Start();
+        harness.Actor.Up();
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+
+        RecordedRequest request = await harness.Requests.NextAsync().OrHang("a request");
+        Assert.Equal("pre", request.Producer);
+        Assert.Null(request.After);
+        Assert.NotEqual("oddsfeed-recovery", request.Thread);
+        session.SnapshotComplete(Harness.Pre, request.RequestId);
+
+        ProducerStatusChange up = await harness.Told.NextCauseAsync().OrHang("a status change");
+        Assert.Equal(StatusCause.FirstRecoveryCompleted, up.Cause);
+        Assert.False(harness.Producers.IsProducerDown(Harness.Pre));
+        Assert.InRange(harness.Actor.TurnedAt() - started, 0, harness.FeedClock.MonoNanos() - started);
+    }
+
+    [Fact]
+    public async Task ALowPrioritySessionsDiscardOfAForgottenRecoveryOfTheProducerAsksForItAgain()
+    {
+        var settings = Harness.Settings() with { InitialSnapshotInterval = TimeSpan.FromHours(1) };
+        await using var harness = new ActorHarness(settings);
+        ISessionFacts high = harness.Open(1, MessageInterest.HighPriorityMessages, true);
+        ISessionFacts low = harness.Open(2, MessageInterest.LowPriorityMessages, false);
+        harness.StartUp();
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+        RecordedRequest first = await harness.Requests.NextAsync().OrHang("the first request");
+        Assert.NotNull(first.After);
+        high.SnapshotComplete(Harness.Pre, first.RequestId);
+        for (int more = 0; more < 8; more++)
+        {
+            high.ChannelLost();
+            high.ChannelReopened();
+            RecordedRequest again = await harness.Requests.NextAsync().OrHang("a request");
+            Assert.Equal("recovery", again.Path);
+            high.SnapshotComplete(Harness.Pre, again.RequestId);
+        }
+
+        long requested = harness.Actor.Counters().Requested();
+        Assert.Equal(9, requested);
+
+        // a discard of a request this feed never asked for, on the same lane, which still owes the first's
+        // payload: the machine would ask for it again as for a forgotten one, so the actor marks nothing with
+        // it. An alive of the other session posted after an essential fact, as a discard and a completion are,
+        // shows when the actor has had it: the samples wait for the essential facts, and are not joined as the
+        // alives of the channel are
+        var discards = new ConcurrentQueue<Fact.RecoveryDiscarded>();
+        Channel<Fact.SessionAlive> alivesHandled = Channel.CreateUnbounded<Fact.SessionAlive>();
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.RecoveryDiscarded discard)
+            {
+                discards.Enqueue(discard);
+            }
+            else if (fact is Fact.SessionAlive alive)
+            {
+                alivesHandled.Writer.TryWrite(alive);
+            }
+        };
+        long beforeDiscard = harness.Now();
+        high.Alive(Harness.Pre, beforeDiscard, Stamp.Of(beforeDiscard), true);
+        await alivesHandled.Reader.ReadAsync(TestContext.Current.CancellationToken).AsTask()
+            .OrHang("the alive after the last completion handled");
+        Assert.False(harness.Producers.IsProducerDown(Harness.Pre));
+        low.RecoveryDiscarded(Harness.Pre, first.RequestId + 1_000_000);
+        long afterDiscard = harness.Now();
+        high.Alive(Harness.Pre, afterDiscard, Stamp.Of(afterDiscard), true);
+        await alivesHandled.Reader.ReadAsync(TestContext.Current.CancellationToken).AsTask()
+            .OrHang("the alive after the discard handled");
+        Assert.Equal(requested, harness.Actor.Counters().Requested());
+        Assert.False(harness.Producers.IsProducerDown(Harness.Pre));
+        Assert.Empty(discards);
+
+        low.RecoveryDiscarded(Harness.Pre, first.RequestId);
+
+        RecordedRequest retry = await harness.Requests.NextForAsync(Harness.Pre).OrHang("the retry");
+        Assert.Equal("recovery", retry.Path);
+        Assert.Equal("pre", retry.Producer);
+        Assert.Equal(first.After, retry.After);
+        Assert.Equal(requested + 1, harness.Actor.Counters().Requested());
+        Assert.Contains(
+            harness.Told.Causes,
+            change => change.ProducerId == Harness.Pre && change.Down && change.Cause == StatusCause.RecoveryDiscarded);
+    }
+
+    [Fact]
+    public async Task WhatWaitsForTheActorIsCountedForTheWatchdogUntilItIsTaken()
+    {
+        await using var harness = new ActorHarness();
+        harness.Open(1, MessageInterest.AllMessages);
+        int before = harness.Actor.Pending();
+        harness.Actor.Up();
+        harness.Actor.Down("the broker went away");
+        Assert.Equal(before + 2, harness.Actor.Pending());
+        Assert.Equal(0, harness.Actor.Turns());
+        Assert.Equal(0, harness.Actor.TurnedAt());
+
+        harness.Actor.Start();
+        await harness.Actor.Barrier().OrHang("the facts handled");
+        Assert.Equal(0, harness.Actor.Pending());
+        Assert.True(harness.Actor.Turns() >= 2);
+    }
+
+    [Fact]
+    public async Task TheActorTakesTheSessionsCheckpointFromTheMarkAnAliveOfTheSessionStampedAheadIsGiven()
+    {
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(clock: clock);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        ProducerView held = harness.Producers.GetProducer(Harness.Pre)!;
+        harness.StartUp();
+        await harness.BothUpAsync(session);
+
+        long mark = harness.Now() + 100;
+        clock.Advance(TimeSpan.FromMilliseconds(150));
+        session.Alive(Harness.Pre, mark + 600_000, mark, Stamp.Of(mark), true);
+        await harness.Actor.Barrier().OrHang("the alive handled");
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(mark), held.GetTimestampForRecovery());
+    }
+
+    [Fact]
+    public async Task TheActorTakesAnAliveSafePointFromTheMarkAnAliveStampedAheadIsGiven()
+    {
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(clock: clock);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        harness.StartUp();
+        await harness.BothUpAsync(session);
+
+        long mark = harness.Now() + 100;
+        clock.Advance(TimeSpan.FromMilliseconds(150));
+        harness.Actor.Alive(Harness.Pre, mark + 600_000, mark, Stamp.Of(mark), true);
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), false);
+        RecordedRequest request = await harness.Requests.NextForAsync(Harness.Pre).OrHang("the recovery");
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(mark), request.After);
+    }
+
+    [Fact]
+    public async Task TheActorTakesTheSessionsCheckpointFromTheMarkAMessageStampedAheadIsGiven()
+    {
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(clock: clock);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        ProducerView held = harness.Producers.GetProducer(Harness.Pre)!;
+        harness.StartUp();
+        await harness.BothUpAsync(session);
+
+        long mark = harness.Now() + 100;
+        // the producer's now is past the mark, so the cap would not hide a stamp taken as it is
+        clock.Advance(TimeSpan.FromMilliseconds(150));
+        long tenMinutesAhead = mark + 600_000;
+        session.Processed(Harness.Pre, tenMinutesAhead, mark, Stamp.Of(mark), 0);
+        await harness.Actor.Barrier().OrHang("the message handled");
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(mark), held.GetTimestampForRecovery());
+    }
+
+    [Fact]
+    public async Task AFloodOfSnapshotCompletesQueuesOneOfEachTheFeedAskedForAndNoneOfTheRest()
+    {
+        await using var harness = new ActorHarness();
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        harness.StartUp();
+        // the answer to the first request is an essential fact too: it is taken before the hold
+        Channel<long> answers = Channel.CreateUnbounded<long>();
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.Answered answer)
+            {
+                answers.Writer.TryWrite(answer.RequestId);
+            }
+        };
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+        RecordedRequest first = await harness.Requests.NextAsync().OrHang("a request");
+        Assert.Equal(
+            first.RequestId,
+            await answers.Reader.ReadAsync(TestContext.Current.CancellationToken).AsTask()
+                .OrHang("the first request answered"));
+
+        // the actor held, so nothing it is posted is taken meanwhile
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new ManualResetEventSlim(false);
+        var cancellation = TestContext.Current.CancellationToken;
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.ChannelReopened)
+            {
+                entered.TrySetResult();
+                release.Wait(cancellation);
+            }
+        };
+        session.ChannelReopened();
+        await entered.Task.OrHang("the actor held");
+        try
+        {
+            for (int i = 0; i < 100_000; i++)
+            {
+                session.SnapshotComplete(Harness.Pre, first.RequestId + 1 + i);
+                session.SnapshotComplete(Harness.Pre, first.RequestId);
+            }
+
+            Assert.Equal(1, harness.Actor.Queued());
+            Assert.Equal(100_000, harness.Actor.Counters().UnknownCompletions());
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        await harness.Told.WaitForCauseAsync(Harness.Pre, false).OrHang("producer pre up");
+    }
+
+    [Fact]
+    public async Task StrayCompletionsOfAFeedWithoutANodeIdAreCountedAndLoggedAtDebugWithOneInfoToSetANodeId()
+    {
+        var settings = Harness.Settings() with { NodeId = null };
+        await using var harness = new ActorHarness(settings);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+
+        for (int i = 0; i < 5; i++)
+        {
+            session.SnapshotComplete(Harness.Pre, 53_059_000L + i);
+        }
+
+        Assert.Equal(5, harness.Actor.Counters().UnknownCompletions());
+        Assert.Equal(StrayLogLines, harness.Log.Lines);
+    }
+
+    [Fact]
+    public async Task AStrayCompletionOfAFeedWithANodeIdIsToldOnceAtInfoWithTheNodeId()
+    {
+        var settings = Harness.Settings() with { NodeId = 7 };
+        await using var harness = new ActorHarness(settings);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+
+        session.SnapshotComplete(Harness.Pre, 11);
+        session.SnapshotComplete(Harness.Pre, 12);
+
+        Assert.Equal(2, harness.Actor.Counters().UnknownCompletions());
+        Assert.Equal(
+            NodeStrayLogLines,
+            harness.Log.Lines.Where(line => !line.StartsWith("DEBUG ", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task AFloodOfStrayCompletionsLogsNothingAtWarn()
+    {
+        var settings = Harness.Settings() with { NodeId = null };
+        await using var harness = new ActorHarness(settings);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+
+        for (int i = 0; i < 3_000; i++)
+        {
+            session.SnapshotComplete(Harness.Pre, 53_059_000L + i);
+        }
+
+        Assert.Equal(3_000, harness.Actor.Counters().UnknownCompletions());
+        Assert.DoesNotContain(
+            harness.Log.Lines,
+            line => line.StartsWith("WARN ", StringComparison.Ordinal)
+                    || line.StartsWith("ERROR ", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AFloodOfAlivesTakesOneSlotPerProducerAndAnUnsubscribedOneInItStillOpensTheGap()
+    {
+        await using var harness = new ActorHarness();
+        var wedge = new ManualResetEventSlim(false);
+        var wedged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int wedging = 0;
+        var cancellation = TestContext.Current.CancellationToken;
+        harness.Told.OnCause = _ =>
+        {
+            if (Interlocked.CompareExchange(ref wedging, 0, 1) == 1)
+            {
+                wedged.TrySetResult();
+                wedge.Wait(cancellation);
+            }
+        };
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        harness.StartUp();
+        // the producers' clocks run 200 s behind the SDK's, so the flood's stamps, each a millisecond
+        // apart, lie after the first alives and before the SDK's clock, where points are placed at most
+        long behind = 200_000;
+        await harness.BothUpAsync(session, behind);
+
+        // the actor held in a status change of the live producer, and a flood of prematch alives
+        Interlocked.Exchange(ref wedging, 1);
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Live, now - behind, Stamp.Of(now), false);
+        await wedged.Task.OrHang("the actor wedged");
+        long baseStamp = now - behind + 1_000;
+        for (int i = 0; i < 100_000; i++)
+        {
+            harness.Actor.Alive(Harness.Pre, baseStamp + i, Stamp.Of(now), i != 50_000);
+        }
+
+        Assert.True(harness.Actor.Queued() <= 1);
+        wedge.Set();
+
+        RecordedRequest recovery = await harness.Requests.NextForAsync(Harness.Pre).OrHang("the recovery of pre");
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(baseStamp + 49_999), recovery.After);
+    }
+
+    [Fact]
+    public async Task AlivesOfAProducerTheListDoesNotHaveQueueNothing()
+    {
+        await using var harness = new ActorHarness();
+        var wedge = new ManualResetEventSlim(false);
+        var wedged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancellation = TestContext.Current.CancellationToken;
+        harness.Told.OnCause = _ =>
+        {
+            wedged.TrySetResult();
+            wedge.Wait(cancellation);
+        };
+        harness.Open(1, MessageInterest.AllMessages);
+        harness.StartUp();
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), false);
+        await wedged.Task.OrHang("the actor wedged");
+        for (int i = 0; i < 100_000; i++)
+        {
+            harness.Actor.Alive(9 + i % 1_000, now, Stamp.Of(now), i % 2 == 0);
+        }
+
+        Assert.Equal(0, harness.Actor.Queued());
+        Assert.Equal(100_000, harness.Actor.Counters().UnknownProducers());
+        wedge.Set();
+    }
+
+    [Fact]
+    public async Task AStreamOfSamplesHoldsUpNoTurn()
+    {
+        await using var harness = new ActorHarness();
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        harness.StartUp();
+        // each sample taken posts the next, so the samples' queue is never empty
+        var turnsSeen = new HashSet<long>();
+        int left = 2_500;
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Actor.BeforeSamplePoll = () =>
+        {
+            if (Volatile.Read(ref left) > 0)
+            {
+                turnsSeen.Add(harness.Actor.Turns());
+            }
+
+            if (Interlocked.Decrement(ref left) >= 0)
+            {
+                long now = harness.Now();
+                session.Processed(Harness.Pre, now, Stamp.Of(now), 0);
+            }
+            else
+            {
+                done.TrySetResult();
+            }
+        };
+        long start = harness.Now();
+        session.Processed(Harness.Pre, start, Stamp.Of(start), 0);
+        await done.Task.OrHang("the stream's end");
+        Assert.True(turnsSeen.Count >= 3, "turns the stream ran through");
+    }
+
+    [Fact]
+    public async Task TheActorRunsOnItsOwnNamedThread()
+    {
+        await using var harness = new ActorHarness();
+        bool onActor = false;
+        var seen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Told.OnCause = _ =>
+        {
+            onActor = Thread.CurrentThread.Name == "oddsfeed-recovery";
+            seen.TrySetResult();
+        };
+        harness.Open(1, MessageInterest.AllMessages);
+        harness.StartUp();
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), false);
+        await seen.Task.OrHang("a cause");
+        Assert.True(onActor);
+    }
+
+    [Fact]
+    public async Task TheStatusEventIsToldWhenTheDownFlagOrPublicReasonChangesAndTheCauseEventOnEveryChange()
+    {
+        await using var harness = new ActorHarness();
+        ISessionFacts session = harness.Open(1, MessageInterest.PrematchMessagesOnly);
+        harness.StartUp();
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), false);
+        Assert.Equal(StatusCause.Unsubscribed, (await harness.Told.NextCauseAsync().OrHang("a cause")).Cause);
+        RecordedRequest request = await harness.Requests.NextAsync().OrHang("the request");
+        session.SnapshotComplete(Harness.Pre, request.RequestId);
+        Assert.Equal(
+            StatusCause.FirstRecoveryCompleted,
+            (await harness.Told.NextCauseAsync().OrHang("a cause")).Cause);
+
+        // down for the connection, a public change; then for the channel too, the same public reason
+        harness.Actor.Down("lost");
+        Assert.Equal(StatusCause.ConnectionLost, (await harness.Told.NextCauseAsync().OrHang("a cause")).Cause);
+        session.ChannelLost();
+        Assert.Equal(StatusCause.ChannelLost, (await harness.Told.NextCauseAsync().OrHang("a cause")).Cause);
+
+        // the status event of a change is told before its cause event, so every one is in by now
+        var preStatuses = harness.Told.Statuses.Where(change => change.ProducerId == Harness.Pre).ToList();
+        Assert.Equal(
+            new[] { (StatusCause.FirstRecoveryCompleted, false), (StatusCause.ConnectionLost, true) },
+            preStatuses.Select(change => (change.Cause, change.Down)));
+    }
+
+    [Fact]
+    public async Task ASnapshotCompleteHandledAheadOfAMessageOfItsSnapshotPostedBeforeItLeavesTheSessionHoldingNothing()
+    {
+        await using var harness = new ActorHarness();
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        harness.StartUp();
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+        RecordedRequest first = await harness.Requests.NextAsync().OrHang("the first request");
+        Assert.Null(first.After);
+
+        // the actor is held in a live message while the dispatcher posts the snapshot's last message and then its
+        // snapshot complete: the complete, an essential fact, is handled ahead of the message
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new ManualResetEventSlim(false);
+        var order = new List<string>();
+        var cancellation = TestContext.Current.CancellationToken;
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.Processed processed && processed.RequestId == 0)
+            {
+                entered.TrySetResult();
+                release.Wait(cancellation);
+            }
+            else if (fact is Fact.Processed)
+            {
+                order.Add("message");
+            }
+            else if (fact is Fact.SnapshotComplete)
+            {
+                order.Add("complete");
+            }
+        };
+        try
+        {
+            session.Processed(Harness.Pre, now, Stamp.Of(now), 0);
+            await entered.Task.OrHang("the live message handled");
+            session.Processed(Harness.Pre, now, Stamp.Of(now), first.RequestId);
+            session.SnapshotComplete(Harness.Pre, first.RequestId);
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        await harness.Actor.Barrier().OrHang("the facts handled");
+        Assert.Equal(CompleteThenMessage, order);
+        Assert.NotNull(harness.Producers.GetProducer(Harness.Pre)!.GetTimestampForRecovery());
+    }
+
+    [Fact]
+    public async Task ASampleTakenAfterAnEssentialFactWasPostedIsHandledAfterIt()
+    {
+        await using var harness = new ActorHarness();
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        harness.StartUp();
+        await harness.BothUpAsync(session);
+
+        // between the actor's look at the essential queue and its take from the samples: the
+        // channel is lost, and the new one delivers at once
+        long newer = harness.Now() + 60_000;
+        int once = 0;
+        harness.Actor.BeforeSamplePoll = () =>
+        {
+            if (Interlocked.Exchange(ref once, 1) == 0)
+            {
+                session.ChannelLost();
+                session.ChannelReopened();
+                session.Processed(Harness.Pre, newer, Stamp.Of(newer), 0);
+            }
+        };
+        long later = harness.Now();
+        harness.Actor.Alive(Harness.Pre, later, Stamp.Of(later), true);
+
+        RecordedRequest recovery = await harness.Requests.NextForAsync(Harness.Pre).OrHang("the recovery of pre");
+        Assert.Equal(1, Volatile.Read(ref once));
+        // the session took nothing since its first recoveries completed: what it took before their snapshot
+        // completes may not have been handled yet, so the loss may start before them, at a full snapshot
+        Assert.True(recovery.After == null || recovery.After.Value.ToUnixTimeMilliseconds() < newer);
+    }
+
+    [Fact]
+    public async Task NothingIsAskedForBeforeTheTransportsFirstUp()
+    {
+        await using var harness = new ActorHarness();
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        harness.Actor.Start();
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+        await harness.Actor.Barrier().OrHang("the alive handled");
+        Assert.Equal(0, harness.Requests.Count);
+
+        harness.Actor.Up();
+        RecordedRequest request = await harness.Requests.NextAsync().OrHang("the request");
+        Assert.Equal("pre", request.Producer);
+        session.SnapshotComplete(Harness.Pre, request.RequestId);
+        await harness.Told.WaitForCauseAsync(Harness.Pre, false).OrHang("producer pre up");
+    }
+}

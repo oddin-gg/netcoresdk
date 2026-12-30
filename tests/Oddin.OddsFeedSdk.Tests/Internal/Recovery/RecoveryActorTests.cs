@@ -1,6 +1,11 @@
 using System.Reflection;
+using Oddin.OddsFeedSdk.Common;
+using Oddin.OddsFeedSdk.Internal.Amqp;
+using Oddin.OddsFeedSdk.Internal.Clock;
+using Oddin.OddsFeedSdk.Internal.Producers;
 using Oddin.OddsFeedSdk.Internal.Recovery;
 using Oddin.OddsFeedSdk.Sessions;
+using Oddin.OddsFeedSdk.TestFakes;
 using Xunit;
 
 namespace Oddin.OddsFeedSdk.Tests.Internal.Recovery;
@@ -8,22 +13,20 @@ namespace Oddin.OddsFeedSdk.Tests.Internal.Recovery;
 public class RecoveryActorTests
 {
     [Fact]
-    public void EveryFactTypeHasACaseInTheSwitch()
+    public async Task EveryFactTypeHasACaseInTheSwitch()
     {
         var types = FactTypes(typeof(Fact).Assembly);
         Assert.Equal(17, types.Length);
 
-        var machine = new Harness().Machine;
-        var actor = new RecoveryActor(machine);
-        CheckEveryFactHandled(types, actor.Handle);
+        await using var harness = new ActorHarness();
+        CheckEveryFactHandled(types, harness.Actor.Handle);
     }
 
     [Fact]
-    public void TheCheckSeesAMissingCase()
+    public async Task TheCheckSeesAMissingCase()
     {
         var types = FactTypes(typeof(Fact).Assembly);
-        var machine = new Harness().Machine;
-        var actor = new RecoveryActor(machine);
+        await using var harness = new ActorHarness();
 
         var thrown = Assert.Throws<InvalidOperationException>(() => CheckEveryFactHandled(types, fact =>
         {
@@ -32,204 +35,288 @@ public class RecoveryActorTests
                 throw new UnhandledFactException(fact);
             }
 
-            actor.Handle(fact);
+            harness.Actor.Handle(fact);
         }));
 
         Assert.Contains(nameof(Fact.Tick), thrown.Message, StringComparison.Ordinal);
     }
 
     /// <summary>
-    /// A fact goes to its method of the machine, or throws in the actor (null) while the actor's own work is not
-    /// written. The part that writes one replaces its row by a test of what it does.
+    /// A fact of a later part goes to its method of the machine, which throws until its part is
+    /// written; the actor counts the failure and goes on.
     /// </summary>
     [Theory]
-    [InlineData(typeof(Fact.Opened), null)]
-    [InlineData(typeof(Fact.Closed), null)]
-    [InlineData(typeof(Fact.Alives), null)]
-    [InlineData(typeof(Fact.SnapshotComplete), null)]
-    [InlineData(typeof(Fact.RecoveryDiscarded), null)]
     [InlineData(typeof(Fact.ResetDone), "ResetDone")]
-    [InlineData(typeof(Fact.RecoverEvent), "RecoverEvent")]
-    [InlineData(typeof(Fact.StateChanged), null)]
     [InlineData(typeof(Fact.Closing), "Closing")]
-    public void AFactGoesToItsMethodOfTheMachine(Type fact, string? method)
-        => CheckRoute(Create(fact), method);
-
-    [Fact]
-    public void AStartFactStartsTheMachine()
+    public async Task AFactOfALaterPartGoesToItsMethodOfTheMachineAndIsCounted(Type factType, string method)
     {
-        var harness = new Harness();
-        harness.Open(1, MessageInterest.AllMessages);
-        var actor = new RecoveryActor(harness.Machine);
+        await using var harness = new ActorHarness();
 
-        actor.Handle(new Fact.Start(harness.FeedClock.Stamp()));
-        harness.Machine.ConnectionUp();
-        harness.Alive(Harness.Pre);
+        harness.Actor.Handle(Create(factType));
 
-        Assert.Single(harness.Snapshots(Harness.Pre));
+        Assert.Equal(1, harness.Actor.Counters().FactsFailed());
+        Exception exception = Assert.Single(harness.Log.Exceptions.OfType<Exception>());
+        Assert.IsType<NotImplementedException>(exception);
+        Assert.Equal(typeof(RecoveryMachine), exception.TargetSite?.DeclaringType);
+        Assert.Equal(method, exception.TargetSite?.Name);
     }
 
     [Fact]
-    public void AProcessedFactMovesTheCheckpoint()
+    public async Task ARecoverEventGoesToTheMachineAndIsAnsweredNullWhileItIsNotWritten()
     {
-        var harness = new Harness();
-        harness.Open(1, MessageInterest.AllMessages);
-        harness.Start();
-        var actor = new RecoveryActor(harness.Machine);
-        var taken = harness.FeedClock.Stamp();
+        await using var harness = new ActorHarness();
+        var reply = new TaskCompletionSource<long?>();
 
-        actor.Handle(new Fact.Processed(
-            1,
+        harness.Actor.Handle(new Fact.RecoverEvent(Harness.Pre, Harness.Match, false, reply));
+
+        Assert.Equal(1, harness.Actor.Counters().FactsFailed());
+        Assert.Null(await reply.Task.OrHang("the reply"));
+        Exception exception = Assert.Single(harness.Log.Exceptions.OfType<Exception>());
+        Assert.IsType<NotImplementedException>(exception);
+        Assert.Equal(typeof(RecoveryMachine), exception.TargetSite?.DeclaringType);
+        Assert.Equal(nameof(RecoveryMachine.RecoverEvent), exception.TargetSite?.Name);
+    }
+
+    [Fact]
+    public async Task AStateChangeGoesToTheMachineAndIsCountedWhileTheDisabledProducerIsNotWritten()
+    {
+        await using var harness = new ActorHarness();
+
+        harness.Actor.Handle(new Fact.StateChanged(Harness.Pre, false, 1, Stamp.Of(harness.Now())));
+
+        Assert.Equal(1, harness.Actor.Counters().FactsFailed());
+        Exception exception = Assert.Single(harness.Log.Exceptions.OfType<Exception>());
+        Assert.IsType<NotImplementedException>(exception);
+        Assert.Equal(typeof(RecoveryMachine), exception.TargetSite?.DeclaringType);
+    }
+
+    [Fact]
+    public async Task AChangeOfAProducerStateIsPostedAsAStateChangedFact()
+    {
+        await using var harness = new ActorHarness();
+        Fact.StateChanged? seen = null;
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.StateChanged changed)
+            {
+                seen = changed;
+            }
+        };
+        harness.Actor.Start();
+
+        harness.Producers.SetProducerState(Harness.Pre, false);
+        await harness.Actor.Barrier().OrHang("the change handled");
+
+        Assert.NotNull(seen);
+        Assert.Equal(Harness.Pre, seen!.ProducerId);
+        Assert.False(seen.Enabled);
+        Assert.Equal(1, seen.EnableEpoch);
+        Assert.Equal(1, harness.Actor.Counters().FactsFailed());
+    }
+
+    [Fact]
+    public async Task AStartFactStartsTheMachine()
+    {
+        await using var harness = new ActorHarness();
+        harness.Open(1, MessageInterest.AllMessages);
+        harness.StartUp();
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+
+        RecordedRequest request = await harness.Requests.NextAsync().OrHang("a request");
+
+        Assert.Equal("pre", request.Producer);
+    }
+
+    [Fact]
+    public async Task AProcessedFactMovesTheCheckpoint()
+    {
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(clock: clock);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        harness.StartUp();
+        await harness.BothUpAsync(session);
+        clock.Advance(TimeSpan.FromSeconds(5));
+        Stamp taken = harness.FeedClock.Stamp();
+
+        session.Processed(
             Harness.Pre,
             taken.Wall - 1_000,
             taken.Wall - 2_000,
             taken,
             RecoveryMachine.NewestQueue,
             0,
-            taken.Mono + 500));
+            taken.Mono + 500);
+        await harness.Actor.Barrier().OrHang("the fact handled");
 
-        Assert.Equal(taken.Wall - 2_000, harness.Machine.Checkpoint(1, Harness.Pre));
-        var producer = harness.Producers.GetProducer(Harness.Pre)!;
+        ProducerView producer = harness.Producers.GetProducer(Harness.Pre)!;
         Assert.Equal(taken.Wall - 1_000, producer.GetLastProcessedMessageGenTimestamp());
         Assert.Equal(taken.Wall, producer.GetLastMessageTimestamp());
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(taken.Wall - 2_000),
+            producer.GetTimestampForRecovery());
     }
 
     [Fact]
-    public void AProcessedFactOfARecoverysMessageSaysTheSessionStillHoldsIt()
+    public async Task AProcessedFactOfARecoverysMessageSaysTheSessionStillHoldsIt()
     {
-        var split = RecoveryMachineTest.SplitFeedRecoveringLivesOwnGap();
-        var recovery = split.LastSnapshot(Harness.Live);
-        split.Machine.SnapshotComplete(1, Harness.Live, recovery.RequestId);
-        split.RunWithAlives(TimeSpan.FromSeconds(40));
-        Assert.NotEqual(recovery.After, split.TimestampForRecovery(Harness.Live));
-        var taken = split.FeedClock.Stamp();
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(clock: clock);
+        ISessionFacts high = harness.Open(1, MessageInterest.HighPriorityMessages, true);
+        ISessionFacts low = harness.Open(2, MessageInterest.LowPriorityMessages, false);
+        harness.StartUp();
+        await harness.BothUpAsync(high);
 
-        new RecoveryActor(split.Machine).Handle(new Fact.Processed(
-            2,
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Live, now, Stamp.Of(now), false);
+        RecordedRequest recovery = await harness.Requests.NextForAsync(Harness.Live).OrHang("the recovery of live");
+        high.SnapshotComplete(Harness.Live, recovery.RequestId);
+        await harness.Actor.Barrier().OrHang("the recovery handled");
+
+        // both sessions take a live message past what the first full snapshots owed, so the resume point
+        // moves past the recovery's start; fresh alives keep the producers from going silent meanwhile
+        clock.Advance(TimeSpan.FromSeconds(400));
+        long later = harness.Now();
+        harness.Actor.Alive(Harness.Pre, later, Stamp.Of(later), true);
+        harness.Actor.Alive(Harness.Live, later, Stamp.Of(later), true);
+        high.Processed(Harness.Live, later, Stamp.Of(later), 0);
+        low.Processed(Harness.Live, later, Stamp.Of(later), 0);
+        await harness.Actor.Barrier().OrHang("the live messages handled");
+        ProducerView held = harness.Producers.GetProducer(Harness.Live)!;
+        Assert.NotEqual(recovery.After, held.GetTimestampForRecovery());
+
+        // a snapshot message of the completed recovery, handled for the low priority session, says it still
+        // holds what the recovery sent
+        Stamp taken = harness.FeedClock.Stamp();
+        low.Processed(
             Harness.Live,
             taken.Wall - 1_000,
             taken.Wall - 2_000,
             taken,
             RecoveryMachine.NewestQueue,
             recovery.RequestId,
-            taken.Mono + 500));
+            taken.Mono + 500);
+        await harness.Actor.Barrier().OrHang("the snapshot message handled");
 
-        Assert.Equal(recovery.After, split.TimestampForRecovery(Harness.Live));
+        Assert.Equal(recovery.After, held.GetTimestampForRecovery());
     }
 
     [Fact]
-    public void ASessionAliveFactMovesTheCheckpoint()
+    public async Task ASessionAliveFactMovesTheCheckpoint()
     {
-        var harness = new Harness();
-        harness.Open(1, MessageInterest.AllMessages);
-        harness.Start();
-        var actor = new RecoveryActor(harness.Machine);
-        var taken = harness.FeedClock.Stamp();
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(clock: clock);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        harness.StartUp();
+        await harness.BothUpAsync(session);
+        clock.Advance(TimeSpan.FromSeconds(5));
+        Stamp taken = harness.FeedClock.Stamp();
 
-        actor.Handle(new Fact.SessionAlive(
-            1, Harness.Pre, taken.Wall - 1_000, taken.Wall - 2_000, taken, RecoveryMachine.NewestQueue, true));
+        session.Alive(Harness.Pre, taken.Wall - 1_000, taken.Wall - 2_000, taken, true);
+        await harness.Actor.Barrier().OrHang("the fact handled");
 
-        Assert.Equal(taken.Wall - 2_000, harness.Machine.Checkpoint(1, Harness.Pre));
+        ProducerView producer = harness.Producers.GetProducer(Harness.Pre)!;
+        Assert.Equal(taken.Wall - 1_000, producer.GetLastProcessedMessageGenTimestamp());
         Assert.Equal(
-            taken.Wall - 1_000,
-            harness.Producers.GetProducer(Harness.Pre)!.GetLastProcessedMessageGenTimestamp());
+            DateTimeOffset.FromUnixTimeMilliseconds(taken.Wall - 2_000),
+            producer.GetTimestampForRecovery());
     }
 
     [Fact]
-    public void AnAnsweredFactAcceptsTheRecovery()
+    public async Task AnAnsweredFactAcceptsTheRecovery()
     {
-        var harness = new Harness();
+        await using var harness = new ActorHarness();
         harness.Open(1, MessageInterest.AllMessages);
-        harness.Start();
-        harness.Alive(Harness.Pre);
-        var call = harness.LastSnapshot(Harness.Pre);
-        var actor = new RecoveryActor(harness.Machine);
+        var held = new TaskCompletionSource<RequestOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Requests.OnSend = (_, _) => held.Task;
+        var answered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.Answered)
+            {
+                answered.TrySetResult();
+            }
+        };
+        harness.StartUp();
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+        await harness.Requests.NextAsync().OrHang("a request");
 
-        actor.Handle(new Fact.Answered(call.RequestId, new RequestOutcome.Accepted(null)));
+        held.SetResult(new RequestOutcome.Accepted(null));
+        await answered.Task.OrHang("the answer handled");
+        await harness.Actor.Barrier().OrHang("the answer handled");
 
         Assert.True(harness.Producers.GetProducer(Harness.Pre)!.GetRecoveryInfo()!.Successful);
     }
 
     [Fact]
-    public void AConnectionThatIsUpGoesToConnectionUp()
+    public async Task AConnectionThatIsUpGoesToConnectionUp()
     {
-        var harness = new Harness();
+        await using var harness = new ActorHarness();
         harness.Open(1, MessageInterest.AllMessages);
-        harness.Machine.Start();
-        harness.Alive(Harness.Pre);
-        var actor = new RecoveryActor(harness.Machine);
+        harness.Actor.Start();
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+        await harness.Actor.Barrier().OrHang("the alive handled");
+        Assert.Equal(0, harness.Requests.Count);
 
-        actor.Handle(new Fact.Connection(true));
+        harness.Actor.Up();
+        RecordedRequest request = await harness.Requests.NextAsync().OrHang("a request");
 
-        Assert.Single(harness.Snapshots(Harness.Pre));
+        Assert.Equal("pre", request.Producer);
     }
 
     [Fact]
-    public void AConnectionThatIsDownGivesUpTheRecoveryInFlight()
+    public async Task AConnectionThatIsDownGivesUpTheRecoveryInFlight()
     {
-        var harness = new Harness();
+        await using var harness = new ActorHarness();
         harness.Open(1, MessageInterest.AllMessages);
-        harness.Start();
-        harness.Alive(Harness.Pre);
-        harness.Accept(harness.LastSnapshot(Harness.Pre));
-        var actor = new RecoveryActor(harness.Machine);
+        harness.StartUp();
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+        await harness.Requests.NextAsync().OrHang("a request");
 
-        actor.Handle(new Fact.Connection(false));
+        harness.Actor.Down("lost");
+        ProducerStatusChange down = await harness.Told.WaitForCauseAsync(Harness.Pre, true).OrHang("producer pre down");
 
-        Assert.Equal(0, harness.Machine.InFlightRecovery(Harness.Pre));
-        Assert.Equal(1, harness.Counters.Abandoned());
-        Assert.Equal(StatusCause.ConnectionLost, harness.LastStatus(Harness.Pre)!.Cause);
+        Assert.Equal(StatusCause.ConnectionLost, down.Cause);
+        Assert.Equal(1, harness.Actor.Counters().Abandoned());
     }
 
     [Fact]
-    public void AChannelLostFactLosesTheQueueAndItsReopenAsksAgain()
+    public async Task AChannelLostFactLosesTheQueueAndItsReopenAsksAgain()
     {
-        var harness = new Harness();
-        harness.Open(1, MessageInterest.AllMessages);
-        harness.Start();
-        harness.BothUp(1);
-        var actor = new RecoveryActor(harness.Machine);
+        await using var harness = new ActorHarness();
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        harness.StartUp();
+        await harness.BothUpAsync(session);
 
-        actor.Handle(new Fact.ChannelLost(1, 0));
-        Assert.Equal(StatusCause.ChannelLost, harness.LastStatus(Harness.Pre)!.Cause);
-        Assert.Single(harness.Snapshots(Harness.Pre));
+        session.ChannelLost();
+        ProducerStatusChange down = await harness.Told.WaitForCauseAsync(Harness.Pre, true).OrHang("producer pre down");
+        Assert.Equal(StatusCause.ChannelLost, down.Cause);
+        await harness.Actor.Barrier().OrHang("the loss handled");
+        Assert.Equal(2, harness.Requests.Count);
 
-        actor.Handle(new Fact.ChannelReopened(1, 1));
-        Assert.Equal(2, harness.Snapshots(Harness.Pre).Count);
+        session.ChannelReopened();
+        RecordedRequest again = await harness.Requests.NextForAsync(Harness.Pre).OrHang("the reopened recovery");
+        Assert.Equal("recovery", again.Path);
+        Assert.Equal("pre", again.Producer);
     }
 
     [Fact]
-    public void ATickFactReportsASilentProducerDown()
+    public async Task ATickFactReportsASilentProducerDown()
     {
-        var harness = new Harness();
-        harness.Open(1, MessageInterest.AllMessages);
-        harness.Start();
-        harness.Alive(Harness.Pre);
-        harness.Clock.Advance(TimeSpan.FromSeconds(21));
-        var actor = new RecoveryActor(harness.Machine);
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(clock: clock);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        harness.StartUp();
+        await harness.BothUpAsync(session);
 
-        actor.Handle(new Fact.Tick());
+        clock.Advance(TimeSpan.FromSeconds(21));
+        harness.Actor.Wake();
+        ProducerStatusChange down = await harness.Told.WaitForCauseAsync(Harness.Pre, true).OrHang("producer pre down");
 
-        Assert.Equal(StatusCause.AliveIntervalViolation, harness.LastStatus(Harness.Pre)!.Cause);
-    }
-
-    private static void CheckRoute(Fact fact, string? method)
-    {
-        var actor = new RecoveryActor(new Harness().Machine);
-
-        var thrown = Assert.Throws<NotImplementedException>(() => actor.Handle(fact));
-
-        Assert.Equal(method is null ? typeof(RecoveryActor) : typeof(RecoveryMachine), thrown.TargetSite?.DeclaringType);
-        Assert.Equal(method ?? nameof(RecoveryActor.Handle), thrown.TargetSite?.Name);
-        if (method is not null)
-        {
-            // a shorter overload would drop a part of the fact
-            var longest = typeof(RecoveryMachine)
-                .GetMethods(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)
-                .Where(candidate => candidate.Name == method)
-                .Max(candidate => candidate.GetParameters().Length);
-            Assert.Equal(longest, thrown.TargetSite?.GetParameters().Length);
-        }
+        Assert.Equal(StatusCause.AliveIntervalViolation, down.Cause);
     }
 
     internal static Type[] FactTypes(Assembly assembly)
@@ -265,10 +352,43 @@ public class RecoveryActorTests
                 return !(parameters.Length == 1 && parameters[0].ParameterType == type);
             });
         var arguments = constructor.GetParameters()
-            .Select(parameter => parameter.ParameterType.IsValueType
-                ? Activator.CreateInstance(parameter.ParameterType)
-                : null)
+            .Select(parameter => Argument(parameter.ParameterType))
             .ToArray();
         return (Fact)constructor.Invoke(arguments);
+    }
+
+    private static object? Argument(Type type)
+    {
+        if (type.IsValueType)
+        {
+            return Activator.CreateInstance(type);
+        }
+
+        if (type == typeof(SessionInfo))
+        {
+            return new SessionInfo(1, MessageInterest.AllMessages, true);
+        }
+
+        if (type == typeof(ISessionTransport))
+        {
+            return new FakeTransport();
+        }
+
+        if (type == typeof(TaskCompletionSource<long?>))
+        {
+            return new TaskCompletionSource<long?>();
+        }
+
+        if (type == typeof(URN))
+        {
+            return new URN("od:match:1");
+        }
+
+        if (type == typeof(RequestOutcome))
+        {
+            return new RequestOutcome.Accepted(null);
+        }
+
+        return null;
     }
 }
