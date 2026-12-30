@@ -72,6 +72,7 @@ public class BrokerFaultTest : ScenarioTest
             return Task.CompletedTask;
         };
         await using var consumer = await BrokerClient.ConsumeAsync(connection).OrHang("the consumer");
+        await using var second = await BrokerClient.ConsumeAsync(connection).OrHang("the second consumer");
         var channelDown = Down();
         consumer.Channel.ChannelShutdownAsync += (_, e) =>
         {
@@ -87,7 +88,7 @@ public class BrokerFaultTest : ScenarioTest
         Assert.True(connection.IsOpen);
         Assert.False(connectionDown.Task.IsCompleted);
 
-        await using var second = await BrokerClient.ConsumeAsync(connection).OrHang("the second consumer");
+        // The other channel of the connection goes on.
         await Broker.PublishAsync(BrokerClient.EventMessage("od:match:11")).OrHang("publishing");
         var received = await second.NextAsync("the message on the second channel");
         Assert.Equal("od:match:11", BrokerClient.EventIdOf(received.Body));
