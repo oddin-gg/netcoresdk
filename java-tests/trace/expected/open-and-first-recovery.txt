@@ -1,0 +1,39 @@
+# commit 5262f156fd3b4be52f59f988028590700a42e78a
+# scenario open-and-first-recovery
+== two sessions open
+== start and connection up
+== alive of producer 1
++0 request snapshot #1 producer=1 name=pre after=none
+== alive of producer 2
++0 request snapshot #2 producer=2 name=live after=none
+== both requests accepted
+== snapshot complete of producer 1 in session 1
++0 cancel #1
++0 status producer=1 down=false delayed=false cause=first-recovery-completed reason=first-recovery-completed at=1790856000000
++0 cause producer=1 down=false delayed=false cause=first-recovery-completed reason=first-recovery-completed at=1790856000000
+== snapshot complete of producer 2 in session 1
+== snapshot complete of producer 2 in session 2
++0 cancel #2
++0 status producer=2 down=false delayed=false cause=first-recovery-completed reason=first-recovery-completed at=1790856000000
++0 cause producer=2 down=false delayed=false cause=first-recovery-completed reason=first-recovery-completed at=1790856000000
+== thirty seconds with alives
+== counters
+requested 2
+reissued 0
+failed 0
+timed-out 0
+abandoned 0
+completed 2
+unknown-completions 0
+unknown-producers 0
+event-requested 0
+event-refused 0
+event-expired 0
+event-abandoned 0
+event-caller-gone 0
+event-statuses-dropped 0
+resets 0
+reset-dropped 0
+reset-requests-failed 0
+facts-dropped 0
+facts-failed 0

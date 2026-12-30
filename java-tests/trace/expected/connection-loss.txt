@@ -1,0 +1,52 @@
+# commit 5262f156fd3b4be52f59f988028590700a42e78a
+# scenario connection-loss
+== both producers up
++0 request snapshot #1 producer=1 name=pre after=none
++0 request snapshot #2 producer=2 name=live after=none
++0 cancel #1
++0 status producer=1 down=false delayed=false cause=first-recovery-completed reason=first-recovery-completed at=1790856000000
++0 cause producer=1 down=false delayed=false cause=first-recovery-completed reason=first-recovery-completed at=1790856000000
++0 cancel #2
++0 status producer=2 down=false delayed=false cause=first-recovery-completed reason=first-recovery-completed at=1790856000000
++0 cause producer=2 down=false delayed=false cause=first-recovery-completed reason=first-recovery-completed at=1790856000000
+== thirty seconds with alives
+== connection down
++30000 status producer=1 down=true delayed=false cause=connection-lost reason=other at=1790856030000
++30000 cause producer=1 down=true delayed=false cause=connection-lost reason=other at=1790856030000
++30000 status producer=2 down=true delayed=false cause=connection-lost reason=other at=1790856030000
++30000 cause producer=2 down=true delayed=false cause=connection-lost reason=other at=1790856030000
+== five seconds without a connection
+== connection up
++35000 request snapshot #3 producer=1 name=pre after=1790856030000
++35000 request snapshot #4 producer=2 name=live after=1790856030000
+== alives of both producers
+== both new requests accepted
+== snapshot complete of producer 1
++35000 cancel #3
++35000 status producer=1 down=false delayed=false cause=recovery-completed reason=returned-from-inactivity at=1790856035000
++35000 cause producer=1 down=false delayed=false cause=recovery-completed reason=returned-from-inactivity at=1790856035000
+== snapshot complete of producer 2
++35000 cancel #4
++35000 status producer=2 down=false delayed=false cause=recovery-completed reason=returned-from-inactivity at=1790856035000
++35000 cause producer=2 down=false delayed=false cause=recovery-completed reason=returned-from-inactivity at=1790856035000
+== thirty seconds with alives
+== counters
+requested 4
+reissued 0
+failed 0
+timed-out 0
+abandoned 0
+completed 4
+unknown-completions 0
+unknown-producers 0
+event-requested 0
+event-refused 0
+event-expired 0
+event-abandoned 0
+event-caller-gone 0
+event-statuses-dropped 0
+resets 0
+reset-dropped 0
+reset-requests-failed 0
+facts-dropped 0
+facts-failed 0
