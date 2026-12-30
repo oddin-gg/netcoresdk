@@ -2,12 +2,15 @@
   <Import Project="../Directory.Build.props" />
 
   <PropertyGroup>
-    <OutputType>Exe</OutputType>
     <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(MSBuildProjectName)' != 'Oddin.OddsFeedSdk.TestFakes'">
+    <OutputType>Exe</OutputType>
     <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
   </PropertyGroup>
 
-  <ItemGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' != 'Oddin.OddsFeedSdk.TestFakes'">
     <PackageReference Include="xunit.v3" />
     <ProjectReference Include="$(MSBuildThisFileDirectory)../src/Oddin.OddsFeedSdk/Oddin.OddsFeedSdk.csproj" />
   </ItemGroup>

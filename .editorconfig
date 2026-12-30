@@ -30,3 +30,5 @@ dotnet_diagnostic.RS0027.severity = none
 dotnet_diagnostic.CA2007.severity = none
 # Test method names use underscores.
 dotnet_diagnostic.CA1707.severity = none
+# A test often awaits a task that a fake or a client completes; there is no UI thread to deadlock on.
+dotnet_diagnostic.VSTHRD003.severity = none

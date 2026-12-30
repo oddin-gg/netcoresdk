@@ -1,2 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="../Oddin.OddsFeedSdk.TestFakes/Oddin.OddsFeedSdk.TestFakes.csproj" />
+  </ItemGroup>
+
 </Project>
