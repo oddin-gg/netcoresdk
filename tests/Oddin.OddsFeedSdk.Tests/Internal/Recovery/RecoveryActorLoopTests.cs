@@ -27,83 +27,76 @@ public class RecoveryActorLoopTests
         "WARN The recovery actor's queue is full; RecoverEvent dropped, 2000 so far"
     };
 
-    [Fact]
-    public async Task TheTickComesInItsTurnUnderSustainedTraffic()
+    /// <summary>
+    /// The producers fall silent while an inbox gets a new fact for each one the loop takes: the silence is
+    /// found all the same, and the tick comes right after the facts of one turn.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheTickComesInItsTurnUnderSustainedTraffic(bool samples)
     {
+        var clock = new HarnessClock(false);
         var settings = Harness.Settings() with { Tick = TimeSpan.FromSeconds(1) };
+        await using var harness = new ActorHarness(settings, clock: clock, samplesPerTurn: 2);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        harness.StartUp();
+        await harness.BothUpAsync(session);
+        await harness.Actor.Barrier().OrHang("the answers handled");
 
-        // a sample inbox refilled whenever the loop takes from it
-        var sampleClock = new HarnessClock(false);
-        await using (var harness = new ActorHarness(settings, clock: sampleClock, samplesPerTurn: 2))
+        // the loop is held in an essential fact while the clock moves, so the traffic is there when the tick is due
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new ManualResetEventSlim(false);
+        var cancellation = TestContext.Current.CancellationToken;
+        var facts = new List<Fact>();
+        bool streaming = true;
+        bool held = false;
+        void Post()
         {
-            ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
-            harness.StartUp();
-            await harness.BothUpAsync(session);
-            var facts = new List<Fact>();
-            var tickSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            harness.Actor.BeforeHandle = fact =>
+            if (!Volatile.Read(ref streaming))
             {
-                facts.Add(fact);
-                if (fact is Fact.Tick)
-                {
-                    tickSeen.TrySetResult();
-                }
-            };
-            int streaming = 0;
-            harness.Actor.BeforeSamplePoll = () =>
-            {
-                if (Volatile.Read(ref streaming) == 1)
-                {
-                    long now = harness.Now();
-                    session.Processed(Harness.Pre, now, Stamp.Of(now), 0);
-                }
-            };
-            await harness.Actor.Barrier().OrHang("the loop idle");
-            Volatile.Write(ref streaming, 1);
-            sampleClock.Advance(TimeSpan.FromSeconds(1));
-            long start = harness.Now();
-            session.Processed(Harness.Pre, start, Stamp.Of(start), 0);
-            await tickSeen.Task.OrHang("the tick");
-            Volatile.Write(ref streaming, 0);
-            await harness.Actor.Barrier().OrHang("the stream stopped");
+                return;
+            }
 
-            int tickAt = facts.IndexOf(facts.OfType<Fact.Tick>().First());
-            Assert.Equal(2, tickAt);
+            if (samples)
+            {
+                long now = harness.Now();
+                session.Processed(Harness.Pre, now, Stamp.Of(now), 0);
+            }
+            else
+            {
+                harness.Actor.Up();
+            }
         }
 
-        // an essential inbox that gets a new fact from each fact handled
-        var essentialClock = new HarnessClock(false);
-        await using (var harness = new ActorHarness(settings, clock: essentialClock))
+        harness.Actor.BeforeHandle = fact =>
         {
-            ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
-            harness.StartUp();
-            await harness.BothUpAsync(session);
-            var facts = new List<Fact>();
-            var tickSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            int streaming = 0;
-            harness.Actor.BeforeHandle = fact =>
+            facts.Add(fact);
+            if (!held)
             {
-                facts.Add(fact);
-                if (fact is Fact.Tick)
-                {
-                    tickSeen.TrySetResult();
-                }
-                else if (fact is Fact.Connection && Volatile.Read(ref streaming) == 1)
-                {
-                    harness.Actor.Up();
-                }
-            };
-            await harness.Actor.Barrier().OrHang("the loop idle");
-            Volatile.Write(ref streaming, 1);
-            essentialClock.Advance(TimeSpan.FromSeconds(1));
-            harness.Actor.Up();
-            await tickSeen.Task.OrHang("the tick");
-            Volatile.Write(ref streaming, 0);
-            await harness.Actor.Barrier().OrHang("the stream stopped");
+                held = true;
+                entered.TrySetResult();
+                release.Wait(cancellation);
+            }
 
-            int tickAt = facts.IndexOf(facts.OfType<Fact.Tick>().First());
-            Assert.Equal(2, tickAt);
-        }
+            if (fact is Fact.Processed or Fact.Connection)
+            {
+                Post();
+            }
+        };
+        harness.Actor.Up();
+        await entered.Task.OrHang("the loop held");
+        clock.Advance(TimeSpan.FromSeconds(21));
+        Post();
+        release.Set();
+
+        ProducerStatusChange silent = await harness.Told.WaitForCauseAsync(Harness.Pre, true).OrHang("the silence found");
+        Volatile.Write(ref streaming, false);
+        await harness.Actor.Barrier().OrHang("the stream stopped");
+
+        Assert.Equal(StatusCause.AliveIntervalViolation, silent.Cause);
+        // samples: the held fact, two of them, the tick; essential facts: the held one, the two posted meanwhile
+        Assert.Equal(3, facts.FindIndex(fact => fact is Fact.Tick));
     }
 
     [Fact]
@@ -173,6 +166,7 @@ public class RecoveryActorLoopTests
         int essentialAt = facts.FindIndex(fact => fact is Fact.ChannelReopened);
         int sampleAt = facts.FindIndex(fact => fact is Fact.Processed);
         Assert.True(essentialAt >= 0 && sampleAt > essentialAt, "the essential fact handled before the held sample");
+        Assert.Equal(2, facts.Count(fact => fact is Fact.Processed));
         Assert.Equal(0, harness.Actor.Counters().FactsDropped());
         Assert.Equal(0, harness.Actor.Pending());
     }
@@ -321,8 +315,6 @@ public class RecoveryActorLoopTests
             harness.Actor.Wake();
             sampleSeen.Wait(cancellation);
             tickSeen.Wait(cancellation);
-            Assert.True(sampleSeen.IsSet, "the sample handled while the pool is blocked");
-            Assert.True(tickSeen.IsSet, "the tick handled while the pool is blocked");
             Assert.True(onOwnThread, "the loop runs on its own thread");
         }
         finally
@@ -673,11 +665,16 @@ public class RecoveryActorLoopTests
         harness.Open(1, MessageInterest.AllMessages);
         var release = new TaskCompletionSource<RequestOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
         int firstTwo = 0;
+        var bothCalled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         harness.Requests.OnSend = (call, _) =>
         {
             if (call.ProducerId != 3)
             {
-                Interlocked.Increment(ref firstTwo);
+                if (Interlocked.Increment(ref firstTwo) == 2)
+                {
+                    bothCalled.TrySetResult();
+                }
+
                 return release.Task;
             }
 
@@ -687,6 +684,7 @@ public class RecoveryActorLoopTests
         long now = harness.Now();
         harness.Actor.Alive(1, now, Stamp.Of(now), true);
         harness.Actor.Alive(2, now, Stamp.Of(now), true);
+        await bothCalled.Task.OrHang("the first two calls");
         harness.Actor.Alive(3, now, Stamp.Of(now), true);
         try
         {
@@ -843,43 +841,34 @@ public class RecoveryActorLoopTests
     [Fact]
     public async Task AnAnswerIsAdmittedWhileTheControlInboxIsFull()
     {
-        await using var harness = new ActorHarness(controlCapacity: 2);
-        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        // the actor takes no request, so their inbox stays full until the close
+        await using var harness = new ActorHarness(controlCapacity: 2, requestsPerTurn: 0);
+        harness.Open(1, MessageInterest.AllMessages);
         var held = new TaskCompletionSource<RequestOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
         harness.Requests.OnSend = (_, _) => held.Task;
+        var answered = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.Answered answer)
+            {
+                answered.TrySetResult(answer.RequestId);
+            }
+        };
         harness.StartUp();
         long now = harness.Now();
         harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
         RecordedRequest request = await harness.Requests.NextAsync().OrHang("a request");
 
-        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var release = new ManualResetEventSlim(false);
-        var cancellation = TestContext.Current.CancellationToken;
-        var answered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        harness.Actor.BeforeHandle = fact =>
-        {
-            if (fact is Fact.Connection)
-            {
-                entered.TrySetResult();
-                release.Wait(cancellation);
-            }
-            else if (fact is Fact.Answered answer && answer.RequestId == request.RequestId)
-            {
-                answered.TrySetResult();
-            }
-        };
-        harness.Actor.Up();
-        await entered.Task.OrHang("the actor held");
         Task<long?> first = harness.Actor.RecoverEvent(Harness.Pre, Harness.Match, false);
         Task<long?> second = harness.Actor.RecoverEvent(Harness.Pre, Harness.Match, false);
-        Task<long?> third = harness.Actor.RecoverEvent(Harness.Pre, Harness.Match, false);
-        Assert.Null(await third.OrHang("the refused reply"));
+        Assert.Null(await harness.Actor.RecoverEvent(Harness.Pre, Harness.Match, false).OrHang("the refused reply"));
         Assert.Equal(1, harness.Actor.Counters().FactsDropped());
 
         held.SetResult(new RequestOutcome.Accepted(null));
-        release.Set();
-        await answered.Task.OrHang("the answer handled");
-        await harness.Actor.Barrier().OrHang("the control facts handled");
+        Assert.Equal(request.RequestId, await answered.Task.OrHang("the answer handled"));
+        Assert.False(first.IsCompleted || second.IsCompleted, "the requests still wait");
+
+        await harness.Actor.Close().OrHang("the close");
         Assert.Null(await first.OrHang("the first waiting reply"));
         Assert.Null(await second.OrHang("the second waiting reply"));
     }
@@ -888,30 +877,34 @@ public class RecoveryActorLoopTests
     public async Task WhatACallerChainsToItsReplyNeverRunsOnTheActor()
     {
         await using var harness = new ActorHarness();
-        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        harness.Open(1, MessageInterest.AllMessages);
         harness.StartUp();
-        await harness.BothUpAsync(session);
+        await harness.Actor.Barrier().OrHang("the start handled");
 
-        var processed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // the actor is held until the caller has chained, so the reply cannot be there before
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new ManualResetEventSlim(false);
+        var cancellation = TestContext.Current.CancellationToken;
         harness.Actor.BeforeHandle = fact =>
         {
-            if (fact is Fact.Processed)
+            if (fact is Fact.RecoverEvent)
             {
-                processed.TrySetResult();
+                entered.TrySetResult();
+                release.Wait(cancellation);
             }
         };
-        string? thread = null;
+        bool onPool = false;
         Task<long?> reply = harness.Actor.RecoverEvent(Harness.Pre, Harness.Match, false);
+        await entered.Task.OrHang("the request held");
         Task chained = reply.ContinueWith(
-            _ => thread = Thread.CurrentThread.Name,
+            _ => onPool = Thread.CurrentThread.IsThreadPoolThread,
             CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,
             InlineScheduler.Instance);
+        release.Set();
         await chained.OrHang("the chained continuation");
-        long now = harness.Now();
-        session.Processed(Harness.Pre, now, Stamp.Of(now), 0);
-        await processed.Task.OrHang("the later fact handled");
-        Assert.NotEqual("oddsfeed-recovery", thread);
+
+        Assert.True(onPool, "the continuation ran on the thread pool");
     }
 
     /// <summary>Runs a continuation on the thread that completes the task, as Java's CompletableFuture does.</summary>

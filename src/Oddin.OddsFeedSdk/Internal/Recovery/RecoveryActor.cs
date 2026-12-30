@@ -19,7 +19,7 @@ namespace Oddin.OddsFeedSdk.Internal.Recovery;
 /// <para>
 /// Three queues. The essential facts - sessions opening and closing, the start, the connection,
 /// the alives, snapshot completes, lost and reopened channels, the API's answers and finished resets,
-/// and the client's enabling and disabling of a producer - are never dropped, since losing one would
+/// and the client's enabling and disabling of a producer - are never dropped while the actor is open, since losing one would
 /// leave the state wrong for good: an unsubscribed alive is the only word of a gap, and a disable the
 /// only word of what the dispatchers drop until the enable. They keep their order. That queue has no
 /// capacity of its own: what fills it is bounded by what the feed does and what the producers send of
@@ -36,7 +36,7 @@ namespace Oddin.OddsFeedSdk.Internal.Recovery;
 /// </para>
 /// <para>
 /// The requests go to REST workers, never run here, and their answers come back as facts. A caller's
-/// task for an event recovery is completed on a thread of its own, so nothing the caller chains to it
+/// task for an event recovery is completed on a thread of the pool, so nothing the caller chains to it
 /// runs on the actor.
 /// </para>
 /// <para>Safe for concurrent use.</para>
@@ -84,7 +84,6 @@ internal sealed partial class RecoveryActor
     private readonly FeedClock _clock;
     private readonly RecoveryCounters _counters = new();
     private readonly EventRecoveryStatuses _statuses;
-    private readonly RecoveryLog _machineLog;
     private readonly RecoveryActorLog _log;
     private readonly int? _nodeId;
     private readonly int _issuedKept;
@@ -140,7 +139,7 @@ internal sealed partial class RecoveryActor
 
     /// <summary>
     /// Where the actor is in its life, moved by interlocked exchange only, so it starts at most once
-    /// and its machine is closed exactly once: by close() when it never started, else by its thread.
+    /// and is ended exactly once: by <see cref="Close"/> when it never started, else by its thread.
     /// </summary>
     private int _lifecycle = LifecycleNew;
 
@@ -179,14 +178,30 @@ internal sealed partial class RecoveryActor
     private TaskCompletionSource? _barrier;
     private bool _barrierRequested;
 
+    private volatile Action<Fact> _beforeHandle = _ => { };
+    private volatile Action _beforeSamplePoll = () => { };
+    private volatile Action _beforeRequestPoll = () => { };
+
     /// <summary>A test's hook, run inside the handling of each fact, with the fact.</summary>
-    internal Action<Fact> BeforeHandle { get; set; } = _ => { };
+    internal Action<Fact> BeforeHandle
+    {
+        get => _beforeHandle;
+        set => _beforeHandle = value;
+    }
 
     /// <summary>A test's hook, run before each take from the samples, after the look at the essential facts.</summary>
-    internal Action BeforeSamplePoll { get; set; } = () => { };
+    internal Action BeforeSamplePoll
+    {
+        get => _beforeSamplePoll;
+        set => _beforeSamplePoll = value;
+    }
 
     /// <summary>A test's hook, run before each take from the event recovery requests.</summary>
-    internal Action BeforeRequestPoll { get; set; } = () => { };
+    internal Action BeforeRequestPoll
+    {
+        get => _beforeRequestPoll;
+        set => _beforeRequestPoll = value;
+    }
 
     /// <summary>
     /// With random request ids and the queue sizes of a feed.
@@ -246,7 +261,6 @@ internal sealed partial class RecoveryActor
         _tickNanos = Math.Max(1, settings.Tick.Ticks * 100);
         _statuses = new EventRecoveryStatuses(clock, _counters);
         _log = new RecoveryActorLog(logger);
-        _machineLog = new RecoveryLog(logger);
         // not told that it has a single reader: such a channel does not count what waits in it, and a count kept
         // beside it would lag behind a fact already queued, which a sample posted after it could then overtake
         _essential = Channel.CreateUnbounded<Fact>(new UnboundedChannelOptions
@@ -292,7 +306,7 @@ internal sealed partial class RecoveryActor
             _counters,
             _statuses,
             random,
-            _machineLog);
+            new RecoveryLog(logger));
     }
 
     /// <summary>
@@ -402,7 +416,7 @@ internal sealed partial class RecoveryActor
 
         if (queued != NoSlot)
         {
-            // no second look at the close: counted since the first, the fact is waited for
+            // refused when the close came since the look above
             _essential.Writer.TryWrite(new Fact.Alives(producerId, queued));
         }
 
@@ -416,8 +430,7 @@ internal sealed partial class RecoveryActor
     /// <summary>
     /// The feed has begun to close: from now on the published resume points only go back, so the
     /// sessions it closes next cannot move a point the client persists at shutdown past what one of
-    /// them had not processed. The feed tells this before it closes any session; <see cref="Close"/>
-    /// does it too, before the facts still queued.
+    /// them had not processed. The feed tells this before it closes any session.
     /// </summary>
     internal void Closing() => PostEssential(new Fact.Closing());
 
@@ -431,12 +444,12 @@ internal sealed partial class RecoveryActor
     /// Asks for one event's odds, or with <paramref name="stateful"/> its stateful messages, again.
     /// </summary>
     /// <remarks>
-    /// Answers null until the event recoveries are written; the reply completes on a thread of its
-    /// own, so what a caller chains to it never runs on the actor.
+    /// Answers null until the event recoveries are written; the reply completes on a thread of
+    /// the pool, so what a caller chains to it never runs on the actor.
     /// </remarks>
     internal Task<long?> RecoverEvent(long producerId, URN eventId, bool stateful)
     {
-        var reply = new TaskCompletionSource<long?>();
+        var reply = new TaskCompletionSource<long?>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (!Post(_control, new Fact.RecoverEvent(producerId, eventId, stateful, reply)))
         {
             reply.TrySetResult(null);
@@ -542,6 +555,7 @@ internal sealed partial class RecoveryActor
     {
         try
         {
+            // later (recovery-8): handle the essential facts and samples that still wait, and close the machine
             Fact? held = _held;
             _held = null;
             if (held is Fact.RecoverEvent heldRecover && heldRecover.Reply is not null)

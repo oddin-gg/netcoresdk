@@ -128,7 +128,7 @@ internal sealed partial class RecoveryActor
 
             if (EssentialWaiting())
             {
-                // held while the actor yields: its session's closure among the essential facts reads it first
+                // held while the actor yields: handled right after the essential facts it came behind
                 _held = fact;
                 break;
             }

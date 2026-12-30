@@ -36,6 +36,7 @@ internal sealed record RecordedRequest(IOutbox.Call Call, string? Thread)
 internal sealed class FakeRequests : IRecoveryRequests
 {
     private readonly Channel<RecordedRequest> _calls = Channel.CreateUnbounded<RecordedRequest>();
+    private readonly List<RecordedRequest> _passedOver = new();
     private int _count;
 
     internal Func<IOutbox.Call, CancellationToken, Task<RequestOutcome>>? OnSend { get; set; }
@@ -56,8 +57,20 @@ internal sealed class FakeRequests : IRecoveryRequests
 
     internal Task<RecordedRequest> NextAsync() => _calls.Reader.ReadAsync().AsTask();
 
+    /// <summary>
+    /// The producer's next request. Those of the others that came first are kept for their own calls of
+    /// this method: the requests of two producers go out on two workers, in any order.
+    /// </summary>
     internal async Task<RecordedRequest> NextForAsync(long producerId)
     {
+        int kept = _passedOver.FindIndex(request => request.ProducerId == producerId);
+        if (kept >= 0)
+        {
+            RecordedRequest request = _passedOver[kept];
+            _passedOver.RemoveAt(kept);
+            return request;
+        }
+
         while (true)
         {
             RecordedRequest request = await _calls.Reader.ReadAsync();
@@ -65,6 +78,8 @@ internal sealed class FakeRequests : IRecoveryRequests
             {
                 return request;
             }
+
+            _passedOver.Add(request);
         }
     }
 }
@@ -90,8 +105,6 @@ internal sealed class FakeTransport : ISessionTransport
 internal sealed class Told : IRecoveryEvents
 {
     private readonly Channel<ProducerStatusChange> _causes = Channel.CreateUnbounded<ProducerStatusChange>();
-    private readonly Channel<ProducerStatusChange> _statuses = Channel.CreateUnbounded<ProducerStatusChange>();
-    private readonly Channel<string> _others = Channel.CreateUnbounded<string>();
     private readonly ConcurrentQueue<ProducerStatusChange> _causeHistory = new();
     private readonly ConcurrentQueue<ProducerStatusChange> _statusHistory = new();
     private readonly ConcurrentQueue<string> _otherHistory = new();
@@ -113,7 +126,6 @@ internal sealed class Told : IRecoveryEvents
     public void ProducerStatus(ProducerStatusChange change)
     {
         _statusHistory.Enqueue(change);
-        _statuses.Writer.TryWrite(change);
         OnStatus?.Invoke(change);
     }
 
@@ -157,10 +169,6 @@ internal sealed class Told : IRecoveryEvents
 
     internal Task<ProducerStatusChange> NextCauseAsync() => _causes.Reader.ReadAsync().AsTask();
 
-    internal Task<ProducerStatusChange> NextStatusAsync() => _statuses.Reader.ReadAsync().AsTask();
-
-    internal Task<string> NextOtherAsync() => _others.Reader.ReadAsync().AsTask();
-
     /// <summary>Completes with the producer's cause once its last cause is the given down flag.</summary>
     internal Task<ProducerStatusChange> WaitForCauseAsync(long producerId, bool down)
     {
@@ -193,11 +201,7 @@ internal sealed class Told : IRecoveryEvents
         }
     }
 
-    private void AddOther(string text)
-    {
-        _otherHistory.Enqueue(text);
-        _others.Writer.TryWrite(text);
-    }
+    private void AddOther(string text) => _otherHistory.Enqueue(text);
 }
 
 /// <summary>An actor with a clock the test moves, a fake API, the told events and a capturing log.</summary>
