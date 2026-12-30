@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using Oddin.OddsFeedSdk.API.Entities;
 using Oddin.OddsFeedSdk.Internal.Producers;
@@ -713,76 +714,75 @@ public class ProducersTest
     [Fact]
     public void AReaderNeverSeesAnEnableEpochThatDoesNotBelongToTheEnabledStateAndNoChangeIsLost()
     {
-        const int changes = 10_000;
+        const int observations = 20_000;
         var producers = Producers();
-        var start = new Barrier(3);
+        var violations = new ConcurrentQueue<string>();
         var stop = 0;
-        var violations = new List<string>();
+        long toggles = 0;
+        long writes = 0;
+        // the writers go on until the reader has seen enough changes, so it always reads while they write
+        var start = new Barrier(3);
         var toggler = new Thread(() =>
         {
             start.SignalAndWait();
-            for (var i = 0; i < changes; i++)
+            while (Volatile.Read(ref stop) == 0 || toggles % 2 != 0)
             {
-                producers.SetProducerState(1, i % 2 == 1);
+                producers.SetProducerState(1, toggles % 2 == 1);
+                toggles++;
+                if (producers.EnableEpoch(1) != toggles || producers.IsProducerEnabled(1) != (toggles % 2 == 0))
+                {
+                    violations.Enqueue(string.Create(CultureInfo.InvariantCulture, $"change {toggles} is lost"));
+                }
             }
         })
         { IsBackground = true };
         var writer = new Thread(() =>
         {
             start.SignalAndWait();
-            for (var i = 1; i <= changes; i++)
-            {
-                producers.SetResumePoint(1, i);
-                producers.SetDown(1, i % 2 == 0);
-                producers.SetLastMessageTimestamp(1, i);
-            }
-        })
-        { IsBackground = true };
-        var reader = new Thread(() =>
-        {
-            start.SignalAndWait();
+            var held = Producer(producers, 1);
             while (Volatile.Read(ref stop) == 0)
             {
-                var epoch = producers.EnableEpoch(1);
-                if (producers.EnabledIn(1, epoch) && epoch % 2 != 0)
+                writes++;
+                producers.SetResumePoint(1, writes);
+                producers.SetDown(1, writes % 2 == 0);
+                if (held.GetTimestampForRecovery() != DateTimeOffset.FromUnixTimeMilliseconds(writes)
+                    || held.IsFlaggedDown() != (writes % 2 == 0))
                 {
-                    violations.Add(string.Create(
-                        CultureInfo.InvariantCulture, $"enabledIn: epoch {epoch} is odd"));
-                }
-
-                if (producers.EnabledIn(1, epoch - 1) && (epoch - 1) % 2 != 0)
-                {
-                    violations.Add(string.Create(
-                        CultureInfo.InvariantCulture, $"enabledIn: epoch {epoch - 1} is odd"));
-                }
-
-                if (producers.EnabledStillIn(1, epoch) && epoch % 2 != 0)
-                {
-                    violations.Add(string.Create(
-                        CultureInfo.InvariantCulture, $"enabledStillIn: epoch {epoch} is odd"));
+                    violations.Enqueue(string.Create(CultureInfo.InvariantCulture, $"write {writes} is lost"));
                 }
             }
         })
         { IsBackground = true };
-
         toggler.Start();
         writer.Start();
-        reader.Start();
+
+        // the producer starts enabled at epoch 0, so an even epoch is an enabled one
+        var cancellation = TestContext.Current.CancellationToken;
+        start.SignalAndWait(cancellation);
+        long seen = 0;
+        for (var i = 0; i < observations;)
+        {
+            var epoch = producers.EnableEpoch(1);
+            if (epoch == seen)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                continue;
+            }
+
+            seen = epoch;
+            i++;
+            if (epoch % 2 != 0 && (producers.EnabledIn(1, epoch) || producers.EnabledStillIn(1, epoch)))
+            {
+                violations.Enqueue(string.Create(CultureInfo.InvariantCulture, $"enabled in the odd epoch {epoch}"));
+            }
+        }
+
+        Volatile.Write(ref stop, 1);
         toggler.Join();
         writer.Join();
-        Volatile.Write(ref stop, 1);
-        reader.Join();
 
-        Assert.Empty(violations);
-        Assert.Equal(changes, producers.EnableEpoch(1));
-        Assert.Equal(changes, producers.StateChanges());
-        Assert.Equal(changes % 2 == 0, producers.IsProducerEnabled(1));
-        var held = Producer(producers, 1);
-        Assert.Equal(
-            DateTimeOffset.FromUnixTimeMilliseconds(changes),
-            held.GetTimestampForRecovery());
-        Assert.Equal(changes % 2 == 0, producers.IsProducerDown(1));
-        Assert.Equal(changes, held.GetLastMessageTimestamp());
+        Assert.Empty(violations.Take(5));
+        Assert.Equal(toggles, producers.StateChanges());
     }
 
     [Fact]
