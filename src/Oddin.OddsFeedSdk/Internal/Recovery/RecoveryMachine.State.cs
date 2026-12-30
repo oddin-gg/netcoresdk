@@ -121,6 +121,21 @@ internal sealed partial class RecoveryMachine
         internal readonly SessionInfo Info;
         /// <summary>The producers it receives, by id.</summary>
         internal readonly OrderedDictionary<long, Lane> Lanes = new();
+        /// <summary>Whether its channel was lost and no new one is bound yet.</summary>
+        internal bool Lost;
+        /// <summary>
+        /// The epoch of the newest queue the machine was told bound, 0 for none; <see cref="DeadQueueEpoch"/>
+        /// that of the newest it was told gone. A delivery is evidence of the current queue by its epoch
+        /// against them: see <see cref="Current"/>. Not a producer's enable epoch, which
+        /// <see cref="Track.StateEpoch"/> follows.
+        /// </summary>
+        internal long QueueEpoch;
+        internal long DeadQueueEpoch;
+        /// <summary>
+        /// The newest take, on the monotonic clock, up to which the machine has handled every delivery the
+        /// session took: see <see cref="Settle"/>.
+        /// </summary>
+        internal long Settled;
 
         internal SessionState(SessionInfo info) => Info = info;
     }
@@ -166,6 +181,31 @@ internal sealed partial class RecoveryMachine
         /// sent: none of them is owed again.
         /// </summary>
         internal long MarkedSeq;
+        /// <summary>
+        /// The request ids of the last discards the machine no longer remembered the request of and acted on,
+        /// and of the completed recoveries it forgot after the session's discard of them was told
+        /// (<see cref="ForgetDiscards"/>), newest first, at most <see cref="EndedRemembered"/>: one told
+        /// again asks for nothing more. See <see cref="ForgottenDiscarded"/>.
+        /// </summary>
+        internal readonly LinkedList<long> ForgottenDiscards = new();
+        /// <summary>
+        /// When the session last took a message or an alive of the producer from its current queue,
+        /// monotonic; 0 before the first, and again once that queue is lost.
+        /// </summary>
+        internal long LastAt;
+        /// <summary>
+        /// The newest epoch of a queue the lane took a delivery from as evidence: what a queue that ended
+        /// earlier than that loses says nothing of it. 0 for none, or none the dispatcher named.
+        /// </summary>
+        internal long EvidenceEpoch;
+        /// <summary>
+        /// The checkpoints the completions of the lane's recoveries moved, oldest first, each with when it
+        /// moved: a delivery taken before a completion and handled after it, after several perhaps, started
+        /// from the checkpoint the earliest of them moved on from (<see cref="CheckpointAt"/>). One is kept
+        /// until the session has handled every delivery it took before it (<see cref="SessionState.Settled"/>)
+        /// and the lane has taken something after it: a quiet lane starts at the checkpoint of its last take.
+        /// </summary>
+        internal readonly List<Jump> Jumps = new();
     }
 
     /// <summary>What a session misses of a producer, from <see cref="From"/>, 0 for everything.</summary>
@@ -174,6 +214,8 @@ internal sealed partial class RecoveryMachine
         internal long From;
         /// <summary>The gap's number; a recovery covers the gaps numbered up to the last at its start.</summary>
         internal long Seq;
+        /// <summary>Whether it stands for a recovery whose messages the session discarded, with the producer disabled.</summary>
+        internal bool Dropped;
         /// <summary>
         /// What each recovery whose messages the session may miss asked from: a recovery that asks for them
         /// again asks from no later than the earliest. A full snapshot among them, asked from no start, is
@@ -221,6 +263,14 @@ internal sealed partial class RecoveryMachine
         /// <summary>Why it was asked for, and what joined it since.</summary>
         internal readonly SortedSet<StatusCause> Causes = new();
         internal bool Accepted;
+        /// <summary>Whether a session was taken out of it for discarding what it sent, with the producer disabled.</summary>
+        internal bool TookOut;
+        /// <summary>
+        /// The sessions it does not wait for that discarded what it sent, or lost their queue with a gap back
+        /// to its start: one told again, as a dispatcher does once it has forgotten the request, has its gap
+        /// already, or the retry that covers it.
+        /// </summary>
+        internal readonly HashSet<int> Discarded = new();
         /// <summary>When the API accepted it, or a snapshot complete said so, on the monotonic clock.</summary>
         internal long AcceptedAt;
         /// <summary>When it was asked for: its snapshot complete is waited for this long after, at most.</summary>
@@ -257,9 +307,17 @@ internal sealed partial class RecoveryMachine
 
     /// <summary>
     /// A recovery that completed: its id, its place in the order sent, where its messages began, what it
-    /// asked from (<see cref="Active.After"/>), and whether a session saw its snapshot complete.
+    /// asked from (<see cref="Active.After"/>), the sessions it did not wait for that discarded them, or
+    /// lost their queue with a gap back to where they began, which a discard told again tells nothing new,
+    /// and whether a session saw its snapshot complete.
     /// </summary>
-    private sealed record Finished(long RequestId, long Seq, long From, long Asked, bool Marked);
+    private sealed record Finished(
+        long RequestId, long Seq, long From, long Asked, HashSet<int> Discarded, bool Marked);
+
+    /// <summary>
+    /// A checkpoint a completion moved on from, and when, on the monotonic clock: see <see cref="Lane.Jumps"/>.
+    /// </summary>
+    private sealed record Jump(long At, long From);
 
     /// <summary>
     /// What a lane may still hold of completed recoveries: see <see cref="Lane.OwedMessages"/>;

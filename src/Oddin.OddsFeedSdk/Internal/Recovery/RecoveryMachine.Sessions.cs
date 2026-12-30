@@ -40,8 +40,13 @@ internal sealed partial class RecoveryMachine
         }
 
         _producers.SetLastMessageTimestamp(producerId, Math.Max(1, taken.Wall));
-        // later (recovery-2): whether the delivery is of the current queue, and the lane's last take
-        // later (recovery-5): settle the jumps the session's deliveries no longer need
+        bool current = Current(session, queueEpoch);
+        if (current)
+        {
+            TookOn(lane, taken, queueEpoch);
+        }
+
+        Settle(session, taken.Mono);
         Sampled(track, generatedAt, taken);
         if (requestId != 0)
         {
@@ -61,8 +66,11 @@ internal sealed partial class RecoveryMachine
         {
             // later (recovery-5): the late delivery's start, read before the checkpoint moves
             Took(lane, generatedAt, markAt, taken);
-            // later (recovery-5): observeLate
-            // later (recovery-6): sample
+            if (current)
+            {
+                // later (recovery-5): observeLate
+                // later (recovery-6): sample
+            }
         }
     }
 
@@ -104,8 +112,13 @@ internal sealed partial class RecoveryMachine
         }
 
         _producers.SetLastProcessedMessageGenTimestamp(producerId, generatedAt);
-        // later (recovery-2): whether the delivery is of the current queue, and the lane's last take
-        // later (recovery-5): settle the jumps the session's deliveries no longer need
+        bool current = Current(session, queueEpoch);
+        if (current)
+        {
+            TookOn(lane, taken, queueEpoch);
+        }
+
+        Settle(session, taken.Mono);
         Sampled(track, generatedAt, taken);
         // later (recovery-3): heard(track, id, generatedAt, 0)
         // later (recovery-5): the late delivery's start, read before the checkpoint moves
@@ -114,8 +127,11 @@ internal sealed partial class RecoveryMachine
             Took(lane, generatedAt, markAt, taken);
         }
 
-        // later (recovery-5): observeLate
-        // later (recovery-6): sample
+        if (current)
+        {
+            // later (recovery-5): observeLate
+            // later (recovery-6): sample
+        }
     }
 
     /// <summary>
@@ -203,10 +219,142 @@ internal sealed partial class RecoveryMachine
     }
 
     internal void RecoveryDiscarded(int id, long producerId, long requestId, bool eventRecovery)
-        => throw new NotImplementedException();
+    {
+        Track? track = Known(producerId);
+        if (track == null || requestId == 0)
+        {
+            return;
+        }
+
+        // later (recovery-8): once the feed is closing, the point goes back to where the recovery's messages began
+        SessionState? session = _sessions.GetValueOrDefault(id);
+        if (session == null)
+        {
+            // later (recovery-8): a discard of a session that has left takes it out of the recovery it still awaits
+            return;
+        }
+
+        if (!session.Lanes.ContainsKey(producerId))
+        {
+            return;
+        }
+
+        Active? active = track.ActiveRecovery;
+        if (active != null && active.RequestId == requestId)
+        {
+            if (active.Awaited.Contains(id))
+            {
+                if (!active.Seen.Contains(id))
+                {
+                    TakeOutOfRecovery(track, active, session);
+                }
+            }
+            else if (!session.Info.TakesSnapshotComplete())
+            {
+                if (active.Discarded.Add(id))
+                {
+                    RetryWhatWasDropped(track, session, RecoveryStart(track, active), Starts.Of(active.After));
+                }
+                else
+                {
+                    DroppedAgain(track, session, RecoveryStart(track, active));
+                }
+
+                DownWhileDropped(track);
+            }
+
+            return;
+        }
+
+        // later (recovery-7): an event recovery's discard
+        if (session.Info.TakesSnapshotComplete())
+        {
+            return;
+        }
+
+        Finished? finished = FinishedOf(track, requestId);
+        if (finished != null)
+        {
+            if (finished.Discarded.Add(id))
+            {
+                RetryWhatWasDropped(track, session, finished.From, Starts.Of(finished.Asked));
+                DownWhileDropped(track);
+                MaybeRequest(track, Mono());
+            }
+            else
+            {
+                DroppedAgain(track, session, finished.From);
+                DownWhileDropped(track);
+            }
+        }
+        else if (!eventRecovery && !HasEnded(track, requestId))
+        {
+            // later (recovery-7): && track.endedEvents has no such request
+            ForgottenDiscarded(track, session, requestId);
+        }
+    }
 
     internal void RecoveryDiscarded(int id, long producerId, long requestId)
-        => throw new NotImplementedException();
+        => RecoveryDiscarded(id, producerId, requestId, false);
 
     internal void DiscardedAtClose(long producerId, long requestId) => throw new NotImplementedException();
+
+    /// <summary>
+    /// Whether a delivery of the queue of <paramref name="queueEpoch"/> is evidence of how the session reads
+    /// its current queue: it is of a queue not known to be gone, and while a reset is under way of one later
+    /// than the newest the machine was told bound, the replacement, since the one it knows is the queue being
+    /// replaced. What a queue that is gone had in flight is handled all the same, for the checkpoint and for
+    /// the recovery it is heard for, but it says nothing of the queue that took its place: it moves no last
+    /// take and is no sample. The epoch says which queue a fact is of, in whatever order the facts are handled.
+    /// </summary>
+    private static bool Current(SessionState session, long queueEpoch)
+    {
+        // later (recovery-6): a reset under way ignores a delivery of the queue it replaces
+        return queueEpoch > session.DeadQueueEpoch;
+    }
+
+    /// <summary>
+    /// The lane took a delivery of its session's current queue, of <paramref name="queueEpoch"/>: its last
+    /// take, and the evidence of that queue. An epoch the dispatcher did not name (<see cref="NewestQueue"/>)
+    /// is evidence of no queue in particular, so a loss of any queue takes it.
+    /// </summary>
+    private static void TookOn(Lane lane, Stamp taken, long queueEpoch)
+    {
+        lane.LastAt = Math.Max(lane.LastAt, taken.Mono);
+        if (queueEpoch != NewestQueue)
+        {
+            lane.EvidenceEpoch = Math.Max(lane.EvidenceEpoch, queueEpoch);
+        }
+    }
+
+    /// <summary>
+    /// The machine has handled every delivery the session took up to <paramref name="taken"/>, on the
+    /// monotonic clock: the dispatcher hands the session's deliveries to the client one at a time and posts
+    /// each once it is done, in the order it took them, into the one queue of the samples. A completion's
+    /// jump that only an earlier delivery could need is forgotten; a quiet lane keeps the jumps after its own
+    /// last take, whatever its session's other lanes take, as it is late from the checkpoint it had then. A
+    /// jump in the millisecond of <paramref name="taken"/> stays: a delivery taken in it may still come, and
+    /// counts as taken before it (<see cref="CheckpointAt"/>). A sample the full queue dropped is never
+    /// handled; this passes it all the same.
+    /// </summary>
+    private static void Settle(SessionState session, long taken)
+    {
+        if (taken <= session.Settled)
+        {
+            return;
+        }
+
+        session.Settled = taken;
+        foreach (Lane lane in session.Lanes.Values)
+        {
+            long bound = lane.LastAt != 0 ? Math.Min(taken, lane.LastAt) : taken;
+            for (int i = lane.Jumps.Count - 1; i >= 0; i--)
+            {
+                if (lane.Jumps[i].At < bound)
+                {
+                    lane.Jumps.RemoveAt(i);
+                }
+            }
+        }
+    }
 }

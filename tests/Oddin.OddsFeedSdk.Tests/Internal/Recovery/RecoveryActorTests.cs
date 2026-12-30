@@ -48,9 +48,6 @@ public class RecoveryActorTests
     [InlineData(typeof(Fact.Alives), null)]
     [InlineData(typeof(Fact.SnapshotComplete), null)]
     [InlineData(typeof(Fact.RecoveryDiscarded), null)]
-    [InlineData(typeof(Fact.ChannelLost), "ChannelLost")]
-    [InlineData(typeof(Fact.ChannelReopened), "ChannelReopened")]
-    [InlineData(typeof(Fact.Connection), "ConnectionDown")]
     [InlineData(typeof(Fact.ResetDone), "ResetDone")]
     [InlineData(typeof(Fact.RecoverEvent), "RecoverEvent")]
     [InlineData(typeof(Fact.StateChanged), null)]
@@ -165,6 +162,40 @@ public class RecoveryActorTests
         actor.Handle(new Fact.Connection(true));
 
         Assert.Single(harness.Snapshots(Harness.Pre));
+    }
+
+    [Fact]
+    public void AConnectionThatIsDownGivesUpTheRecoveryInFlight()
+    {
+        var harness = new Harness();
+        harness.Open(1, MessageInterest.AllMessages);
+        harness.Start();
+        harness.Alive(Harness.Pre);
+        harness.Accept(harness.LastSnapshot(Harness.Pre));
+        var actor = new RecoveryActor(harness.Machine);
+
+        actor.Handle(new Fact.Connection(false));
+
+        Assert.Equal(0, harness.Machine.InFlightRecovery(Harness.Pre));
+        Assert.Equal(1, harness.Counters.Abandoned());
+        Assert.Equal(StatusCause.ConnectionLost, harness.LastStatus(Harness.Pre)!.Cause);
+    }
+
+    [Fact]
+    public void AChannelLostFactLosesTheQueueAndItsReopenAsksAgain()
+    {
+        var harness = new Harness();
+        harness.Open(1, MessageInterest.AllMessages);
+        harness.Start();
+        harness.BothUp(1);
+        var actor = new RecoveryActor(harness.Machine);
+
+        actor.Handle(new Fact.ChannelLost(1, 0));
+        Assert.Equal(StatusCause.ChannelLost, harness.LastStatus(Harness.Pre)!.Cause);
+        Assert.Single(harness.Snapshots(Harness.Pre));
+
+        actor.Handle(new Fact.ChannelReopened(1, 1));
+        Assert.Equal(2, harness.Snapshots(Harness.Pre).Count);
     }
 
     [Fact]

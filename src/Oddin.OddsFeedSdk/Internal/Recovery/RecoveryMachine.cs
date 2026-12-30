@@ -312,7 +312,43 @@ internal sealed partial class RecoveryMachine
 
     // ---- the transport
 
-    internal void ConnectionDown() => throw new NotImplementedException();
+    /// <summary>
+    /// The connection is gone, and every queue with what it held: each session misses everything
+    /// after its checkpoint, or after where a recovery began it may still have held, and the
+    /// recoveries in flight lose their snapshots.
+    /// </summary>
+    internal void ConnectionDown()
+    {
+        _connected = false;
+        long mono = Mono();
+        foreach (Track track in _tracks.Values)
+        {
+            if (track.ActiveRecovery != null)
+            {
+                GiveUp(track, mono, "its snapshot went with the connection");
+            }
+        }
+
+        foreach (SessionState session in _sessions.Values)
+        {
+            // later (recovery-6): session.Pending = null
+            // every queue the session had is gone: the newest the machine was told bound is the last of them
+            session.DeadQueueEpoch = Math.Max(session.DeadQueueEpoch, session.QueueEpoch);
+            foreach (var entry in session.Lanes)
+            {
+                Lose(TrackOf(entry.Key), session, entry.Value, session.QueueEpoch);
+            }
+        }
+
+        // later (recovery-7): GiveUpEvents(null)
+        foreach (Track track in _tracks.Values)
+        {
+            if (Receivers(track) > 0)
+            {
+                MarkDown(track, StatusCause.ConnectionLost);
+            }
+        }
+    }
 
     /// <summary>
     /// The connection is up with every channel open, the first time or back after a loss: recoveries
@@ -329,13 +365,70 @@ internal sealed partial class RecoveryMachine
         }
     }
 
-    internal void ChannelLost(int id, long queueEpoch) => throw new NotImplementedException();
+    /// <summary>
+    /// A session's channel was lost, outside the safety net: its queue lost what it held. A recovery
+    /// that waited for this session's snapshot complete loses it too. Nothing is asked for the
+    /// session's producers until <see cref="ChannelReopened(int, long)"/> says a new queue is bound:
+    /// what the feed sends before then reaches no queue, snapshot complete included.
+    /// </summary>
+    /// <param name="id">the session whose channel was lost.</param>
+    /// <param name="queueEpoch">
+    /// the epoch of the queue lost: a delivery of it or of an earlier one is of a queue that is gone,
+    /// whenever it is handled; one of a later epoch is of the replacement, also when it is handled
+    /// before <see cref="ChannelReopened(int, long)"/>
+    /// </param>
+    internal void ChannelLost(int id, long queueEpoch)
+    {
+        SessionState? session = _sessions.GetValueOrDefault(id);
+        if (session == null)
+        {
+            return;
+        }
 
-    internal void ChannelLost(int id) => throw new NotImplementedException();
+        session.DeadQueueEpoch = Math.Max(session.DeadQueueEpoch, queueEpoch);
+        // later (recovery-6): session.Pending = null
+        session.Lost = true;
+        long mono = Mono();
+        // later (recovery-6): cancel another session's reset that asked for a producer this one receives
+        QueueLost(session, StatusCause.ChannelLost, mono, 0, queueEpoch);
+    }
 
-    internal void ChannelReopened(int id, long queueEpoch) => throw new NotImplementedException();
+    /// <summary>A loss told without the epoch of the queue lost: it changes no epoch.</summary>
+    internal void ChannelLost(int id) => ChannelLost(id, 0);
 
-    internal void ChannelReopened(int id) => throw new NotImplementedException();
+    /// <summary>
+    /// A channel's queue is bound: the session's first, a reconnect's, or one that replaced the one
+    /// lost, by the transport's reopen, a reconnect or a reset. After a loss, what the session misses
+    /// is asked for now, or at the next alives.
+    /// </summary>
+    /// <param name="id">the session whose channel was bound.</param>
+    /// <param name="queueEpoch">the epoch of the queue bound</param>
+    internal void ChannelReopened(int id, long queueEpoch)
+    {
+        SessionState? session = _sessions.GetValueOrDefault(id);
+        if (session == null)
+        {
+            return;
+        }
+
+        session.QueueEpoch = Math.Max(session.QueueEpoch, queueEpoch);
+        if (!session.Lost)
+        {
+            return;
+        }
+
+        session.Lost = false;
+        long mono = Mono();
+        foreach (long producerId in session.Lanes.Keys)
+        {
+            MaybeRequest(TrackOf(producerId), mono);
+        }
+
+        // later (recovery-7): ReleaseDeferred()
+    }
+
+    /// <summary>A bind told without the epoch of the queue bound: it changes no epoch.</summary>
+    internal void ChannelReopened(int id) => ChannelReopened(id, 0);
 
     internal void ResetDone(int id, long number, bool replaced, long ended, long queueEpoch)
         => throw new NotImplementedException();
@@ -369,7 +462,7 @@ internal sealed partial class RecoveryMachine
             }
 
             // later (recovery-6): downWhileResetting(track)
-            // later (recovery-2): downWhileDropped(track)
+            DownWhileDropped(track);
             Active? active = track.ActiveRecovery;
             if (active != null)
             {
