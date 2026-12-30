@@ -1,1 +1,38 @@
 #nullable enable
+Oddin.OddsFeedSdk.API.Entities.ProducerScope
+Oddin.OddsFeedSdk.API.Entities.ProducerScope.Live = 1 -> Oddin.OddsFeedSdk.API.Entities.ProducerScope
+Oddin.OddsFeedSdk.API.Entities.ProducerScope.Prematch = 0 -> Oddin.OddsFeedSdk.API.Entities.ProducerScope
+Oddin.OddsFeedSdk.Common.URN
+Oddin.OddsFeedSdk.Common.URN.Id.get -> long
+Oddin.OddsFeedSdk.Common.URN.Prefix.get -> string!
+Oddin.OddsFeedSdk.Common.URN.Type.get -> string!
+Oddin.OddsFeedSdk.Common.URN.URN(string! prefix, string! type, long id) -> void
+Oddin.OddsFeedSdk.Common.URN.URN(string! urn) -> void
+Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusReason
+Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusReason.DownAliveIntervalViolation = 0 -> Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusReason
+Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusReason.DownOther = 2 -> Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusReason
+Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusReason.DownProcessingQueueDelayViolation = 1 -> Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusReason
+Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusReason.UpFirstRecoveryCompleted = 3 -> Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusReason
+Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusReason.UpProcessingQueueDelayStabilized = 4 -> Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusReason
+Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusReason.UpReturnedFromInactivity = 5 -> Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusReason
+Oddin.OddsFeedSdk.Sessions.MessageInterest
+Oddin.OddsFeedSdk.Sessions.MessageInterest.Name.get -> string!
+Oddin.OddsFeedSdk.Sessions.MessageInterest.RoutingKeys.get -> System.Collections.Generic.IReadOnlyCollection<string!>!
+const Oddin.OddsFeedSdk.Common.URN.TypeMatch = "match" -> string!
+const Oddin.OddsFeedSdk.Common.URN.TypePlayer = "player" -> string!
+const Oddin.OddsFeedSdk.Common.URN.TypeTournament = "tournament" -> string!
+override Oddin.OddsFeedSdk.Common.URN.Equals(object? obj) -> bool
+override Oddin.OddsFeedSdk.Common.URN.GetHashCode() -> int
+override Oddin.OddsFeedSdk.Common.URN.ToString() -> string!
+override Oddin.OddsFeedSdk.Sessions.MessageInterest.Equals(object? obj) -> bool
+override Oddin.OddsFeedSdk.Sessions.MessageInterest.GetHashCode() -> int
+static Oddin.OddsFeedSdk.Common.URN.implicit operator string!(Oddin.OddsFeedSdk.Common.URN! urn) -> string!
+static Oddin.OddsFeedSdk.Common.URN.operator !=(Oddin.OddsFeedSdk.Common.URN? firstUrn, Oddin.OddsFeedSdk.Common.URN? secondUrn) -> bool
+static Oddin.OddsFeedSdk.Common.URN.operator ==(Oddin.OddsFeedSdk.Common.URN? firstUrn, Oddin.OddsFeedSdk.Common.URN? secondUrn) -> bool
+static Oddin.OddsFeedSdk.Sessions.MessageInterest.SpecificEventsOnly(System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.Common.URN!>! eventIds) -> Oddin.OddsFeedSdk.Sessions.MessageInterest!
+static readonly Oddin.OddsFeedSdk.Sessions.MessageInterest.AllMessages -> Oddin.OddsFeedSdk.Sessions.MessageInterest!
+static readonly Oddin.OddsFeedSdk.Sessions.MessageInterest.HighPriorityMessages -> Oddin.OddsFeedSdk.Sessions.MessageInterest!
+static readonly Oddin.OddsFeedSdk.Sessions.MessageInterest.LiveMessagesOnly -> Oddin.OddsFeedSdk.Sessions.MessageInterest!
+static readonly Oddin.OddsFeedSdk.Sessions.MessageInterest.LowPriorityMessages -> Oddin.OddsFeedSdk.Sessions.MessageInterest!
+static readonly Oddin.OddsFeedSdk.Sessions.MessageInterest.PrematchMessagesOnly -> Oddin.OddsFeedSdk.Sessions.MessageInterest!
+static readonly Oddin.OddsFeedSdk.Sessions.MessageInterest.SystemAliveOnlyMessages -> Oddin.OddsFeedSdk.Sessions.MessageInterest!
