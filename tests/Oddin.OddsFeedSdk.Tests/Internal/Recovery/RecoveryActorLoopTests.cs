@@ -181,6 +181,32 @@ public class RecoveryActorLoopTests
         Assert.Equal(told, harness.Told.Causes.Count);
     }
 
+    /// <summary>
+    /// An idle actor wakes by itself for the next tick: nothing else wakes it. The real wait is the 10 ms
+    /// the actor sleeps; no assertion depends on it.
+    /// </summary>
+    [Fact]
+    public async Task AnIdleActorWakesByItselfForTheNextTick()
+    {
+        var clock = new HarnessClock(false);
+        RecoverySettings settings = Harness.Settings() with { Tick = TimeSpan.FromMilliseconds(10) };
+        await using var harness = new ActorHarness(settings, clock: clock);
+        harness.StartUp();
+        await harness.Actor.Barrier().OrHang("the actor parked");
+
+        var ticked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.Tick)
+            {
+                ticked.TrySetResult();
+            }
+        };
+        clock.Advance(TimeSpan.FromMilliseconds(10));
+
+        await ticked.Task.OrHang("the tick the actor woke for");
+    }
+
     /// <summary>The tick judges by the time before a stall, but a recovery it sends has its deadlines from the sending.</summary>
     [Fact]
     public async Task ARecoverySentByATickAfterAStallHasItsWholeDeadline()
@@ -833,6 +859,31 @@ public class RecoveryActorLoopTests
         Assert.Equal("System.InvalidOperationException: a broken ticker", harness.Actor.EndedBy());
         Assert.Null(await harness.Actor.RecoverEvent(Harness.Pre, Harness.Match, false).OrHang("the refused reply"));
         Assert.Contains(harness.Log.Lines, line => line == "ERROR The recovery actor stopped");
+    }
+
+    [Fact]
+    public async Task AnExceptionThatEndsTheLoopRefusesPostsBeforeAnyClose()
+    {
+        var clock = new HarnessClock(false);
+        var failing = new FailingTimeProvider(clock);
+        await using var harness = new ActorHarness(clock: failing);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        harness.StartUp();
+        await harness.Actor.Barrier().OrHang("the start handled");
+        long now = harness.Now();
+        Stamp stamp = harness.FeedClock.Stamp();
+
+        failing.Broken = true;
+        harness.Actor.Wake();
+        await failing.Thrown.Task.OrHang("the loop to fail");
+        await harness.Actor.Barrier().OrHang("the loop ended");
+
+        Assert.Null(await harness.Actor.RecoverEvent(Harness.Pre, Harness.Match, false).OrHang("the refused reply"));
+        session.Processed(Harness.Pre, now, stamp, 0);
+        harness.Actor.Up();
+        harness.Actor.Alive(Harness.Pre, now, stamp, true);
+        Assert.Equal(0, harness.Actor.Queued());
+        Assert.Equal(0, harness.Actor.Pending());
     }
 
     [Fact]

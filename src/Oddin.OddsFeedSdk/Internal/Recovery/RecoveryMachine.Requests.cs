@@ -46,7 +46,7 @@ internal sealed partial class RecoveryMachine
                 {
                     // later (recovery-3): not before the time the server allows, nor after refused credentials
                     // later (recovery-4): the refusal of the start and the rejected starts
-                    Failed(track, active, Mono(), "the API did not accept it: " + FailureMessage(outcome));
+                    Failed(track, active, "the API did not accept it: " + FailureMessage(outcome));
                 }
 
                 return;
@@ -298,8 +298,10 @@ internal sealed partial class RecoveryMachine
     /// <summary>
     /// The API did not accept the recovery, or it timed out: asked for again after the backoff.
     /// </summary>
-    private void Failed(Track track, Active active, long mono, string reason)
+    private void Failed(Track track, Active active, string reason)
     {
+        // the tick judges by an earlier time, so the backoff counts from now
+        long mono = Mono();
         End(track, active, mono);
         _producers.SetRecoveryInfo(
             track.Id,

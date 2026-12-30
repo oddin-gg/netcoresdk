@@ -62,6 +62,35 @@ public class RecoveryActorTests
     }
 
     [Fact]
+    public async Task HandleLetsAnUnhandledFactExceptionThrough()
+    {
+        await using var harness = new ActorHarness();
+        harness.Actor.BeforeHandle = fact => throw new UnhandledFactException(fact);
+
+        Assert.Throws<UnhandledFactException>(() => harness.Actor.Handle(new Fact.Tick(0)));
+
+        Assert.Equal(0, harness.Actor.Counters().FactsFailed());
+        Assert.DoesNotContain(
+            harness.Log.Lines,
+            line => line.StartsWith("ERROR The recovery actor failed on", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ResetDoneGoesToTheOverloadWithAllFiveArguments()
+    {
+        await using var harness = new ActorHarness();
+
+        harness.Actor.Handle(new Fact.ResetDone(1, 2, true, 3, 4));
+
+        Assert.Equal(1, harness.Actor.Counters().FactsFailed());
+        Exception exception = Assert.Single(harness.Log.Exceptions.OfType<Exception>());
+        Assert.IsType<NotImplementedException>(exception);
+        Assert.Equal(typeof(RecoveryMachine), exception.TargetSite?.DeclaringType);
+        Assert.Equal(nameof(RecoveryMachine.ResetDone), exception.TargetSite?.Name);
+        Assert.Equal(5, exception.TargetSite?.GetParameters().Length);
+    }
+
+    [Fact]
     public async Task ARecoverEventGoesToTheMachineAndIsAnsweredNullWhileItIsNotWritten()
     {
         await using var harness = new ActorHarness();

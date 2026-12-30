@@ -474,7 +474,7 @@ internal sealed partial class RecoveryMachine
                     _counters.IncrementTimedOut();
                     // a recovery clamped to the window would never ask for what lies between its start and the edge
                     AskedAgainFrom(track, active);
-                    Failed(track, active, mono, "no snapshot complete within " + JavaDuration(_settings.MaxRecoveryTime));
+                    Failed(track, active, "no snapshot complete within " + JavaDuration(_settings.MaxRecoveryTime));
                 }
                 else if (mono - active.HeardAt > Millis(_settings.SnapshotCompleteTimeout))
                 {
@@ -484,7 +484,6 @@ internal sealed partial class RecoveryMachine
                     Failed(
                         track,
                         active,
-                        mono,
                         "no snapshot complete, nor anything on its way, within "
                         + JavaDuration(_settings.SnapshotCompleteTimeout));
                 }
