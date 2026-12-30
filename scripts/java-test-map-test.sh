@@ -278,6 +278,32 @@ fresh
 edit_file "$d/java-tests/map/mod.com.example.tsv" $'mod:com.example\tpart\tfeed-1' $'mod:com.example\tpart\tfeed-2'
 run_case "finished part names row and waiting tests" 1 "finished, 2 test(s) wait" "$d" rules
 
+# Later markers in the source.
+fresh
+mkdir -p "$d/src"
+printf '// later (feed-1): an open part\n' > "$d/src/File.cs"
+run_case "later marker of an open part" 0 "twin=2 part=3 difference=1" "$d" rules
+
+fresh
+mkdir -p "$d/src"
+printf 'first line\n// later (feed-2): a finished part\n' > "$d/src/File.cs"
+run_case "later marker of a finished part names file and line" 1 "src/File.cs:2: line 2: marker '// later (feed-2):' names part 'feed-2' which is finished" "$d" rules
+
+fresh
+mkdir -p "$d/src"
+printf '// later (nope): an unknown part\n' > "$d/src/File.cs"
+run_case "later marker of an unknown part" 1 "src/File.cs:1: line 1: marker '// later (nope):' names part 'nope' which is not in parts.tsv" "$d" rules
+
+fresh
+mkdir -p "$d/src"
+printf '// later (feed-1): open; later (feed-2): finished\n' > "$d/src/File.cs"
+run_case "two later markers on one line, the second wrong" 1 "names part 'feed-2' which is finished" "$d" rules
+
+fresh
+mkdir -p "$d/src"
+printf '// later (feed-2): finished // later (feed-1): open\n' > "$d/src/File.cs"
+run_case "two later markers on one line, the first wrong" 1 "names part 'feed-2' which is finished" "$d" rules
+
 # Differences.
 fresh
 edit_file "$d/java-tests/map/mod.com.example.tsv" 'Beta differs from the .NET test' 'short'
