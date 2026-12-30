@@ -204,9 +204,7 @@ public sealed class FakeRestServer : IAsyncDisposable
         IReadOnlyList<RecordedRequest>? still = null;
         try
         {
-#pragma warning disable RS0030 // The limit only ends a test that would hang; no assertion depends on it.
-            await WaitForIdleAsync().WaitAsync(_disposeTimeout);
-#pragma warning restore RS0030
+            await WaitForIdleAsync().OrHang("the requests in work", _disposeTimeout);
         }
         catch (TimeoutException)
         {

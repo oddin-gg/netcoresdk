@@ -50,7 +50,7 @@ public class ScenarioIsolationTest
 
         public TaskCompletionSource SecondGotAnother { get; } = New();
 
-        public TaskCompletionSource FaultsDone { get; } = New();
+        public TaskCompletionSource FirstDone { get; } = New();
 
         private static TaskCompletionSource New() =>
             new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -127,11 +127,11 @@ public class ScenarioIsolationTest
             Assert.Equal(ShutdownInitiator.Peer, closed.Initiator);
             Assert.Equal(320, closed.ReplyCode);
 
-            signals.FaultsDone.TrySetResult();
             await signals.SecondGotAnother.Task.OrHang("the second scenario to receive another message");
 
             await using var session3 = await Session.OpenAsync(Broker, virtualHost).OrHang("the third session");
             await PublishAndReceiveAsync(session3, sentinel, received);
+            signals.FirstDone.TrySetResult();
 
             Assert.Equal(new[] { firstEvent, sentinel }, received);
         }
@@ -152,7 +152,8 @@ public class ScenarioIsolationTest
             await PublishAndReceiveAsync(session, duringFaults, received);
             signals.SecondGotAnother.TrySetResult();
 
-            await signals.FaultsDone.Task.OrHang("the faults to end");
+            // Published after everything of the first scenario: one that went astray would come before this one.
+            await signals.FirstDone.Task.OrHang("the first scenario to publish its last message");
             await PublishAndReceiveAsync(session, sentinel, received);
 
             Assert.Equal(new[] { firstEvent, duringFaults, sentinel }, received);

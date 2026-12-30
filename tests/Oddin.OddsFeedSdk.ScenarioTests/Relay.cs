@@ -94,7 +94,7 @@ internal sealed class Relay : IAsyncDisposable
             await broker.ConnectAsync(_targetHost, _targetPort, _stop.Token);
             await Task.WhenAll(CopyAsync(client, broker), CopyAsync(broker, client));
         }
-        catch (Exception e) when (e is SocketException or ObjectDisposedException or OperationCanceledException)
+        catch (Exception e) when (e is SocketException or IOException or ObjectDisposedException or OperationCanceledException)
         {
             // Cut by the test, lost by one of the sides, or the relay ends.
         }
@@ -112,12 +112,11 @@ internal sealed class Relay : IAsyncDisposable
 
     private async Task CopyAsync(Socket from, Socket to)
     {
-        var buffer = new byte[16384];
         try
         {
-            int read;
-            while ((read = await from.ReceiveAsync(buffer, _stop.Token)) > 0)
-                await to.SendAsync(buffer.AsMemory(0, read), _stop.Token);
+            await using var source = new NetworkStream(from);
+            await using var target = new NetworkStream(to);
+            await source.CopyToAsync(target, _stop.Token);
             // The other direction may still carry the last words of the other side.
             to.Shutdown(SocketShutdown.Send);
         }
