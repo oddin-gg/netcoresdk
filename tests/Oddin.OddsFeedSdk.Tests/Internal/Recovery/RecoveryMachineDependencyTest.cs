@@ -79,6 +79,10 @@ public class RecoveryMachineDependencyTest
     [InlineData(typeof(OffendingEnvironment), "System.Environment.MachineName")]
     [InlineData(typeof(OffendingRandomShared), "System.Random.Shared")]
     [InlineData(typeof(OffendingGuidNewGuid), "System.Guid.NewGuid")]
+    [InlineData(typeof(OffendingGuidNewGuid), "System.Guid.CreateVersion7")]
+    [InlineData(typeof(OffendingParallelLinq), "System.Linq.ParallelEnumerable.Range")]
+    [InlineData(typeof(OffendingDefaultMethod), "IOffendingDefaultMethod.Call calls System.Console.WriteLine")]
+    [InlineData(typeof(OffendingStaticInterfaceMethod), "IOffendingStaticMethod.Call calls System.Console.WriteLine")]
     [InlineData(typeof(OffendingBlockingCollection), "System.Collections.Concurrent.BlockingCollection")]
     [InlineData(typeof(OffendingConcurrentDictionary), "System.Collections.Concurrent.ConcurrentDictionary")]
     [InlineData(typeof(OffendingLazy), "System.Lazy")]
@@ -110,9 +114,12 @@ public class RecoveryMachineDependencyTest
     }
 
     [Fact]
-    public void AnInterfaceOfTheWalkedAssemblyIsNotWalked()
+    public void WhatImplementsAnInterfaceIsNotWalked()
     {
-        var result = DependencyWalker.Walk(typeof(StoppedInterfaceUser));
+        var result = DependencyWalker.Walk(typeof(InterfaceUser));
+
+        Assert.Contains(typeof(IOutput), result.WalkedTypes);
+        Assert.DoesNotContain(typeof(ConsoleOutput), result.WalkedTypes);
 
         Assert.Empty(result.Violations);
     }

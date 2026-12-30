@@ -6,8 +6,8 @@ namespace Oddin.OddsFeedSdk.Tests.Internal.Recovery;
 
 /// <summary>
 /// Reads the metadata and IL a type reaches, and reports every use that can block, wait, read a
-/// clock or leave the allowed set. Types of the walked assembly are followed in full; the walk
-/// stops at its interfaces and at a named list of types.
+/// clock or leave the allowed set. Types of the walked assembly are followed in full, up to
+/// a named list of types; what implements an interface is reached only when it is named.
 /// </summary>
 internal sealed class DependencyWalker
 {
@@ -21,15 +21,28 @@ internal sealed class DependencyWalker
         "IsCompletedSuccessfully"
     };
 
-    /// <summary>In an allowed namespace, but a clock, I/O, a lock inside, or a way to code the walk does not see.</summary>
-    private static readonly HashSet<Type> ForbiddenSystemTypes = new()
+    /// <summary>
+    /// What the machine may use of the namespace System besides delegates, exceptions, enums and attributes.
+    /// A type is added here only when it reads no clock, takes no lock, runs no thread and does no I/O.
+    /// </summary>
+    private static readonly HashSet<Type> AllowedSystemTypes = new()
     {
-        typeof(TimeProvider),
-        typeof(Console),
-        typeof(Lazy<>),
-        typeof(Progress<>),
-        typeof(AppDomain),
-        typeof(Activator)
+        typeof(object), typeof(void), typeof(bool), typeof(byte), typeof(char), typeof(short), typeof(int),
+        typeof(uint), typeof(long), typeof(ulong), typeof(double), typeof(decimal), typeof(Int128),
+        typeof(string), typeof(Array), typeof(Enum), typeof(ValueType), typeof(Delegate), typeof(Nullable),
+        typeof(Nullable<>), typeof(Type), typeof(RuntimeTypeHandle), typeof(RuntimeFieldHandle), typeof(Math),
+        typeof(HashCode), typeof(Random), typeof(Index), typeof(Range), typeof(StringComparer),
+        typeof(DateTime), typeof(DateTimeOffset), typeof(TimeSpan), typeof(Span<>), typeof(ReadOnlySpan<>),
+        typeof(MemoryExtensions), typeof(ValueTuple), typeof(ValueTuple<,>), typeof(ValueTuple<,,>),
+        typeof(ValueTuple<,,,>), typeof(IDisposable), typeof(IEquatable<>), typeof(IComparable),
+        typeof(IComparable<>), typeof(IFormatProvider), typeof(IFormattable), typeof(ISpanFormattable),
+        typeof(IConvertible)
+    };
+
+    /// <summary>LINQ over objects; the parallel one runs threads.</summary>
+    private static readonly HashSet<Type> AllowedLinqTypes = new()
+    {
+        typeof(Enumerable), typeof(IGrouping<,>), typeof(ILookup<,>), typeof(Lookup<,>), typeof(IOrderedEnumerable<>)
     };
 
     private readonly Assembly _assembly;
@@ -88,11 +101,6 @@ internal sealed class DependencyWalker
         if (type.Assembly != _assembly)
         {
             return false;
-        }
-
-        if (type.IsInterface)
-        {
-            return true;
         }
 
         for (var current = type; current != null; current = current.DeclaringType)
@@ -415,7 +423,7 @@ internal sealed class DependencyWalker
 
         if (declaring.Assembly == _assembly)
         {
-            // The type is walked in full, or is an interface or a stopped type where the walk ends.
+            // The type is walked in full, or is a stopped type where the walk ends.
             return;
         }
 
@@ -486,48 +494,7 @@ internal sealed class DependencyWalker
 
     private void CheckExternalType(Type definition, Type original, string origin, string phrase)
     {
-        var ns = definition.Namespace ?? string.Empty;
-        if (ForbiddenSystemTypes.Contains(definition))
-        {
-            _violations.Add($"{origin} {phrase} {FullDisplay(original)}");
-            return;
-        }
-
-        if (definition == typeof(MemberInfo))
-        {
-            // URN reads typeof(...).Name; nothing else of reflection is allowed.
-            return;
-        }
-
-        if (ns == "System.Threading")
-        {
-            if (definition != typeof(Interlocked) && definition != typeof(Volatile))
-            {
-                _violations.Add($"{origin} {phrase} {FullDisplay(original)}");
-            }
-
-            return;
-        }
-
-        if (ns == "System.Threading.Tasks")
-        {
-            // TaskCompletionSource<T>.Task is a Task<T>; its state properties are Task's.
-            if (definition != typeof(Task) && definition != typeof(Task<>) &&
-                definition != typeof(TaskCompletionSource<>))
-            {
-                _violations.Add($"{origin} {phrase} {FullDisplay(original)}");
-            }
-
-            return;
-        }
-
-        if (ns == "System.Collections.Concurrent")
-        {
-            _violations.Add($"{origin} {phrase} {FullDisplay(original)}");
-            return;
-        }
-
-        if (!IsAllowedNamespace(ns))
+        if (!IsAllowedType(definition))
         {
             _violations.Add($"{origin} {phrase} {FullDisplay(original)}");
         }
@@ -536,120 +503,61 @@ internal sealed class DependencyWalker
     private void CheckExternalMember(Type declaring, string memberName, string origin, string verb)
     {
         var definition = declaring.IsGenericType ? declaring.GetGenericTypeDefinition() : declaring;
-        var ns = definition.Namespace ?? string.Empty;
-        var display = $"{FullDisplay(declaring)}.{memberName}";
-        if (ForbiddenSystemTypes.Contains(definition))
+        if (!IsAllowedType(definition) || !IsAllowedMember(definition, memberName))
         {
-            _violations.Add($"{origin} {verb} {display}");
-            return;
-        }
-
-        if (definition == typeof(MemberInfo))
-        {
-            if (memberName != "Name")
-            {
-                _violations.Add($"{origin} {verb} {display}");
-            }
-
-            return;
-        }
-
-        if (ns == "System.Threading")
-        {
-            if (definition != typeof(Interlocked) && definition != typeof(Volatile))
-            {
-                _violations.Add($"{origin} {verb} {display}");
-            }
-
-            return;
-        }
-
-        if (ns == "System.Threading.Tasks")
-        {
-            if (definition == typeof(Task) || definition == typeof(Task<>))
-            {
-                if (!AllowedTaskStateMembers.Contains(memberName))
-                {
-                    _violations.Add($"{origin} {verb} {display}");
-                }
-
-                return;
-            }
-
-            if (definition == typeof(TaskCompletionSource<>))
-            {
-                if (memberName != "Task")
-                {
-                    _violations.Add($"{origin} {verb} {display}");
-                }
-
-                return;
-            }
-
-            _violations.Add($"{origin} {verb} {display}");
-            return;
-        }
-
-        if (ns == "System.Collections.Concurrent")
-        {
-            _violations.Add($"{origin} {verb} {display}");
-            return;
-        }
-
-        if (!IsAllowedNamespace(ns))
-        {
-            _violations.Add($"{origin} {verb} {display}");
-            return;
-        }
-
-        switch (definition.FullName)
-        {
-            case "System.DateTimeOffset":
-                if (memberName is "Now" or "UtcNow")
-                {
-                    _violations.Add($"{origin} {verb} {display}");
-                }
-
-                break;
-            case "System.DateTime":
-                if (memberName is "Now" or "UtcNow" or "Today")
-                {
-                    _violations.Add($"{origin} {verb} {display}");
-                }
-
-                break;
-            case "System.Environment":
-                if (memberName != "NewLine")
-                {
-                    _violations.Add($"{origin} {verb} {display}");
-                }
-
-                break;
-            case "System.Random":
-                if (memberName == "Shared")
-                {
-                    _violations.Add($"{origin} {verb} {display}");
-                }
-
-                break;
-            case "System.Guid":
-                if (memberName == "NewGuid")
-                {
-                    _violations.Add($"{origin} {verb} {display}");
-                }
-
-                break;
+            _violations.Add($"{origin} {verb} {FullDisplay(declaring)}.{memberName}");
         }
     }
 
-    private static bool IsAllowedNamespace(string ns)
-        => ns == "System"
-           || ns == "System.Collections"
-           || ns.StartsWith("System.Collections.", StringComparison.Ordinal)
-           || ns == "System.Linq"
-           || ns == "System.Runtime.CompilerServices"
-           || ns == "System.Globalization"
-           || ns == "System.Text";
+    private static bool IsAllowedType(Type definition) => definition.Namespace switch
+    {
+        "System" => AllowedSystemTypes.Contains(definition)
+                    || definition.IsEnum
+                    || definition.IsSubclassOf(typeof(Delegate))
+                    || definition.IsAssignableTo(typeof(Exception))
+                    || definition.IsAssignableTo(typeof(Attribute)),
+        "System.Linq" => AllowedLinqTypes.Contains(definition),
+        "System.Threading" => definition == typeof(Interlocked) || definition == typeof(Volatile),
+        // TaskCompletionSource<T>.Task is a Task<T>; its state properties are Task's.
+        "System.Threading.Tasks" => definition == typeof(Task)
+                                    || definition == typeof(Task<>)
+                                    || definition == typeof(TaskCompletionSource<>),
+        // URN reads typeof(...).Name; nothing else of reflection is allowed.
+        "System.Reflection" => definition == typeof(MemberInfo),
+        "System.Collections"
+            or "System.Collections.Generic"
+            or "System.Collections.Immutable"
+            or "System.Collections.Frozen"
+            or "System.Runtime.CompilerServices"
+            or "System.Globalization"
+            or "System.Text" => true,
+        _ => false
+    };
+
+    private static bool IsAllowedMember(Type definition, string memberName)
+    {
+        if (definition == typeof(MemberInfo))
+        {
+            return memberName == "Name";
+        }
+
+        if (definition == typeof(Task) || definition == typeof(Task<>))
+        {
+            return AllowedTaskStateMembers.Contains(memberName);
+        }
+
+        if (definition == typeof(TaskCompletionSource<>))
+        {
+            return memberName == "Task";
+        }
+
+        if (definition == typeof(DateTime) || definition == typeof(DateTimeOffset))
+        {
+            return memberName is not ("Now" or "UtcNow" or "Today");
+        }
+
+        return definition != typeof(Random) || memberName != "Shared";
+    }
 
     private static Dictionary<short, OpCode> BuildOpCodes()
     {
