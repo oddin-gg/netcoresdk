@@ -131,6 +131,18 @@ public class RecoveryMachineEntryPointsTests
     }
 
     [Fact]
+    public void StartsNotWrittenYetThrowNotImplemented()
+    {
+        var none = RecoveryMachine.Starts.None;
+
+        Assert.Throws<NotImplementedException>(() => RecoveryMachine.Starts.Of(1));
+        Assert.Throws<NotImplementedException>(() => none.With(1));
+        Assert.Throws<NotImplementedException>(() => none.With(none));
+        Assert.Throws<NotImplementedException>(() => none.FullSnapshot());
+        Assert.Throws<NotImplementedException>(() => none.EarliestFrom(1));
+    }
+
+    [Fact]
     public void ConstantsHaveTheirValues()
     {
         Assert.Equal(TimeSpan.FromMinutes(1), RecoveryMachine.WindowEdgeMargin);

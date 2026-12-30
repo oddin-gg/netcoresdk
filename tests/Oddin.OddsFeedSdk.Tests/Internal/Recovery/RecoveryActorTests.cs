@@ -37,6 +37,44 @@ public class RecoveryActorTests
         Assert.Contains(nameof(Fact.Tick), thrown.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// A fact goes to its method of the machine, or throws in the actor (null) while the actor's own work is not
+    /// written. The part that writes one replaces its row by a test of what it does.
+    /// </summary>
+    [Theory]
+    [InlineData(typeof(Fact.Opened), null)]
+    [InlineData(typeof(Fact.Closed), null)]
+    [InlineData(typeof(Fact.Start), "Start")]
+    [InlineData(typeof(Fact.Alives), null)]
+    [InlineData(typeof(Fact.Processed), "Processed")]
+    [InlineData(typeof(Fact.SessionAlive), "SessionAlive")]
+    [InlineData(typeof(Fact.SnapshotComplete), null)]
+    [InlineData(typeof(Fact.RecoveryDiscarded), null)]
+    [InlineData(typeof(Fact.ChannelLost), "ChannelLost")]
+    [InlineData(typeof(Fact.ChannelReopened), "ChannelReopened")]
+    [InlineData(typeof(Fact.Connection), "ConnectionDown")]
+    [InlineData(typeof(Fact.Answered), "Answered")]
+    [InlineData(typeof(Fact.ResetDone), "ResetDone")]
+    [InlineData(typeof(Fact.RecoverEvent), "RecoverEvent")]
+    [InlineData(typeof(Fact.StateChanged), null)]
+    [InlineData(typeof(Fact.Tick), "Tick")]
+    [InlineData(typeof(Fact.Closing), "Closing")]
+    public void AFactGoesToItsMethodOfTheMachine(Type fact, string? method)
+        => CheckRoute(Create(fact), method);
+
+    [Fact]
+    public void AConnectionThatIsUpGoesToConnectionUp() => CheckRoute(new Fact.Connection(true), "ConnectionUp");
+
+    private static void CheckRoute(Fact fact, string? method)
+    {
+        var actor = new RecoveryActor(new RecoveryMachine(null!, null!, null!, null!, null!, null!, null!, null!));
+
+        var thrown = Assert.Throws<NotImplementedException>(() => actor.Handle(fact));
+
+        Assert.Equal(method is null ? typeof(RecoveryActor) : typeof(RecoveryMachine), thrown.TargetSite?.DeclaringType);
+        Assert.Equal(method ?? nameof(RecoveryActor.Handle), thrown.TargetSite?.Name);
+    }
+
     internal static Type[] FactTypes(Assembly assembly)
         => assembly.GetTypes()
             .Where(type => typeof(Fact).IsAssignableFrom(type) && !type.IsAbstract)

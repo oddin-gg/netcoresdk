@@ -69,6 +69,24 @@ public class HarnessTests
     }
 
     [Fact]
+    public void AContinuationOfAReplyReadsTheStateAtTheMomentOfTheReply()
+    {
+        var reply = Harness.NewReply();
+        var state = "before";
+        string? read = null;
+        _ = reply.Task.ContinueWith(
+            _ => read = state,
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+
+        reply.SetResult(1);
+        state = "after";
+
+        Assert.Equal("before", read);
+    }
+
+    [Fact]
     public void TimersAreNotSupported()
     {
         var harness = new Harness();

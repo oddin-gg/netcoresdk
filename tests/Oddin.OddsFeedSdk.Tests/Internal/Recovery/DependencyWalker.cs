@@ -1,6 +1,8 @@
+using System.Diagnostics;
 using System.Reflection;
 using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace Oddin.OddsFeedSdk.Tests.Internal.Recovery;
 
@@ -33,8 +35,9 @@ internal sealed class DependencyWalker
         typeof(Nullable<>), typeof(Type), typeof(RuntimeTypeHandle), typeof(RuntimeFieldHandle), typeof(Math),
         typeof(HashCode), typeof(Random), typeof(Index), typeof(Range), typeof(StringComparer),
         typeof(DateTime), typeof(DateTimeOffset), typeof(TimeSpan), typeof(Span<>), typeof(ReadOnlySpan<>),
-        typeof(MemoryExtensions), typeof(ValueTuple), typeof(ValueTuple<,>), typeof(ValueTuple<,,>),
-        typeof(ValueTuple<,,,>), typeof(IDisposable), typeof(IEquatable<>), typeof(IComparable),
+        typeof(MemoryExtensions), typeof(ValueTuple), typeof(ValueTuple<>), typeof(ValueTuple<,>), typeof(ValueTuple<,,>),
+        typeof(ValueTuple<,,,>), typeof(ValueTuple<,,,,>), typeof(ValueTuple<,,,,,>), typeof(ValueTuple<,,,,,,>),
+        typeof(ValueTuple<,,,,,,,>), typeof(Environment), typeof(IDisposable), typeof(IEquatable<>), typeof(IComparable),
         typeof(IComparable<>), typeof(IFormatProvider), typeof(IFormattable), typeof(ISpanFormattable),
         typeof(IConvertible)
     };
@@ -534,6 +537,11 @@ internal sealed class DependencyWalker
         "System.Threading.Tasks" => definition == typeof(Task)
                                     || definition == typeof(Task<>)
                                     || definition == typeof(TaskCompletionSource<>),
+        "System.Diagnostics" => definition == typeof(UnreachableException),
+        // The compiler builds collection expressions and params spans with them, in the machine or in a helper
+        // that the whole assembly shares.
+        "System.Runtime.InteropServices" => definition == typeof(CollectionsMarshal)
+                                            || definition == typeof(MemoryMarshal),
         // URN reads typeof(...).Name; nothing else of reflection is allowed.
         "System.Reflection" => definition == typeof(MemberInfo),
         "System.Collections"
@@ -551,6 +559,12 @@ internal sealed class DependencyWalker
         if (definition == typeof(MemberInfo))
         {
             return memberName == "Name";
+        }
+
+        if (definition == typeof(Environment))
+        {
+            // The compiler writes it into every iterator method.
+            return memberName == "CurrentManagedThreadId";
         }
 
         if (definition == typeof(Task) || definition == typeof(Task<>))

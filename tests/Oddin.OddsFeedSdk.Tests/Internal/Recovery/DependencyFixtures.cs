@@ -433,4 +433,29 @@ namespace Oddin.OddsFeedSdk.Tests.Internal.Recovery
                    (ok ? 1 : 0);
         }
     }
+
+    /// <summary>Forms the compiler turns into calls of its own choice.</summary>
+    internal sealed class CleanCompilerForms
+    {
+        internal static IEnumerable<long> Iterator(long last)
+        {
+            for (var value = 0L; value < last; value++)
+            {
+                yield return value;
+            }
+        }
+
+        internal static List<long> ListExpression(long value) => [value, value + 1];
+
+        internal static long[] Spread(long[] first, List<long> second) => [.. first, .. second];
+
+        internal static (long, long, long, long, long, long, long, long) LongTuple() => (1, 2, 3, 4, 5, 6, 7, 8);
+
+        internal static long[] ArrayOfConstants() => new long[] { 1, 2, 3, 4, 5, 6, 7, 8 };
+
+        internal static string ParamsSpan(string value) => string.Join(",", value, value);
+
+        internal static long Unreachable(long value)
+            => value > 0 ? value : throw new System.Diagnostics.UnreachableException();
+    }
 }
