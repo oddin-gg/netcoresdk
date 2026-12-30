@@ -41,7 +41,12 @@ internal sealed partial class RecoveryActor
                 if (now - nextTick >= 0)
                 {
                     DrainEssential();
-                    Handle(new Fact.Tick());
+                    if (!_closed)
+                    {
+                        // the drain leaves the alives of a closed actor, so the tick would take them for silence
+                        Handle(new Fact.Tick());
+                    }
+
                     nextTick = now + _tickNanos;
                     worked = true;
                 }
