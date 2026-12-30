@@ -59,6 +59,17 @@ public class FakeRestServerHookTest
         api.ReleaseStalls();
 
         Assert.Equal(whole, await body.OrHang("the rest of the body"));
+
+        // A later request stalls anew.
+        using var again = await client.GetAsync(
+            $"https://{api.ApiHost}{Whoami}",
+            HttpCompletionOption.ResponseHeadersRead,
+            cancellation).OrHang("the headers of the second answer");
+        var secondBody = again.Content.ReadAsStringAsync(cancellation);
+        using var another = await client.GetAsync($"https://{api.ApiHost}/other", cancellation);
+        Assert.False(secondBody.IsCompleted);
+        api.ReleaseStalls();
+        Assert.Equal(whole, await secondBody.OrHang("the rest of the second body"));
     }
 
     [Fact]
@@ -67,17 +78,19 @@ public class FakeRestServerHookTest
         var cancellation = TestContext.Current.CancellationToken;
         var api = await FakeRestServer.StartAsync(TimeSpan.FromMilliseconds(200));
         using var stuck = new ManualResetEventSlim(false);
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var client = TestCertificates.CreateClient();
         Task<HttpResponseMessage>? pending = null;
         try
         {
             api.RespondWith(_ =>
             {
+                asked.TrySetResult();
                 stuck.Wait(cancellation);
                 return new Reply(200, "late");
             });
             pending = client.GetAsync($"https://{api.ApiHost}{Whoami}", cancellation);
-            await api.AwaitRequestAsync("GET", Whoami);
+            await asked.Task.OrHang("the request");
 
             var error = await Assert.ThrowsAsync<InvalidOperationException>(() => api.DisposeAsync().AsTask().OrHang("the dispose"));
             Assert.Contains("still calling the fake", error.Message);

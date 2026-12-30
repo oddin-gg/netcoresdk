@@ -52,6 +52,13 @@ public class ScenarioIsolationTest
 
         public TaskCompletionSource FirstDone { get; } = New();
 
+        /// <summary>The other scenario ends at once with this error, not with a wait that ran out.</summary>
+        public void Fail(Exception error)
+        {
+            foreach (var signal in new[] { SecondReady, FaultsStarted, SecondGotAnother, FirstDone })
+                signal.TrySetException(error);
+        }
+
         private static TaskCompletionSource New() =>
             new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
@@ -65,11 +72,19 @@ public class ScenarioIsolationTest
 
         public async Task RunAsync(Signals signals, bool isFirst)
         {
-            var virtualHost = await WhoamiAsync();
-            if (isFirst)
-                await RunFirstAsync(signals, virtualHost);
-            else
-                await RunSecondAsync(signals, virtualHost);
+            try
+            {
+                var virtualHost = await WhoamiAsync();
+                if (isFirst)
+                    await RunFirstAsync(signals, virtualHost);
+                else
+                    await RunSecondAsync(signals, virtualHost);
+            }
+            catch (Exception error)
+            {
+                signals.Fail(error);
+                throw;
+            }
         }
 
         public void AssertOnlyOwnRestRequests()

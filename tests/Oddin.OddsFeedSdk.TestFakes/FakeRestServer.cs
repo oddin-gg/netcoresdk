@@ -112,7 +112,8 @@ public sealed class FakeRestServer : IAsyncDisposable
 
     /// <summary>
     /// Asks this function for the reply to every request; null leaves the request to the other rules.
-    /// It runs on the threads of the requests, so it must be thread-safe and quick.
+    /// It runs on the threads of the requests, so it must be thread-safe and quick. The request is recorded
+    /// after it, once its reply is certain.
     /// </summary>
     public void RespondWith(Func<RecordedRequest, Reply?>? decide) => _hook = decide;
 
@@ -232,28 +233,16 @@ public sealed class FakeRestServer : IAsyncDisposable
         var path = context.Request.Path.Value ?? "/";
         var query = context.Request.QueryString.HasValue ? context.Request.QueryString.Value![1..] : null;
         var request = new RecordedRequest(method, path, query, ReadHeaders(context.Request.Headers));
-        Task stallGate;
-        List<Waiter> satisfied;
         lock (_lock)
         {
             if (_inFlight == 0)
                 _idle = NewSignal();
             _inFlight++;
             _inWork.Add(request);
-            stallGate = _stallGate.Task;
-            _requests.Add(request);
-            satisfied = TakeWaiters();
         }
-        foreach (var waiter in satisfied)
-            waiter.Completion.TrySetResult(waiter.Result!);
         try
         {
-            var outage = _outage;
-            Reply? reply;
-            if (outage is not null)
-                reply = outage;
-            else
-                reply = RefusalFor(request) ?? _hook?.Invoke(request) ?? Answer(request);
+            var (reply, stallGate) = Take(request);
 
             if (reply.AfterTask is { } after)
             {
@@ -295,6 +284,29 @@ public sealed class FakeRestServer : IAsyncDisposable
             }
             idle?.TrySetResult();
         }
+    }
+
+    // The reply is chosen and the request recorded in one step. So the replies of a script go out in the order of
+    // the recorded requests, and a test that has seen a request can change the rules without changing its reply.
+    private (Reply Reply, Task StallGate) Take(RecordedRequest request)
+    {
+        lock (_lock)
+        {
+            if ((_outage ?? RefusalFor(request)) is { } reply)
+                return (reply, Record(request));
+        }
+        // The function of the test runs outside the lock.
+        var decided = _hook?.Invoke(request);
+        lock (_lock)
+            return (decided ?? Answer(request), Record(request));
+    }
+
+    private Task Record(RecordedRequest request)
+    {
+        _requests.Add(request);
+        foreach (var waiter in TakeWaiters())
+            waiter.Completion.TrySetResult(waiter.Result!);
+        return _stallGate.Task;
     }
 
     private static async Task WriteAsync(HttpContext context, Reply reply, Task stallGate)

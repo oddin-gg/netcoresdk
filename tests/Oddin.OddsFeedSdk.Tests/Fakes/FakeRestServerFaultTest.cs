@@ -60,6 +60,10 @@ public class FakeRestServerFaultTest
         using var second = await client.GetAsync($"https://{api.ApiHost}{Whoami}", cancellation);
         Assert.Equal(200, (int)second.StatusCode);
         Assert.Equal("<ok/>", await second.Content.ReadAsStringAsync(cancellation));
+
+        // The last reply repeats.
+        using var third = await client.GetAsync($"https://{api.ApiHost}{Whoami}", cancellation);
+        Assert.Equal(200, (int)third.StatusCode);
     }
 
     [Fact]
