@@ -223,7 +223,7 @@ internal sealed class Producers
     /// <summary>
     /// Who hears of each change of a producer's enabled state from now on, in place of whoever did. It is
     /// called on the client's thread that makes the change, under a lock that orders the changes, so it must
-    /// neither block nor call back into this: first as the change is about to be made, when nothing reads it
+    /// neither block nor change a producer's state from here: first as the change is about to be made, when nothing reads it
     /// yet, and then, through what that call returned, once it is made; the <see cref="EnableEpoch"/> it
     /// reads then is the change's. A change is heard by the listener before or after this, never by both nor
     /// by neither.
@@ -236,17 +236,40 @@ internal sealed class Producers
         }
     }
 
-    /// <summary>The producer's enable epoch.</summary>
+    /// <summary>
+    /// The producer's enable epoch: raised each time the producer is enabled or disabled, to the number of
+    /// times any producer has been so far (<see cref="StateChanges"/>); 0 before the first and for a producer
+    /// the list does not have. It is written with the state, so a reader that takes it with the state, or
+    /// before, sees an epoch that is no newer than the state it then reads.
+    /// </summary>
     internal long EnableEpoch(long id)
         => _byId.TryGetValue(id, out var entry) ? entry.State.Read().EnableEpoch : 0;
 
-    /// <summary>How many times any producer has been enabled or disabled.</summary>
+    /// <summary>
+    /// How many times any producer has been enabled or disabled: read as something arrives, it tells later
+    /// which enable epoch of its producer it arrived in (<see cref="EnableEpochAt"/>).
+    /// </summary>
     internal long StateChanges() => Volatile.Read(ref _stateChanges);
 
-    /// <summary>The producer's enable epoch as of an earlier reading of <see cref="StateChanges"/>.</summary>
+    /// <summary>
+    /// The producer's enable epoch as of an earlier reading of <see cref="StateChanges"/>: the epoch it has now
+    /// when it has not been enabled or disabled since, else <paramref name="stateChanges"/> itself, lower than
+    /// the epoch it has now and than any it gets later, so what arrived then counts in none of them;
+    /// <see cref="EnabledIn"/> tells whether the producer was enabled then. A change under way at the reading
+    /// counts as after it, as the count is raised only once the change is written: the earlier epoch is the
+    /// cautious one.
+    /// </summary>
     internal long EnableEpochAt(long id, long stateChanges) => Math.Min(EnableEpoch(id), stateChanges);
 
-    /// <summary>Whether the producer may have been enabled when <see cref="StateChanges"/> was <paramref name="epoch"/>.</summary>
+    /// <summary>
+    /// Whether the producer may have been enabled when <see cref="StateChanges"/> was <paramref name="epoch"/>:
+    /// the state it had then for the last three changes, <see cref="EnabledIn"/> for the last two, and, with
+    /// two changes made since, the state it has now, which they restored. True for an epoch before that, with
+    /// three or more made since, where it is not known: the cautious answer for whoever asks whether an alive
+    /// that came then tells the producer stopped sending, which a gap opened for nothing costs a repeat to be
+    /// wrong about, and one not opened skips what the producer sent. False for a producer the list does not
+    /// have.
+    /// </summary>
     internal bool MayHaveBeenEnabledAt(long id, long epoch)
     {
         if (!_byId.TryGetValue(id, out var entry))
@@ -268,7 +291,13 @@ internal sealed class Producers
         return epoch < now.EarlierEnableEpoch || now.Enabled;
     }
 
-    /// <summary>Whether the producer was enabled in <paramref name="epoch"/>.</summary>
+    /// <summary>
+    /// Whether the producer was enabled in <paramref name="epoch"/>, an enable epoch it had or one
+    /// <see cref="EnableEpochAt"/> gave: in the epoch it has now or the one before, the state it had then. In an
+    /// earlier one, with the producer enabled or disabled twice or more since, false: a disable came after it,
+    /// so what arrived then tells nothing of the producer as it is now. False for a producer the list does not
+    /// have.
+    /// </summary>
     internal bool EnabledIn(long id, long epoch)
     {
         if (!_byId.TryGetValue(id, out var entry))
@@ -285,7 +314,11 @@ internal sealed class Producers
         return epoch >= now.PreviousEnableEpoch && !now.Enabled;
     }
 
-    /// <summary>Whether the producer is enabled with <paramref name="epoch"/> its enable epoch still.</summary>
+    /// <summary>
+    /// Whether the producer is enabled with <paramref name="epoch"/> its enable epoch still: the state and the
+    /// epoch from one reading, so a disable and an enable between two separate readings of them cannot pass for
+    /// no change. False for a producer the list does not have.
+    /// </summary>
     internal bool EnabledStillIn(long id, long epoch)
     {
         if (!_byId.TryGetValue(id, out var entry))
@@ -297,7 +330,13 @@ internal sealed class Producers
         return now.EnableEpoch == epoch && now.Enabled;
     }
 
-    /// <summary>Whether something that arrived in <paramref name="epoch"/> came after a change later than <paramref name="heard"/>.</summary>
+    /// <summary>
+    /// Whether something that arrived in <paramref name="epoch"/>, one <see cref="EnableEpochAt"/> gave, came
+    /// after a change of the producer later than <paramref name="heard"/>, the enable epoch of the last change
+    /// the listener's side has handled. Of the changes since then the last two are looked at; what arrived
+    /// before an older one is in no epoch <see cref="EnabledIn"/> counts. False for a producer the list does
+    /// not have.
+    /// </summary>
     internal bool ArrivedAfterUnheardChange(long id, long epoch, long heard)
     {
         if (!_byId.TryGetValue(id, out var entry))
