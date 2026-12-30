@@ -5,7 +5,10 @@ using System.Security.Cryptography.X509Certificates;
 
 namespace Oddin.OddsFeedSdk.TestFakes;
 
-/// <summary>One authority and server certificate per process, made in memory and trusted by CreateClient.</summary>
+/// <summary>
+/// One authority and server certificate per process, made in memory and trusted by CreateClient, and a server
+/// certificate of another authority that it does not trust.
+/// </summary>
 public static class TestCertificates
 {
     private static readonly Lazy<Material> Instance = new(

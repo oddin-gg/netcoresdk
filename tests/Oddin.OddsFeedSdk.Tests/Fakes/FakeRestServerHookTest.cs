@@ -90,6 +90,7 @@ public class FakeRestServerHookTest
         Assert.Equal(503, (int)response.StatusCode);
         var root = XDocument.Parse(await response.Content.ReadAsStringAsync(cancellation)).Root!;
         Assert.Equal("outage", root.Element("action")!.Value);
+        Assert.Single(api.Requests());
     }
 
     [Fact]
@@ -120,6 +121,7 @@ public class FakeRestServerHookTest
         using var response = await pending.OrHang("the refused answer");
         Assert.Equal(409, (int)response.StatusCode);
         Assert.Equal(1, api.RecoveriesRefused);
+        Assert.Single(api.Requests());
         api.RespondWith(null);
         using var next = await client.PostAsync($"https://{api.ApiHost}{Pre}", content: null, cancellation);
         Assert.Equal(202, (int)next.StatusCode);
