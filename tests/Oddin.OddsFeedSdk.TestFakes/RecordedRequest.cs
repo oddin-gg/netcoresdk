@@ -3,7 +3,11 @@ namespace Oddin.OddsFeedSdk.TestFakes;
 /// <summary>One request the fake received, as the client sent it.</summary>
 public sealed class RecordedRequest
 {
-    internal RecordedRequest(string method, string path, string? query, IReadOnlyDictionary<string, string> headers)
+    internal RecordedRequest(
+        string method,
+        string path,
+        string? query,
+        IReadOnlyDictionary<string, IReadOnlyList<string>> headers)
     {
         Method = method;
         Path = path;
@@ -17,5 +21,5 @@ public sealed class RecordedRequest
 
     public string? Query { get; }
 
-    public IReadOnlyDictionary<string, string> Headers { get; }
+    public IReadOnlyDictionary<string, IReadOnlyList<string>> Headers { get; }
 }

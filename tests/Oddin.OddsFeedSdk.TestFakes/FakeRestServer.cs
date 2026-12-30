@@ -1,4 +1,6 @@
 using System.Collections.ObjectModel;
+using System.Security;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
@@ -6,6 +8,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -19,20 +22,6 @@ namespace Oddin.OddsFeedSdk.TestFakes;
 public sealed class FakeRestServer : IAsyncDisposable
 {
     private const string NotFoundFixture = "rest/error/not_found.xml";
-    private const string OutageBody = """
-        <?xml version="1.0" encoding="UTF-8"?>
-        <response response_code="SERVICE_UNAVAILABLE">
-            <action>outage</action>
-            <message>the fake REST server is down</message>
-        </response>
-        """;
-    private const string RefusalBody = """
-        <?xml version="1.0" encoding="UTF-8"?>
-        <response response_code="REFUSED">
-            <action>recovery</action>
-            <message>the fake REST server refused the recovery request</message>
-        </response>
-        """;
 
     private static readonly Reply NotFound = new(404, Fixtures.Read(NotFoundFixture));
     private static readonly Reply Accepted = new(202, string.Empty);
@@ -67,7 +56,12 @@ public sealed class FakeRestServer : IAsyncDisposable
 
     public int RecoveriesRefused => Volatile.Read(ref _refused);
 
-    public static async Task<FakeRestServer> StartAsync(TimeSpan? disposeTimeout = null)
+    public static Task<FakeRestServer> StartAsync(TimeSpan? disposeTimeout = null) =>
+        StartAsync(TestCertificates.ServerCertificate, disposeTimeout);
+
+    internal static async Task<FakeRestServer> StartAsync(
+        X509Certificate2 serverCertificate,
+        TimeSpan? disposeTimeout = null)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
@@ -76,7 +70,7 @@ public sealed class FakeRestServer : IAsyncDisposable
         builder.WebHost.ConfigureKestrel(options =>
         {
             options.AddServerHeader = false;
-            options.ConfigureHttpsDefaults(https => https.ServerCertificate = TestCertificates.ServerCertificate);
+            options.ConfigureHttpsDefaults(https => https.ServerCertificate = serverCertificate);
         });
         var app = builder.Build();
         var server = new FakeRestServer(app, disposeTimeout ?? TimeSpan.FromSeconds(5));
@@ -113,7 +107,9 @@ public sealed class FakeRestServer : IAsyncDisposable
     /// <summary>
     /// Asks this function for the reply to every request; null leaves the request to the other rules.
     /// It runs on the threads of the requests, so it must be thread-safe and quick. The request is recorded
-    /// after it, once its reply is certain.
+    /// after it, once its reply is certain. If it throws, the reply is a 500 whose message is the text of the
+    /// exception. An outage or a refusal in force answers without calling it; one that starts while it runs
+    /// answers instead of it.
     /// </summary>
     public void RespondWith(Func<RecordedRequest, Reply?>? decide) => _hook = decide;
 
@@ -135,7 +131,8 @@ public sealed class FakeRestServer : IAsyncDisposable
             _refusals.Clear();
     }
 
-    public void StartOutage(int status) => _outage = new Reply(status, OutageBody);
+    public void StartOutage(int status) =>
+        _outage = new Reply(status, ErrorBody(status, "outage", "the fake REST server is down"));
 
     public void EndOutage() => _outage = null;
 
@@ -223,8 +220,9 @@ public sealed class FakeRestServer : IAsyncDisposable
     {
         if (times <= 0 && times != -1)
             throw new ArgumentException($"refusing {path} {times} times", nameof(times));
+        var body = ErrorBody(status, "recovery", "the fake REST server refused the recovery request");
         lock (_lock)
-            _refusals.Add(new Refusal(path, new Reply(status, RefusalBody), times));
+            _refusals.Add(new Refusal(path, new Reply(status, body), times));
     }
 
     private async Task HandleAsync(HttpContext context)
@@ -286,8 +284,10 @@ public sealed class FakeRestServer : IAsyncDisposable
         }
     }
 
-    // The reply is chosen and the request recorded in one step. So the replies of a script go out in the order of
-    // the recorded requests, and a test that has seen a request can change the rules without changing its reply.
+    // The reply is chosen and the request recorded in one step, after the function of the test has run.
+    // So the replies of a script go out in the order of the recorded requests, and a test that has seen a
+    // request can change the rules without changing its reply. An outage or a refusal in force when the
+    // request comes answers it without the function; one started while the function runs still wins.
     private (Reply Reply, Task StallGate) Take(RecordedRequest request)
     {
         lock (_lock)
@@ -296,9 +296,17 @@ public sealed class FakeRestServer : IAsyncDisposable
                 return (reply, Record(request));
         }
         // The function of the test runs outside the lock.
-        var decided = _hook?.Invoke(request);
+        Reply? decided;
+        try
+        {
+            decided = _hook?.Invoke(request);
+        }
+        catch (Exception error)
+        {
+            decided = new Reply(500, ErrorBody(500, "respond_with", error.Message));
+        }
         lock (_lock)
-            return (decided ?? Answer(request), Record(request));
+            return (_outage ?? RefusalFor(request) ?? decided ?? Answer(request), Record(request));
     }
 
     private Task Record(RecordedRequest request)
@@ -450,14 +458,28 @@ public sealed class FakeRestServer : IAsyncDisposable
         await _app.DisposeAsync();
     }
 
-    private static ReadOnlyDictionary<string, string> ReadHeaders(IHeaderDictionary headers)
+    private static ReadOnlyDictionary<string, IReadOnlyList<string>> ReadHeaders(IHeaderDictionary headers)
     {
-        var recorded = new Dictionary<string, string>(StringComparer.Ordinal);
+        var recorded = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
         foreach (var header in headers)
-        {
-            recorded[header.Key.ToLowerInvariant()] = header.Value.Count == 0 ? string.Empty : header.Value[0] ?? string.Empty;
-        }
-        return new ReadOnlyDictionary<string, string>(recorded);
+            recorded[header.Key.ToLowerInvariant()] = header.Value.Select(v => v ?? string.Empty).ToArray();
+        return new ReadOnlyDictionary<string, IReadOnlyList<string>>(recorded);
+    }
+
+    // The body of every error the fake makes itself; the code is the status text, underscored.
+    private static string ErrorBody(int status, string action, string message)
+    {
+        var phrase = ReasonPhrases.GetReasonPhrase(status);
+        if (string.IsNullOrEmpty(phrase))
+            throw new ArgumentException($"no status text for {status}", nameof(status));
+        var code = Regex.Replace(phrase.ToUpperInvariant(), "[^A-Z0-9]+", "_");
+        return $"""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <response response_code="{code}">
+                <action>{SecurityElement.Escape(action)}</action>
+                <message>{SecurityElement.Escape(message)}</message>
+            </response>
+            """;
     }
 
     private static TaskCompletionSource NewSignal() =>

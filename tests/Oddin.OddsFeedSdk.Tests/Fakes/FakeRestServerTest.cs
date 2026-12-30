@@ -1,4 +1,7 @@
+using System.Net.Security;
+using System.Net.Sockets;
 using System.Security.Authentication;
+using System.Text;
 using Oddin.OddsFeedSdk.TestFakes;
 using Xunit;
 
@@ -84,7 +87,48 @@ public class FakeRestServerTest
         Assert.Equal("GET", recorded.Method);
         Assert.Equal(Whoami, recorded.Path);
         Assert.Equal("lang=en&x=a%20b", recorded.Query);
-        Assert.Equal("hello", recorded.Headers["x-test"]);
+        Assert.Equal(["hello"], recorded.Headers["x-test"]);
+    }
+
+    [Fact]
+    public async Task AHeaderSentAsTwoLinesIsRecordedAsTwoValues()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var api = await FakeRestServer.StartAsync();
+        var uri = new Uri($"https://{api.ApiHost}");
+        using var tcp = new TcpClient();
+        await tcp.ConnectAsync(uri.Host, uri.Port, cancellation);
+        using var ssl = new SslStream(tcp.GetStream(), false);
+        await ssl.AuthenticateAsClientAsync(
+            new SslClientAuthenticationOptions
+            {
+                TargetHost = uri.Host,
+                CertificateChainPolicy = TestCertificates.CreateChainPolicy(),
+            },
+            cancellation);
+        var raw = $"GET {Whoami} HTTP/1.1\r\nHost: {api.ApiHost}\r\nX-Test: a\r\nX-Test: b\r\nConnection: close\r\n\r\n";
+        await ssl.WriteAsync(Encoding.UTF8.GetBytes(raw), cancellation);
+        using var reader = new StreamReader(ssl);
+        var reply = await reader.ReadToEndAsync(cancellation).OrHang("the end of the reply");
+        Assert.Contains("200 OK", reply, StringComparison.Ordinal);
+        var recorded = await api.AwaitRequestAsync("GET", Whoami);
+
+        Assert.Equal(["a", "b"], recorded.Headers["x-test"]);
+    }
+
+    [Fact]
+    public async Task AHeaderSentOnceWithACommaIsOneValue()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var api = await FakeRestServer.StartAsync();
+        using var client = TestCertificates.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"https://{api.ApiHost}{Whoami}");
+        request.Headers.TryAddWithoutValidation("X-List", "a, b");
+
+        using var response = await client.SendAsync(request, cancellation);
+        var recorded = await api.AwaitRequestAsync("GET", Whoami);
+
+        Assert.Equal(["a, b"], recorded.Headers["x-list"]);
     }
 
     [Fact]
@@ -159,6 +203,20 @@ public class FakeRestServerTest
         var cancellation = TestContext.Current.CancellationToken;
         await using var api = await FakeRestServer.StartAsync();
         using var client = new HttpClient();
+
+        var error = await Assert.ThrowsAsync<HttpRequestException>(
+            () => client.GetAsync($"https://{api.ApiHost}{Whoami}", cancellation));
+
+        Assert.IsAssignableFrom<AuthenticationException>(error.InnerException);
+        Assert.Empty(api.Requests());
+    }
+
+    [Fact]
+    public async Task AClientRefusesAServerOfAnotherAuthority()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var api = await FakeRestServer.StartAsync(TestCertificates.ForeignServerCertificate);
+        using var client = TestCertificates.CreateClient();
 
         var error = await Assert.ThrowsAsync<HttpRequestException>(
             () => client.GetAsync($"https://{api.ApiHost}{Whoami}", cancellation));

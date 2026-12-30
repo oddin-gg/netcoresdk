@@ -9,7 +9,7 @@ public static class FeedMessages
 {
     // Only what may stand before the root comes before it: a timestamp of a child is not the message's.
     private static readonly Regex RootTimestamp = new(
-        "\\A((?:\\s|<\\?.*?\\?>|<!--.*?-->)*<[a-z_]+\\b[^>]*?\\stimestamp\\s*=\\s*[\"'])\\d+([\"'])",
+        "\\A((?>(?:\\s|<\\?.*?\\?>|<!--.*?-->)*)<[a-z_]+\\b[^>]*?\\stimestamp\\s*=\\s*[\"'])\\d+([\"'])",
         RegexOptions.CultureInvariant | RegexOptions.Singleline);
 
     public static string RoutingKey(string message) => RoutingKey(message, "-");

@@ -1,3 +1,4 @@
+using System.Xml.Linq;
 using Oddin.OddsFeedSdk.TestFakes;
 using Xunit;
 
@@ -6,6 +7,7 @@ namespace Oddin.OddsFeedSdk.Tests.Fakes;
 public class FakeRestServerHookTest
 {
     private const string Whoami = "/v1/users/whoami";
+    private const string Pre = "/v1/pre/recovery/initiate_request";
 
     [Fact]
     public async Task AHookReplyAnswersAndNullLeavesTheRequestToTheRoutes()
@@ -36,6 +38,91 @@ public class FakeRestServerHookTest
         api.EndOutage();
         api.RespondWith(null);
         Assert.Equal(418, await GetAsync(client, api, Whoami, cancellation));
+    }
+
+    [Fact]
+    public async Task AFunctionThatThrowsIsAnsweredWith500AndTheTextOfTheException()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var api = await FakeRestServer.StartAsync();
+        using var client = TestCertificates.CreateClient();
+        api.RespondWith(_ => throw new InvalidOperationException("bad <value> & more"));
+        var seen = api.AwaitRequestAsync("GET", Whoami);
+
+        using var response = await client.GetAsync($"https://{api.ApiHost}{Whoami}", cancellation);
+        var recorded = await seen.OrHang("the recorded request");
+
+        Assert.Equal(500, (int)response.StatusCode);
+        var root = XDocument.Parse(await response.Content.ReadAsStringAsync(cancellation)).Root!;
+        Assert.Equal("INTERNAL_SERVER_ERROR", root.Attribute("response_code")!.Value);
+        Assert.Equal("respond_with", root.Element("action")!.Value);
+        Assert.Equal("bad <value> & more", root.Element("message")!.Value);
+        Assert.Same(recorded, Assert.Single(api.Requests()));
+    }
+
+    [Fact]
+    public async Task AnOutageStartedWhileTheFunctionRunsAnswersThatRequest()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var api = await FakeRestServer.StartAsync();
+        using var client = TestCertificates.CreateClient();
+        using var decide = new ManualResetEventSlim(false);
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        api.RespondWith(_ =>
+        {
+            asked.TrySetResult();
+            decide.Wait(cancellation);
+            return new Reply(200, "hook");
+        });
+        var pending = client.GetAsync($"https://{api.ApiHost}{Whoami}", cancellation);
+        try
+        {
+            await asked.Task.OrHang("the question for the reply");
+            api.StartOutage(503);
+            Assert.Empty(api.Requests());
+        }
+        finally
+        {
+            decide.Set();
+        }
+
+        using var response = await pending.OrHang("the answer");
+        Assert.Equal(503, (int)response.StatusCode);
+        var root = XDocument.Parse(await response.Content.ReadAsStringAsync(cancellation)).Root!;
+        Assert.Equal("outage", root.Element("action")!.Value);
+    }
+
+    [Fact]
+    public async Task ARefusalStartedWhileTheFunctionRunsAnswersThatRequestAndIsUsedUp()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var api = await FakeRestServer.StartAsync();
+        using var client = TestCertificates.CreateClient();
+        using var decide = new ManualResetEventSlim(false);
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        api.RespondWith(_ =>
+        {
+            asked.TrySetResult();
+            decide.Wait(cancellation);
+            return new Reply(200, "hook");
+        });
+        var pending = client.PostAsync($"https://{api.ApiHost}{Pre}", content: null, cancellation);
+        try
+        {
+            await asked.Task.OrHang("the question for the reply");
+            api.RefuseRecovery("pre", 409, 1);
+        }
+        finally
+        {
+            decide.Set();
+        }
+
+        using var response = await pending.OrHang("the refused answer");
+        Assert.Equal(409, (int)response.StatusCode);
+        Assert.Equal(1, api.RecoveriesRefused);
+        api.RespondWith(null);
+        using var next = await client.PostAsync($"https://{api.ApiHost}{Pre}", content: null, cancellation);
+        Assert.Equal(202, (int)next.StatusCode);
     }
 
     [Fact]

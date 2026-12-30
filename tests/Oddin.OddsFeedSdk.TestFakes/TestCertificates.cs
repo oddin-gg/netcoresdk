@@ -8,9 +8,16 @@ namespace Oddin.OddsFeedSdk.TestFakes;
 /// <summary>One authority and server certificate per process, made in memory and trusted by CreateClient.</summary>
 public static class TestCertificates
 {
-    private static readonly Lazy<Material> Instance = new(Create, LazyThreadSafetyMode.ExecutionAndPublication);
+    private static readonly Lazy<Material> Instance = new(
+        () => Create("CN=fake authority"),
+        LazyThreadSafetyMode.ExecutionAndPublication);
+    private static readonly Lazy<Material> Foreign = new(
+        () => Create("CN=other fake authority"),
+        LazyThreadSafetyMode.ExecutionAndPublication);
 
     public static X509Certificate2 ServerCertificate => Instance.Value.ServerCertificate;
+
+    internal static X509Certificate2 ForeignServerCertificate => Foreign.Value.ServerCertificate;
 
     public static string CertificatePem => Instance.Value.CertificatePem;
 
@@ -40,14 +47,14 @@ public static class TestCertificates
         return new HttpClient(handler);
     }
 
-    private static Material Create()
+    private static Material Create(string authorityName)
     {
         // Fixed dates keep the material deterministic and avoid reading the clock.
         var notBefore = new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero);
         var notAfter = new DateTimeOffset(2099, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
         using var authorityKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var authorityRequest = new CertificateRequest("CN=fake authority", authorityKey, HashAlgorithmName.SHA256);
+        var authorityRequest = new CertificateRequest(authorityName, authorityKey, HashAlgorithmName.SHA256);
         authorityRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
         authorityRequest.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
         var authority = authorityRequest.CreateSelfSigned(notBefore, notAfter);

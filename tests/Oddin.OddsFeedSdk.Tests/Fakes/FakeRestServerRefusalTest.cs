@@ -1,3 +1,4 @@
+using System.Xml.Linq;
 using Oddin.OddsFeedSdk.TestFakes;
 using Xunit;
 
@@ -112,6 +113,81 @@ public class FakeRestServerRefusalTest
         await using var api = await FakeRestServer.StartAsync();
         Assert.Throws<ArgumentException>(() => api.RefuseRecovery("pre", 409, 0));
         Assert.Throws<ArgumentException>(() => api.RefuseEventOddsRecovery("pre", "od:match:1", 409, -2));
+    }
+
+    [Theory]
+    [InlineData(403, "FORBIDDEN")]
+    [InlineData(404, "NOT_FOUND")]
+    [InlineData(409, "CONFLICT")]
+    [InlineData(500, "INTERNAL_SERVER_ERROR")]
+    [InlineData(503, "SERVICE_UNAVAILABLE")]
+    public async Task AnOutageAndARefusalCarryTheStatusTextAsTheResponseCode(int status, string code)
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var api = await FakeRestServer.StartAsync();
+        using var client = TestCertificates.CreateClient();
+
+        api.StartOutage(status);
+        using (var response = await client.GetAsync($"https://{api.ApiHost}/v1/users/whoami", cancellation))
+        {
+            Assert.Equal(status, (int)response.StatusCode);
+            var body = await response.Content.ReadAsStringAsync(cancellation);
+            Assert.Equal(code, XDocument.Parse(body).Root!.Attribute("response_code")!.Value);
+        }
+        api.EndOutage();
+
+        api.RefuseRecovery("pre", status, 1);
+        using (var request = new HttpRequestMessage(HttpMethod.Post, $"https://{api.ApiHost}{Pre}"))
+        using (var response = await client.SendAsync(request, cancellation))
+        {
+            Assert.Equal(status, (int)response.StatusCode);
+            var body = await response.Content.ReadAsStringAsync(cancellation);
+            Assert.Equal(code, XDocument.Parse(body).Root!.Attribute("response_code")!.Value);
+        }
+    }
+
+    [Fact]
+    public async Task AStatusWithoutATextIsRefusedByAnOutageAndARefusal()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+
+        var outage = Assert.Throws<ArgumentException>(() => api.StartOutage(599));
+        Assert.Contains("599", outage.Message, StringComparison.Ordinal);
+        var refusal = Assert.Throws<ArgumentException>(() => api.RefuseRecovery("pre", 599, 1));
+        Assert.Contains("599", refusal.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnOutageRecordsTheRequestAndCompletesAWaiter()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var api = await FakeRestServer.StartAsync();
+        using var client = TestCertificates.CreateClient();
+        api.StartOutage(503);
+        var seen = api.AwaitRequestAsync("GET", "/v1/users/whoami");
+
+        using var response = await client.GetAsync($"https://{api.ApiHost}/v1/users/whoami", cancellation);
+
+        Assert.Equal(503, (int)response.StatusCode);
+        var recorded = await seen.OrHang("the recorded request");
+        Assert.Same(recorded, Assert.Single(api.Requests()));
+    }
+
+    [Fact]
+    public async Task ARefusalRecordsTheRequestAndCompletesAWaiter()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var api = await FakeRestServer.StartAsync();
+        using var client = TestCertificates.CreateClient();
+        api.RefuseRecovery("pre", 409, 1);
+        var seen = api.AwaitRequestAsync("POST", Pre);
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"https://{api.ApiHost}{Pre}");
+        using var response = await client.SendAsync(request, cancellation);
+
+        Assert.Equal(409, (int)response.StatusCode);
+        var recorded = await seen.OrHang("the recorded request");
+        Assert.Same(recorded, Assert.Single(api.Requests()));
     }
 
     private static async Task<int> SendAsync(
