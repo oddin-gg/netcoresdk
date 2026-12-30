@@ -162,6 +162,37 @@ printf '#!/usr/bin/env bash\nfor a in "$@"; do [[ "$a" == fetch ]] && exit 128; 
 chmod +x "$tmp/bin/git"
 PATH="$tmp/bin:$PATH" run_case 2 "cannot fetch" "$match"
 
+# refresh-schema.sh gives the extracted files the time of the refresh, not of the commit.
+refresh="$tmp/refresh"
+mkdir -p "$refresh/scripts"
+cp "$script_dir/refresh-schema.sh" "$refresh/scripts/"
+g -C "$schema_repo" checkout -q -b old main
+printf '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><!-- old --></xs:schema>\n' > "$schema_repo/schema/feed/a.xsd"
+printf '<alive product="1" old="true"/>\n' > "$schema_repo/test/fixtures/feed/f.xml"
+g -C "$schema_repo" add schema/feed/a.xsd test/fixtures/feed/f.xml
+GIT_AUTHOR_DATE='2001-01-01T00:00:00Z' GIT_COMMITTER_DATE='2001-01-01T00:00:00Z' \
+  g -C "$schema_repo" commit -q -m "old commit"
+g -C "$schema_repo" checkout -q main
+touch -d '2020-01-01' "$refresh/marker"
+rc=0
+out=$(cd "$refresh" && GIT_CONFIG_COUNT=1 \
+  GIT_CONFIG_KEY_0="url.file://$schema_repo.insteadOf" \
+  GIT_CONFIG_VALUE_0="https://github.com/oddin-gg/oddsfeedschema.git" \
+  bash scripts/refresh-schema.sh old 2>&1) || rc=$?
+if [[ $rc -ne 0 ]]; then
+  echo "FAIL: refresh-schema.sh exited $rc ($out)"
+  failures=$((failures + 1))
+elif [[ ! -f "$refresh/vendor/oddsfeedschema/schema/feed/a.xsd" || ! -f "$refresh/vendor/oddsfeedschema/test/fixtures/feed/f.xml" ]]; then
+  echo "FAIL: refresh-schema.sh did not vendor schema/feed/a.xsd and test/fixtures/feed/f.xml"
+  failures=$((failures + 1))
+elif [[ ! "$refresh/vendor/oddsfeedschema/schema/feed/a.xsd" -nt "$refresh/marker" \
+     || ! "$refresh/vendor/oddsfeedschema/test/fixtures/feed/f.xml" -nt "$refresh/marker" ]]; then
+  echo "FAIL: refresh-schema.sh gave the vendored files the time of the commit"
+  failures=$((failures + 1))
+else
+  echo "ok: refresh-schema.sh writes the files with the time of the refresh"
+fi
+
 # --latest: the pin is main's head, nothing after it.
 latest="$tmp/latest"
 make_vendor "$latest" "$main_sha"

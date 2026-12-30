@@ -41,8 +41,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Private="false" keeps the generator's files out of the output of the SDK and of every project that references it; GlobalPropertiesToRemove keeps -o from building the generator into the output of the SDK. -->
     <ProjectReference Include="../../tools/Oddin.OddsFeedSdk.ModelGenerator/Oddin.OddsFeedSdk.ModelGenerator.csproj"
                       ReferenceOutputAssembly="false"
+                      OutputItemType="ModelGenerator"
+                      GlobalPropertiesToRemove="OutputPath"
+                      Private="false"
                       PrivateAssets="all" />
   </ItemGroup>
 
@@ -53,15 +57,18 @@
   </ItemGroup>
 
   <PropertyGroup>
-    <ModelGeneratorDirectory>$(MSBuildThisFileDirectory)../../tools/Oddin.OddsFeedSdk.ModelGenerator/bin/$(Configuration)/$(TargetFramework)/</ModelGeneratorDirectory>
     <!-- Not set by every host of MSBuild. -->
     <ModelGeneratorHost>$(DOTNET_HOST_PATH)</ModelGeneratorHost>
     <ModelGeneratorHost Condition="'$(ModelGeneratorHost)' == ''">dotnet</ModelGeneratorHost>
     <ModelSchemaDirectory>$(MSBuildThisFileDirectory)../../vendor/oddsfeedschema/schema</ModelSchemaDirectory>
   </PropertyGroup>
 
-  <!-- Hashes, not file times: a refreshed schema may bring older files, and a deleted one leaves no newer file behind. -->
+  <!-- Hashes, not file times: a schema file may be older than the build, and a deleted one leaves no newer file behind. -->
   <Target Name="WriteModelInputs" DependsOnTargets="PrepareForBuild;ResolveProjectReferences">
+    <PropertyGroup>
+      <ModelGeneratorPath>@(ModelGenerator)</ModelGeneratorPath>
+      <ModelGeneratorDirectory>@(ModelGenerator->'%(RootDir)%(Directory)')</ModelGeneratorDirectory>
+    </PropertyGroup>
     <ItemGroup>
       <ModelInput Include="@(ModelSchema);$(ModelGeneratorDirectory)*.dll" />
     </ItemGroup>
@@ -80,7 +87,7 @@
           Inputs="$(IntermediateOutputPath)model-inputs.txt"
           Outputs="$(IntermediateOutputPath)Oddin.OddsFeedSdk.AMQP.Messages.cs;$(IntermediateOutputPath)Oddin.OddsFeedSdk.API.Models.cs">
     <!-- The dot: on Windows the path ends with a backslash, which would escape the quote. -->
-    <Exec Command="&quot;$(ModelGeneratorHost)&quot; &quot;$(ModelGeneratorDirectory)Oddin.OddsFeedSdk.ModelGenerator.dll&quot; &quot;$(ModelSchemaDirectory)&quot; &quot;$(IntermediateOutputPath).&quot;" />
+    <Exec Command="&quot;$(ModelGeneratorHost)&quot; &quot;$(ModelGeneratorPath)&quot; &quot;$(ModelSchemaDirectory)&quot; &quot;$(IntermediateOutputPath).&quot;" />
   </Target>
 
   <Target Name="IncludeGeneratedModel" BeforeTargets="CoreCompile" DependsOnTargets="GenerateModel">

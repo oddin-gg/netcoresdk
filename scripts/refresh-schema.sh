@@ -38,8 +38,10 @@ if ! git -C "$work" archive -o "$work/vendored.tar" FETCH_HEAD schema test/fixtu
   echo "$ref ($commit) has no schema/ or no test/fixtures/; nothing was changed" >&2
   exit 1
 fi
-# git archive gives exactly the tracked files, with their modes, and nothing else
-tar -x -C "$out" -f "$work/vendored.tar"
+# git archive gives exactly the tracked files, with their modes, and nothing else.
+# -m gives them the time of the refresh, not of the commit: an incremental build compares times
+# when it copies or embeds the fixtures for the tests.
+tar -xm -C "$out" -f "$work/vendored.tar"
 
 cat > "$out/SOURCE" <<SOURCE
 # Vendored from the oddsfeedschema repository. Do not edit these files by hand:
