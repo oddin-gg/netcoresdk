@@ -1,0 +1,25 @@
+base-2	open	message and API classes generated from the schema
+base-3	open	comparison of the public API with 1.1.39
+base-4	open	fake REST server, broker in a container, base of the scenario tests
+docs	open	documentation, upgrade guide and examples
+feed-1	open	configuration, builder and logging
+feed-10	open	soak client, load and stress runs
+feed-2	open	REST client with retry, limits and permits
+feed-3	open	decoding of feed messages and the public message types
+feed-4	open	connection, channels and reconnect
+feed-5	open	sessions, dispatch and global events
+feed-6	open	bounded caches with single-flight loads
+feed-7	open	sports data: matches, tournaments, competitors, players
+feed-8	open	market descriptions, names, void reasons and match statuses
+feed-9	open	open, close and dispose of the whole feed
+in-feed	open	recovery in the feed
+joined	open	recovery actor with the connection, the sessions and the REST client
+recovery-1	open	contracts of the recovery, request ids, clocks
+recovery-2	open	liveness and the first recovery, minimal actor
+recovery-3	open	asking again, cool-down, give-up and both timers
+recovery-4	open	window, start floor, refused start and full snapshot
+recovery-5	open	disabled producer, delay gap and the late session
+recovery-6	open	safety net and clock rules
+recovery-7	open	event recoveries
+recovery-8	open	close of the machine and the actor
+replay-health	open	replay, health and metrics

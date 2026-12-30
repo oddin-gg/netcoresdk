@@ -1,0 +1,3 @@
+odds-feed:com.oddin.oddsfeedsdk.internal.feed	part	feed-9
+odds-feed:com.oddin.oddsfeedsdk.internal.feed.HealthMonitorTest	part	replay-health
+odds-feed:com.oddin.oddsfeedsdk.internal.feed.WatchdogTest	part	replay-health

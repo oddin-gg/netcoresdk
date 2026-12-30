@@ -1,0 +1,2 @@
+system-tests:com.oddin.oddsfeed.systemtests.next	part	in-feed
+system-tests:com.oddin.oddsfeed.systemtests.next.HealthScenarioIT	part	replay-health
