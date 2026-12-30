@@ -313,6 +313,10 @@ edit_file "$d/java-tests/map/mod.com.example.tsv" $'mod:com.example.AlphaTest#on
 run_case "valid timing twin target" 0 "twin=2 part=3 difference=1" "$d" rules
 
 fresh
+edit_file "$d/java-tests/map/mod.com.example.tsv" $'mod:com.example.AlphaTest#one\ttwin\t=' $'mod:com.example.AlphaTest#one\ttwin\tcompat/AlphaTest.One'
+run_case "valid compat twin target" 0 "twin=2 part=3 difference=1" "$d" rules
+
+fresh
 edit_file "$d/java-tests/map/mod.com.example.tsv" 'AlphaTest.Two' 'AlphaTest.One'
 run_case "two Java tests share one target" 1 "share one twin target" "$d" rules
 
@@ -458,7 +462,7 @@ fresh
 edit_file "$d/unit.xml" 'method="Three" result="Pass"' 'method="Three" result="NotRun"'
 run_case "run NotRun" 1 "result is NotRun" "$d" run unit "$d/unit.xml"
 
-# run: scenario and timing projects.
+# run: scenario, timing and compat projects.
 fresh
 edit_file "$d/java-tests/map/mod.com.example.tsv" $'mod:com.example.AlphaTest#one\ttwin\t=' $'mod:com.example.AlphaTest#one\ttwin\tscenario/AlphaTest.One'
 cat > "$d/scenario.xml" <<'EOF'
@@ -486,6 +490,20 @@ cat > "$d/timing.xml" <<'EOF'
 </assemblies>
 EOF
 run_case "run timing target" 0 "" "$d" run timing "$d/timing.xml"
+
+fresh
+edit_file "$d/java-tests/map/mod.com.example.tsv" $'mod:com.example.AlphaTest#one\ttwin\t=' $'mod:com.example.AlphaTest#one\ttwin\tcompat/AlphaTest.One'
+cat > "$d/compat.xml" <<'EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<assemblies schema-version="3">
+  <assembly name="/build/Oddin.OddsFeedSdk.CompatibilityTests.dll">
+    <collection name="Test collection">
+      <test id="1" name="Oddin.OddsFeedSdk.CompatibilityTests.AlphaTest.One" type="Oddin.OddsFeedSdk.CompatibilityTests.AlphaTest" method="One" result="Pass" />
+    </collection>
+  </assembly>
+</assemblies>
+EOF
+run_case "run compat target" 0 "" "$d" run compat "$d/compat.xml"
 
 # parts --require-finished.
 fresh

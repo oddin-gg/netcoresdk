@@ -13,7 +13,12 @@ PROJECTS = {
     "unit": "Oddin.OddsFeedSdk.Tests",
     "scenario": "Oddin.OddsFeedSdk.ScenarioTests",
     "timing": "Oddin.OddsFeedSdk.TimingTests",
+    "compat": "Oddin.OddsFeedSdk.CompatibilityTests",
 }
+
+# A target without a prefix is in the unit tests.
+TARGET_PREFIXES = tuple(project for project in PROJECTS if project != "unit")
+TARGET_FORMS = "=, Class.Method, scenario/Class.Method, timing/Class.Method or compat/Class.Method"
 
 IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
 CLASS_METHOD_RE = re.compile(rf"^{IDENT}\.{IDENT}$")
@@ -105,7 +110,7 @@ def parse_target(target: str) -> tuple[str, object]:
         return ("default", None)
     if "/" in target:
         prefix, rest = target.split("/", 1)
-        if prefix not in ("scenario", "timing"):
+        if prefix not in TARGET_PREFIXES:
             return ("error", f"unknown twin prefix '{prefix}/'")
         if not CLASS_METHOD_RE.match(rest):
             return ("error", f"invalid twin target '{target}'")
@@ -498,7 +503,7 @@ def cmd_rules(root: Path, errors: Errors) -> dict[str, int]:
         target = row["target"]
         status, value = parse_target(target)
         if status == "error":
-            errors.add(row["key"], f"{row['file']}:{row['line']}: {value}", "use =, Class.Method, scenario/Class.Method or timing/Class.Method")
+            errors.add(row["key"], f"{row['file']}:{row['line']}: {value}", f"use {TARGET_FORMS}")
             continue
         if row["reason"] is not None:
             if list_info is not None and row["key"] in tests:
@@ -551,7 +556,7 @@ def cmd_run(root: Path, project: str, report_path: Path, errors: Errors) -> None
             continue
         status, value = parse_target(row["target"])
         if status == "error":
-            errors.add(key, f"{row['file']}:{row['line']}: {value}", "use =, Class.Method, scenario/Class.Method or timing/Class.Method")
+            errors.add(key, f"{row['file']}:{row['line']}: {value}", f"use {TARGET_FORMS}")
             continue
         cases = tests[key]["cases"] if key in tests else None
         if row["reason"] is not None:
@@ -684,7 +689,7 @@ def usage(message: str | None = None) -> None:
     if message:
         print(f"usage error: {message}", file=sys.stderr)
     print(
-        "usage: java-test-map.py [--root <dir>] rules | run <unit|scenario|timing> <report.xml> | parts --require-finished",
+        "usage: java-test-map.py [--root <dir>] rules | run <unit|scenario|timing|compat> <report.xml> | parts --require-finished",
         file=sys.stderr,
     )
     sys.exit(2)
@@ -725,10 +730,10 @@ def main() -> None:
         print(f"twin={counts['twin']} part={counts['part']} difference={counts['difference']}")
     elif command == "run":
         if len(rest) != 3:
-            usage("run needs <unit|scenario|timing> <report.xml>")
+            usage("run needs <unit|scenario|timing|compat> <report.xml>")
         project = rest[1]
         if project not in PROJECTS:
-            usage(f"unknown project '{project}' (expected unit, scenario or timing)")
+            usage(f"unknown project '{project}' (expected unit, scenario, timing or compat)")
         errors = Errors()
         cmd_run(root, project, Path(rest[2]), errors)
         if errors.emit():

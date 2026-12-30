@@ -18,9 +18,10 @@ The first field is a test (`module:package.Class#method`), a class or a package.
 The recovery package is mapped method by method, there a class or package row is an error.
 
 - `part <part>`: the part of the port that will bring it. It must be `open`.
-- `twin <target>`: the .NET test, `Class.Method` in the unit tests, `scenario/Class.Method` or `timing/Class.Method`;
-  `=` is the same class and the same method with a capital letter. Only on a test. The twin must have passed with exactly as many cases as
-  the Java test. Cases left out are written as two more fields, their number and the reason.
+- `twin <target>`: the .NET test, `Class.Method` in the unit tests, `scenario/Class.Method`, `timing/Class.Method` or
+  `compat/Class.Method`; `=` is the unit test of the same class and the same method with a capital letter. Only on a test.
+  The twin must have passed with exactly as many cases as the Java test. Cases left out are written as two more fields,
+  their number and the reason.
 - `difference <reason>`: there will be no twin. Only on a test, so that a new Java test does not disappear under its
   class or package.
 

@@ -1,1 +1,8 @@
-odds-feed:com.oddin.oddsfeedsdk.compat	part	base-3
+odds-feed:com.oddin.oddsfeedsdk.compat.ApiUsageTest#codeUsingTheBaselineApiCompilesHere	twin	compat/CompatibilityClientTests.RealActivePartsCompileAndRunAgainst20
+odds-feed:com.oddin.oddsfeedsdk.compat.ApiUsageTest#theGeneratedUsageIsRightForTheBaseline	twin	compat/CompatibilityClientTests.RealPartsCompileAgainst1139AndImplementingClassesAreEnough
+odds-feed:com.oddin.oddsfeedsdk.compat.ApiUsageTest#theOldExamplesCompileHere	difference	the program from the README of 1.1.39 is one of the client's parts, the twins of the other two tests compile it on both sides
+odds-feed:com.oddin.oddsfeedsdk.compat.PublicShapeTest#everyBaselineTypeHasACounterpartOfTheSameShape	twin	compat/RealApiTests.RealFilesHaveNoProblemsAndBaselineHas199Types
+odds-feed:com.oddin.oddsfeedsdk.compat.PublicShapeTest#everyPackageThatWasKotlinIsNullMarked	difference	there is no mark of a whole package to check, the comparison looks at the nullable annotation of every place that has one in 1.1.39
+odds-feed:com.oddin.oddsfeedsdk.compat.PublicShapeTest#everyPublicTypeHereExistedInTheBaseline	difference	a new public type fails the build until a line in PublicAPI.Unshipped.txt names it
+odds-feed:com.oddin.oddsfeedsdk.compat.PublicShapeTest#everyTypeReachableFromTheEntryPointsIsPublicApi	difference	the compiler refuses an internal type in a public member, and a public type needs its line in PublicAPI.Unshipped.txt
+odds-feed:com.oddin.oddsfeedsdk.compat.PublicShapeTest#theListsAboveNameOnlyWhatExists	difference	the twin of everyBaselineTypeHasACounterpartOfTheSameShape reads the lists too and fails on a line that is not in 1.1.39
