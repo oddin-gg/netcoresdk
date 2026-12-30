@@ -1,6 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+    <PackageReference Include="Testcontainers" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="../Oddin.OddsFeedSdk.TestFakes/Oddin.OddsFeedSdk.TestFakes.csproj" />
   </ItemGroup>
 

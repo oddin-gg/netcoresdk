@@ -16,20 +16,7 @@ public static class FeedMessages
     public static string RoutingKey(string message, int nodeId) =>
         RoutingKey(message, nodeId.ToString(CultureInfo.InvariantCulture));
 
-    public static string Stamped(string message, long now, TimeSpan skew)
-    {
-        var match = RootTimestamp.Match(message);
-        if (!match.Success)
-            return message;
-        var timestamp = now + (long)(skew.Ticks / TimeSpan.TicksPerMillisecond);
-        return message[..match.Index]
-            + match.Groups[1].Value
-            + timestamp.ToString(CultureInfo.InvariantCulture)
-            + match.Groups[2].Value
-            + message[(match.Index + match.Length)..];
-    }
-
-    private static string RoutingKey(string message, string node)
+    public static string RoutingKey(string message, string node)
     {
         try
         {
@@ -64,5 +51,18 @@ public static class FeedMessages
         {
             throw new ArgumentException($"not a feed message: {message}", e);
         }
+    }
+
+    public static string Stamped(string message, long now, TimeSpan skew)
+    {
+        var match = RootTimestamp.Match(message);
+        if (!match.Success)
+            return message;
+        var timestamp = now + (long)(skew.Ticks / TimeSpan.TicksPerMillisecond);
+        return message[..match.Index]
+            + match.Groups[1].Value
+            + timestamp.ToString(CultureInfo.InvariantCulture)
+            + match.Groups[2].Value
+            + message[(match.Index + match.Length)..];
     }
 }
