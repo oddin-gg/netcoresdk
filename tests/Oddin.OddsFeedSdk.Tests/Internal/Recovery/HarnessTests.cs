@@ -42,7 +42,7 @@ public class HarnessTests
     }
 
     [Fact]
-    public void TheConstructorWorksWithTheSkeleton()
+    public void TheConstructorBuildsAMachineThatHasAskedForNothing()
     {
         var harness = new Harness();
 
@@ -143,29 +143,29 @@ public class HarnessTests
     }
 
     [Fact]
-    public void AdvanceMovesTheClockBeforeTheTickThrows()
+    public void AdvanceMovesTheClockBeforeTheTick()
     {
         var following = new Harness();
         var start = following.Now();
-        Assert.Throws<NotImplementedException>(() => following.Advance(TimeSpan.FromSeconds(5)));
+        following.Advance(TimeSpan.FromSeconds(5));
         Assert.Equal(start + 5_000, following.Now());
         Assert.Equal(start + 5_000, following.FeedClock.WallMillis());
         Assert.Equal(start + 5_000, following.FeedClock.MonoMillis());
 
-        Assert.Throws<NotImplementedException>(() => following.StepWall(TimeSpan.FromSeconds(5)));
+        following.StepWall(TimeSpan.FromSeconds(5));
         Assert.Equal(start + 10_000, following.Now());
         Assert.Equal(start + 10_000, following.FeedClock.MonoMillis());
 
         var split = new Harness(Harness.Settings(), true);
         var wall = split.Now();
         var mono = split.FeedClock.MonoMillis();
-        Assert.Throws<NotImplementedException>(() => split.StepWall(TimeSpan.FromSeconds(5)));
+        split.StepWall(TimeSpan.FromSeconds(5));
         Assert.Equal(wall + 5_000, split.Now());
         Assert.Equal(mono, split.FeedClock.MonoMillis());
-        Assert.Throws<NotImplementedException>(() => split.AdvanceMono(TimeSpan.FromSeconds(7)));
+        split.AdvanceMono(TimeSpan.FromSeconds(7));
         Assert.Equal(wall + 5_000, split.Now());
         Assert.Equal(mono + 7_000, split.FeedClock.MonoMillis());
-        Assert.Throws<NotImplementedException>(() => split.Advance(TimeSpan.FromSeconds(3)));
+        split.Advance(TimeSpan.FromSeconds(3));
         Assert.Equal(wall + 8_000, split.Now());
         Assert.Equal(mono + 10_000, split.FeedClock.MonoMillis());
     }

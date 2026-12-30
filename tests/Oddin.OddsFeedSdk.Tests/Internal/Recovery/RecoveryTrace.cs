@@ -17,6 +17,7 @@ internal sealed class RecoveryTrace : IOutbox, IRecoveryEvents
     private readonly RecoveryCounters _counters = new();
     private readonly TraceRecorder _recorder;
     private readonly List<int> _sessions = new();
+    private readonly CapturingLogger _log = new();
     private readonly RecoveryMachine _machine;
 
     internal RecoveryTrace()
@@ -26,7 +27,15 @@ internal sealed class RecoveryTrace : IOutbox, IRecoveryEvents
         var statuses = new EventRecoveryStatuses(_feedClock, _counters);
         _recorder = new TraceRecorder(_clock);
         _machine = new RecoveryMachine(
-            producers, Harness.Settings(), this, this, _feedClock, _counters, statuses, new Random(42));
+            producers,
+            Harness.Settings(),
+            this,
+            this,
+            _feedClock,
+            _counters,
+            statuses,
+            new Random(42),
+            new RecoveryLog(_log));
         producers.Listen((id, enabled) =>
         {
             var at = _feedClock.Stamp();
