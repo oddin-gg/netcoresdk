@@ -82,9 +82,42 @@ public class RecoveryActorTests
         var taken = harness.FeedClock.Stamp();
 
         actor.Handle(new Fact.Processed(
-            1, Harness.Pre, taken.Wall, taken.Wall, taken, RecoveryMachine.NewestQueue, 0, taken.Mono));
+            1,
+            Harness.Pre,
+            taken.Wall - 1_000,
+            taken.Wall - 2_000,
+            taken,
+            RecoveryMachine.NewestQueue,
+            0,
+            taken.Mono + 500));
 
-        Assert.Equal(taken.Wall, harness.Machine.Checkpoint(1, Harness.Pre));
+        Assert.Equal(taken.Wall - 2_000, harness.Machine.Checkpoint(1, Harness.Pre));
+        var producer = harness.Producers.GetProducer(Harness.Pre)!;
+        Assert.Equal(taken.Wall - 1_000, producer.GetLastProcessedMessageGenTimestamp());
+        Assert.Equal(taken.Wall, producer.GetLastMessageTimestamp());
+    }
+
+    [Fact]
+    public void AProcessedFactOfARecoverysMessageSaysTheSessionStillHoldsIt()
+    {
+        var split = RecoveryMachineTest.SplitFeedRecoveringLivesOwnGap();
+        var recovery = split.LastSnapshot(Harness.Live);
+        split.Machine.SnapshotComplete(1, Harness.Live, recovery.RequestId);
+        split.RunWithAlives(TimeSpan.FromSeconds(40));
+        Assert.NotEqual(recovery.After, split.TimestampForRecovery(Harness.Live));
+        var taken = split.FeedClock.Stamp();
+
+        new RecoveryActor(split.Machine).Handle(new Fact.Processed(
+            2,
+            Harness.Live,
+            taken.Wall - 1_000,
+            taken.Wall - 2_000,
+            taken,
+            RecoveryMachine.NewestQueue,
+            recovery.RequestId,
+            taken.Mono + 500));
+
+        Assert.Equal(recovery.After, split.TimestampForRecovery(Harness.Live));
     }
 
     [Fact]
@@ -97,9 +130,12 @@ public class RecoveryActorTests
         var taken = harness.FeedClock.Stamp();
 
         actor.Handle(new Fact.SessionAlive(
-            1, Harness.Pre, taken.Wall, taken.Wall, taken, RecoveryMachine.NewestQueue, true));
+            1, Harness.Pre, taken.Wall - 1_000, taken.Wall - 2_000, taken, RecoveryMachine.NewestQueue, true));
 
-        Assert.Equal(taken.Wall, harness.Machine.Checkpoint(1, Harness.Pre));
+        Assert.Equal(taken.Wall - 2_000, harness.Machine.Checkpoint(1, Harness.Pre));
+        Assert.Equal(
+            taken.Wall - 1_000,
+            harness.Producers.GetProducer(Harness.Pre)!.GetLastProcessedMessageGenTimestamp());
     }
 
     [Fact]
