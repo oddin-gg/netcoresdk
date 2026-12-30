@@ -2716,6 +2716,46 @@ public class RecoveryMachineTest
         Assert.True(feed.Producers.IsProducerDown(Harness.Live));
     }
 
+    [Theory]
+    [InlineData(60_000, 300_000, "no snapshot complete within")]
+    [InlineData(300_000, 60_000, "nor anything on its way, within")]
+    public void ARecoveryTimedOutByAnEarlierTickWaitsItsWholeBackoffFromNow(
+        long maxRecoveryMillis, long snapshotCompleteMillis, string reason)
+    {
+        var feed = new Harness(Harness.Settings(
+            TimeSpan.FromMilliseconds(maxRecoveryMillis),
+            TimeSpan.FromMilliseconds(snapshotCompleteMillis)));
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        var recovery = feed.LastSnapshot(Harness.Pre);
+        Assert.Equal(recovery.RequestId, feed.Machine.InFlightRecovery(Harness.Pre));
+
+        // the tick judges by a time 30 s before now, still past the recovery's deadline
+        feed.Clock.Advance(TimeSpan.FromSeconds(60 + 31));
+        long now = feed.Now();
+        feed.Alive(Harness.Pre);
+        feed.Machine.Tick(now - 30_000);
+
+        Assert.Equal(0, feed.Machine.InFlightRecovery(Harness.Pre));
+        Assert.Equal(1, feed.Counters.Failed());
+        Assert.Equal(1, feed.Counters.TimedOut());
+        Assert.Contains(
+            feed.Log.Lines,
+            line => line.Contains(reason, StringComparison.Ordinal)
+                && line.Contains("asked for again in 5000 ms", StringComparison.Ordinal));
+        int asked = feed.Snapshots(Harness.Pre).Count;
+        Assert.Equal(1, asked);
+
+        feed.Clock.Advance(TimeSpan.FromMilliseconds(4_999));
+        feed.Machine.Tick();
+        Assert.Equal(asked, feed.Snapshots(Harness.Pre).Count);
+
+        feed.Clock.Advance(TimeSpan.FromMilliseconds(1));
+        feed.Machine.Tick();
+        Assert.Equal(asked + 1, feed.Snapshots(Harness.Pre).Count);
+    }
+
     [Fact]
     public void AnAliveAfterSilenceResetsTheBackoffAndAsksAgainAtOnce()
     {
