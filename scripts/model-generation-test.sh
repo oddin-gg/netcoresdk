@@ -1,103 +1,92 @@
 #!/usr/bin/env bash
-# Proves the model generation target is incremental and follows the schema files.
+# Proves on a copy of the tree that a clean build generates the model classes, that an unchanged
+# schema does not generate them again, and that a changed input does.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 
 dotnet_command=${DOTNET:-dotnet}
-project=src/Oddin.OddsFeedSdk/Oddin.OddsFeedSdk.csproj
 schema_dir=vendor/oddsfeedschema/schema
 generated_dir=src/Oddin.OddsFeedSdk/obj/Release/net10.0
 messages=$generated_dir/Oddin.OddsFeedSdk.AMQP.Messages.cs
 api=$generated_dir/Oddin.OddsFeedSdk.API.Models.cs
-generator=tools/Oddin.OddsFeedSdk.ModelGenerator/bin/Release/net10.0/Oddin.OddsFeedSdk.ModelGenerator.dll
-generator_obj=tools/Oddin.OddsFeedSdk.ModelGenerator/obj/Release/net10.0/Oddin.OddsFeedSdk.ModelGenerator.dll
 changed_schema=$schema_dir/feed/alive.xsd
 deleted_schema=$schema_dir/feed/bet_stop.xsd
+generator=tools/Oddin.OddsFeedSdk.ModelGenerator/Program.cs
 
-tmp=$(mktemp -d)
-cp "$changed_schema" "$tmp/alive.xsd"
-cp "$deleted_schema" "$tmp/bet_stop.xsd"
+# A copy, so the build that is packed stays as it is. Below the root, where a container sees it too.
+mkdir -p artifacts
+copy=$(mktemp -d "$root/artifacts/model-generation-test.XXXXXX")
+trap 'rm -rf "$copy"' EXIT
+git ls-files -z --cached --others --exclude-standard | tar -c --null -T - | tar -x -C "$copy"
+cd "$copy"
 
-restore() {
-  cp "$tmp/alive.xsd" "$changed_schema"
-  cp "$tmp/bet_stop.xsd" "$deleted_schema"
+fail() {
+  echo "FAIL: $1" >&2
+  exit 1
 }
-cleanup() {
-  restore
-  rm -rf "$tmp"
-}
-trap cleanup EXIT
 
 build() {
-  local log=$tmp/build.log
-  if ! "$dotnet_command" build "$project" --configuration Release --no-restore --nologo > "$log" 2>&1; then
-    cat "$log" >&2
-    echo "FAIL: build failed" >&2
-    exit 1
+  "$dotnet_command" build src/Oddin.OddsFeedSdk/Oddin.OddsFeedSdk.csproj --configuration Release --nologo \
+    > build.log 2>&1
+}
+
+must_build() {
+  if ! build; then
+    cat build.log >&2
+    fail "$1: the build failed"
   fi
 }
 
-# The public API check fails while a schema file is missing; the generator still runs.
-build_allow_failure() {
-  "$dotnet_command" build "$project" --configuration Release --no-restore --nologo > "$tmp/build.log" 2>&1 || true
+times() {
+  stat -c '%n %y' "$messages" "$api"
 }
 
-mtime() {
-  stat -c '%y' "$1"
+# expect_generated <what happened>, expect_untouched <what happened>
+expect_generated() {
+  local file
+  for file in "$messages" "$api"; do
+    [[ $(stat -c '%n %y' "$file") != "$(grep -F "$file " <<< "$before")" ]] || fail "$1: $file was not generated again"
+  done
+  before=$(times)
+}
+expect_untouched() {
+  [[ $(times) == "$before" ]] || fail "$1: the model classes were generated again"
 }
 
-for file in "$messages" "$api" "$generator" "$generator_obj"; do
-  [[ -f "$file" ]] || { echo "FAIL: $file is missing; build the solution first" >&2; exit 1; }
-done
+[[ ! -e $messages && ! -e $api ]] || fail "the copy already has generated files"
+must_build "a clean tree"
+before=$(times)
 
-build
-first_messages=$(mtime "$messages")
-first_api=$(mtime "$api")
+must_build "nothing changed"
+expect_untouched "nothing changed"
 
-build
-if [[ $(mtime "$messages") != "$first_messages" || $(mtime "$api") != "$first_api" ]]; then
-  echo "FAIL: a second build rewrote the generated files" >&2
-  exit 1
-fi
+touch "$changed_schema"
+must_build "a schema file with a new time"
+expect_untouched "a schema file with a new time"
 
-# A changed generator dll writes the generated files again.
-touch "$generator_obj" "$generator"
-build
-if [[ $(mtime "$messages") == "$first_messages" || $(mtime "$api") == "$first_api" ]]; then
-  echo "FAIL: a changed generator dll did not rewrite the generated files" >&2
-  exit 1
-fi
-after_generator_messages=$(mtime "$messages")
-after_generator_api=$(mtime "$api")
+# git archive gives the files the time of the commit, so a refreshed schema can be older than the build.
+printf '\n<!-- changed -->\n' >> "$changed_schema"
+touch -d '2001-01-01' "$changed_schema"
+must_build "a changed schema file with an old time"
+expect_generated "a changed schema file with an old time"
 
-# A changed schema file writes the generated files again.
-printf '\n<!-- model-generation-test -->\n' >> "$changed_schema"
-build
-if [[ $(mtime "$messages") == "$after_generator_messages" || $(mtime "$api") == "$after_generator_api" ]]; then
-  echo "FAIL: a changed schema file did not rewrite the generated files" >&2
-  exit 1
-fi
-restore
-build
-after_change_messages=$(mtime "$messages")
-after_change_api=$(mtime "$api")
+sed -i 's/#pragma warning disable CS8981/&, CS8982/' "$generator"
+must_build "a changed generator"
+expect_generated "a changed generator"
+grep -q 'CS8982' "$messages" || fail "a changed generator: its output is not there"
 
-# A deleted schema file writes them again and removes its classes.
-rm "$deleted_schema"
-build_allow_failure
-if [[ $(mtime "$messages") == "$after_change_messages" || $(mtime "$api") == "$after_change_api" ]]; then
-  echo "FAIL: a deleted schema file did not rewrite the generated files" >&2
-  exit 1
-fi
-if grep -q 'class bet_stop' "$messages"; then
-  echo "FAIL: the deleted schema still has its classes" >&2
-  exit 1
-fi
-restore
-build
-if ! grep -q 'class bet_stop' "$messages"; then
-  echo "FAIL: the restored schema did not bring its classes back" >&2
-  exit 1
-fi
+# The public API check fails while the class is missing; the generator still runs.
+mv "$deleted_schema" deleted.xsd
+! build || fail "a deleted schema file: the public API check let the build pass"
+grep -q 'RS0017' build.log || { cat build.log >&2; fail "a deleted schema file: the build failed for another reason"; }
+expect_generated "a deleted schema file"
+! grep -q 'class bet_stop' "$messages" || fail "a deleted schema file: its class is still there"
+
+mv deleted.xsd "$deleted_schema"
+must_build "a restored schema file"
+expect_generated "a restored schema file"
+grep -q 'class bet_stop' "$messages" || fail "a restored schema file: its class is not there"
+
+echo "ok: the model is generated on a clean build and only when an input changed"
