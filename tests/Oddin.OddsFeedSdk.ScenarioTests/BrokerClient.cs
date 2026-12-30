@@ -12,7 +12,7 @@ namespace Oddin.OddsFeedSdk.ScenarioTests;
 
 internal static class BrokerClient
 {
-    public static ConnectionFactory Factory(BrokerSpace space, bool trustAuthority = true)
+    public static ConnectionFactory Factory(BrokerSpace space)
     {
         return new ConnectionFactory
         {
@@ -26,7 +26,7 @@ internal static class BrokerClient
             {
                 Enabled = true,
                 ServerName = space.Host,
-                CertificateValidationCallback = trustAuthority ? Validate : null,
+                CertificateValidationCallback = Validate,
             },
         };
     }
@@ -70,7 +70,7 @@ internal static class BrokerClient
     public static string EventIdOf(string body) =>
         XDocument.Parse(body).Root!.Attribute("event_id")!.Value;
 
-    private static bool Validate(
+    internal static bool Validate(
         object sender,
         X509Certificate? certificate,
         X509Chain? chain,

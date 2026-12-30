@@ -39,4 +39,18 @@ public class HangGuardTest
 
         Assert.Contains("the answer", error.Message);
     }
+
+    [Fact]
+    public async Task AHangingResultTimesOutWithWhatWasWaitedFor()
+    {
+        var never = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var error = await Assert.ThrowsAsync<TimeoutException>(
+            () => never.Task.OrHang("the answer", TimeSpan.FromMilliseconds(20)));
+        Assert.Contains("the answer", error.Message);
+
+        var timedOut = Task.FromException<int>(new TimeoutException("its own timeout"));
+        var own = await Assert.ThrowsAsync<TimeoutException>(() => timedOut.OrHang("the timed out task"));
+        Assert.Equal("its own timeout", own.Message);
+    }
 }

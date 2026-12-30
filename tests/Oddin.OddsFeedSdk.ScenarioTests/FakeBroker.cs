@@ -24,7 +24,7 @@ public sealed class FakeBroker : IAsyncLifetime
 {
     private const string Image =
         "rabbitmq:4.3.6-management@sha256:cdf40d8cb363d145e377ed88d59696a42386ffe54b30125f10eb128b862eea95";
-    private const string ManagementUser = "management";
+    internal const string ManagementUser = "management";
     private static readonly UnixFileModes ReadAll =
         UnixFileModes.UserRead | UnixFileModes.GroupRead | UnixFileModes.OtherRead;
 

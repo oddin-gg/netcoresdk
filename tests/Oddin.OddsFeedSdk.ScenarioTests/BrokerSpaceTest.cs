@@ -1,5 +1,8 @@
 using System.Globalization;
+using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Xml.Linq;
 using Oddin.OddsFeedSdk.TestFakes;
 using RabbitMQ.Client;
@@ -37,6 +40,34 @@ public class BrokerSpaceTest : ScenarioTest
         unknownOther.UserName = "unknown-" + Guid.NewGuid().ToString("N");
         unknownOther.VirtualHost = other.VirtualHost;
         await AssertRefusedAsync(unknownOther, "ACCESS_REFUSED");
+    }
+
+    [Fact]
+    public async Task ATokenComesWithoutAPasswordAndTheManagementUserWithItsOwn()
+    {
+        var token = BrokerClient.Factory(Broker);
+        token.Password = "wrong";
+        await AssertRefusedAsync(token, "ACCESS_REFUSED");
+
+        var management = BrokerClient.Factory(Broker);
+        management.UserName = FakeBroker.ManagementUser;
+        await AssertRefusedAsync(management, "ACCESS_REFUSED");
+        management.Password = "wrong";
+        await AssertRefusedAsync(management, "ACCESS_REFUSED");
+    }
+
+    [Fact]
+    public async Task TheRoutingKeyIsTheOneOfTheFeed()
+    {
+        await using var connection = await BrokerClient.ConnectAsync(Broker).OrHang("the connection");
+        await using var consumer = await BrokerClient.ConsumeAsync(connection).OrHang("the consumer");
+        var message = BrokerClient.EventMessage("od:match:3");
+
+        await Broker.PublishAsync(message).OrHang("publishing");
+        await Broker.PublishAsync(message, "7").OrHang("publishing to a node");
+
+        Assert.Equal("hi.-.live.odds_change.-.od:match.3.-", (await consumer.NextAsync("the message")).RoutingKey);
+        Assert.Equal("hi.-.live.odds_change.-.od:match.3.7", (await consumer.NextAsync("the one of the node")).RoutingKey);
     }
 
     [Fact]
@@ -92,18 +123,19 @@ public class BrokerSpaceTest : ScenarioTest
     }
 
     [Fact]
-    public async Task AClientThatDoesNotTrustTheAuthorityIsRefused()
+    public async Task TheClientChecksTheNameAndTheAuthorityOfTheBroker()
     {
         await using (var trusted = await BrokerClient.ConnectAsync(Broker).OrHang("the trusted connection"))
             Assert.True(trusted.IsOpen);
 
-        var factory = BrokerClient.Factory(Broker, trustAuthority: false);
+        var otherName = BrokerClient.Factory(Broker);
+        otherName.Ssl.ServerName = "other.invalid";
+        await AssertRefusedAsync(otherName, "certificate");
 
-        var error = await Assert.ThrowsAnyAsync<Exception>(
-            () => factory.CreateConnectionAsync(TestContext.Current.CancellationToken)
-                .OrHang("the untrusted connection"));
-
-        Assert.Contains("certificate", error.ToString(), StringComparison.OrdinalIgnoreCase);
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var foreign = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256)
+            .CreateSelfSigned(DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch.AddYears(100));
+        Assert.False(BrokerClient.Validate(this, foreign, null, SslPolicyErrors.RemoteCertificateChainErrors));
     }
 
     [Fact]

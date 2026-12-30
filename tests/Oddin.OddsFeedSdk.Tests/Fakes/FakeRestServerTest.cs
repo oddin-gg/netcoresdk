@@ -88,6 +88,57 @@ public class FakeRestServerTest
     }
 
     [Fact]
+    public async Task AWaitForTwoRequestsDoesNotEndWithTheFirst()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var api = await FakeRestServer.StartAsync();
+        using var client = TestCertificates.CreateClient();
+        var one = api.AwaitRequestsAsync("GET", Whoami, 1);
+        var two = api.AwaitRequestsAsync("GET", Whoami, 2);
+
+        using var first = await client.GetAsync($"https://{api.ApiHost}{Whoami}?n=1", cancellation);
+        Assert.Single(await one);
+        Assert.False(two.IsCompleted);
+
+        using var second = await client.GetAsync($"https://{api.ApiHost}{Whoami}?n=2", cancellation);
+        Assert.Equal(["n=1", "n=2"], (await two).Select(r => r.Query));
+        Assert.Equal(2, (await api.AwaitRequestsAsync("GET", Whoami, 2)).Count);
+    }
+
+    [Fact]
+    public async Task ARequestIsRecordedOnceItsReplyIsCertain()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var api = await FakeRestServer.StartAsync();
+        using var client = TestCertificates.CreateClient();
+        using var decide = new ManualResetEventSlim(false);
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        api.RespondWith(_ =>
+        {
+            asked.TrySetResult();
+            decide.Wait(cancellation);
+            return null;
+        });
+        api.Respond(Whoami, 503, "down");
+        var seen = api.AwaitRequestAsync("GET", Whoami);
+        var pending = client.GetAsync($"https://{api.ApiHost}{Whoami}", cancellation);
+        try
+        {
+            await asked.Task.OrHang("the question for the reply");
+            Assert.Empty(api.Requests());
+        }
+        finally
+        {
+            decide.Set();
+        }
+
+        await seen;
+        api.Respond(Whoami, 200, "up");
+        using var response = await pending.OrHang("the answer");
+        Assert.Equal(503, (int)response.StatusCode);
+    }
+
+    [Fact]
     public async Task TwoServersDoNotSeeEachOthersRequests()
     {
         var cancellation = TestContext.Current.CancellationToken;

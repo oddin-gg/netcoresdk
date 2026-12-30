@@ -103,7 +103,7 @@ jobs:
         run: >
           dotnet test --project tests/Oddin.OddsFeedSdk.Tests/Oddin.OddsFeedSdk.Tests.csproj
           --configuration Release --no-build --zero-tests-policy strict
-          --coverlet --coverlet-output-format cobertura
+          --coverlet --coverlet-output-format cobertura --coverlet-include "[Oddin.OddsFeedSdk]*"
           --report-xunit-xml --report-xunit-xml-filename unit.xml
           --results-directory coverage-results
         env:

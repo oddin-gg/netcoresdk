@@ -42,6 +42,22 @@ public class FakeFeedStampTest
     }
 
     [Fact]
+    public void ATimestampOfAChildAloneIsLeftAlone()
+    {
+        var message = "<odds_change product=\"2\" event_id=\"od:match:1\"><odds timestamp=\"6\"/></odds_change>";
+        Assert.Equal(message, FeedMessages.Stamped(message, Now, TimeSpan.Zero));
+    }
+
+    [Fact]
+    public void TheRootIsFoundBehindADeclarationAndAComment()
+    {
+        const string head = "<?xml version=\"1.0\"?>\n<!-- <a timestamp=\"1\"> -->\n";
+        Assert.Equal(
+            head + "<alive timestamp = '" + Now + "'/>",
+            FeedMessages.Stamped(head + "<alive timestamp = '5'/>", Now, TimeSpan.Zero));
+    }
+
+    [Fact]
     public void AMessageWithoutATimestampIsLeftAlone()
     {
         var message = "<bet_stop product=\"1\" event_id=\"od:match:7\"/>";
