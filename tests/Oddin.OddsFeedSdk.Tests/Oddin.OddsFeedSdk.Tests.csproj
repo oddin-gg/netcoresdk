@@ -5,6 +5,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="../Oddin.OddsFeedSdk.TestFakes/Oddin.OddsFeedSdk.TestFakes.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
     <None Include="../../java-reference.json" Link="java-reference.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../vendor/oddsfeedschema/schema/**/*.xsd" Link="oddsfeedschema/schema/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../vendor/oddsfeedschema/test/fixtures/**/*.xml" Link="oddsfeedschema/test/fixtures/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

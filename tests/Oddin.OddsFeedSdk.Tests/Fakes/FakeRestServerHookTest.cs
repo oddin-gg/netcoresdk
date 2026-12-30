@@ -1,0 +1,119 @@
+using Oddin.OddsFeedSdk.TestFakes;
+using Xunit;
+
+namespace Oddin.OddsFeedSdk.Tests.Fakes;
+
+public class FakeRestServerHookTest
+{
+    private const string Whoami = "/v1/users/whoami";
+
+    [Fact]
+    public async Task AHookReplyAnswersAndNullLeavesTheRequestToTheRoutes()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var api = await FakeRestServer.StartAsync();
+        using var client = TestCertificates.CreateClient();
+        api.RespondWith(request => request.Path == Whoami ? new Reply(503, "down") : null);
+
+        Assert.Equal(503, await GetAsync(client, api, Whoami, cancellation));
+        Assert.Equal(200, await GetAsync(client, api, "/v1/descriptions/producers", cancellation));
+        Assert.Equal(404, await GetAsync(client, api, "/v1/nowhere", cancellation));
+    }
+
+    [Fact]
+    public async Task AHookBeatsAnOverrideOfTheSamePathButAnOutageBeatsTheHook()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var api = await FakeRestServer.StartAsync();
+        using var client = TestCertificates.CreateClient();
+        api.Respond(Whoami, 418, "teapot");
+        api.RespondWith(_ => new Reply(503, "hook"));
+        Assert.Equal(503, await GetAsync(client, api, Whoami, cancellation));
+
+        api.StartOutage(500);
+        Assert.Equal(500, await GetAsync(client, api, Whoami, cancellation));
+
+        api.EndOutage();
+        api.RespondWith(null);
+        Assert.Equal(418, await GetAsync(client, api, Whoami, cancellation));
+    }
+
+    [Fact]
+    public async Task ReleasingTheStallsEndsAStalledReplyAtOnce()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var api = await FakeRestServer.StartAsync();
+        using var client = TestCertificates.CreateClient();
+        api.Respond(
+            Whoami,
+            new Reply(200, "<response>" + new string('x', 64) + "</response>").StallingMidBody());
+        var answer = client.GetAsync($"https://{api.ApiHost}{Whoami}", cancellation);
+        await api.AwaitRequestAsync("GET", Whoami);
+
+        api.ReleaseStalls();
+
+        using var response = await answer.OrHang("the stalled answer");
+        Assert.Equal(200, (int)response.StatusCode);
+    }
+
+    [Fact]
+    public async Task ClosingStopsTheServerEvenWhenARequestNeverEnds()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var api = await FakeRestServer.StartAsync(TimeSpan.FromMilliseconds(200));
+        using var stuck = new ManualResetEventSlim(false);
+        using var client = TestCertificates.CreateClient();
+        Task<HttpResponseMessage>? pending = null;
+        try
+        {
+            api.RespondWith(_ =>
+            {
+                stuck.Wait(cancellation);
+                return new Reply(200, "late");
+            });
+            pending = client.GetAsync($"https://{api.ApiHost}{Whoami}", cancellation);
+            await api.AwaitRequestAsync("GET", Whoami);
+
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => api.DisposeAsync().AsTask());
+            Assert.Contains("still calling the fake", error.Message);
+
+            await Assert.ThrowsAnyAsync<HttpRequestException>(
+                () => client.GetAsync($"https://{api.ApiHost}{Whoami}", cancellation)
+                    .OrHang("the request to the stopped server"));
+        }
+        finally
+        {
+            stuck.Set();
+            if (pending is not null)
+            {
+                try
+                {
+                    using var response = await pending;
+                }
+                catch (HttpRequestException)
+                {
+                }
+                catch (OperationCanceledException)
+                {
+                }
+            }
+            try
+            {
+                await api.DisposeAsync();
+            }
+            catch (InvalidOperationException)
+            {
+            }
+        }
+    }
+
+    private static async Task<int> GetAsync(
+        HttpClient client,
+        FakeRestServer api,
+        string path,
+        CancellationToken cancellation)
+    {
+        using var response = await client.GetAsync($"https://{api.ApiHost}{path}", cancellation);
+        return (int)response.StatusCode;
+    }
+}

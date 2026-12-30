@@ -1,0 +1,169 @@
+using System.Security.Authentication;
+using Oddin.OddsFeedSdk.TestFakes;
+using Xunit;
+
+namespace Oddin.OddsFeedSdk.Tests.Fakes;
+
+public class FakeRestServerTest
+{
+    private const string Whoami = "/v1/users/whoami";
+
+    [Theory]
+    [InlineData("/v1/users/whoami", "rest/whoami/bookmaker_details.xml")]
+    [InlineData("/v1/descriptions/producers", "rest/producers/producers.xml")]
+    [InlineData("/v1/descriptions/void_reasons", "rest/void_reasons/void_reasons.xml")]
+    [InlineData("/v1/descriptions/heroes", "rest/heroes/heroes.xml")]
+    [InlineData("/v1/descriptions/en/markets", "rest/markets/market_descriptions.xml")]
+    [InlineData("/v1/descriptions/en/markets/1/variants/2", "rest/markets/market_descriptions.xml")]
+    [InlineData("/v1/descriptions/en/match_status", "rest/match_status/match_status_descriptions.xml")]
+    [InlineData("/v1/sports/en/sports", "rest/sports/sports.xml")]
+    [InlineData("/v1/sports/en/sports/1/tournaments", "rest/sport_tournaments/sport_tournaments.xml")]
+    [InlineData("/v1/sports/en/tournaments/1/info", "rest/tournament_info/tournament_info.xml")]
+    [InlineData("/v1/sports/en/sport_events/1/summary", "rest/match_summary/match_summary.xml")]
+    [InlineData("/v1/sports/en/sport_events/1/fixture", "rest/fixtures_fixture/fixtures_fixture.xml")]
+    [InlineData("/v1/sports/en/fixtures/changes", "rest/fixture_changes/fixture_changes.xml")]
+    [InlineData("/v1/sports/en/schedules/1/schedule", "rest/schedule/schedule.xml")]
+    [InlineData("/v1/sports/en/competitors/1/profile", "rest/competitor/competitor_profile.xml")]
+    [InlineData("/v1/sports/en/players/1/profile", "rest/player/player_profile.xml")]
+    [InlineData("/v1/replay", "rest/replay_content/replay_set_content.xml")]
+    [InlineData("/v1/replay/status", "rest/replay_status/player_status.xml")]
+    public async Task EveryRouteAnswersWithItsFixture(string path, string fixture)
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var api = await FakeRestServer.StartAsync();
+        using var client = TestCertificates.CreateClient();
+
+        using var response = await client.GetAsync($"https://{api.ApiHost}{path}", cancellation);
+
+        Assert.Equal(200, (int)response.StatusCode);
+        Assert.Equal(Fixtures.Read(fixture), await response.Content.ReadAsStringAsync(cancellation));
+    }
+
+    [Fact]
+    public async Task AnUnknownPathIs404WithTheNotFoundFixture()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var api = await FakeRestServer.StartAsync();
+        using var client = TestCertificates.CreateClient();
+
+        using var response = await client.GetAsync($"https://{api.ApiHost}/v1/nowhere", cancellation);
+
+        Assert.Equal(404, (int)response.StatusCode);
+        Assert.Equal(
+            Fixtures.Read("rest/error/not_found.xml"),
+            await response.Content.ReadAsStringAsync(cancellation));
+    }
+
+    [Fact]
+    public async Task APostWithoutARuleIs202WithAnEmptyBody()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var api = await FakeRestServer.StartAsync();
+        using var client = TestCertificates.CreateClient();
+
+        using var response = await client.PostAsync($"https://{api.ApiHost}{Whoami}", content: null, cancellation);
+
+        Assert.Equal(202, (int)response.StatusCode);
+        Assert.Equal(string.Empty, await response.Content.ReadAsStringAsync(cancellation));
+    }
+
+    [Fact]
+    public async Task TheQueryAndTheHeadersAreRecorded()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var api = await FakeRestServer.StartAsync();
+        using var client = TestCertificates.CreateClient();
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get,
+            $"https://{api.ApiHost}{Whoami}?lang=en&x=a%20b");
+        request.Headers.TryAddWithoutValidation("X-Test", "hello");
+
+        using var response = await client.SendAsync(request, cancellation);
+        var recorded = await api.AwaitRequestAsync("GET", Whoami);
+
+        Assert.Equal("GET", recorded.Method);
+        Assert.Equal(Whoami, recorded.Path);
+        Assert.Equal("lang=en&x=a%20b", recorded.Query);
+        Assert.Equal("hello", recorded.Headers["x-test"]);
+    }
+
+    [Fact]
+    public async Task TwoServersDoNotSeeEachOthersRequests()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var first = await FakeRestServer.StartAsync();
+        await using var second = await FakeRestServer.StartAsync();
+        using var client = TestCertificates.CreateClient();
+
+        using var response = await client.GetAsync($"https://{first.ApiHost}{Whoami}", cancellation);
+        await first.AwaitRequestAsync("GET", Whoami);
+
+        Assert.Single(first.Requests());
+        Assert.Empty(second.Requests());
+    }
+
+    [Fact]
+    public async Task AClientWithoutTheAuthorityIsRefusedByTls()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var api = await FakeRestServer.StartAsync();
+        using var client = new HttpClient();
+
+        var error = await Assert.ThrowsAsync<HttpRequestException>(
+            () => client.GetAsync($"https://{api.ApiHost}{Whoami}", cancellation));
+
+        Assert.IsAssignableFrom<AuthenticationException>(error.InnerException);
+        Assert.Empty(api.Requests());
+    }
+
+    [Fact]
+    public async Task DisposeEndsAnOpenDelayedAnswerWithoutAnError()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var api = await FakeRestServer.StartAsync();
+        using var client = TestCertificates.CreateClient();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        api.Respond(Whoami, new Reply(200, "<ok/>").After(release.Task));
+        var pending = client.GetAsync($"https://{api.ApiHost}{Whoami}", cancellation);
+        await api.AwaitRequestAsync("GET", Whoami);
+
+        await api.DisposeAsync().AsTask().OrHang("dispose");
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => pending.OrHang("the abandoned answer"));
+    }
+
+    [Fact]
+    public async Task DisposeEndsAnOpenStallWithoutAnError()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var api = await FakeRestServer.StartAsync();
+        using var client = TestCertificates.CreateClient();
+        api.Respond(
+            Whoami,
+            new Reply(200, "<response>" + new string('x', 64) + "</response>").StallingMidBody());
+        var pending = client.GetAsync($"https://{api.ApiHost}{Whoami}", cancellation);
+        await api.AwaitRequestAsync("GET", Whoami);
+
+        await api.DisposeAsync().AsTask().OrHang("dispose");
+
+        try
+        {
+            using var response = await pending.OrHang("the stalled answer");
+        }
+        catch (HttpRequestException)
+        {
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    [Fact]
+    public async Task DisposingTwiceDoesNothingTheSecondTime()
+    {
+        var api = await FakeRestServer.StartAsync();
+
+        await api.DisposeAsync();
+        await api.DisposeAsync();
+    }
+}

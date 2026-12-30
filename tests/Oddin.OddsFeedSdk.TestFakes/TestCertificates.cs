@@ -1,0 +1,98 @@
+using System.Net;
+using System.Net.Security;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+
+namespace Oddin.OddsFeedSdk.TestFakes;
+
+/// <summary>One authority and server certificate per process, made in memory and trusted by CreateClient.</summary>
+public static class TestCertificates
+{
+    private static readonly Lazy<Material> Instance = new(Create, LazyThreadSafetyMode.ExecutionAndPublication);
+
+    public static X509Certificate2 ServerCertificate => Instance.Value.ServerCertificate;
+
+    public static string CertificatePem => Instance.Value.CertificatePem;
+
+    public static string PrivateKeyPem => Instance.Value.PrivateKeyPem;
+
+    public static X509ChainPolicy CreateChainPolicy()
+    {
+        var policy = new X509ChainPolicy
+        {
+            TrustMode = X509ChainTrustMode.CustomRootTrust,
+            RevocationMode = X509RevocationMode.NoCheck,
+        };
+        policy.CustomTrustStore.Add(Instance.Value.Authority);
+        return policy;
+    }
+
+    public static HttpClient CreateClient()
+    {
+        var handler = new SocketsHttpHandler
+        {
+            UseProxy = false,
+            SslOptions = new SslClientAuthenticationOptions
+            {
+                CertificateChainPolicy = CreateChainPolicy(),
+            },
+        };
+        return new HttpClient(handler);
+    }
+
+    private static Material Create()
+    {
+        // Fixed dates keep the material deterministic and avoid reading the clock.
+        var notBefore = new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var notAfter = new DateTimeOffset(2099, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+        using var authorityKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var authorityRequest = new CertificateRequest("CN=fake authority", authorityKey, HashAlgorithmName.SHA256);
+        authorityRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        authorityRequest.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
+        var authority = authorityRequest.CreateSelfSigned(notBefore, notAfter);
+
+        using var serverKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var serverRequest = new CertificateRequest("CN=localhost", serverKey, HashAlgorithmName.SHA256);
+        var names = new SubjectAlternativeNameBuilder();
+        names.AddDnsName("localhost");
+        names.AddIpAddress(IPAddress.Loopback);
+        names.AddIpAddress(IPAddress.IPv6Loopback);
+        serverRequest.CertificateExtensions.Add(names.Build());
+        serverRequest.CertificateExtensions.Add(
+            new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
+        serverRequest.CertificateExtensions.Add(
+            new X509EnhancedKeyUsageExtension(new OidCollection { new Oid("1.3.6.1.5.5.7.3.1") }, false));
+
+        using var issued = serverRequest.Create(authority, notBefore, notAfter, RandomNumberGenerator.GetBytes(16));
+        using var withKey = issued.CopyWithPrivateKey(serverKey);
+        var pfx = withKey.Export(X509ContentType.Pkcs12);
+        // Windows cannot serve TLS with a key that exists in memory only, so the key goes through PKCS #12.
+        var serverCertificate = X509CertificateLoader.LoadPkcs12(pfx, password: null);
+
+        return new Material(
+            authority,
+            serverCertificate,
+            withKey.ExportCertificatePem(),
+            serverKey.ExportPkcs8PrivateKeyPem());
+    }
+
+    private sealed class Material
+    {
+        public Material(X509Certificate2 authority, X509Certificate2 serverCertificate, string certificatePem, string privateKeyPem)
+        {
+            Authority = authority;
+            ServerCertificate = serverCertificate;
+            CertificatePem = certificatePem;
+            PrivateKeyPem = privateKeyPem;
+        }
+
+        public X509Certificate2 Authority { get; }
+
+        public X509Certificate2 ServerCertificate { get; }
+
+        public string CertificatePem { get; }
+
+        public string PrivateKeyPem { get; }
+    }
+}
