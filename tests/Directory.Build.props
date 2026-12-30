@@ -1,0 +1,14 @@
+<Project>
+  <Import Project="../Directory.Build.props" />
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../src/Oddin.OddsFeedSdk/Oddin.OddsFeedSdk.csproj" />
+  </ItemGroup>
+</Project>

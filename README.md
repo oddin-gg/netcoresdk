@@ -1,6 +1,9 @@
 .NET SDK
 ----------------
 
+> **Note:** This branch holds version 2.0 under development and is not released.
+> The released version is on [nuget.org](https://www.nuget.org/packages/Oddin.OddsFeedSdk) and its source is on the `release/1.1` branch.
+
 Purpose of this SDK is to make integration process much smoother and easier. This SDK should take care of all
 connection,
 data binding and other issues related to connection to API and Feed.
