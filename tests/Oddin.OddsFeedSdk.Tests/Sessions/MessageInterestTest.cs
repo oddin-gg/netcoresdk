@@ -50,6 +50,27 @@ public class MessageInterestTest
     }
 
     [Fact]
+    public void SpecificEventsOnlyReadsItsArgumentOnce()
+    {
+        var events = new Queue<URN>(new[] { new URN("od:match:1"), new URN("od:match:2") });
+
+        var interest = MessageInterest.SpecificEventsOnly(Drain(events));
+
+        Assert.Collection(
+            interest.RoutingKeys,
+            key => Assert.Equal("#.od:match.1", key),
+            key => Assert.Equal("#.od:match.2", key));
+    }
+
+    private static IEnumerable<URN> Drain(Queue<URN> events)
+    {
+        while (events.TryDequeue(out var next))
+        {
+            yield return next;
+        }
+    }
+
+    [Fact]
     public void SpecificEventsOnlyBuildsItsRoutingKeys()
     {
         var interest = MessageInterest.SpecificEventsOnly(new[]

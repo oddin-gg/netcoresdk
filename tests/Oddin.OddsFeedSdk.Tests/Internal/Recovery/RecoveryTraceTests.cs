@@ -47,10 +47,10 @@ public class RecoveryTraceTests
 
     private static readonly string[] SameNumberLines =
     {
-        "+0 request snapshot #1 producer=1 name=pre after=none",
-        "+0 request snapshot #2 producer=2 name=live after=none",
-        "+0 event-completed producer=2 event=od:match:2 #2",
-        "+0 cancel #1"
+        "+0 request snapshot #1 producer=2 name=live after=none",
+        "+0 request snapshot #2 producer=1 name=pre after=none",
+        "+0 event-completed producer=2 event=od:match:2 #1",
+        "+0 cancel #2"
     };
 
     [Fact(Skip = "waits for recovery-2")]
@@ -206,8 +206,8 @@ public class RecoveryTraceTests
         var recorder = new TraceRecorder(new HarnessClock(false));
         recorder.Step("same number", () =>
         {
-            recorder.Request(new IOutbox.Call.Snapshot(1, "pre", 1, null));
             recorder.Request(new IOutbox.Call.Snapshot(2, "live", 2, null));
+            recorder.Request(new IOutbox.Call.Snapshot(1, "pre", 1, null));
             recorder.EventRecoveryCompleted(2, new URN("od:match:2"), 2);
             recorder.Cancel(1);
         });
@@ -232,6 +232,18 @@ public class RecoveryTraceTests
         Assert.Contains("step 'second'", difference, StringComparison.Ordinal);
         Assert.Contains("+0 b", difference, StringComparison.Ordinal);
         Assert.Contains("+0 c", difference, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ATraceThatStopsEarlyDiffersAtItsEnd()
+    {
+        var whole = new[] { "== first", "+0 a", "+0 b" };
+        var early = new[] { "== first", "+0 a" };
+
+        const string place = "line 3 in step 'first'";
+        Assert.Equal($"first difference at {place}: expected '+0 b', was '<missing>'", FirstDifference(whole, early));
+        Assert.Equal($"first difference at {place}: expected '<missing>', was '+0 b'", FirstDifference(early, whole));
+        Assert.Null(FirstDifference(whole, whole));
     }
 
     internal static string? FirstDifference(IReadOnlyList<string> expected, IReadOnlyList<string> actual)

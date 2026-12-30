@@ -132,6 +132,21 @@ public class FeedClockTest
             FeedClock.Following(new FakeTimeProvider(DateTimeOffset.FromUnixTimeMilliseconds(2_000))).MonoNanos());
     }
 
+    [Theory]
+    [InlineData(10_000_000L)]
+    [InlineData(24_000_000L)]
+    [InlineData(3L)]
+    public void TheMonotonicSideCountsInTheFrequencyOfTheRawClock(long frequency)
+    {
+        var raw = new FakeTimeProvider(Start) { Frequency = frequency };
+        var clock = FeedClock.Of(raw);
+
+        raw.AddNanos(2 * frequency); // the fake counts in ticks of its frequency
+
+        Assert.Equal(2_001, clock.MonoMillis());
+        Assert.Equal(2_001 * Milli, clock.MonoNanos());
+    }
+
     private sealed class FakeTimeProvider : TimeProvider
     {
         private long _nanos;
@@ -139,7 +154,9 @@ public class FeedClockTest
 
         internal FakeTimeProvider(DateTimeOffset wall) => _wall = wall;
 
-        public override long TimestampFrequency => 1_000_000_000L;
+        internal long Frequency { get; init; } = 1_000_000_000L;
+
+        public override long TimestampFrequency => Frequency;
 
         public override long GetTimestamp() => _nanos;
 

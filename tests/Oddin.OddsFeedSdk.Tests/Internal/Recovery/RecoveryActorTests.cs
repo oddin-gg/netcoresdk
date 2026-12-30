@@ -73,6 +73,15 @@ public class RecoveryActorTests
 
         Assert.Equal(method is null ? typeof(RecoveryActor) : typeof(RecoveryMachine), thrown.TargetSite?.DeclaringType);
         Assert.Equal(method ?? nameof(RecoveryActor.Handle), thrown.TargetSite?.Name);
+        if (method is not null)
+        {
+            // a shorter overload would drop a part of the fact
+            var longest = typeof(RecoveryMachine)
+                .GetMethods(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)
+                .Where(candidate => candidate.Name == method)
+                .Max(candidate => candidate.GetParameters().Length);
+            Assert.Equal(longest, thrown.TargetSite?.GetParameters().Length);
+        }
     }
 
     internal static Type[] FactTypes(Assembly assembly)
