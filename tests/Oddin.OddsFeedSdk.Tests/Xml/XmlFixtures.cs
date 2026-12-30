@@ -34,6 +34,17 @@ internal static class XmlFixtures
         List<string> unknown,
         List<string> validationErrors)
     {
+        using var stream = File.OpenRead(fixture);
+        return Deserialize(stream, serializer, schema, unknown, validationErrors);
+    }
+
+    public static object Deserialize(
+        Stream fixture,
+        XmlSerializer serializer,
+        XmlSchemaSet schema,
+        List<string> unknown,
+        List<string> validationErrors)
+    {
         var settings = new XmlReaderSettings
         {
             DtdProcessing = DtdProcessing.Prohibit,
@@ -41,6 +52,7 @@ internal static class XmlFixtures
             ValidationType = ValidationType.Schema,
             Schemas = schema,
         };
+        settings.ValidationFlags |= XmlSchemaValidationFlags.ReportValidationWarnings;
         settings.ValidationEventHandler += (_, e) => validationErrors.Add(e.Message);
         var events = new XmlDeserializationEvents
         {

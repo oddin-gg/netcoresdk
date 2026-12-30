@@ -35,7 +35,7 @@ public class GeneratedModelTests
     [Fact]
     public void AnUnknownEnumerationTextIsReadAsItsText()
     {
-        var message = Deserialize<errorResponse>("<response response_code=\"SOMETHING_NEW\"/>");
+        var message = Deserialize<producers>("<producers response_code=\"SOMETHING_NEW\"/>");
 
         Assert.Equal("SOMETHING_NEW", message.response_code);
     }

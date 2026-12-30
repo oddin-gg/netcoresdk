@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Proves on a copy of the tree that a clean build generates the model classes, that an unchanged
-# schema does not generate them again, and that a changed input does.
+# schema does not generate them again, that a changed schema, generator or generator library does,
+# and that no generator file lands in the output of a build with Platform, --artifacts-path or -o.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -28,15 +29,36 @@ fail() {
 }
 
 build() {
-  "$dotnet_command" build src/Oddin.OddsFeedSdk/Oddin.OddsFeedSdk.csproj --configuration Release --nologo \
+  local project=src/Oddin.OddsFeedSdk/Oddin.OddsFeedSdk.csproj
+  if [[ $# -gt 0 && $1 == *.csproj ]]; then
+    project=$1
+    shift
+  fi
+  "$dotnet_command" build "$project" --configuration Release --nologo "$@" \
     > build.log 2>&1
 }
 
 must_build() {
-  if ! build; then
+  local what=$1
+  shift
+  if ! build "$@"; then
     cat build.log >&2
-    fail "$1: the build failed"
+    fail "$what: the build failed"
   fi
+}
+
+# no_generator_files <output directory> <what happened>
+no_generator_files() {
+  [[ -f "$1/Oddin.OddsFeedSdk.dll" ]] || fail "$2: $1 has no Oddin.OddsFeedSdk.dll"
+  local found
+  found=$(find "$1" \( -name 'Oddin.OddsFeedSdk.ModelGenerator*' -o -name 'XmlSchemaClassGenerator*' \))
+  [[ -z "$found" ]] || fail "$2: generator files in $1: $found"
+}
+
+clean() {
+  rm -rf src/Oddin.OddsFeedSdk/bin src/Oddin.OddsFeedSdk/obj \
+    tools/Oddin.OddsFeedSdk.ModelGenerator/bin tools/Oddin.OddsFeedSdk.ModelGenerator/obj \
+    tests/Oddin.OddsFeedSdk.TimingTests/bin tests/Oddin.OddsFeedSdk.TimingTests/obj
 }
 
 times() {
@@ -57,6 +79,7 @@ expect_untouched() {
 
 [[ ! -e $messages && ! -e $api ]] || fail "the copy already has generated files"
 must_build "a clean tree"
+no_generator_files src/Oddin.OddsFeedSdk/bin/Release/net10.0 "a clean tree"
 before=$(times)
 
 must_build "nothing changed"
@@ -66,7 +89,7 @@ touch "$changed_schema"
 must_build "a schema file with a new time"
 expect_untouched "a schema file with a new time"
 
-# git archive gives the files the time of the commit, so a refreshed schema can be older than the build.
+# A schema file can be older than the build, for example one unpacked from an archive.
 printf '\n<!-- changed -->\n' >> "$changed_schema"
 touch -d '2001-01-01' "$changed_schema"
 must_build "a changed schema file with an old time"
@@ -76,6 +99,15 @@ sed -i 's/#pragma warning disable CS8981/&, CS8982/' "$generator"
 must_build "a changed generator"
 expect_generated "a changed generator"
 grep -q 'CS8982' "$messages" || fail "a changed generator: its output is not there"
+
+# Same size and time, so the generator's build does not restore the library.
+library=tools/Oddin.OddsFeedSdk.ModelGenerator/bin/Release/net10.0/XmlSchemaClassGenerator.dll
+cp -p "$library" library.orig
+LC_ALL=C sed -i 's/This program cannot be run in DOS mode/This program cannot be run in DOS MODE/' "$library"
+grep -q 'This program cannot be run in DOS MODE' "$library" || fail "a changed generator library: the change is not there"
+touch -r library.orig "$library"
+must_build "a changed generator library"
+expect_generated "a changed generator library"
 
 # The public API check fails while the class is missing; the generator still runs.
 mv "$deleted_schema" deleted.xsd
@@ -89,4 +121,18 @@ must_build "a restored schema file"
 expect_generated "a restored schema file"
 grep -q 'class bet_stop' "$messages" || fail "a restored schema file: its class is not there"
 
-echo "ok: the model is generated on a clean build and only when an input changed"
+# Clean builds, so an old generator in the copy cannot hide a wrong path.
+clean
+must_build "a clean build with Platform=x64" tests/Oddin.OddsFeedSdk.TimingTests/Oddin.OddsFeedSdk.TimingTests.csproj -p:Platform=x64
+no_generator_files src/Oddin.OddsFeedSdk/bin/x64/Release/net10.0 "a clean build with Platform=x64"
+no_generator_files tests/Oddin.OddsFeedSdk.TimingTests/bin/x64/Release/net10.0 "a clean build with Platform=x64"
+
+clean
+must_build "a clean build with --artifacts-path" --artifacts-path "$copy/out"
+no_generator_files out/bin/Oddin.OddsFeedSdk/release "a clean build with --artifacts-path"
+
+clean
+must_build "a clean build with -o" -o "$copy/output"
+no_generator_files "$copy/output" "a clean build with -o"
+
+echo "ok: the model is generated on a clean build and only when an input changed, and no generator file is in the output"
