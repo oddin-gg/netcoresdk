@@ -57,7 +57,11 @@ internal abstract record Fact
 
     internal sealed record Connection(bool Up) : Fact;
 
-    internal sealed record Answered(long RequestId, RequestOutcome Outcome) : Fact;
+    /// <summary>
+    /// <see cref="At"/> is the monotonic time in milliseconds at which the API's answer reached the worker,
+    /// however late the actor handles it.
+    /// </summary>
+    internal sealed record Answered(long RequestId, RequestOutcome Outcome, long At) : Fact;
 
     /// <summary>
     /// A reset done; <see cref="Replaced"/> false when the workers would not take it. <see cref="Ended"/>

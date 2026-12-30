@@ -98,7 +98,7 @@ internal sealed class RecoveryTrace : IOutbox, IRecoveryEvents
             session, producer, _clock.GetUtcNow().ToUnixTimeMilliseconds(), _feedClock.Stamp(), true);
 
     internal void Accept(long requestId)
-        => _machine.Answered(requestId, new RequestOutcome.Accepted(null));
+        => _machine.Answered(requestId, new RequestOutcome.Accepted(null), _feedClock.MonoMillis());
 
     internal void SnapshotComplete(int session, long producer, long requestId)
         => _machine.SnapshotComplete(session, producer, requestId);

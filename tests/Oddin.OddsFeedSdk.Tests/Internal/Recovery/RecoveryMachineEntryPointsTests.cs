@@ -53,7 +53,7 @@ public class RecoveryMachineEntryPointsTests
         ("StateEpoch", new[] { typeof(long) }),
         ("ProducerDisabled", new[] { typeof(long) }),
         ("ProducerEnabled", new[] { typeof(long) }),
-        ("Answered", new[] { typeof(long), typeof(RequestOutcome) }),
+        ("Answered", new[] { typeof(long), typeof(RequestOutcome), typeof(long) }),
         ("RecoverEvent", new[] { typeof(long), typeof(URN), typeof(bool), typeof(TaskCompletionSource<long?>) }),
         ("PendingCompletions", Type.EmptyTypes),
         ("Tick", new[] { typeof(long) }),

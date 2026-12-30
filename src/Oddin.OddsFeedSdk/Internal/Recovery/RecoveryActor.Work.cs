@@ -104,12 +104,15 @@ internal sealed partial class RecoveryActor
         private async Task SendAsync(IOutbox.Call call, CancellationTokenSource cancellation)
         {
             RequestOutcome outcome;
+            long at;
             try
             {
                 outcome = await _actor._requests.SendAsync(call, cancellation.Token).ConfigureAwait(false);
+                at = _actor._clock.MonoMillis();
             }
             catch (Exception e)
             {
+                at = _actor._clock.MonoMillis();
                 outcome = new RequestOutcome.Failed(null, e.Message);
             }
             finally
@@ -117,7 +120,7 @@ internal sealed partial class RecoveryActor
                 RemoveCall(call.RequestId, cancellation);
             }
 
-            _actor.PostEssential(new Fact.Answered(call.RequestId, outcome));
+            _actor.PostEssential(new Fact.Answered(call.RequestId, outcome, at));
         }
 
         private void RemoveCall(long requestId, CancellationTokenSource cancellation)
