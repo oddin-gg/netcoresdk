@@ -44,16 +44,21 @@ public class FakeRestServerHookTest
         var cancellation = TestContext.Current.CancellationToken;
         await using var api = await FakeRestServer.StartAsync();
         using var client = TestCertificates.CreateClient();
-        api.Respond(
-            Whoami,
-            new Reply(200, "<response>" + new string('x', 64) + "</response>").StallingMidBody());
-        var answer = client.GetAsync($"https://{api.ApiHost}{Whoami}", cancellation);
-        await api.AwaitRequestAsync("GET", Whoami);
+        var whole = "<response>" + new string('x', 64) + "</response>";
+        api.Respond(Whoami, new Reply(200, whole).StallingMidBody());
+        using var response = await client.GetAsync(
+            $"https://{api.ApiHost}{Whoami}",
+            HttpCompletionOption.ResponseHeadersRead,
+            cancellation).OrHang("the headers");
+        Assert.Equal(200, (int)response.StatusCode);
+        var body = response.Content.ReadAsStringAsync(cancellation);
+        // Another request goes there and back meanwhile: a body that did not stall would be here by now.
+        using var other = await client.GetAsync($"https://{api.ApiHost}/other", cancellation);
+        Assert.False(body.IsCompleted);
 
         api.ReleaseStalls();
 
-        using var response = await answer.OrHang("the stalled answer");
-        Assert.Equal(200, (int)response.StatusCode);
+        Assert.Equal(whole, await body.OrHang("the rest of the body"));
     }
 
     [Fact]
@@ -74,7 +79,7 @@ public class FakeRestServerHookTest
             pending = client.GetAsync($"https://{api.ApiHost}{Whoami}", cancellation);
             await api.AwaitRequestAsync("GET", Whoami);
 
-            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => api.DisposeAsync().AsTask());
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => api.DisposeAsync().AsTask().OrHang("the dispose"));
             Assert.Contains("still calling the fake", error.Message);
 
             await Assert.ThrowsAnyAsync<HttpRequestException>(

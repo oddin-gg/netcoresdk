@@ -32,6 +32,8 @@ public class FakeRestServerFaultTest
 
         var pending = client.GetAsync($"https://{api.ApiHost}{Whoami}", cancellation);
         await api.AwaitRequestAsync("GET", Whoami);
+        // Another request goes there and back meanwhile: an answer that did not wait would be here by now.
+        using var other = await client.GetAsync($"https://{api.ApiHost}/other", cancellation);
         Assert.False(pending.IsCompleted);
 
         release.SetResult();
@@ -80,7 +82,7 @@ public class FakeRestServerFaultTest
         HttpIOException? error = null;
         try
         {
-            await response.Content.ReadAsStringAsync(cancellation);
+            await response.Content.ReadAsStringAsync(cancellation).OrHang("the cut body");
         }
         catch (HttpIOException e)
         {

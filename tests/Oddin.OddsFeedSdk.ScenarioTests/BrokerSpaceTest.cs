@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net.Sockets;
 using System.Xml.Linq;
 using Oddin.OddsFeedSdk.TestFakes;
 using RabbitMQ.Client;
@@ -115,8 +116,11 @@ public class BrokerSpaceTest : ScenarioTest
         await other.DisposeAsync().AsTask().OrHang("the dispose");
 
         Assert.Equal(404, (await _broker.SendAsync(HttpMethod.Get, virtualHost).OrHang("the virtual host")).Status);
-        await Assert.ThrowsAnyAsync<Exception>(
-            () => BrokerClient.ConnectAsync(other).OrHang("the connection to the old relay"));
+        using var client = new TcpClient();
+        var refused = await Assert.ThrowsAsync<SocketException>(
+            () => client.ConnectAsync(other.Host, other.Port, TestContext.Current.CancellationToken).AsTask()
+                .OrHang("the connection to the old relay"));
+        Assert.Equal(SocketError.ConnectionRefused, refused.SocketErrorCode);
         var oldToken = BrokerClient.Factory(Broker);
         oldToken.UserName = other.Token;
         await AssertRefusedAsync(oldToken, "ACCESS_REFUSED");

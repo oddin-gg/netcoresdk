@@ -74,7 +74,9 @@ public sealed class FakeBroker : IAsyncLifetime
                     ReadAll)
                 .WithPortBinding(5671, true)
                 .WithPortBinding(15672, true)
-                .WithWaitStrategy(Wait.ForUnixContainer().UntilMessageIsLogged("Server startup complete"))
+                .WithWaitStrategy(Wait.ForUnixContainer().UntilMessageIsLogged(
+                    "Server startup complete",
+                    wait => wait.WithTimeout(TimeSpan.FromMinutes(2))))
                 .Build();
             try
             {
@@ -240,7 +242,6 @@ public sealed class FakeBroker : IAsyncLifetime
             auth_http.vhost_path = {auth}/vhost
             auth_http.resource_path = {auth}/resource
             auth_http.topic_path = {auth}/topic
-            heartbeat = 2
             """;
     }
 
