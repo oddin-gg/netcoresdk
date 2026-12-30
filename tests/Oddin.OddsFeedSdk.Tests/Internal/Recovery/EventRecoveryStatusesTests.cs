@@ -22,15 +22,39 @@ public class EventRecoveryStatusesTests
     }
 
     [Fact]
-    public void ConstructorsThrowNotImplemented()
+    public void WithNothingKeptATickHasNothingToForget()
     {
-        var clock = FeedClock.Following(new FixedTimeProvider());
-        var counters = new RecoveryCounters();
+        var statuses = new EventRecoveryStatuses(FeedClock.Following(new FixedTimeProvider()), new RecoveryCounters());
 
-        Assert.Throws<NotImplementedException>(() => new EventRecoveryStatuses(clock, counters));
-        Assert.Throws<NotImplementedException>(() => new EventRecoveryStatuses(clock, counters, 10));
+        statuses.Expire(long.MaxValue);
+
+        Assert.Equal(0, statuses.Size());
+    }
+
+    [Fact]
+    public void WithAStatusKeptForgettingIsNotWrittenYet()
+    {
+        var status = EventRecoveryStatus.Pending(1, 2, new URN("od:match:1"), DateTimeOffset.UnixEpoch);
+        var kept = new Dictionary<long, EventRecoveryStatuses.Kept> { [1] = new(status, 0) };
+        var statuses = new EventRecoveryStatuses(
+            FeedClock.Following(new FixedTimeProvider()), new RecoveryCounters(), 10, kept);
+
+        Assert.Equal(1, statuses.Size());
+        Assert.Throws<NotImplementedException>(() => statuses.Expire(0));
+    }
+
+    [Fact]
+    public void WhatTheEventRecoveriesNeedIsNotWrittenYet()
+    {
+        var statuses = new EventRecoveryStatuses(
+            FeedClock.Following(new FixedTimeProvider()), new RecoveryCounters(), 10);
+
+        Assert.Throws<NotImplementedException>(() => statuses.Get(1));
+        Assert.Throws<NotImplementedException>(statuses.Abandon);
         Assert.Throws<NotImplementedException>(
-            () => new EventRecoveryStatuses(clock, counters, 10, new Dictionary<long, EventRecoveryStatuses.Kept>()));
+            () => statuses.Pending(1, 2, new URN("od:match:1"), DateTimeOffset.UnixEpoch));
+        Assert.Throws<NotImplementedException>(
+            () => statuses.Ended(1, EventRecoveryStatus.State.Failed, DateTimeOffset.UnixEpoch, null, 0));
     }
 
     [Fact]
