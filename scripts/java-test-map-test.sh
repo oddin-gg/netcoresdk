@@ -224,6 +224,15 @@ fresh
 insert_row "$d/java-tests/map/mod.com.example.tsv" $'mod:com.example.sub.GammaTest\tpart\tfeed-1'
 run_case "key in another package file" 1 "another package" "$d" rules
 
+fresh
+insert_row "$d/java-tests/map/mod.com.example.tsv" $'mod:com.example.sub.GammaTest#four\tpart\tfeed-1'
+run_case "test key in another package file" 1 "another package" "$d" rules
+
+fresh
+rm "$d/java-tests/map/mod.com.example.sub.tsv"
+insert_row "$d/java-tests/map/mod.com.example.tsv" $'mod:com.example.sub\tpart\tfeed-1'
+run_case "package row in parent package file" 1 "package row belongs to another package file" "$d" rules
+
 # Malformed rows and files.
 fresh
 insert_row "$d/java-tests/map/mod.com.example.sub.tsv" $'mod:com.example.sub\tpart'
@@ -404,6 +413,62 @@ fresh
 printf 'bogus\tmod:com.example.AlphaTest\taabbccddeeff\n' >> "$d/java-tests/list.tsv"
 run_case "list unknown kind" 1 "unknown row kind" "$d" rules
 
+fresh
+edit_file "$d/java-tests/list.tsv" $'# commit 1111111111111111111111111111111111111111' $'# commit 1111111111111111111111111111111111111111\n# commit 1111111111111111111111111111111111111111'
+run_case "list two commit headers" 1 "more than one '# commit' header" "$d" rules
+
+fresh
+printf '\n' >> "$d/java-tests/list.tsv"
+run_case "list empty line" 1 "empty line" "$d" rules
+
+fresh
+printf 'class\tmod:com.example.Extra\n' >> "$d/java-tests/list.tsv"
+run_case "list class row field count" 1 "class row has 2 fields, expected 3" "$d" rules
+
+fresh
+printf 'class\tmod:com.example.Empty\t\n' >> "$d/java-tests/list.tsv"
+run_case "list empty class value" 1 "empty value in class row" "$d" rules
+
+fresh
+printf 'class\tbadkey\taabbccddeeff\n' >> "$d/java-tests/list.tsv"
+run_case "list malformed class key" 1 "malformed class key" "$d" rules
+
+fresh
+printf 'class\tmod:com.example.AlphaTest\taabbccddeeff\n' >> "$d/java-tests/list.tsv"
+run_case "list duplicate class key" 1 "class key appears twice" "$d" rules
+
+fresh
+printf 'test\tmod:com.example.AlphaTest#bad\t1\t-\n' >> "$d/java-tests/list.tsv"
+run_case "list test row field count" 1 "test row has 4 fields, expected 5" "$d" rules
+
+fresh
+printf 'test\tmod:com.example.AlphaTest#bad\t1\t-\t\n' >> "$d/java-tests/list.tsv"
+run_case "list empty test value" 1 "empty value in test row" "$d" rules
+
+fresh
+printf 'test\tmod:com.example.AlphaTest#bad\t0\t-\taabbccddeeff\n' >> "$d/java-tests/list.tsv"
+run_case "list cases not positive" 1 "cases '0' is not a positive integer" "$d" rules
+
+fresh
+printf 'test\tbadkey\t1\t-\taabbccddeeff\n' >> "$d/java-tests/list.tsv"
+run_case "list malformed test key" 1 "malformed test key" "$d" rules
+
+fresh
+printf 'test\tmod:com.example.AlphaTest#one\t1\t-\taabbccddeeff\n' >> "$d/java-tests/list.tsv"
+run_case "list duplicate test key" 1 "test key appears twice" "$d" rules
+
+fresh
+printf 'test\tmod:com.example.MissingTest#one\t1\t-\taabbccddeeff\n' >> "$d/java-tests/list.tsv"
+run_case "list test without class row" 1 "test has no class row in list.tsv" "$d" rules
+
+fresh
+remove_row "$d/java-tests/list.tsv" '# commit'
+run_case "list missing header" 1 "missing '# commit <sha>' header" "$d" rules
+
+fresh
+edit_file "$d/java-tests/list.tsv" '# commit 1111111111111111111111111111111111111111' '# commit 1111'
+run_case "list bad commit header" 1 "header commit '1111' is not 40 lowercase hex" "$d" rules
+
 # run: report structure.
 fresh
 edit_file "$d/unit.xml" 'Oddin.OddsFeedSdk.Tests.dll' 'Oddin.OddsFeedSdk.ScenarioTests.dll'
@@ -477,6 +542,20 @@ edit_file "$d/unit.xml" '<reason>waits for feed-1</reason>' '<reason>waits for f
 run_case "run skip reason extra text" 1 "unknown part" "$d" run unit "$d/unit.xml"
 
 fresh
+edit_file "$d/unit.xml" $'    </collection>' $'      <test id="9" name="Oddin.OddsFeedSdk.Tests.OtherTest.Some" type="Oddin.OddsFeedSdk.Tests.OtherTest" method="Some" result="Error" />\n    </collection>'
+run_case "run unknown result" 1 "unknown result 'Error'" "$d" run unit "$d/unit.xml"
+
+fresh
+edit_file "$d/java-tests/map/mod.com.example.tsv" $'mod:com.example.AlphaTest#two\ttwin\tAlphaTest.Two\t1\tone case left out' $'mod:com.example.AlphaTest#two\ttwin\tAlphaTest.Two'
+edit_file "$d/unit.xml" $'    </collection>' $'      <test id="9" name="Oddin.OddsFeedSdk.Tests.AlphaTest.Two" type="Oddin.OddsFeedSdk.Tests.AlphaTest" method="Two" result="Skip"><reason>waits for feed-1</reason></test>\n    </collection>'
+run_case "run two results one name second skipped" 1 "twin result is Skip, expected Pass" "$d" run unit "$d/unit.xml"
+
+fresh
+edit_file "$d/java-tests/map/mod.com.example.tsv" $'mod:com.example.AlphaTest#two\ttwin\tAlphaTest.Two\t1\tone case left out' $'mod:com.example.AlphaTest#two\ttwin\tAlphaTest.Two'
+edit_file "$d/unit.xml" $'    </collection>' $'      <test id="9" name="Oddin.OddsFeedSdk.Tests.AlphaTest.Two" type="Oddin.OddsFeedSdk.Tests.AlphaTest" method="Two" result="Fail" />\n    </collection>'
+run_case "run two results one name second failed" 1 "twin result is Fail, expected Pass" "$d" run unit "$d/unit.xml"
+
+fresh
 edit_file "$d/unit.xml" $'method="One" result="Pass" />' $'method="One" result="Skip"><reason>waits for feed-1</reason></test>'
 run_case "run twin skip is not pass" 1 "expected Pass" "$d" run unit "$d/unit.xml"
 
@@ -504,6 +583,34 @@ EOF
 run_case "run scenario target" 0 "" "$d" run scenario "$d/scenario.xml"
 
 fresh
+edit_file "$d/java-tests/map/mod.com.example.tsv" $'mod:com.example.AlphaTest#one\ttwin\t=' $'mod:com.example.AlphaTest#one\ttwin\tscenario/AlphaTest.One'
+cat > "$d/scenario.xml" <<'EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<assemblies schema-version="3">
+  <assembly name="/build/Oddin.OddsFeedSdk.ScenarioTests.dll">
+    <collection name="Test collection">
+      <test id="1" name="Oddin.OddsFeedSdk.ScenarioTests.OtherTest.Some" type="Oddin.OddsFeedSdk.ScenarioTests.OtherTest" method="Some" result="Pass" />
+    </collection>
+  </assembly>
+</assemblies>
+EOF
+run_case "run scenario twin missing result" 1 "no result for AlphaTest.One" "$d" run scenario "$d/scenario.xml"
+
+fresh
+edit_file "$d/java-tests/map/mod.com.example.tsv" $'mod:com.example.AlphaTest#one\ttwin\t=' $'mod:com.example.AlphaTest#one\ttwin\tscenario/AlphaTest.One'
+cat > "$d/scenario.xml" <<'EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<assemblies schema-version="3">
+  <assembly name="/build/Oddin.OddsFeedSdk.ScenarioTests.dll">
+    <collection name="Test collection">
+      <test id="1" name="Oddin.OddsFeedSdk.ScenarioTests.AlphaTest.One" type="Oddin.OddsFeedSdk.ScenarioTests.AlphaTest" method="One" result="Fail" />
+    </collection>
+  </assembly>
+</assemblies>
+EOF
+run_case "run scenario twin result fail" 1 "twin result is Fail, expected Pass" "$d" run scenario "$d/scenario.xml"
+
+fresh
 edit_file "$d/java-tests/map/mod.com.example.tsv" $'mod:com.example.AlphaTest#one\ttwin\t=' $'mod:com.example.AlphaTest#one\ttwin\ttiming/AlphaTest.One'
 cat > "$d/timing.xml" <<'EOF'
 <?xml version="1.0" encoding="utf-8"?>
@@ -516,6 +623,34 @@ cat > "$d/timing.xml" <<'EOF'
 </assemblies>
 EOF
 run_case "run timing target" 0 "" "$d" run timing "$d/timing.xml"
+
+fresh
+edit_file "$d/java-tests/map/mod.com.example.tsv" $'mod:com.example.AlphaTest#one\ttwin\t=' $'mod:com.example.AlphaTest#one\ttwin\ttiming/AlphaTest.One'
+cat > "$d/timing.xml" <<'EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<assemblies schema-version="3">
+  <assembly name="/build/Oddin.OddsFeedSdk.TimingTests.dll">
+    <collection name="Test collection">
+      <test id="1" name="Oddin.OddsFeedSdk.TimingTests.OtherTest.Some" type="Oddin.OddsFeedSdk.TimingTests.OtherTest" method="Some" result="Pass" />
+    </collection>
+  </assembly>
+</assemblies>
+EOF
+run_case "run timing twin missing result" 1 "no result for AlphaTest.One" "$d" run timing "$d/timing.xml"
+
+fresh
+edit_file "$d/java-tests/map/mod.com.example.tsv" $'mod:com.example.AlphaTest#one\ttwin\t=' $'mod:com.example.AlphaTest#one\ttwin\ttiming/AlphaTest.One'
+cat > "$d/timing.xml" <<'EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<assemblies schema-version="3">
+  <assembly name="/build/Oddin.OddsFeedSdk.TimingTests.dll">
+    <collection name="Test collection">
+      <test id="1" name="Oddin.OddsFeedSdk.TimingTests.AlphaTest.One" type="Oddin.OddsFeedSdk.TimingTests.AlphaTest" method="One" result="Fail" />
+    </collection>
+  </assembly>
+</assemblies>
+EOF
+run_case "run timing twin result fail" 1 "twin result is Fail, expected Pass" "$d" run timing "$d/timing.xml"
 
 fresh
 edit_file "$d/java-tests/map/mod.com.example.tsv" $'mod:com.example.AlphaTest#one\ttwin\t=' $'mod:com.example.AlphaTest#one\ttwin\tcompat/AlphaTest.One'

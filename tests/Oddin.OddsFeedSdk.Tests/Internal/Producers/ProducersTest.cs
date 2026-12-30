@@ -42,6 +42,9 @@ public class ProducersTest
         var producers = new ProducersType(Fixture(liveActive: false), new FixedTimeProvider(Now));
         Assert.Equal(new List<long> { 1, 2 }, producers.GetAvailableProducers().Keys);
         Assert.Equal(new List<long> { 1 }, producers.GetActiveProducers().Keys);
+        var live = producers.GetAvailableProducers()[2];
+        Assert.False(live.IsAvailable());
+        Assert.False(live.IsEnabled());
         Assert.False(producers.IsProducerEnabled(2), "an inactive producer starts disabled");
 
         // available is what the list says; enabled is the client's

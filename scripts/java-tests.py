@@ -15,6 +15,8 @@ LIST_PATH = os.path.join(ROOT, "java-tests", "list.tsv")
 REFERENCE_PATH = os.path.join(ROOT, "java-reference.json")
 
 TEST_ANNOTATIONS = {"Test", "ParameterizedTest"}
+OTHER_TEST_ANNOTATIONS = {"RepeatedTest", "TestFactory", "TestTemplate"}
+COUNTED_TEST_ANNOTATIONS = TEST_ANNOTATIONS | OTHER_TEST_ANNOTATIONS
 SOURCE_ANNOTATIONS = {
     "ValueSource",
     "CsvSource",
@@ -25,13 +27,15 @@ SOURCE_ANNOTATIONS = {
     "MethodSource",
 }
 FORBIDDEN_EXACT = {
-    "TestFactory",
-    "RepeatedTest",
-    "TestTemplate",
     "Nested",
     "ArgumentsSource",
     "CsvFileSource",
     "FieldSource",
+} | OTHER_TEST_ANNOTATIONS
+# The attributes that are known; any other asks for a manual count.
+SOURCE_ATTRS = {
+    "CsvSource": {"value", "textBlock", "nullValues"},
+    "EnumSource": {"value", "names", "mode"},
 }
 MODIFIERS = {
     "public",
@@ -537,7 +541,7 @@ def count_test_annotations(tokens):
             while j + 1 < n and tokens[j].text == "." and tokens[j + 1].kind == "id":
                 parts.append(tokens[j + 1].text)
                 j += 2
-            if parts[-1] in TEST_ANNOTATIONS:
+            if parts[-1] in COUNTED_TEST_ANNOTATIONS:
                 count += 1
         i += 1
     return count
@@ -781,7 +785,7 @@ def parse_test_file(module, package, path, src, tokens, custom_anns):
     n = len(tokens)
     i = 0
     package = ""
-    package_import_ranges = []
+    package_ranges = []
     top_types = []
     pending_anns = []
     pending_mods = []
@@ -817,18 +821,16 @@ def parse_test_file(module, package, path, src, tokens, custom_anns):
                     parts.append(tokens[j].text)
                 j += 1
             package = ".".join(parts)
-            package_import_ranges.append((start, min(j + 1, n)))
+            package_ranges.append((start, min(j + 1, n)))
             i = j + 1
             pending_anns = []
             pending_mods = []
             decl_start = i
             continue
         if t.text == "import":
-            start = i
             j = i + 1
             while j < n and tokens[j].text != ";":
                 j += 1
-            package_import_ranges.append((start, min(j + 1, n)))
             i = j + 1
             pending_anns = []
             pending_mods = []
@@ -848,7 +850,7 @@ def parse_test_file(module, package, path, src, tokens, custom_anns):
             decl_start = i
             continue
         i += 1
-    return package, package_import_ranges, top_types
+    return package, package_ranges, top_types
 
 
 def is_tracked(ann, custom_anns):
@@ -947,7 +949,7 @@ def parse_method_sources(ann, test_key, method_name, current_class_qname, curren
             for part in parts:
                 s = literal_string(part)
                 if s is None:
-                    return None
+                    fail("MethodSource provider of " + test_key + " is not a string literal")
                 names.append(s)
     providers = []
     for s in names:
@@ -958,7 +960,11 @@ def parse_method_sources(ann, test_key, method_name, current_class_qname, curren
         if cls_part is not None:
             if cls_part not in file_class_names and cls_part not in (current_class_simple, current_class_qname):
                 fail("MethodSource provider " + s + " in another file for " + test_key)
-        matches = [m for m in all_methods if m.name == mname]
+        matches = [
+            m
+            for m in all_methods
+            if m.name == mname and not any(a.simple in TEST_ANNOTATIONS for a in m.anns)
+        ]
         if not matches:
             fail("MethodSource provider " + s + " not found in " + path + " for " + test_key)
         if len(matches) > 1:
@@ -984,13 +990,17 @@ def evaluate_sources(
     enum_texts = []
     for ann in sources:
         simple = ann.simple
+        if simple in SOURCE_ATTRS:
+            attrs = {name for name, _ in parse_named_args(ann.args) if name is not None}
+            if attrs - SOURCE_ATTRS[simple]:
+                uncountable = True
         if simple == "NullSource" or simple == "EmptySource":
             total += 1
         elif simple == "NullAndEmptySource":
             total += 2
         elif simple == "MethodSource":
             uncountable = True
-            providers = parse_method_sources(
+            provider_methods += parse_method_sources(
                 ann,
                 test_key,
                 method_name,
@@ -1000,8 +1010,6 @@ def evaluate_sources(
                 all_methods,
                 path,
             )
-            if providers is not None:
-                provider_methods.extend(providers)
         elif simple == "ValueSource":
             named = parse_named_args(ann.args)
             named_only = [(n, v) for n, v in named if n is not None]
@@ -1060,12 +1068,10 @@ def evaluate_sources(
                 elif name == "mode":
                     mode_tokens = vt
             if value_tokens is None:
-                uncountable = True
-                continue
+                fail("EnumSource of " + test_key + " names no enum class")
             ref = enum_ref_from_tokens(value_tokens)
             if ref is None:
-                uncountable = True
-                continue
+                fail("EnumSource of " + test_key + " names no enum class")
             candidates = resolve_enum(ref, enums)
             if not candidates:
                 fail("enum " + ref + " not found for " + test_key)
@@ -1119,7 +1125,7 @@ def evaluate_sources(
 
 
 def collect_file_tests(module, package, path, src, tokens, top_types, custom_anns, enums, counted, used_counted):
-    file_hash = sha12(tokens_text_list(src, tokens))
+    file_text = tokens_text_list(src, tokens)
     all_methods = []
     file_class_names = set()
 
@@ -1195,9 +1201,10 @@ def collect_file_tests(module, package, path, src, tokens, top_types, custom_ann
                         path,
                     )
                     if uncountable:
+                        fingerprint = sha12("\n".join([file_text] + enum_texts))
                         entry = counted.get(test_key)
-                        if entry is None or entry[1] != file_hash:
-                            fail("count again: " + test_key + ", file hash " + file_hash)
+                        if entry is None or entry[1] != fingerprint:
+                            fail("count again: " + test_key + ", hash " + fingerprint)
                         cases = entry[0]
                         used_counted.add(test_key)
                     else:
@@ -1235,7 +1242,7 @@ def collect_file_tests(module, package, path, src, tokens, top_types, custom_ann
 
     for d in top_types:
         process_type(d, [], False)
-    return class_records, test_rows, consumed_starts, consumed_test_anns, test_method_ranges, file_hash
+    return class_records, test_rows, consumed_starts, consumed_test_anns, test_method_ranges
 
 
 def find_tracked_annotations(tokens, custom_anns):
@@ -1397,7 +1404,7 @@ def build_list_from_commit(repo_dir, commit):
         src, tokens = test_file_data[p]
         module = p.split("/")[0]
         package, pkg_ranges, top_types = parse_test_file(module, "", p, src, tokens, custom_anns)
-        class_records, test_rows, consumed_starts, consumed_test_anns, test_method_ranges, file_hash = collect_file_tests(
+        class_records, test_rows, consumed_starts, consumed_test_anns, test_method_ranges = collect_file_tests(
             module, package, p, src, tokens, top_types, custom_anns, enums, counted, used_counted
         )
         occ = find_tracked_annotations(tokens, custom_anns)
@@ -1428,13 +1435,13 @@ def build_list_from_commit(repo_dir, commit):
         if is_test_path(p):
             consumed = consumed_test_anns_by_file.get(p, 0)
             if total != consumed:
-                fail("@Test or @ParameterizedTest in " + p + " does not belong to a test row")
+                fail("test annotation in " + p + " does not belong to a test row")
         else:
             if total > 0:
-                fail("@Test or @ParameterizedTest in " + p + " does not belong to a test row")
+                fail("test annotation in " + p + " does not belong to a test row")
     for p, sha in sorted(all_kt):
         if test_ann_counts.get(p, 0) > 0:
-            fail("@Test or @ParameterizedTest in " + p + " does not belong to a test row")
+            fail("test annotation in " + p + " does not belong to a test row")
     test_class_simple = {cr.simple_name for cr in all_class_records}
     for sub_qname, super_name in extends_pairs:
         super_simple = super_name.split(".")[-1]

@@ -40,7 +40,7 @@ if [ "$head" != "$expected" ]; then
   echo "java-traces: $checkout is at $head, expected $expected from java-reference.json" >&2
   exit 1
 fi
-if [ -n "$(git -C "$checkout" status --porcelain --untracked-files=no)" ]; then
+if [ -n "$(git --no-optional-locks -C "$checkout" status --porcelain --untracked-files=no)" ]; then
   echo "java-traces: $checkout has changed tracked files" >&2
   exit 1
 fi
@@ -55,17 +55,23 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Build in a fresh clone: untracked files and an old target of the checkout
+# must not get into the traces.
+git clone --quiet --no-checkout "$checkout" "$tmp/java"
+git -C "$tmp/java" checkout --quiet --detach "$expected"
+work="$tmp/java"
+
 run_mvnw() {
-  if [ -x "$checkout/mvnw" ]; then
-    (cd "$checkout" && ./mvnw "$@")
+  if [ -x "$work/mvnw" ]; then
+    (cd "$work" && ./mvnw "$@")
   else
-    (cd "$checkout" && sh ./mvnw "$@")
+    (cd "$work" && sh ./mvnw "$@")
   fi
 }
 
 # One Maven run for both, because only then the class path finds the modules
-# that this run compiled. No clean. odds-feed is the last module, so the file
-# holds its class path.
+# that this run compiled. odds-feed is the last module, so the file holds its
+# class path.
 run_mvnw -B -q -pl odds-feed -am test-compile dependency:build-classpath \
   -DincludeScope=test -Dmdep.outputFile="$tmp/classpath.txt"
 
@@ -73,7 +79,7 @@ if [ ! -s "$tmp/classpath.txt" ]; then
   echo "java-traces: Maven wrote no class path" >&2
   exit 1
 fi
-classpath="$checkout/odds-feed/target/classes:$checkout/odds-feed/target/test-classes:$(cat "$tmp/classpath.txt")"
+classpath="$work/odds-feed/target/classes:$work/odds-feed/target/test-classes:$(cat "$tmp/classpath.txt")"
 
 if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/javac" ]; then
   javac="$JAVA_HOME/bin/javac"

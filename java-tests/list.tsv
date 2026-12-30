@@ -1,8 +1,8 @@
 # commit 5262f156fd3b4be52f59f988028590700a42e78a
-class	benchmarks:com.oddin.oddsfeed.benchmarks.BudgetTest	1544a9b11b3e
+class	benchmarks:com.oddin.oddsfeed.benchmarks.BudgetTest	4584bfa636f6
 test	benchmarks:com.oddin.oddsfeed.benchmarks.BudgetTest#noTimeBudgetIsUnderTheFloor	1	-	f1c1c92c149e
 test	benchmarks:com.oddin.oddsfeed.benchmarks.BudgetTest#theDecoderStaysWithinItsBudget	1	-	becf382c7ac3
-class	benchmarks:com.oddin.oddsfeed.benchmarks.CatalogsTest	384e6108e6cf
+class	benchmarks:com.oddin.oddsfeed.benchmarks.CatalogsTest	f2a288550527
 test	benchmarks:com.oddin.oddsfeed.benchmarks.CatalogsTest#aVariantsDescriptionIsTheMarketWithThatVariantAndItsPlayers	1	-	a4e3827579fb
 test	benchmarks:com.oddin.oddsfeed.benchmarks.CatalogsTest#catalogsHaveTheProductionShape	1	-	f7462a7449e5
 test	benchmarks:com.oddin.oddsfeed.benchmarks.CatalogsTest#everyDocumentValidatesAgainstTheVendoredSchema	1	-	66d37bc08278
@@ -10,7 +10,7 @@ test	benchmarks:com.oddin.oddsfeed.benchmarks.CatalogsTest#everyMarketIdOfTheCor
 test	benchmarks:com.oddin.oddsfeed.benchmarks.CatalogsTest#everyMatchHasItsOwnCompetitorsAndEveryCompetitorAProfile	1	-	712e6ad8cf74
 test	benchmarks:com.oddin.oddsfeed.benchmarks.CatalogsTest#sizesAreParameters	1	-	1fbce8b1b865
 test	benchmarks:com.oddin.oddsfeed.benchmarks.CatalogsTest#theSameInputIsTheSameBytes	1	-	dcaf58ce8683
-class	benchmarks:com.oddin.oddsfeed.benchmarks.ColdStartBudgetTest	fbb2ce920602
+class	benchmarks:com.oddin.oddsfeed.benchmarks.ColdStartBudgetTest	2853eff91dbe
 test	benchmarks:com.oddin.oddsfeed.benchmarks.ColdStartBudgetTest#aFeedThatFailsToOpenIsClosedWithItsApi	1	-	c76e9731f066
 test	benchmarks:com.oddin.oddsfeed.benchmarks.ColdStartBudgetTest#aFirstMessageIsReadWithinItsBudget	1	-	b02336939f6b
 test	benchmarks:com.oddin.oddsfeed.benchmarks.ColdStartBudgetTest#aSecondRequestForTheMarketListFailsTheFeed	1	-	3a0146bed3e6
@@ -24,15 +24,15 @@ test	benchmarks:com.oddin.oddsfeed.benchmarks.ColdStartBudgetTest#theColdScenari
 test	benchmarks:com.oddin.oddsfeed.benchmarks.ColdStartBudgetTest#theColdScenarioMakesTheExpectedRequests	1	-	742bb0adc213
 test	benchmarks:com.oddin.oddsfeed.benchmarks.ColdStartBudgetTest#theVariantScenarioCatchesUpWithinItsBudget	1	-	a91fe2021404
 test	benchmarks:com.oddin.oddsfeed.benchmarks.ColdStartBudgetTest#theVariantScenarioFetchesEveryVariantOnce	1	-	095bb0985826
-class	benchmarks:com.oddin.oddsfeed.benchmarks.CorpusTest	92e16db239ef
+class	benchmarks:com.oddin.oddsfeed.benchmarks.CorpusTest	46e5b2ddc41b
 test	benchmarks:com.oddin.oddsfeed.benchmarks.CorpusTest#aTypicalOddsChangeIsTensOfKilobytes	1	-	5067e9feab35
 test	benchmarks:com.oddin.oddsfeed.benchmarks.CorpusTest#everySizeIsAValidOddsChangeWithItsMarkets	1	-	1bc857b8ff4e
 test	benchmarks:com.oddin.oddsfeed.benchmarks.CorpusTest#theSameSizeIsTheSameBytes	1	-	bc4380e8e080
 test	benchmarks:com.oddin.oddsfeed.benchmarks.CorpusTest#variantMarketsFollowTheCorpusWithAVariantOfTheirOwn	1	-	f65243cd059b
-class	benchmarks:com.oddin.oddsfeed.benchmarks.GcLogTest	de36641e0422
+class	benchmarks:com.oddin.oddsfeed.benchmarks.GcLogTest	1fac2d64decd
 test	benchmarks:com.oddin.oddsfeed.benchmarks.GcLogTest#pausesAreReadToTheMicrosecondAndConcurrentPhasesAreNot	1	-	33f65d9e8515
 test	benchmarks:com.oddin.oddsfeed.benchmarks.GcLogTest#pausesBeforeTheRunAreLeftOut	1	-	6e3f51cdda23
-class	benchmarks:com.oddin.oddsfeed.benchmarks.RestartStatsTest	79eb88c2fde6
+class	benchmarks:com.oddin.oddsfeed.benchmarks.RestartStatsTest	6911d4eb7363
 test	benchmarks:com.oddin.oddsfeed.benchmarks.RestartStatsTest#aDurationMakesTheRunSustained	1	-	f526fc054410
 test	benchmarks:com.oddin.oddsfeed.benchmarks.RestartStatsTest#aNameThatIsNotTheTestEnvironmentIsAnError	1	-	5d218cec20d4
 test	benchmarks:com.oddin.oddsfeed.benchmarks.RestartStatsTest#aPercentileIsTheNearestRank	1	-	a9e7194d89ea
@@ -50,38 +50,38 @@ test	benchmarks:com.oddin.oddsfeed.benchmarks.RestartStatsTest#theTestEnvironmen
 test	benchmarks:com.oddin.oddsfeed.benchmarks.RestartStatsTest#theTestEnvironmentNamedWithoutATokenIsRefused	1	-	e73c319d75b7
 test	benchmarks:com.oddin.oddsfeed.benchmarks.RestartStatsTest#withoutANameNothingRunsOutsideCiEither	1	-	241ab81d14e2
 test	benchmarks:com.oddin.oddsfeed.benchmarks.RestartStatsTest#withoutAnEnvironmentNamedNothingRuns	1	-	cc492764f5eb
-class	benchmarks:com.oddin.oddsfeed.benchmarks.RuntimeTelemetryTest	c1352e18b040
+class	benchmarks:com.oddin.oddsfeed.benchmarks.RuntimeTelemetryTest	87fb652ebe48
 test	benchmarks:com.oddin.oddsfeed.benchmarks.RuntimeTelemetryTest#itSamplesAllocationAndThreadsAndSummarisesThem	1	-	a99094d315f6
 test	benchmarks:com.oddin.oddsfeed.benchmarks.RuntimeTelemetryTest#percentilesAreNearestRank	1	-	1755ed7ea0af
-class	benchmarks:com.oddin.oddsfeed.benchmarks.SlowListenerTest	d1dd17d885b0
+class	benchmarks:com.oddin.oddsfeed.benchmarks.SlowListenerTest	31c2604f046e
 test	benchmarks:com.oddin.oddsfeed.benchmarks.SlowListenerTest#aSlowListenerSlowsOnlyItsOwnSession	1	-	01ec4bfc70bc
-class	benchmarks:com.oddin.oddsfeed.benchmarks.StatsTest	a8ca67dc2e57
+class	benchmarks:com.oddin.oddsfeed.benchmarks.StatsTest	a9965b566297
 test	benchmarks:com.oddin.oddsfeed.benchmarks.StatsTest#aRankBetweenTwoValuesRoundsUpAndNeverBelowTheFirst	1	-	4eaf5c265501
 test	benchmarks:com.oddin.oddsfeed.benchmarks.StatsTest#theDoubleOverloadIsTheSame	1	-	49ed6408afbf
 test	benchmarks:com.oddin.oddsfeed.benchmarks.StatsTest#thePercentileOfAThousandValuesIsTheValueAtTheExactRank	1	-	38ee1bbc3eec
 test	benchmarks:com.oddin.oddsfeed.benchmarks.StatsTest#theRestartReportTakesTheSameRank	1	-	9257d2998d5a
-class	benchmarks:com.oddin.oddsfeed.benchmarks.StaxOddsChangeReaderTest	cc3fe82c7163
+class	benchmarks:com.oddin.oddsfeed.benchmarks.StaxOddsChangeReaderTest	26d4fa33d65e
 test	benchmarks:com.oddin.oddsfeed.benchmarks.StaxOddsChangeReaderTest#anotherMessageIsRefusedAsTheDecoderRefusesIt	1	-	5e56c536c130
 test	benchmarks:com.oddin.oddsfeed.benchmarks.StaxOddsChangeReaderTest#everyVendoredOddsChangeDecodesTheSameBothWays	1	-	d2fc8e0eb3ab
 test	benchmarks:com.oddin.oddsfeed.benchmarks.StaxOddsChangeReaderTest#theClockFlagIsReadByXmlSchemasRulesAndAbsentStaysNull	1	-	23d3ea484f09
 test	benchmarks:com.oddin.oddsfeed.benchmarks.StaxOddsChangeReaderTest#theCorpusDecodesTheSameBothWays	1	-	6d67bfb38a12
 test	benchmarks:com.oddin.oddsfeed.benchmarks.StaxOddsChangeReaderTest#valuesAreReadByXmlSchemasRules	1	-	5854fab0c31b
-class	benchmarks:com.oddin.oddsfeed.benchmarks.TestEnvironmentRestartTest	bfe21d6a6eb6
+class	benchmarks:com.oddin.oddsfeed.benchmarks.TestEnvironmentRestartTest	90dd73c23e72
 test	benchmarks:com.oddin.oddsfeed.benchmarks.TestEnvironmentRestartTest#aRestartWithLiveMatches	1	-	7e0dfd430326
 test	benchmarks:com.oddin.oddsfeed.benchmarks.TestEnvironmentRestartTest#aSustainedRun	1	-	2e5bcc96a718
-class	benchmarks:com.oddin.oddsfeed.benchmarks.WarmPathBenchmarkTest	9a640b7a9851
+class	benchmarks:com.oddin.oddsfeed.benchmarks.WarmPathBenchmarkTest	bf2320167454
 test	benchmarks:com.oddin.oddsfeed.benchmarks.WarmPathBenchmarkTest#eachStepDoesItsWork	3	@ValueSource(ints = {Corpus.SMALL, Corpus.TYPICAL, Corpus.LARGE})	7901deca69de
-class	odds-feed:com.oddin.oddsfeedsdk.AccessTokenLeakTest	0dd260680989
+class	odds-feed:com.oddin.oddsfeedsdk.AccessTokenLeakTest	2dc330d1341d
 test	odds-feed:com.oddin.oddsfeedsdk.AccessTokenLeakTest#aTokenThatGetsPastTheBuilderIsNotInTheStartsExceptionNorTheLog	5	@ValueSource(strings = {"\n", "\r\n", "\u0000", "\u007f", "Ā"})	c99ddf916b72
 test	odds-feed:com.oddin.oddsfeedsdk.AccessTokenLeakTest#anApiHostTheHttpClientCannotUseIsNotBlamedOnTheToken	1	-	32205eeb50fc
 test	odds-feed:com.oddin.oddsfeedsdk.AccessTokenLeakTest#anEmptyTokenThatGetsPastTheBuilderIsRefusedByTheTransportAsOne	1	-	14c28dea806b
 test	odds-feed:com.oddin.oddsfeedsdk.AccessTokenLeakTest#theBuilderRefusesATokenHttpRefusesWithoutQuotingIt	5	@ValueSource(strings = {"\n", "\r\n", "\u0000", "\u007f", "Ā"})	fcd23d39b3fc
 test	odds-feed:com.oddin.oddsfeedsdk.AccessTokenLeakTest#theHttpClientIsNeverHandedATokenItWouldRefuse	3	@ValueSource(strings = {"\n", "\u0000", "Ā"})	482482de7f43
-class	odds-feed:com.oddin.oddsfeedsdk.OddsFeedClockStepTest	ba80b1fcf986
+class	odds-feed:com.oddin.oddsfeedsdk.OddsFeedClockStepTest	0d28c7d7e7d2
 test	odds-feed:com.oddin.oddsfeedsdk.OddsFeedClockStepTest#aStepOfTheWallClockMovesNoProducerDownAsksForNoRecoveryAndLeavesTheHealthAndAProducerThatGoesSilentStillGoesDown	2	@ValueSource(longs = {45, -45})	ee054293bb05
 test	odds-feed:com.oddin.oddsfeedsdk.OddsFeedClockStepTest#anAliveAfterAStepOfTheWallClockIsNotTakenForAProcessingDelay	2	@ValueSource(longs = {45, -45})	1b86b9ab79d7
 test	odds-feed:com.oddin.oddsfeedsdk.OddsFeedClockStepTest#theLiveStatusOfAMatchIsTheFeedsUntilTheFeedClocksMonotonicSideSaysItIsQuiet	1	-	83ebf155a995
-class	odds-feed:com.oddin.oddsfeedsdk.OddsFeedOpenTest	33e2c9dab4a5
+class	odds-feed:com.oddin.oddsfeedsdk.OddsFeedOpenTest	f7d499a9d882
 test	odds-feed:com.oddin.oddsfeedsdk.OddsFeedOpenTest#aCatalogThatFailsToPreloadIsLoggedAndFetchedByTheNextRead	1	-	3ac33a1ecd03
 test	odds-feed:com.oddin.oddsfeedsdk.OddsFeedOpenTest#aChannelTheBrokerKeepsRefusingDegradesTheConnectionUntilItOpensAgain	1	-	c88520fe3fb7
 test	odds-feed:com.oddin.oddsfeedsdk.OddsFeedOpenTest#aChannelTheBrokerKeepsRefusingIsToldAndToldHealthyAgainWithNobodyReadingTheHealth	1	-	a69210b18a15
@@ -114,7 +114,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.OddsFeedOpenTest#theRecoveryStatusesStayRea
 test	odds-feed:com.oddin.oddsfeedsdk.OddsFeedOpenTest#theRecoverysEventsNameTheSessionsTheClientBuilt	1	-	c54d4a677bca
 test	odds-feed:com.oddin.oddsfeedsdk.OddsFeedOpenTest#theSessionsAreBoundToTheExchangeTheConfigurationNames	1	-	26ad7a21dd90
 test	odds-feed:com.oddin.oddsfeedsdk.OddsFeedOpenTest#whatTheFeedPublishesReachesTheSessionsListenerOnItsOwnThread	1	-	ef804dad26d2
-class	odds-feed:com.oddin.oddsfeedsdk.OddsFeedTest	08a787c50469
+class	odds-feed:com.oddin.oddsfeedsdk.OddsFeedTest	faf3c4a42a75
 test	odds-feed:com.oddin.oddsfeedsdk.OddsFeedTest#aFailedStartKeepsItsTwoIdleDaemonThreadsUntilTheCloseEndsThem	1	-	578d33846dcc
 test	odds-feed:com.oddin.oddsfeedsdk.OddsFeedTest#aFeedClosedBeforeItStartedDoesNotStart	1	-	8d8a99648ebc
 test	odds-feed:com.oddin.oddsfeedsdk.OddsFeedTest#aListenerOfApiCallsCanCloseTheFeedAndHearsNothingMore	1	-	d1517e974318
@@ -133,7 +133,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.OddsFeedTest#noEventOfAnySourceReachesTheLi
 test	odds-feed:com.oddin.oddsfeedsdk.OddsFeedTest#theHealthStartsNothingAndHasTheEventsTheCatalogsAndTheWatchOnceTheFeedHasStarted	1	-	9c7430ef09fc
 test	odds-feed:com.oddin.oddsfeedsdk.OddsFeedTest#theHeroesOfAFeedFollowItsStrategyWhenTheyCannotBeFetched	1	-	b1bf1d727a16
 test	odds-feed:com.oddin.oddsfeedsdk.OddsFeedTest#theManagersWorkBeforeTheFeedOpens	1	-	3ba64bed404f
-class	odds-feed:com.oddin.oddsfeedsdk.OddsFeedWatchdogTest	c57a2a6aaca3
+class	odds-feed:com.oddin.oddsfeedsdk.OddsFeedWatchdogTest	8b650f6d7380
 test	odds-feed:com.oddin.oddsfeedsdk.OddsFeedWatchdogTest#aFeedThatIsClosedDoesNotReportItsRecoveryThreadAsEnded	1	-	ec1f433fa3fd
 test	odds-feed:com.oddin.oddsfeedsdk.OddsFeedWatchdogTest#aRecoveryActorWedgedInOneTurnIsFoundStalledUntilItMovesAgain	1	-	dd31716ea617
 test	odds-feed:com.oddin.oddsfeedsdk.OddsFeedWatchdogTest#aRecoveryActorWhoseThreadEndedIsFoundStalledAndStaysSoUntilTheFeedCloses	1	-	faa0b10f7ba7
@@ -144,35 +144,35 @@ test	odds-feed:com.oddin.oddsfeedsdk.OddsFeedWatchdogTest#theWatchdogStartsWithT
 test	odds-feed:com.oddin.oddsfeedsdk.OddsFeedWatchdogTest#theWatchdogsLimitsAndTheHealthsAreTheConfigurations	1	-	90cd517be342
 test	odds-feed:com.oddin.oddsfeedsdk.OddsFeedWatchdogTest#theWatchdogsTickReadsTheWholeHealthThoughNobodyReadsIt	1	-	2d40f819b3c3
 test	odds-feed:com.oddin.oddsfeedsdk.OddsFeedWatchdogTest#withTheWatchdogsOwnThreadWedgedTheHealthFindsTheStallAndTheTimersItself	1	-	9f6d9460f284
-class	odds-feed:com.oddin.oddsfeedsdk.RecoveryCompletionOrderTest	1772afdc0abc
+class	odds-feed:com.oddin.oddsfeedsdk.RecoveryCompletionOrderTest	d6512137ddaf
 test	odds-feed:com.oddin.oddsfeedsdk.RecoveryCompletionOrderTest#anEventRecoveryCompletionIsNotDroppedByAFullControlQueue	1	-	95d42bb8bd8e
 test	odds-feed:com.oddin.oddsfeedsdk.RecoveryCompletionOrderTest#theEventRecoveryIsNotCompletedBeforeTheLastReplayMessageOfItsSessionHasReturned	1	-	1e366a0a57ec
 test	odds-feed:com.oddin.oddsfeedsdk.RecoveryCompletionOrderTest#theEventRecoveryIsNotCompletedBeforeTheReplayMessagesOfTheLowPrioritySessionBesideAHighPriorityOne	1	-	7e03d6b44402
 test	odds-feed:com.oddin.oddsfeedsdk.RecoveryCompletionOrderTest#theProducerIsNotUpBeforeTheLastReplayMessageOfItsSessionHasReturned	1	-	aa0f504d8c7c
 test	odds-feed:com.oddin.oddsfeedsdk.RecoveryCompletionOrderTest#theProducerIsNotUpBeforeTheReplayMessagesOfTheLowPrioritySessionBesideAHighPriorityOne	1	-	e88172d2513a
-class	odds-feed:com.oddin.oddsfeedsdk.RecoveryMarkerBreakerTest	3fb16fa4a509
+class	odds-feed:com.oddin.oddsfeedsdk.RecoveryMarkerBreakerTest	4c12cfedb7bc
 test	odds-feed:com.oddin.oddsfeedsdk.RecoveryMarkerBreakerTest#anEventRecoveryIsNotCompletedByAMarkerTakenWhileTheFeedIsClosing	1	-	7e305cc1cd6b
 test	odds-feed:com.oddin.oddsfeedsdk.RecoveryMarkerBreakerTest#theEventRecoveryIsNotCompletedBeforeTheReplayMessageOfTheHighPrioritySessionBesideALowPriorityOne	1	-	79281d25449a
 test	odds-feed:com.oddin.oddsfeedsdk.RecoveryMarkerBreakerTest#theEventRecoveryOfAnEventNoSessionSubscribesToIsRefused	1	-	d79c90a7ef15
 test	odds-feed:com.oddin.oddsfeedsdk.RecoveryMarkerBreakerTest#theEventRecoveryWaitsForTheSessionThatSubscribesAndForTheOneThatDoesNot	1	-	4a1df31d8f37
 test	odds-feed:com.oddin.oddsfeedsdk.RecoveryMarkerBreakerTest#theProducerIsNotUpBeforeTheReplayMessageOfTheHighPrioritySessionBesideALowPriorityOne	1	-	3e2b7b7e36ae
-class	odds-feed:com.oddin.oddsfeedsdk.api.entities.sportevent.EnumLookupTest	f62cd159806e
+class	odds-feed:com.oddin.oddsfeedsdk.api.entities.sportevent.EnumLookupTest	82e7f8bb766c
 test	odds-feed:com.oddin.oddsfeedsdk.api.entities.sportevent.EnumLookupTest#anEventStatusIsFoundByItsRestNameAndAnythingElseIsUnknown	1	-	2bf5499afadd
 test	odds-feed:com.oddin.oddsfeedsdk.api.entities.sportevent.EnumLookupTest#anUnderageStatusIsFoundByItsNumberAndAnythingElseIsUnknown	1	-	566fbac5e999
 test	odds-feed:com.oddin.oddsfeedsdk.api.entities.sportevent.EnumLookupTest#eventStatusesKeepTheirRestNamesAndIds	1	-	0f94ec250482
 test	odds-feed:com.oddin.oddsfeedsdk.api.entities.sportevent.EnumLookupTest#everyFeedStatusNumberIsItsOwnEventStatus	1	-	95e4d2b222f5
 test	odds-feed:com.oddin.oddsfeedsdk.api.entities.sportevent.EnumLookupTest#liveOddsAreAvailableUnlessTheApiSaysOtherwise	1	-	affc5cf9bc0c
-class	odds-feed:com.oddin.oddsfeedsdk.compat.ApiUsageTest	0590c34a5063
+class	odds-feed:com.oddin.oddsfeedsdk.compat.ApiUsageTest	2cdf165ff4af
 test	odds-feed:com.oddin.oddsfeedsdk.compat.ApiUsageTest#codeUsingTheBaselineApiCompilesHere	1	-	6f4e3668db80
 test	odds-feed:com.oddin.oddsfeedsdk.compat.ApiUsageTest#theGeneratedUsageIsRightForTheBaseline	1	-	75cc862816d8
 test	odds-feed:com.oddin.oddsfeedsdk.compat.ApiUsageTest#theOldExamplesCompileHere	1	-	c04422e42a02
-class	odds-feed:com.oddin.oddsfeedsdk.compat.PublicShapeTest	e1237d929c57
+class	odds-feed:com.oddin.oddsfeedsdk.compat.PublicShapeTest	f7ab8415c507
 test	odds-feed:com.oddin.oddsfeedsdk.compat.PublicShapeTest#everyBaselineTypeHasACounterpartOfTheSameShape	1	-	5fb145821dab
 test	odds-feed:com.oddin.oddsfeedsdk.compat.PublicShapeTest#everyPackageThatWasKotlinIsNullMarked	1	-	e6f5dc15fbc7
 test	odds-feed:com.oddin.oddsfeedsdk.compat.PublicShapeTest#everyPublicTypeHereExistedInTheBaseline	1	-	f9a95872c20d
 test	odds-feed:com.oddin.oddsfeedsdk.compat.PublicShapeTest#everyTypeReachableFromTheEntryPointsIsPublicApi	1	-	8dc0a4f6fe25
 test	odds-feed:com.oddin.oddsfeedsdk.compat.PublicShapeTest#theListsAboveNameOnlyWhatExists	1	-	f23ab040a8b9
-class	odds-feed:com.oddin.oddsfeedsdk.config.OddsFeedConfigurationBuilderTest	679155e41f84
+class	odds-feed:com.oddin.oddsfeedsdk.config.OddsFeedConfigurationBuilderTest	2700b9f39d38
 test	odds-feed:com.oddin.oddsfeedsdk.config.OddsFeedConfigurationBuilderTest#aLocaleWithoutALanguageIsRefusedAndChangesNothing	1	-	c7e1840df427
 test	odds-feed:com.oddin.oddsfeedsdk.config.OddsFeedConfigurationBuilderTest#aNegativeInitialSnapshotRecoveryIntervalIsRefusedAndChangesNothing	1	-	f03aa4640f58
 test	odds-feed:com.oddin.oddsfeedsdk.config.OddsFeedConfigurationBuilderTest#aNullArgumentIsANullPointerExceptionAtOnceAndChangesNothing	1	-	73a4f142fede
@@ -201,24 +201,24 @@ test	odds-feed:com.oddin.oddsfeedsdk.config.OddsFeedConfigurationBuilderTest#the
 test	odds-feed:com.oddin.oddsfeedsdk.config.OddsFeedConfigurationBuilderTest#theStartupTimeoutFollowsTheHttpTimeoutUnlessItIsSet	1	-	ec2c36b6febb
 test	odds-feed:com.oddin.oddsfeedsdk.config.OddsFeedConfigurationBuilderTest#whatIsNotSetHasTheZeroZeroXDefault	1	-	bd7e82db0e7d
 test	odds-feed:com.oddin.oddsfeedsdk.config.OddsFeedConfigurationBuilderTest#whatIsSetIsWhatTheConfigurationHolds	1	-	5d02cd373246
-class	odds-feed:com.oddin.oddsfeedsdk.exceptions.ApiExceptionTest	699054c2243e
+class	odds-feed:com.oddin.oddsfeedsdk.exceptions.ApiExceptionTest	b057d22af6f1
 test	odds-feed:com.oddin.oddsfeedsdk.exceptions.ApiExceptionTest#theApiErrorTakesThePlaceOfTheMessage	1	-	b86b9a99286d
 test	odds-feed:com.oddin.oddsfeedsdk.exceptions.ApiExceptionTest#withoutAnApiErrorTheMessageIsKept	1	-	ddd314f05392
-class	odds-feed:com.oddin.oddsfeedsdk.internal.SdkVersionTest	1de7a0bb6a1a
+class	odds-feed:com.oddin.oddsfeedsdk.internal.SdkVersionTest	70ec2d7fba05
 test	odds-feed:com.oddin.oddsfeedsdk.internal.SdkVersionTest#aReleaseReportsItsVersionAndAnyOtherBuildIsMarkedDev	1	-	c4b455226262
 test	odds-feed:com.oddin.oddsfeedsdk.internal.SdkVersionTest#theJarReportsTheVersionItWasBuiltAs	1	-	61ecef199e6c
 test	odds-feed:com.oddin.oddsfeedsdk.internal.SdkVersionTest#theUserAgentNamesTheSdkAndTheJavaItRunsOn	1	-	a58ee93c4e5e
-class	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.AmqpRefusalTest	f1257ba3a19a
+class	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.AmqpRefusalTest	a18d60174a56
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.AmqpRefusalTest#aConnectionThatCameUpInBetweenStartsTheRefusalsAgain	1	-	9d4ac645fcb2
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.AmqpRefusalTest#refusalsThatGoOnForTheWindowEndTheReconnectingAndOneAtOpenFailsIt	1	-	1d3b9a2cfdf7
-class	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.AmqpTokenLeakTest	f59b8f0b9aeb
+class	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.AmqpTokenLeakTest	0159ffa8fd64
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.AmqpTokenLeakTest#aCallbackThatFailsOnALiveConnectionIsLoggedWithoutTheTokenInAnyForm	4	@ValueSource(strings = {PLAIN, AWKWARD, QUOTES, URLISH})	b7e137aaf75f
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.AmqpTokenLeakTest#aRefusedOpenFailsWithoutTheToken	4	@ValueSource(strings = {PLAIN, AWKWARD, QUOTES, URLISH})	9774e5ec5ae9
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.AmqpTokenLeakTest#aRefusedOpenTellsNoMixedCaseEscapeOfTheTokenInTheVirtualHost	1	-	2fe9d40ca9be
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.AmqpTokenLeakTest#aShortTokenIsNotInWhatTheTransportSaysOfARefusal	2	@ValueSource(strings = {"o", "c"})	057d4f4ca441
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.AmqpTokenLeakTest#refusalsWhileReconnectingAreToldWithoutTheToken	4	@ValueSource(strings = {PLAIN, AWKWARD, QUOTES, URLISH})	7bf8a6683051
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.AmqpTokenLeakTest#theFormsOfATokenWithReservedCharactersAreSeveral	1	-	1324adeeca2f
-class	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.AmqpTransportTest	57ab14a42192
+class	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.AmqpTransportTest	76f4f7d6d846
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.AmqpTransportTest#aBodyOverTheMaximumSizeArrivesWithoutItsBody	1	-	55ecc7483fdf
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.AmqpTransportTest#aBrokerAtItsConnectionLimitIsRetriedWithTheLongPauseAndSaysSo	1	-	4bcc67a6f5fc
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.AmqpTransportTest#aBrokerThatStopsAnsweringIsNoticedByTheHeartbeatAndReconnected	1	-	dc663aeb9bd6
@@ -295,10 +295,10 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.AmqpTransportTest#theSdksAliv
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.AmqpTransportTest#theSdksAliveConsumerLeavesTheBrokerNothingToAcknowledge	1	-	4b5e390bb374
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.AmqpTransportTest#theWatchdogSeesAConsumerHandOffThatHasNotReturned	1	-	58c002c22d83
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.AmqpTransportTest#withNoTrustGivenTheJvmsDefaultIsWhatChecksTheCertificate	1	-	d88c2971d63f
-class	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.ConsumerPoolTest	23b579a6d074
+class	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.ConsumerPoolTest	80414687f230
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.ConsumerPoolTest#runOutRunsEveryTaskAndLeavesNoThread	1	-	7a90e47ea1e1
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.ConsumerPoolTest#theHandOffRunningLongestIsTheOneSeenAndWhatWaitsIsCounted	1	-	528b41af6b8a
-class	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.FailureTest	c28a39fbfa9a
+class	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.FailureTest	4f1b78e3d4fd
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.FailureTest#aBrokerAtItsLimitIsOutOfResources	1	-	a7f65bbb94aa
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.FailureTest#aChannelTheBrokerRefusesIsARefusal	1	-	efa9484a735f
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.FailureTest#aCloseDuringTheLoginIsARefusalOnlyWhenTheBrokerSaysSo	1	-	bee919a95982
@@ -315,7 +315,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.FailureTest#theDescriptionIsT
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.FailureTest#theFeedsSettingsComeFromItsConfiguration	1	-	9a74cdc48c88
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.FailureTest#theSettingsDoNotPrintTheToken	1	-	326c23d5dc0d
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.FailureTest#theTokenInAnyFormAndAnyPartOfAFailureIsNotInWhatTheSdkHandsOn	4	@ValueSource( strings = { TokenForms.PREFIX, TokenForms.PREFIX + ".*+[](){}$^|", TokenForms.PREFIX + "\"\\'", TokenForms.PREFIX + "@+%/:" })	c1185b771355
-class	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.GzipBodiesTest	b7ac1d9320f4
+class	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.GzipBodiesTest	16c95b3d31e2
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.GzipBodiesTest#aBodyAtTheLimitIsDecodedAndOneByteOverIsRefused	1	-	d59d0071d744
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.GzipBodiesTest#aBodyAtTheLimitIsMadeInFullAndNotOneByteMore	1	-	2daef8a6ffa8
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.GzipBodiesTest#aBodyCutAtEveryLengthIsRefused	1	-	17498da767ac
@@ -346,20 +346,20 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.GzipBodiesTest#theDecoderMake
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.GzipBodiesTest#theInflaterIsEndedWhateverTheOutcome	1	-	a9c91213923a
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.GzipBodiesTest#theLargestMaximumMessageSizeDecodesABodyOfAnySizeThatFits	1	-	fb2ada6c8a71
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.GzipBodiesTest#whatTheJdksGzipStreamDecodesIsWhatThisDecodesForSingleMemberBodies	1	-	47eb7730b1c6
-class	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.RedactingExceptionHandlerTest	8fb725602e46
+class	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.RedactingExceptionHandlerTest	323f4b32929a
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.RedactingExceptionHandlerTest#aClientCallbackThatKeepsFailingIsAnErrorTheFirstAndEveryThousandthAndDebugOtherwise	1	-	c7b30f3fd471
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.RedactingExceptionHandlerTest#aConnectionErrorIsStillAnErrorAfterManyCallbackFailures	1	-	976931a29d85
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.RedactingExceptionHandlerTest#aSocketClosedOrResetIsOneWarningLineWithoutTheToken	1	-	3a3dcbbd33aa
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.RedactingExceptionHandlerTest#aSocketResetRepeatedWithinAMinuteIsOneWarningAndTheRestDebug	1	-	57649f1840fb
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.RedactingExceptionHandlerTest#theClientsReportOfAFailedConsumerDoesNotTellTheToken	1	-	6c9322ec2a4a
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.RedactingExceptionHandlerTest#theExceptionOfACallbackFailureLoggedAtDebugDoesNotTellTheToken	1	-	2599a2017f16
-class	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.RefusalsTest	2d485ba00a64
+class	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.RefusalsTest	a87cc2370337
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.RefusalsTest#aConnectionInBetweenStartsTheCountAgain	1	-	44fef563ec3a
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.RefusalsTest#fewerThanEnoughAreNotEnoughHoweverLong	1	-	47755aea638c
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.RefusalsTest#refusalsThatGoOnForTheWindowAreEnough	1	-	547c88799627
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.RefusalsTest#theWindowIsMeasuredByDifferenceSoATickerThatWrapsAroundKeepsIt	1	-	23d0a5e57942
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.RefusalsTest#threeInAFewSecondsAreNotEnough	1	-	e15d483b0f79
-class	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.RoutingKeysTest	00e010145624
+class	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.RoutingKeysTest	993777cde99d
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.RoutingKeysTest#aNegativeNodeIdBindsTheSnapshotCompletesOfNoNodeToo	1	-	db7ceba5cca8
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.RoutingKeysTest#aSnapshotCompleteIsToldByItsRoutingKey	1	-	e67500e01daa
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.RoutingKeysTest#anAliveSessionDoesNotBindTheAlivesTwice	1	-	320eba046cd1
@@ -367,7 +367,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.RoutingKeysTest#anInterestBin
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.RoutingKeysTest#nodeIdZeroBindsTheSnapshotCompletesOfNoNodeButTheMessagesOfItsOwn	1	-	5d1c7f883550
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.RoutingKeysTest#specifiedMatchesBindOneKeyPerEvent	1	-	6bdffe5ade5b
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.RoutingKeysTest#withANodeIdItBindsTheNodesOwnMessagesAndThoseForEveryNode	1	-	7d1313e98838
-class	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.SessionChannelTest	79bbe4957cc9
+class	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.SessionChannelTest	a1cfd69aa964
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.SessionChannelTest#aChannelErrorFromTheBrokerIsALostChannel	1	-	235a47811e89
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.SessionChannelTest#aGzipBodyWhoseDecodeThrowsAnythingButARefusalIsRefusedSoItIsAcknowledged	4	@MethodSource("whatTheDecodeCanThrow")	3c5abc844ffd
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.SessionChannelTest#aPlainBodyAndOneOverTheMaximumNeverReachTheGzipDecoder	1	-	1b57ca85f876
@@ -375,15 +375,15 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.SessionChannelTest#aRefusalOn
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.SessionChannelTest#aReopenThatFailsBecauseTheConnectionWentIsNoRefusalOfTheChannel	1	-	4b9673c9030a
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.SessionChannelTest#aReopenThatFailsWithARuntimeExceptionIsTheSameAsOneThatFailsWithAnIoException	1	-	96b5255e17cf
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.SessionChannelTest#theSdksOwnCloseALostConnectionAndNoReasonAreNot	1	-	1530e864884d
-class	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.SessionQueueTest	ed5e0979de4e
+class	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.SessionQueueTest	7a8c2f9b552e
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.SessionQueueTest#aClosedQueueDropsWhatItHeldAndTurnsAwayWhatComesLate	1	-	fe811722a34d
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.SessionQueueTest#aFullQueueRefusesWithoutWaiting	1	-	f68f4ea30512
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.SessionQueueTest#aLateDeliveryOfAReplacedChannelIsTurnedAwayAndCounted	1	-	07dcb56bad64
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.SessionQueueTest#anOlderEpochDoesNotLetOlderDeliveriesBackIn	1	-	aa8ffc0ed0cb
 test	odds-feed:com.oddin.oddsfeedsdk.internal.amqp.SessionQueueTest#theDeliveriesAReplacementTakesOutAndTurnsAwayAreEpochDiscards	1	-	fc423994ac0a
-class	odds-feed:com.oddin.oddsfeedsdk.internal.cache.CacheDependencyTest	081cd8e7fe04
+class	odds-feed:com.oddin.oddsfeedsdk.internal.cache.CacheDependencyTest	f0a46338eaa6
 test	odds-feed:com.oddin.oddsfeedsdk.internal.cache.CacheDependencyTest#theCachesDependOnNoLoaderRestClientOrBroker	1	-	2e36ae4819ba
-class	odds-feed:com.oddin.oddsfeedsdk.internal.cache.EntityCacheTest	d78b622dbf36
+class	odds-feed:com.oddin.oddsfeedsdk.internal.cache.EntityCacheTest	6e9c288b1df7
 test	odds-feed:com.oddin.oddsfeedsdk.internal.cache.EntityCacheTest#aFetchThatStartedBeforeAnInvalidationIsThrownAway	1	-	e20675066e9f
 test	odds-feed:com.oddin.oddsfeedsdk.internal.cache.EntityCacheTest#aFetchThatStartedOnNothingIsThrownAwayWhenTheEntryWasInvalidatedMeanwhile	1	-	32b38e4fefdc
 test	odds-feed:com.oddin.oddsfeedsdk.internal.cache.EntityCacheTest#aFetchWhoseEntryWasDroppedMeanwhileIsThrownAway	1	-	36127e3a1e41
@@ -421,7 +421,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.cache.EntityCacheTest#eachLocaleIs
 test	odds-feed:com.oddin.oddsfeedsdk.internal.cache.EntityCacheTest#responsesOfTwoEndpointsOfOneEntityDoNotHoldEachOtherBack	1	-	efaffcf99a94
 test	odds-feed:com.oddin.oddsfeedsdk.internal.cache.EntityCacheTest#sharedFieldsAreWrittenByAnAuthoritativeResponseInAnyLocale	1	-	481c9875d76b
 test	odds-feed:com.oddin.oddsfeedsdk.internal.cache.EntityCacheTest#unrelatedInvalidationsTwiceAsManyAsTheEntriesDoNotStopAnotherKeysFetch	1	-	086792a4b7f2
-class	odds-feed:com.oddin.oddsfeedsdk.internal.cache.LiveStateTest	a1e528342975
+class	odds-feed:com.oddin.oddsfeedsdk.internal.cache.LiveStateTest	b74797667fa6
 test	odds-feed:com.oddin.oddsfeedsdk.internal.cache.LiveStateTest#aBacklogMessageOfAProducerWhoseAlivesAreVeryLateTakesTheWatermarkOver	1	-	4d67a3de4f39
 test	odds-feed:com.oddin.oddsfeedsdk.internal.cache.LiveStateTest#aBadAndACorrectMessageHandledAtOnceLeaveTheValueOfOneOfThemAndItsWatermark	1	-	adda41b4ae0e
 test	odds-feed:com.oddin.oddsfeedsdk.internal.cache.LiveStateTest#aBadStampInsideTheMarginHoldsBackUntilALaterOneAndIsNotTheFloor	1	-	49c150b61399
@@ -485,7 +485,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.cache.LiveStateTest#theMarginAndTh
 test	odds-feed:com.oddin.oddsfeedsdk.internal.cache.LiveStateTest#theRecordJustWrittenIsNeverTheOneThatMakesRoom	1	-	6dbf183474a4
 test	odds-feed:com.oddin.oddsfeedsdk.internal.cache.LiveStateTest#theStampBeforeTheJumpIsKeptThroughFurtherRaisesAndForgottenWhenAMessageTakesOver	1	-	f4a8f347a948
 test	odds-feed:com.oddin.oddsfeedsdk.internal.cache.LiveStateTest#theTimestampsAndTheReceiptsMustAddUpToMoreThanTheMargin	1	-	3ef4170d5eb3
-class	odds-feed:com.oddin.oddsfeedsdk.internal.catalog.CatalogTest	211187bc4e0a
+class	odds-feed:com.oddin.oddsfeedsdk.internal.catalog.CatalogTest	e0427fcd5ac1
 test	odds-feed:com.oddin.oddsfeedsdk.internal.catalog.CatalogTest#aBackoffAndItsEndAreCountedOnTheMonotonicClock	1	-	9ec4e1722ffe
 test	odds-feed:com.oddin.oddsfeedsdk.internal.catalog.CatalogTest#aClearDropsWhatIsHeldAndAFetchUnderWayWritesNothing	1	-	69a24613e160
 test	odds-feed:com.oddin.oddsfeedsdk.internal.catalog.CatalogTest#aClearEndsTheBackoffOfTheKeysItClears	1	-	ee56db9e2dd4
@@ -531,7 +531,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.catalog.CatalogTest#duringAnOutage
 test	odds-feed:com.oddin.oddsfeedsdk.internal.catalog.CatalogTest#itemsThatAreNeverThereCostOneFetchOfTheKeyAMinute	1	-	f4cd269fd199
 test	odds-feed:com.oddin.oddsfeedsdk.internal.catalog.CatalogTest#theBackoffDoublesUpToAMinute	1	-	6cae395daec8
 test	odds-feed:com.oddin.oddsfeedsdk.internal.catalog.CatalogTest#theSizeBoundDropsTheValuesOverItAndCountsThem	1	-	f0545113518e
-class	odds-feed:com.oddin.oddsfeedsdk.internal.catalog.HeroesTest	0f3e701c8dc0
+class	odds-feed:com.oddin.oddsfeedsdk.internal.catalog.HeroesTest	0d880e5b85b8
 test	odds-feed:com.oddin.oddsfeedsdk.internal.catalog.HeroesTest#aFailedRefreshBacksTheNextOneOffFromTheFailureAndKeepsServingTheList	1	-	5a351cb61309
 test	odds-feed:com.oddin.oddsfeedsdk.internal.catalog.HeroesTest#aHeroIsFoundByItsKeyAndAnUnknownKeyIsNull	1	-	c6694bd8d608
 test	odds-feed:com.oddin.oddsfeedsdk.internal.catalog.HeroesTest#aHeroWithoutAKeyCannotBeNamedAndIsLeftOutAndOneWithoutANameHasAnEmptyOne	1	-	e72a24d8e8bc
@@ -545,7 +545,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.catalog.HeroesTest#theHeroesAreSer
 test	odds-feed:com.oddin.oddsfeedsdk.internal.catalog.HeroesTest#theHeroesRefreshAfterTheirAgeAndAreServedStaleWhileItRuns	1	-	ba0c65210173
 test	odds-feed:com.oddin.oddsfeedsdk.internal.catalog.HeroesTest#theListIsNotChangeableByAReader	1	-	9ce217a4a23d
 test	odds-feed:com.oddin.oddsfeedsdk.internal.catalog.HeroesTest#theRefreshAgeIsOneHourAndTheEdgeOfTheWindowIsExact	1	-	36c4c9ad428b
-class	odds-feed:com.oddin.oddsfeedsdk.internal.catalog.ListedCatalogsTest	32b726e93d01
+class	odds-feed:com.oddin.oddsfeedsdk.internal.catalog.ListedCatalogsTest	25fa8a1c1373
 test	odds-feed:com.oddin.oddsfeedsdk.internal.catalog.ListedCatalogsTest#aMatchStatusNewUpstreamShowsUpBeforeTheNextRefresh	1	-	e64675ea4857
 test	odds-feed:com.oddin.oddsfeedsdk.internal.catalog.ListedCatalogsTest#anEmptyListOfMatchStatusesDoesNotReplaceOneWithStatusesInIt	1	-	9881cf61f696
 test	odds-feed:com.oddin.oddsfeedsdk.internal.catalog.ListedCatalogsTest#anEmptyListOfVoidReasonsDoesNotReplaceOneWithReasonsInIt	1	-	6490ff8b4a1e
@@ -553,7 +553,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.catalog.ListedCatalogsTest#theMatc
 test	odds-feed:com.oddin.oddsfeedsdk.internal.catalog.ListedCatalogsTest#theVoidReasonsAreListedByIdWithTheirParameters	1	-	e047329a9743
 test	odds-feed:com.oddin.oddsfeedsdk.internal.catalog.ListedCatalogsTest#theVoidReasonsAreServedForAsLongAsTheyCannotBeFetched	1	-	6206ea0d6dbc
 test	odds-feed:com.oddin.oddsfeedsdk.internal.catalog.ListedCatalogsTest#theVoidReasonsRefreshAfterTheirAgeAndAReloadFetchesAtOnce	1	-	b0c6127d2ec1
-class	odds-feed:com.oddin.oddsfeedsdk.internal.catalog.MarketDescriptionsTest	6ea1308509b7
+class	odds-feed:com.oddin.oddsfeedsdk.internal.catalog.MarketDescriptionsTest	d30220dedf46
 test	odds-feed:com.oddin.oddsfeedsdk.internal.catalog.MarketDescriptionsTest#aDynamicVariantIsFetchedOnItsOwnInEachLocale	1	-	97de4ad5ca56
 test	odds-feed:com.oddin.oddsfeedsdk.internal.catalog.MarketDescriptionsTest#aFixedVariantIsTheListsOwnRow	1	-	ce8663eec2ba
 test	odds-feed:com.oddin.oddsfeedsdk.internal.catalog.MarketDescriptionsTest#aHeldVariantReadAsListedRefreshesWhenOldAndCountsTheStaleRead	1	-	f5d99defb55e
@@ -570,9 +570,9 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.catalog.MarketDescriptionsTest#anE
 test	odds-feed:com.oddin.oddsfeedsdk.internal.catalog.MarketDescriptionsTest#clearingAVariantDropsItInEveryLocaleAndClearingAListedMarketDropsTheLists	1	-	036a899908f2
 test	odds-feed:com.oddin.oddsfeedsdk.internal.catalog.MarketDescriptionsTest#ofTheRowsOfTheVariantsMarketTheOneWithTheVariantAskedForIsTaken	1	-	80021ebb7ff3
 test	odds-feed:com.oddin.oddsfeedsdk.internal.catalog.MarketDescriptionsTest#theListingHasTheVariantsFetchedInItsLocale	1	-	2ac1c089ee85
-class	odds-feed:com.oddin.oddsfeedsdk.internal.clock.CacheClockDependencyTest	bec9f33fa394
+class	odds-feed:com.oddin.oddsfeedsdk.internal.clock.CacheClockDependencyTest	4478f70aaebf
 test	odds-feed:com.oddin.oddsfeedsdk.internal.clock.CacheClockDependencyTest#theCachesReadNoClockButTheFeedClocksMonotonicSide	1	-	541a44a8cb39
-class	odds-feed:com.oddin.oddsfeedsdk.internal.clock.FeedClockTest	dcc6fc5b5382
+class	odds-feed:com.oddin.oddsfeedsdk.internal.clock.FeedClockTest	e5f6f6148671
 test	odds-feed:com.oddin.oddsfeedsdk.internal.clock.FeedClockTest#aFollowingClockMovesBothSidesTogetherAndReadsTheSameNumber	1	-	1e217bedd41e
 test	odds-feed:com.oddin.oddsfeedsdk.internal.clock.FeedClockTest#aStampReadsBothSides	1	-	7a3a6f706e67
 test	odds-feed:com.oddin.oddsfeedsdk.internal.clock.FeedClockTest#aStepOfTheWallClockLeavesTheMonotonicSideWhereItIs	1	-	3b3e8f38b9b8
@@ -582,7 +582,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.clock.FeedClockTest#theMonotonicSi
 test	odds-feed:com.oddin.oddsfeedsdk.internal.clock.FeedClockTest#theMonotonicSideStartsAtOneWhateverTheRawClockStartsAt	7	@ValueSource(longs = {0, 1, -1, 123_456_789L, -123_456_789L, Long.MIN_VALUE, Long.MAX_VALUE})	5498755d4e6c
 test	odds-feed:com.oddin.oddsfeedsdk.internal.clock.FeedClockTest#theRawClockMovingLeavesTheWallSideWhereItIs	1	-	86fb11909af3
 test	odds-feed:com.oddin.oddsfeedsdk.internal.clock.FeedClockTest#theSystemClockReadsBothSidesAndTheMonotonicOneNeverGoesBack	1	-	cf723db7d10e
-class	odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.DescriptionManagerTest	10c75dc19252
+class	odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.DescriptionManagerTest	9008c3173d34
 test	odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.DescriptionManagerTest#aDescriptionGoneFromTheCatalogIsNotFoundUnderThrowAndEmptyUnderCatch	1	-	9fbf764660c2
 test	odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.DescriptionManagerTest#aDescriptionInSeveralLocalesIsTheFirstLocaleThatHasIt	1	-	fd3957827f4e
 test	odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.DescriptionManagerTest#aDescriptionInSeveralLocalesLoadsThemInParallel	1	-	80a01ffaa75e
@@ -607,23 +607,23 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.DescriptionManagerTes
 test	odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.DescriptionManagerTest#everyListADescriptionGivesIsANewOneTheCallerCanChange	1	-	75077b2f09d8
 test	odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.DescriptionManagerTest#theListingIsEveryMarketOfTheLocaleInANewListEachTime	1	-	96fb2200a6fb
 test	odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.DescriptionManagerTest#theVoidReasonsReadAsTheApiDescribesThemInANewListEachTime	1	-	84c2db5fd5f5
-class	odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.HeroManagerTest	d22c5c874f7c
+class	odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.HeroManagerTest	1723e4d5c08d
 test	odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.HeroManagerTest#aHeroIsFoundByItsKeyAndAnUnknownKeyIsNullUnderEitherStrategy	1	-	7f6645ef7e55
 test	odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.HeroManagerTest#aListAnsweredWithACodeThatIsNotOkFailsTheColdReadUnderEitherStrategy	1	-	564fffebe097
 test	odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.HeroManagerTest#afterClearHeroesAFailedFetchFollowsTheStrategy	1	-	bc391448c9ee
 test	odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.HeroManagerTest#afterClearHeroesTheNextReadAsksTheApiAgainAndReturnsTheNewList	1	-	b71a99119f63
 test	odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.HeroManagerTest#theHeroesFollowTheStrategyWhenTheListCannotBeFetched	1	-	ed6aae297eec
 test	odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.HeroManagerTest#theHeroesReadAsTheApiDescribesThemInANewListEachTime	1	-	d1d9f5086f9c
-class	odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.InLocalesTest	8b8ce68a9296
+class	odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.InLocalesTest	93265ce5fa10
 test	odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.InLocalesTest#anInterruptedCallerStopsWaitingAtOnceKeepsTheInterruptAndFails	1	-	3e843f4a5187
-class	odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.StatusDescriptionsTest	c007a151b820
+class	odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.StatusDescriptionsTest	cbe8df3800f9
 test	odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.StatusDescriptionsTest#aLocaleThatFailsMakesTheStatusNull	1	-	ff8fcbfe6c7f
 test	odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.StatusDescriptionsTest#aStatusInNoLocaleIsRefused	1	-	8c401e147493
 test	odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.StatusDescriptionsTest#aStatusInSeveralLocalesLoadsThemInParallelAndIsTheFirstThatDescribesIt	1	-	8602d1e7eb18
 test	odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.StatusDescriptionsTest#aStatusInSeveralLocalesThatAllDescribeItIsTheFirstLocales	1	-	72e0340da4b7
 test	odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.StatusDescriptionsTest#aStatusNoLocaleDescribesIsNull	1	-	f07eebf23ea9
 test	odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.StatusDescriptionsTest#aStatusReadsItsDescriptionAndLooksUpOtherLocalesWhenAsked	1	-	b67d92a6b62a
-class	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.AliveDispatcherTest	e17aedc049c1
+class	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.AliveDispatcherTest	87bc497fd362
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.AliveDispatcherTest#aFirstAliveStampedMoreThanADayBehindTheSdksClockIsNoTime	1	-	f14f3d878d56
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.AliveDispatcherTest#aFullQueueDropsTheAlivesWithNoRoomAndCountsThem	1	-	b3d5b1286413
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.AliveDispatcherTest#aGzipBodyThatCouldNotBeDecodedIsCountedAndLoggedWithItsReason	1	-	51e81596d96b
@@ -646,7 +646,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.AliveDispatcherTest#oneAl
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.AliveDispatcherTest#theAlivesTheCloseDropsReadAsNoneQueued	1	-	35379258d6cb
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.AliveDispatcherTest#theFirstAliveAProducerSendsStampedAheadIsMarkedAtTheSdksClockAndItsSessionCopyTakesThatMark	1	-	ff5332702024
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.AliveDispatcherTest#whatIsNoAliveIsCountedAndTheNextAliveStillArrives	1	-	0ad8b15761f2
-class	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.ClockOffsetsTest	ae43438b46ee
+class	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.ClockOffsetsTest	af9d3bf0529b
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.ClockOffsetsTest#aDeliveryOfAClockAheadHandledAfterTheClockSteppedBackIsMarkedNoLaterThanItsArrival	1	-	086da2346907
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.ClockOffsetsTest#aLateAliveDoesNotLowerAnOrdinaryMarkByASecondOrLessAndLowersItByNoMoreThanItsDelayBeyond	1	-	7f7a2f4f527a
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.ClockOffsetsTest#aLoneAliveAfterASilenceIsMeasuredAgainstTheOneBeforeItAndNotTheOneBeforeThat	1	-	f3b5f531a569
@@ -671,11 +671,11 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.ClockOffsetsTest#theSessi
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.ClockOffsetsTest#theSessionsCopyOfAnAliveIsMarkedNoLaterThanItsOwnArrival	1	-	c44c466a5bd7
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.ClockOffsetsTest#theSessionsCopyOfAnAliveStampedAheadIsClampedWhateverOffsetItsOwnShowed	1	-	73520db4f68e
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.ClockOffsetsTest#theSessionsCopyOfTheFirstAliveStampedAheadTakesTheChannelsMarkWhicheverCopyIsHandledFirst	1	-	4acd0890e0f7
-class	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.DispatchOverABrokerTest	c7b0dcd13ecb
+class	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.DispatchOverABrokerTest	1dc1c7956812
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.DispatchOverABrokerTest#aCallbackThatClosesTheSessionDoesNotWaitForItself	1	-	e1a46f847d66
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.DispatchOverABrokerTest#theSdksAlivesReachTheRecoverySideAndTheSessionsItsFacts	1	-	a84669ad44e7
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.DispatchOverABrokerTest#whatTheFeedPublishesReachesTheSessionsCallbacksInOrderAndIsAcknowledged	1	-	79e5d26108b5
-class	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.FeedMessageGoldenTest	d105a99e2a38
+class	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.FeedMessageGoldenTest	3342f2409223
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.FeedMessageGoldenTest#betCancel	1	-	4c3352b04018
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.FeedMessageGoldenTest#betSettlement	1	-	0a26477e8f1e
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.FeedMessageGoldenTest#betStopAllGroups	1	-	b6a42291c8f2
@@ -694,20 +694,20 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.FeedMessageGoldenTest#odd
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.FeedMessageGoldenTest#oddsChangeTableTennisScoreboard	1	-	a4898aeb8122
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.FeedMessageGoldenTest#rollbackBetCancel	1	-	f2e76041dd4f
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.FeedMessageGoldenTest#rollbackBetSettlement	1	-	34e6beb2425e
-class	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.FixtureChangesTest	0a8dc4560a10
+class	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.FixtureChangesTest	22d591759eed
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.FixtureChangesTest#aChangeDroppedForRoomIsCounted	1	-	f3fb78077eff
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.FixtureChangesTest#aChangeIsNewOncePerProducerEventAndTimestamp	1	-	576fed9d40e2
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.FixtureChangesTest#aChangeIsRememberedForAnHour	1	-	0d5d42a832d0
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.FixtureChangesTest#aChangeIsRememberedForAnHourOfTheMonotonicClockWhateverTheWallClockSays	1	-	82eedcf57f93
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.FixtureChangesTest#anEventIdLongerThanAnyTheFeedHasIsNotRemembered	1	-	8e213420d372
-class	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.MessagePreloadTest	8f975bb8f4b5
+class	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.MessagePreloadTest	128fd75b76c0
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.MessagePreloadTest#aFixtureChangeAsksForNothing	1	-	916cfa27ce76
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.MessagePreloadTest#aMatchsMessageAsksForTheMatchInEachLocale	1	-	56abe68b9342
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.MessagePreloadTest#aPreloadLocaleOfTheDefaultLocalesLanguageIsLoadedToo	1	-	4897e5956006
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.MessagePreloadTest#aTournamentsOddsChangeOrSettlementAsksForNothing	1	-	d149c2b3cdd8
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.MessagePreloadTest#aTournamentsOrASystemMessageAsksForNothing	1	-	a46ba2f5463d
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.MessagePreloadTest#theLocalesAreTheDefaultFirstThenThePreloadLocalesEachOnce	1	-	7d174b9f8e54
-class	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.SessionDispatcherBreakerTest	89329cb91776
+class	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.SessionDispatcherBreakerTest	f07d3048fea7
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.SessionDispatcherBreakerTest#aBigOrOddNumberInThePayloadIsUnparsableInEveryFamily	42	@MethodSource("familiesWithABigId")	0e2d6686a8d2
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.SessionDispatcherBreakerTest#aFixtureChangeThatItsRoutingKeyGivesNoEventForRemembersNothing	5	@MethodSource("fixtureRoutes")	47cfdde5f0ee
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.SessionDispatcherBreakerTest#aMessageThatItsRoutingKeyGivesNoEventForReachesNoTypedCallback	5	@MethodSource("oddsRoutes")	aea1b031d4c2
@@ -732,7 +732,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.SessionDispatcherBreakerT
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.SessionDispatcherBreakerTest#theLargestNumberOnBothSidesIsOneEvent	1	-	8303bd17fe9e
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.SessionDispatcherBreakerTest#theLogLineOfAMessageWhoseRoutingKeyNamesNoEventQuotesOnlyABoundedPreviewOfIt	1	-	3e7cd7d13bcf
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.SessionDispatcherBreakerTest#theRawListenerStillSeesAMessageWhoseIdsDisagreeBeforeItsUnparsableCallback	1	-	d594c5485749
-class	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.SessionDispatcherTest	8c4d53ce0c6d
+class	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.SessionDispatcherTest	c47fdc5f8be5
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.SessionDispatcherTest#aBodyOverTheMaximumSizeIsUnparsableWithoutItsBytes	1	-	095d509b687a
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.SessionDispatcherTest#aBodyThatDoesNotDecodeIsUnparsableAndAcknowledged	1	-	a5ba005a7c1e
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.SessionDispatcherTest#aCallbackThatClosesTheFeedStillEndsItsDeliveryWithItsFactAndAcknowledgement	1	-	5484ca2eda1c
@@ -811,11 +811,11 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.SessionDispatcherTest#the
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.SessionDispatcherTest#theSnapshotMessagesOfSeveralRecoveriesDiscardedTogetherAreToldOncePerRecovery	1	-	c7254dfb88f8
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.SessionDispatcherTest#theStatusAgeOfAMessageIsNotMovedByAStepOfTheWallClockAfterItsProducersOffsetWasMeasured	2	@ValueSource(longs = {30, -30})	68289fea242a
 test	odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.SessionDispatcherTest#theSwapsOfOrdinaryTrafficAreStillRefusedWhateverTheAlivesShow	1	-	befc44fbbeba
-class	odds-feed:com.oddin.oddsfeedsdk.internal.entity.EntityDeadlockTest	0091a023830a
+class	odds-feed:com.oddin.oddsfeedsdk.internal.entity.EntityDeadlockTest	1fc978e0dd5a
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.EntityDeadlockTest#theMatchCompetitorAndPlayerCachesLoadedAtOnceDoNotDeadlock	1	-	6f8b86116f3a
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.EntityDeadlockTest#theMatchFixtureAndLiveStateLoadedAndWrittenAtOnceDoNotDeadlock	1	-	c0b05d7af94a
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.EntityDeadlockTest#theSportAndTournamentCachesLoadedAtOnceDoNotDeadlock	1	-	6ef6bba42c4e
-class	odds-feed:com.oddin.oddsfeedsdk.internal.entity.FanOutTest	90970881b5d9
+class	odds-feed:com.oddin.oddsfeedsdk.internal.entity.FanOutTest	0e2c999702b0
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.FanOutTest#aLoadThatHoldsTheLastPermitPastTheLongestLoadFailsTheWholeAndStartsNoMore	1	-	35ba05495e6f
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.FanOutTest#aLoadThatOutlastsTheLongestLoadFailsTheWhole	1	-	96e51ea3017e
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.FanOutTest#aSingleItemIsLoadedOnTheCallersThread	1	-	54dc253235bc
@@ -823,7 +823,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.FanOutTest#anErrorStaysAnEr
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.FanOutTest#anExecutorThatTakesNoLoadFailsTheWhole	1	-	69cb384fd51d
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.FanOutTest#atMostTheLimitRunAtOnceAndTheResultsKeepTheirOrder	1	-	97abe890801b
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.FanOutTest#theFirstFailureFailsTheWholeAtOnceAndStartsNoMore	1	-	01942e49277b
-class	odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchCachesTest	f79ffaceee7c
+class	odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchCachesTest	660e7e27151f
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchCachesTest#aFeedQuietByTheMonotonicClockHandsTheLiveStatusBackToTheSummaryWhateverTheWallClockSays	1	-	df98da87393f
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchCachesTest#aFixtureChangeInvalidatesTheMatchAndItsFixture	1	-	8805bced076a
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchCachesTest#aFixtureFetchedBeforeAFixtureChangeWritesNothing	1	-	bcdd6e3caac1
@@ -856,7 +856,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchCachesTest#readersAtOn
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchCachesTest#theFeedOwnsTheLiveStatusFromKickOffUntilItGoesQuiet	1	-	4f2ea84e8501
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchCachesTest#theFeedsWinnerIsTakenAtOnceAndTheSummaryRetractsItOnceTheFeedIsQuiet	1	-	f3d3f0fdb545
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchCachesTest#theMatchesAndFixturesHeldAreWhatTheirOptionsSetAndTheLiveStateFollowsTheMatches	1	-	aa4495760898
-class	odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchViewTest	617ae3eb47cd
+class	odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchViewTest	4c6368a42b65
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchViewTest#aBurstOfPreloadsOfOneMatchQueuesOneLoadPerLocale	1	-	c5f3d72c165d
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchViewTest#aCompetitorWhoseProfileCannotLoadIsStillListedAndFailsOnItsOwn	1	-	f58f3214417c
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchViewTest#aFixtureWithoutExtraInfoOrChannelsHasNoneAndAFailedOneFollowsTheStrategy	1	-	32e1220cfafa
@@ -883,7 +883,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchViewTest#theCompetitor
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchViewTest#theExtraInfoIsANewMapTheCallerCanChange	1	-	5ef903468443
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchViewTest#theFixtureIsLoadedOnceInTheDefaultLocale	1	-	e56a4fb258c9
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchViewTest#theStatusReadsTheSummaryUntilTheFeedWritesIt	1	-	39bcc857ed6f
-class	odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchWritesTest	4d23eb72b139
+class	odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchWritesTest	787e52db9e98
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchWritesTest#aCricketSummaryAndLiveMessageCarryTheSameScoreboard	1	-	54c3aa35ddb4
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchWritesTest#aFixtureWritesItsOwnFieldsAndFillsTheMatch	1	-	b30e716c7319
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchWritesTest#aLiveMessageSaysWhetherTheClockRuns	3	@CsvSource(nullValues = "absent", textBlock = """ clock_running="true", true clock_running="false", false '', absent """)	26a51b037077
@@ -902,7 +902,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchWritesTest#aWinnerThat
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchWritesTest#anIdThatIsNotAUrnIsLeftOutAndATimeWithAZoneKeepsIt	1	-	f4b83b32bb04
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchWritesTest#periodScoresAndAScoreboardLeftOutAreKeptFromEitherSide	1	-	42f27867af67
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchWritesTest#periodScoresAreInPeriodOrderWhateverOrderTheyCameIn	1	-	ee338a2f6053
-class	odds-feed:com.oddin.oddsfeedsdk.internal.entity.ProfileCachesTest	3aae0f232959
+class	odds-feed:com.oddin.oddsfeedsdk.internal.entity.ProfileCachesTest	ed618b2f9072
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.ProfileCachesTest#aClearAfterTheLoadThatWroteSinceAReadLookedStillLoadsAgain	1	-	f8c73dcb9450
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.ProfileCachesTest#aClearBetweenAReadsCheckAndItsReadDoesNotLeaveItEmpty	1	-	903da7234f91
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.ProfileCachesTest#aCompetitorProfileWritesTheCompetitorAndFillsItsPlayersAndSport	1	-	82f5a457267d
@@ -931,7 +931,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.ProfileCachesTest#theCompet
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.ProfileCachesTest#theSportListIsLoadedWholeOncePerLocaleAndAgain	1	-	1de91a92dbdd
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.ProfileCachesTest#whatAMatchSaysOfItsCompetitorsAndTournamentOnlyFills	1	-	9e363528b5db
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.ProfileCachesTest#whatAResponseSaidBeforeAClearFillsNothingAfterIt	1	-	04d43c68a751
-class	odds-feed:com.oddin.oddsfeedsdk.internal.entity.ProfileViewsTest	295af2354709
+class	odds-feed:com.oddin.oddsfeedsdk.internal.entity.ProfileViewsTest	d07ce370487c
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.ProfileViewsTest#aBurstOfMemberWarmUpsLeavesRoomForAMessagesPreload	1	-	47cc624fdfc9
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.ProfileViewsTest#aClientsOwnSportListsTheIdsOfItsTournaments	1	-	ab5e19f92527
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.ProfileViewsTest#aClientsOwnTournamentHasNoIconPath	1	-	5378292836ce
@@ -969,7 +969,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.ProfileViewsTest#aTournamen
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.ProfileViewsTest#aTournamentsIconPathIsItsInfosInEveryLocale	1	-	5129ea2d6d0d
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.ProfileViewsTest#anEntityIsReadInOneLocaleAtLeastAndEachLocaleOnce	1	-	3b47f3fcee4f
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.ProfileViewsTest#thePerLocaleMapsAreANewOneTheCallerCanChange	1	-	b12e87ec52fd
-class	odds-feed:com.oddin.oddsfeedsdk.internal.entity.SportsInfoTest	3bbe6d3dc560
+class	odds-feed:com.oddin.oddsfeedsdk.internal.entity.SportsInfoTest	1431eaee4fbd
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.SportsInfoTest#aListTheApiIsAskedForDirectlyFailsWithTheApisOwnException	1	-	f41efe918ee7
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.SportsInfoTest#aPageOfMatchesIsOneToAHundredFromZeroUnderEitherStrategy	1	-	96e8f8891b90
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.SportsInfoTest#aScheduleThatCannotLoadFollowsTheStrategy	1	-	b49d1833aeba
@@ -990,7 +990,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.SportsInfoTest#theFixtureCh
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.SportsInfoTest#theSchedulesListTheirMatchesAndFillWhatTheySayOfThem	1	-	f9c18bfea8e3
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.SportsInfoTest#theSportsAreTheSportListsInTheDefaultLocaleOrTheOneAskedFor	1	-	3ddc3bb49927
 test	odds-feed:com.oddin.oddsfeedsdk.internal.entity.SportsInfoTest#withTheSportListDownTheSportsAndTheActiveTournamentsAreNoneUnderEitherStrategy	1	-	3eac16ef7518
-class	odds-feed:com.oddin.oddsfeedsdk.internal.events.CompletionQueueBreakerTest	5c9c2bbb85df
+class	odds-feed:com.oddin.oddsfeedsdk.internal.events.CompletionQueueBreakerTest	bc692dbc4b52
 test	odds-feed:com.oddin.oddsfeedsdk.internal.events.CompletionQueueBreakerTest#aBurstOfCompletionsFarPastTheCapacityIsHeardInFullAndInOrderBesideTheStatusChanges	1	-	7db6f05e6add
 test	odds-feed:com.oddin.oddsfeedsdk.internal.events.CompletionQueueBreakerTest#aCompletionFromTheCallbackItselfIsQueuedBehindWhatIsThereAndHeardOnce	1	-	581fe0aeded1
 test	odds-feed:com.oddin.oddsfeedsdk.internal.events.CompletionQueueBreakerTest#aCompletionWhoseCallbackThrowsLeavesNothingCountedAndTheNextOnesAreHeard	1	-	2514a18a0e0e
@@ -998,7 +998,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.events.CompletionQueueBreakerTest#
 test	odds-feed:com.oddin.oddsfeedsdk.internal.events.CompletionQueueBreakerTest#completionsQueuedWhenTheDispatcherClosesAreNotHeardAndNothingIsCountedAfterwards	1	-	85d0cc7407ba
 test	odds-feed:com.oddin.oddsfeedsdk.internal.events.CompletionQueueBreakerTest#theCompletionsQueuedWhenTheDispatcherClosesAreNoLongerUndelivered	1	-	2b9026a64406
 test	odds-feed:com.oddin.oddsfeedsdk.internal.events.CompletionQueueBreakerTest#theCompletionsTheEventsThreadHasNotTakenAreTheUndeliveredOnesAndNothingElseIs	1	-	af3422e37031
-class	odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest	88595afed277
+class	odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest	59d150b62d13
 test	odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#aCallbackThatClosesTheDispatcherIsNotHeldUpByItsOwnThread	1	-	566d5ee60541
 test	odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#aCallbackThatThrowsIsReportedAndTheNextEventStillArrives	1	-	575735873e4f
 test	odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#aCauseAloneReachesOnlyTheCauseCallbackAndAStatusChangeBoth	1	-	b770c84a4936
@@ -1058,17 +1058,17 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#theWai
 test	odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#whileACallbackRunsTheWatchdogSeesSinceByTheMonotonicClockNotTheWallClock	1	-	98cbe6be01e6
 test	odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#withoutAnExtendedListenerTheRawApiDataIsNotQueued	1	-	fd75c6be3d4a
 test	odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#withoutSessionsToNameTheSessionsEventsAreNotDelivered	1	-	68d4fc43e98e
-class	odds-feed:com.oddin.oddsfeedsdk.internal.feed.ApiTeeTest	eece650e9b6a
+class	odds-feed:com.oddin.oddsfeedsdk.internal.feed.ApiTeeTest	259b9b4c366c
 test	odds-feed:com.oddin.oddsfeedsdk.internal.feed.ApiTeeTest#aListenerThatThrowsOnAnyEventIsLoggedAndKeepsNoOtherFromHearing	1	-	6778eb340117
 test	odds-feed:com.oddin.oddsfeedsdk.internal.feed.ApiTeeTest#eachListenerIsToldEveryEventInTurn	1	-	576ab61b9001
 test	odds-feed:com.oddin.oddsfeedsdk.internal.feed.ApiTeeTest#theRawApiDataAndTheRefusalReachTheClientThroughTheTee	1	-	4dcbda814585
-class	odds-feed:com.oddin.oddsfeedsdk.internal.feed.ConnectionTeeTest	70e347d48ac0
+class	odds-feed:com.oddin.oddsfeedsdk.internal.feed.ConnectionTeeTest	0d3cbc067ddf
 test	odds-feed:com.oddin.oddsfeedsdk.internal.feed.ConnectionTeeTest#aListenerThatThrowsKeepsNoOtherFromHearing	1	-	8fc5004fd23e
 test	odds-feed:com.oddin.oddsfeedsdk.internal.feed.ConnectionTeeTest#aSessionsChannelEventsTellNothingUntilBoundThenWhatTheyAreBoundTo	1	-	9bb402580527
 test	odds-feed:com.oddin.oddsfeedsdk.internal.feed.ConnectionTeeTest#eachListenerIsToldEveryEventInTurn	1	-	fcd25df2b37f
 test	odds-feed:com.oddin.oddsfeedsdk.internal.feed.ConnectionTeeTest#theCompletionsUndeliveredAreTheSumOfWhatEachHoldsAndOneThatThrowsCountsNone	1	-	7c68e3439c27
 test	odds-feed:com.oddin.oddsfeedsdk.internal.feed.ConnectionTeeTest#theRecoveryActorsEventsAreToldToEachInTurnAndOneThatThrowsKeepsNoOtherFromHearing	1	-	0cd412e36b10
-class	odds-feed:com.oddin.oddsfeedsdk.internal.feed.FeedCoreTest	c4dfabe0097f
+class	odds-feed:com.oddin.oddsfeedsdk.internal.feed.FeedCoreTest	4793c5e6ece7
 test	odds-feed:com.oddin.oddsfeedsdk.internal.feed.FeedCoreTest#aFailedFetchOfTheHeroesIsCountedInTheCatalogsOfTheHealth	1	-	e77fc6c4fb94
 test	odds-feed:com.oddin.oddsfeedsdk.internal.feed.FeedCoreTest#aSideLoadIsWaitedForByTheTimeItHasLeftWhateverTheClocksReading	1	-	73fd8b1487f7
 test	odds-feed:com.oddin.oddsfeedsdk.internal.feed.FeedCoreTest#everyLoaderOfTheCoreEndsItsFlightsByTheFeedsClock	10	@MethodSource("loaderReads")	2b414f2aab23
@@ -1077,7 +1077,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.feed.FeedCoreTest#theCoreIsBuiltOn
 test	odds-feed:com.oddin.oddsfeedsdk.internal.feed.FeedCoreTest#theFutureStampMarginTheConfigurationSetsIsTheOneTheLiveStateRuleUses	2	@CsvSource({"30, true", "60, false"})	552a452f07bf
 test	odds-feed:com.oddin.oddsfeedsdk.internal.feed.FeedCoreTest#theHeroesAreOnTheFeedsClockAndInTheCatalogsOfTheHealth	1	-	9bc113dc12d2
 test	odds-feed:com.oddin.oddsfeedsdk.internal.feed.FeedCoreTest#thePreloadHasAsManyLoadsInFlightAsHalfTheLimit	2	@CsvSource({"16, 8", "2, 1"})	588729c5f78c
-class	odds-feed:com.oddin.oddsfeedsdk.internal.feed.HealthMonitorTest	527c6cfeaf26
+class	odds-feed:com.oddin.oddsfeedsdk.internal.feed.HealthMonitorTest	41b726f01f5a
 test	odds-feed:com.oddin.oddsfeedsdk.internal.feed.HealthMonitorTest#aCallThatSucceedsMakesTheApiPartHealthyAgain	1	-	b8bd647e836f
 test	odds-feed:com.oddin.oddsfeedsdk.internal.feed.HealthMonitorTest#aCatalogIsDegradedOnceItHasServedAValueStaleForItsLimit	1	-	e65663316f13
 test	odds-feed:com.oddin.oddsfeedsdk.internal.feed.HealthMonitorTest#aChannelRefusedThreeTimesInARowForTheConnectionsLimitDegradesTheConnectionUntilItOpens	1	-	872958bdc44a
@@ -1112,7 +1112,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.feed.HealthMonitorTest#theTrueReas
 test	odds-feed:com.oddin.oddsfeedsdk.internal.feed.HealthMonitorTest#theTrueReasonOfAStalledPartIsLoggedAsTheSameStateAndNoEvent	1	-	51c06fb402be
 test	odds-feed:com.oddin.oddsfeedsdk.internal.feed.HealthMonitorTest#whatIsNoRefusalLeavesTheApiPartAsItWas	1	-	6327cbe8b448
 test	odds-feed:com.oddin.oddsfeedsdk.internal.feed.HealthMonitorTest#whatTheWatchFindsIsToldAndTheWorseOfItAndTheLaggingCounts	1	-	e75b1ac5d58f
-class	odds-feed:com.oddin.oddsfeedsdk.internal.feed.OpenFeedTest	902c2824892e
+class	odds-feed:com.oddin.oddsfeedsdk.internal.feed.OpenFeedTest	d6131095d669
 test	odds-feed:com.oddin.oddsfeedsdk.internal.feed.OpenFeedTest#aCallerWhoseWaitEndsAsTheActorAnswersHasTheIdTheRequestWentOutWith	1	-	c5dda0e77119
 test	odds-feed:com.oddin.oddsfeedsdk.internal.feed.OpenFeedTest#aCloseThatComesAsTheTransportOpensFailsTheStart	1	-	9bb2de1a7502
 test	odds-feed:com.oddin.oddsfeedsdk.internal.feed.OpenFeedTest#aSessionIsClosedToTheActorOnlyOnceItsDispatcherHasEnded	1	-	e0fdb779dfca
@@ -1123,7 +1123,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.feed.OpenFeedTest#anOpenFeedKeepsO
 test	odds-feed:com.oddin.oddsfeedsdk.internal.feed.OpenFeedTest#closedBeforeItStartsItStartsNoThreadAndConnectsNowhere	1	-	fa67c840031d
 test	odds-feed:com.oddin.oddsfeedsdk.internal.feed.OpenFeedTest#theRecoveryActorHearsOfTheConnectionBeforeTheClientAndAReplayFeedRunsNone	1	-	291805390510
 test	odds-feed:com.oddin.oddsfeedsdk.internal.feed.OpenFeedTest#theRecoveryActorRunsBeforeTheTransportOpens	1	-	48d06a628078
-class	odds-feed:com.oddin.oddsfeedsdk.internal.feed.WatchdogTest	12d4d9eaa687
+class	odds-feed:com.oddin.oddsfeedsdk.internal.feed.WatchdogTest	18a7a6c074b4
 test	odds-feed:com.oddin.oddsfeedsdk.internal.feed.WatchdogTest#aCallbackOverItsLimitStallsTheSessionOnceAndItsReturnMakesItHealthy	1	-	b10afcf22b00
 test	odds-feed:com.oddin.oddsfeedsdk.internal.feed.WatchdogTest#aDeadlockAmongTheClientsOwnThreadsLeavesTheFeedHealthy	1	-	92cff4b0fba6
 test	odds-feed:com.oddin.oddsfeedsdk.internal.feed.WatchdogTest#aDeadlockBetweenAnSdkThreadAndAClientThreadStallsTheThreadsNamingTheSdkOne	1	-	dcc51c48900f
@@ -1143,7 +1143,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.feed.WatchdogTest#aWedgedEventsLis
 test	odds-feed:com.oddin.oddsfeedsdk.internal.feed.WatchdogTest#anEmptyQueueThatFillsIsStillOnlyFromTheLookThatSawItFill	1	-	09a701288682
 test	odds-feed:com.oddin.oddsfeedsdk.internal.feed.WatchdogTest#itReadsTheEventsThreadFromTheStartAndWhatTheOpenBuiltOnceOpen	1	-	a393bb25153f
 test	odds-feed:com.oddin.oddsfeedsdk.internal.feed.WatchdogTest#withAnHttpTimeoutOf30sACallbackWaitingOnASlowApiIsNoStall	1	-	d1672938de9a
-class	odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest	e47e8fd8a9b8
+class	odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest	8240535fecbf
 test	odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest#aCallerJoinsTheRunningFetchUntilItsTimeIsOutOnTheMonotonicClock	1	-	852c400ca139
 test	odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest#aCallerThatJoinedAFetchThatCannotStartGetsTheSameFailure	1	-	02a06891e0b1
 test	odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest#aCallerThatJoinsLateSharesTheFlightsDeadline	1	-	ecd698175201
@@ -1169,9 +1169,9 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest#manyWaitersThatR
 test	odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest#theCallersNeedIsLookedAtAgainInTheStepThatFindsNoFetchToJoin	1	-	58f43ec33e19
 test	odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest#theFetchIsGivenItsFlightsOneDeadlineForEveryCallItMakes	1	-	b46268448f51
 test	odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest#waitersThatRunOutOfTimeFailAndStartNoFetchOfTheirOwn	1	-	799f9985f635
-class	odds-feed:com.oddin.oddsfeedsdk.internal.loader.NestedLoadTest	83788d04c11e
+class	odds-feed:com.oddin.oddsfeedsdk.internal.loader.NestedLoadTest	5137f9691900
 test	odds-feed:com.oddin.oddsfeedsdk.internal.loader.NestedLoadTest#nestedLoadsFinishWithOnePermitBetweenThem	1	-	9710854c64b1
-class	odds-feed:com.oddin.oddsfeedsdk.internal.loader.SideLoadsTest	c363cb53a673
+class	odds-feed:com.oddin.oddsfeedsdk.internal.loader.SideLoadsTest	551d0c2a169b
 test	odds-feed:com.oddin.oddsfeedsdk.internal.loader.SideLoadsTest#aFullQueueDropsAndCountsInsteadOfWaiting	1	-	c0622c91013d
 test	odds-feed:com.oddin.oddsfeedsdk.internal.loader.SideLoadsTest#aLoadForIdleWorkersThatThrowsGivesItsPlaceBack	1	-	f304712bf5df
 test	odds-feed:com.oddin.oddsfeedsdk.internal.loader.SideLoadsTest#aLoadForIdleWorkersWaitsForTheMainQueueToEmpty	1	-	cef822c9f245
@@ -1180,15 +1180,15 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.loader.SideLoadsTest#aLoadThatThro
 test	odds-feed:com.oddin.oddsfeedsdk.internal.loader.SideLoadsTest#aLoadsDeadlineCountsOnTheFeedsMonotonicClockWhateverTheWallClockSays	1	-	5d9ef44ceff6
 test	odds-feed:com.oddin.oddsfeedsdk.internal.loader.SideLoadsTest#eachLoadHasTheWholeDeadlineFromWhenItStarts	1	-	fe8aa8a6f141
 test	odds-feed:com.oddin.oddsfeedsdk.internal.loader.SideLoadsTest#loadsForIdleWorkersTakeNeitherTheQueuesRoomNorEveryWorker	1	-	707993df1d0c
-class	odds-feed:com.oddin.oddsfeedsdk.internal.log.ThrottleTest	5d5eb9d58bb8
+class	odds-feed:com.oddin.oddsfeedsdk.internal.log.ThrottleTest	e3b540695b26
 test	odds-feed:com.oddin.oddsfeedsdk.internal.log.ThrottleTest#aTimeBasedThrottleLogsTheFirstThenAtMostOncePerInterval	1	-	cefbad310dea
 test	odds-feed:com.oddin.oddsfeedsdk.internal.log.ThrottleTest#countsDoNotLoseAnyFailureAcrossThreads	1	-	eaf8efe8e517
 test	odds-feed:com.oddin.oddsfeedsdk.internal.log.ThrottleTest#theCountIsOfThisThrottleOnly	1	-	b83f8782d235
 test	odds-feed:com.oddin.oddsfeedsdk.internal.log.ThrottleTest#theFirstFailureIsLoggedAndThenOneInAThousand	1	-	d43bb0a4608e
 test	odds-feed:com.oddin.oddsfeedsdk.internal.log.ThrottleTest#theTimeBasedFormKeepsItsOwnClock	1	-	e26d85a4b34f
-class	odds-feed:com.oddin.oddsfeedsdk.internal.message.MarketNamesAllocationTest	bd5edf099596
+class	odds-feed:com.oddin.oddsfeedsdk.internal.message.MarketNamesAllocationTest	586293650632
 test	odds-feed:com.oddin.oddsfeedsdk.internal.message.MarketNamesAllocationTest#aMarketsNamesMakeNoMapUntilANameIsRead	1	-	9be7a3cb8563
-class	odds-feed:com.oddin.oddsfeedsdk.internal.message.MessageFactoryTest	1c69df0eafc6
+class	odds-feed:com.oddin.oddsfeedsdk.internal.message.MessageFactoryTest	9861d3f0f69a
 test	odds-feed:com.oddin.oddsfeedsdk.internal.message.MessageFactoryTest#aBadPairIsWarnedTheFirstTimeAndOneInAThousandAndIsDebugOtherwise	1	-	091df0838abc
 test	odds-feed:com.oddin.oddsfeedsdk.internal.message.MessageFactoryTest#aBetStopsMarketStatusTheSdkDoesNotKnowOrNoneThrowsFromItsGetter	1	-	fe54a29c84d0
 test	odds-feed:com.oddin.oddsfeedsdk.internal.message.MessageFactoryTest#aCancelledMarketsVoidReasonIsTheOneItCarries	1	-	4203d707e10b
@@ -1218,16 +1218,16 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.message.MessageFactoryTest#rollbac
 test	odds-feed:com.oddin.oddsfeedsdk.internal.message.MessageFactoryTest#specifiersAreThePairsSeparatedByAPipe	1	-	26e346a63ccd
 test	odds-feed:com.oddin.oddsfeedsdk.internal.message.MessageFactoryTest#theEnumMappingsCompanionsReachTheSameMappings	1	-	33488d957704
 test	odds-feed:com.oddin.oddsfeedsdk.internal.message.MessageFactoryTest#theEventIsTheMatchOrTournamentTheRoutingKeyNames	1	-	8f4e9c2a4141
-class	odds-feed:com.oddin.oddsfeedsdk.internal.message.RoutesTest	ea65b8db3cf2
+class	odds-feed:com.oddin.oddsfeedsdk.internal.message.RoutesTest	8a92f15a81c1
 test	odds-feed:com.oddin.oddsfeedsdk.internal.message.RoutesTest#aKeyWithAnEventAndNoSportOrNoNodeNamesWhatItHas	1	-	c42508c12f9d
 test	odds-feed:com.oddin.oddsfeedsdk.internal.message.RoutesTest#aMessagesKeyNamesItsSportAndEvent	1	-	92a17f905220
 test	odds-feed:com.oddin.oddsfeedsdk.internal.message.RoutesTest#aSystemKeyOrOneOfAnotherShapeNamesNothing	1	-	689b7c7bc0ea
-class	odds-feed:com.oddin.oddsfeedsdk.internal.message.SpecifiersTest	4081f35178e7
+class	odds-feed:com.oddin.oddsfeedsdk.internal.message.SpecifiersTest	7b2ddb94942b
 test	odds-feed:com.oddin.oddsfeedsdk.internal.message.SpecifiersTest#aMarketsSpecifiersAllocateAFractionOfWhatAMapDid	1	-	e409a4800c13
 test	odds-feed:com.oddin.oddsfeedsdk.internal.message.SpecifiersTest#anIteratorEndsWhereTheMapDoes	1	-	62f7ebbac917
 test	odds-feed:com.oddin.oddsfeedsdk.internal.message.SpecifiersTest#theSameMapAsTheLinkedHashMapAndTheSameBadPairsCounted	25	@MethodSource("inputs")	b39927e1eef8
 test	odds-feed:com.oddin.oddsfeedsdk.internal.message.SpecifiersTest#whatItHoldsCannotBeChanged	1	-	96ac84f58335
-class	odds-feed:com.oddin.oddsfeedsdk.internal.producer.ProducersTest	3e6fd0d5e515
+class	odds-feed:com.oddin.oddsfeedsdk.internal.producer.ProducersTest	70683a1ba170
 test	odds-feed:com.oddin.oddsfeedsdk.internal.producer.ProducersTest#aMessageTimestampIsPositive	1	-	fde025ba2472
 test	odds-feed:com.oddin.oddsfeedsdk.internal.producer.ProducersTest#aProducerEnabledAtAnEarlierReadingIsKnownAfterTwoChangesAndPossiblyEnabledAfterThree	1	-	0888f9c4ca7a
 test	odds-feed:com.oddin.oddsfeedsdk.internal.producer.ProducersTest#aProducerInBothScopesHasBoth	1	-	cf7e69f97c3b
@@ -1260,7 +1260,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.producer.ProducersTest#whatCameAft
 test	odds-feed:com.oddin.oddsfeedsdk.internal.producer.ProducersTest#whetherAProducerIsEnabledReadsAsItWasWhenTheClientGotIt	1	-	8553ecfd8950
 test	odds-feed:com.oddin.oddsfeedsdk.internal.producer.ProducersTest#whoamiSaysWhoTheTokenBelongsTo	1	-	bce7d87a46e4
 test	odds-feed:com.oddin.oddsfeedsdk.internal.producer.ProducersTest#whoamiWithoutWhatTheFeedNeedsFailsTheStartup	3	@ValueSource( strings = {"expire_at=\"2099-12-31T23:59:59\"", "bookmaker_id=\"53\"", "virtual_host=\"/oddinfeed/53\""})	b30657a0d639
-class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.CompletionCapacityTest	6577d4a8f3e9
+class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.CompletionCapacityTest	786e15d5f486
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.CompletionCapacityTest#aRequestIsAdmittedAgainOnceACompletionIsDelivered	1	-	cc1a9bf72c4f
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.CompletionCapacityTest#anEventRecoveryIsRefusedWhenTheCompletionsWaitingFillTheBound	1	-	ce7ae1fb51a7
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.CompletionCapacityTest#anEventRecoveryWaitingForASessionsChannelCountsAndTheBoundRefusesAtIt	1	-	7ab14f33befa
@@ -1270,11 +1270,11 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.CompletionCapacityTest#th
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.CompletionCapacityTest#theRoomOfAnEventRecoveryTheApiRefusedIsFree	1	-	5df6086c16f3
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.CompletionCapacityTest#theRoomOfAnEventRecoveryWaitingForASessionsMarkerIsFreeOnceTheFeedHasClosed	1	-	99f5872d8b04
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.CompletionCapacityTest#theWaitingCompletionsAreToldAllTheSameWhenTheLastMarkerComes	1	-	628c11792b6f
-class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.DelayGapInvariantTest	1549dbdee1e7
+class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.DelayGapInvariantTest	91e4c1a6cd7f
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.DelayGapInvariantTest#aRandomRunKeepsTheRules	128	@MethodSource("fixedRuns")	75dbf2f4bcd2
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.DelayGapInvariantTest#aRunThatBrokeARuleKeepsThemNow	3	@MethodSource("regressionRuns")	0bbbc412b6bd
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.DelayGapInvariantTest#moreRandomRunsKeepTheRules	16000	@MethodSource("moreRuns")	2ca80cf7ba89
-class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.DelayGapTest	2f363198ed88
+class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.DelayGapTest	aa5a7907de67
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.DelayGapTest#aChannelLossTakesTheLateStartIntoTheGap	1	-	4dcd1719f08d
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.DelayGapTest#aClosedSessionTakesItsLateStartWithIt	1	-	12837bfc32a5
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.DelayGapTest#aClosingFeedOpensNoGapAndKeepsTheStart	1	-	d99c6f015778
@@ -1373,7 +1373,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.DelayGapTest#theNetsRecov
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.DelayGapTest#theNetsRecoveryRefusedKeepsTheLateStart	1	-	70a680f8c80b
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.DelayGapTest#theResumePointAtTheCloseIsNeverLaterThanTheCheckpointBeforeALateSampleInEveryOrder	1	-	76290f59f595
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.DelayGapTest#theResumePointIsLoweredByTheLateStart	1	-	e0d0b3ce65ab
-class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.DisabledPeriodTest	4c9b96979512
+class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.DisabledPeriodTest	9ad7fd1f0204
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.DisabledPeriodTest#aCompletionHandledAfterADisableAndAnEnableButBeforeTheirFactsBringsNothingUp	1	-	38c54a7ba31b
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.DisabledPeriodTest#aDisableAndAnEnableWhileACompletionReadsTheStateBringNothingUp	1	-	c38668044f01
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.DisabledPeriodTest#aDisableAndAnEnableWithNoTickNorMessageBetweenAskForOneRecoveryAnyway	1	-	3c8b15cf8e6b
@@ -1421,7 +1421,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.DisabledPeriodTest#thePro
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.DisabledPeriodTest#thePublishedPointOfAProducerDisabledBeforeItsFirstAliveMovesOnOnceItHasAnAlive	1	-	f404c440f3a7
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.DisabledPeriodTest#theResumePointMovesPastTheDisabledStartOnceTheDisabledTimeIsRecovered	1	-	dd4f716f60cf
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.DisabledPeriodTest#theSilenceAfterAnEnableHandledLateCountsFromWhenTheClientMadeIt	1	-	99607fc3db78
-class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.EventReceiversEdgeTest	afa24351e73d
+class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.EventReceiversEdgeTest	f054f18da3ed
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.EventReceiversEdgeTest#aDeferredRequestIsSentToTheReceiversThatRemainWhenTheOneItWaitedForCloses	1	-	1985e13ce499
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.EventReceiversEdgeTest#aDeferredRequestWhoseOnlyReceiverClosesIsRefusedAndItsCallerHearsNull	1	-	6136d926dcbe
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.EventReceiversEdgeTest#aHighPairNextToALowOneOnlyTheOnesThatReceiveItAreAwaited	1	-	0fbc4c2367f9
@@ -1450,7 +1450,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.EventReceiversEdgeTest#th
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.EventReceiversEdgeTest#theSameUrnWrittenWithALeadingZeroIsTheSameEvent	1	-	0983efd96566
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.EventReceiversEdgeTest#theWarnIsFirstThenOneInAThousandNamingThatEventAndEveryRefusalIsCounted	1	-	5acefdcefba4
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.EventReceiversEdgeTest#whatANonMemberTakesDoesNotPutOffTheDeadlineButWhatAMemberTakesDoes	1	-	a51c4826ac03
-class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.EventReceiversTest	48eb8edd328e
+class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.EventReceiversTest	3d0c415a8cf8
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.EventReceiversTest#aCallForAnotherSpellingOfAGivenEventIsAskedForAndAwaitsTheSessionOfIt	3	@ValueSource(strings = {"OD:tournament:7", "od:competitor:7", "xx:competitor:07"})	1d748582e638
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.EventReceiversTest#aLostQueueOfASessionThatCannotReceiveItFailsNothingAndOneOfASessionThatDoesStillFailsIt	1	-	9cde8a1d66a2
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.EventReceiversTest#aLowPrioritySessionNextToAHighOneIsAwaitedAsThePlanBuildsIt	1	-	c68fea68046c
@@ -1487,7 +1487,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.EventReceiversTest#theMar
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.EventReceiversTest#theMarkersOfTheSessionsThatReceiveItCompleteItWithoutTheOnesOfTheOthers	1	-	1dd7b3d26ddd
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.EventReceiversTest#theMembershipIsDecidedBySessionInfo	1	-	bacfef6e7d16
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.EventReceiversTest#theRefusalForNoReceiverComesBeforeTheLimitOfTheOnesInFlight	1	-	5effcb455c82
-class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.EventRecoveryStatusTest	7b4390029cb4
+class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.EventRecoveryStatusTest	87fae044e69d
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.EventRecoveryStatusTest#aCallerToldWithTheLastSnapshotCompleteReadsItCompleted	1	-	66e20aad2b06
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.EventRecoveryStatusTest#aLateFailureAfterASnapshotCompleteChangesNothing	1	-	4414d619697a
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.EventRecoveryStatusTest#aLostChannelFailsOnlyTheOnesItsSessionHadYetToSee	1	-	dc3c3c46b11d
@@ -1509,7 +1509,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.EventRecoveryStatusTest#p
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.EventRecoveryStatusTest#theActorsBoundIsTenThousandEndedStatuses	1	-	662c7c24fba9
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.EventRecoveryStatusTest#theInstantsAStatusPublishesAreWallTimeAndAStepOfTheWallClockDoesNotChangeThem	1	-	1e2fa15c3319
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.EventRecoveryStatusTest#theOnesInFlightHaveFailedOnceTheFeedCloses	1	-	ddd9400ae6fe
-class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.FullSnapshotRetryPathsTest	6715036bf3e1
+class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.FullSnapshotRetryPathsTest	549e25a8ab7e
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.FullSnapshotRetryPathsTest#aClosedPlannedSessionsFullGapLeavesNoTraceOnTheNextUnrelatedGap	1	-	abb36c909eb4
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.FullSnapshotRetryPathsTest#aClosedSessionsFullGapLeavesNoTraceOnTheNextUnrelatedGap	1	-	7dcdbe312f73
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.FullSnapshotRetryPathsTest#aDisableAndEnableOfAProducerWhosePlannedSessionDiscardsAFullSnapshotAsksForAFullSnapshot	1	-	d679ff9b520a
@@ -1534,7 +1534,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.FullSnapshotRetryPathsTes
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.FullSnapshotRetryPathsTest#anEventRecoveryAnsweredWithA404DuringTheLadderCountsNoStep	1	-	40bebaf4cdd9
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.FullSnapshotRetryPathsTest#anEventRecoveryAnsweredWithA404DuringTheLadderCountsNoStepWithPlannedSessions	1	-	ba46a64feac6
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.FullSnapshotRetryPathsTest#theResumePointStaysAtWhatIsOutstandingWhenAnAwaitedFullSnapshotIsDiscardedByAnotherSessionAndCompletes	1	-	26fceed36936
-class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.GivenUpRecoveryCallTest	70c90c62941e
+class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.GivenUpRecoveryCallTest	122cd050f389
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.GivenUpRecoveryCallTest#aRequestAnsweredAtOnceIsNotAffectedByTheEndOfItsRecovery	1	-	e2277c1f0b64
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.GivenUpRecoveryCallTest#aRequestWaitingForItsRetryAfterStillGoesOutWhileTheMachineTracksIt	1	-	147bb6eac6f3
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.GivenUpRecoveryCallTest#aSnapshotRequestGivenUpBeforeItsWorkerStartsIsNeverSent	1	-	cf7d345acce5
@@ -1543,7 +1543,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.GivenUpRecoveryCallTest#a
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.GivenUpRecoveryCallTest#aSnapshotRequestWaitingForItsRetryAfterIsNotSentAfterTheConnectionWasLost	1	-	231791fcd001
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.GivenUpRecoveryCallTest#anEventRequestWaitingForItsRetryAfterIsNotSentAfterTheChannelWasLost	1	-	11d18afb8091
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.GivenUpRecoveryCallTest#closingTheFeedEndsAWaitForARetryAfterAtOnceAndSendsNothingMore	1	-	374194062324
-class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.LateAfterLostQueueTest	ccfb08ebf1ba
+class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.LateAfterLostQueueTest	946e476d6002
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.LateAfterLostQueueTest#aCloseWithAStaleClockOffsetKeepsTheRepeat	1	-	157e09424f7d
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.LateAfterLostQueueTest#aConnectionThatFlapsAfterTheCompletionStartsAtTheLanesOwnCheckpoint	1	-	9d5d98985b72
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.LateAfterLostQueueTest#aDeliveryTakenBeforeACompletionAndHandledAfterItsRepeatDoesNotAskForItAgain	1	-	055a0562c205
@@ -1617,7 +1617,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.LateAfterLostQueueTest#th
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.LateAfterLostQueueTest#theSessionsEarlierGapWinsOverTheProducersOwnWhenALateDeliveryIsHandledBeforeTheCompletion	1	-	634d04a230df
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.LateAfterLostQueueTest#theSessionsEarlierGapWinsOverTheProducersOwnWhenALateDeliveryIsTakenBeforeTheCompletionAndHandledAfterIt	1	-	39a83986c511
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.LateAfterLostQueueTest#theSmallerStartOfALaterCompletionCounts	2	@ValueSource(booleans = {false, true})	dba07a7354ce
-class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.MarkerAwaitBreakerTest	d50f6e647fc5
+class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.MarkerAwaitBreakerTest	b9e7dcec016d
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.MarkerAwaitBreakerTest#aMarkerTakenAfterTheFeedBeganToCloseCompletesNothingAndNothingIsToldAtClose	1	-	311a8bca1f03
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.MarkerAwaitBreakerTest#aMarkerTheDispatcherTakesAfterADiscardNamingTheSameRequestCompletesNothingForTheDiscardingSession	1	-	fea775ca656b
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.MarkerAwaitBreakerTest#aProducerIsNotUpOnARecoveryWhoseReplayASessionTakenOutByADiscardStillRuns	1	-	937e14c1b407
@@ -1634,7 +1634,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.MarkerAwaitBreakerTest#an
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.MarkerAwaitBreakerTest#eventRecoveriesCompleteEachOnItsOwnMarkersOfBothSessions	1	-	f7575d2b7275
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.MarkerAwaitBreakerTest#theCompletionsToldAreOnePerRequestWhateverTheOrderOfTheClosesAndTheMarkers	1	-	421ab841eb70
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.MarkerAwaitBreakerTest#theMarkersOfAnEventRecoveryAreNoMarkersOfTheOneAskedForAfterIt	1	-	20913d53919b
-class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.MarkerAwaitTest	07ab606de95a
+class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.MarkerAwaitTest	2cf05f3d7b6d
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.MarkerAwaitTest#aCopyThatNeverComesTimesTheEventRecoveryOutAndNothingIsTold	1	-	d9a9d558a4f4
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.MarkerAwaitTest#aCopyThatNeverComesTimesTheRecoveryOutAndItIsAskedForAgain	1	-	e0dce0d62658
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.MarkerAwaitTest#aDiscardToldAgainDoesNotPutOffTheDeadlineOfTheEventRecoveryAgain	1	-	8f188e5da855
@@ -1659,13 +1659,13 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.MarkerAwaitTest#theFirstM
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.MarkerAwaitTest#theLowPriorityMarkerMayComeBeforeTheHighPriorityOne	1	-	7ef6e58042f1
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.MarkerAwaitTest#theMarkerOfARequestThatWasGivenUpCompletesNothingOfTheNextOne	1	-	13fc414f31e7
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.MarkerAwaitTest#theProducerStaysDownAfterTheHighPriorityMarkerUntilTheLowPriorityOnesIsTaken	1	-	f20fd5065b70
-class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.PublicTypesTest	7b16b3327b92
+class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.PublicTypesTest	712b52b41890
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.PublicTypesTest#aPublicCauseIsNamedAsTheCauseOrAsTheReasonItShares	1	-	c5d8ab79c3ed
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.PublicTypesTest#aStatusKeepsEveryFieldAsTheClientReadsIt	1	-	2a2310a443bf
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.PublicTypesTest#everyCauseHasAPublicCauseOfItsOwnAndEveryPublicCauseIsOne	1	-	cbad3d361209
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.PublicTypesTest#everyStateHasAPublicStateOfItsOwnAndEveryPublicStateIsOne	1	-	0f2e83ed6e3b
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.PublicTypesTest#theHealthsSnapshotHasEachCounterInItsOwnPlace	1	-	d3ee65f9ef0c
-class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.PublishedFullSnapshotOwedTest	4b243abdb755
+class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.PublishedFullSnapshotOwedTest	703720d46df9
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.PublishedFullSnapshotOwedTest#aDisabledProducerWhoseLaneKeptAFullSnapshotPublishesAFullSnapshot	1	-	aef25fae91a0
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.PublishedFullSnapshotOwedTest#aFullSnapshotOwedAfterRejectionsPublishesAFullSnapshotAndTimesAgainOnceItCompletes	1	-	413fc3a8850b
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.PublishedFullSnapshotOwedTest#aFullSnapshotOwedWithAnInitialSnapshotIntervalKeepsTheTimedPoint	1	-	b1d028ac00b4
@@ -1681,14 +1681,14 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.PublishedFullSnapshotOwed
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.PublishedFullSnapshotOwedTest#unhandledAtCloseWhileALaneHoldsACompletedFullSnapshotPublishesAFullSnapshot	1	-	79c803412f35
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.PublishedFullSnapshotOwedTest#withAnInitialSnapshotIntervalAProducerGapAtCloseWhileAFullSnapshotIsOwedKeepsTheTimedPoint	1	-	5c9a18afc49b
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.PublishedFullSnapshotOwedTest#withAnInitialSnapshotIntervalUnhandledAtCloseWhileAFullSnapshotIsOwedKeepsTheTimedPoint	1	-	df2fdd1d5da2
-class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.QueueEpochTest	df2c8dcd0964
+class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.QueueEpochTest	771d2980bcb4
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.QueueEpochTest#aDeliveryOfALostQueueMovesTheCheckpointButNotTheSessionsLastTake	1	-	4cd672139c2c
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.QueueEpochTest#aDeliveryOfTheNewQueueHandledBeforeItsBindIsToldIsEvidence	1	-	d833817a0368
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.QueueEpochTest#aLateDeliveryOfTheLostQueueHandledAfterTheLossIsNoEvidence	1	-	82c56237fff7
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.QueueEpochTest#aLateDeliveryOfTheQueueAResetIsReplacingKeepsNoLateStartWhileTheResetIsUnderWay	1	-	c30b52bfb195
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.QueueEpochTest#aReconnectTellsTheNewQueueAndTheOldConnectionsQueueIsNoEvidence	1	-	d6a27d233f1b
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.QueueEpochTest#aResetEndsTheQueueItClosedAndRaisesTheEpochTheSessionReads	1	-	d0079e40fbdd
-class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryActorTest	0d70b16409b0
+class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryActorTest	bf764ef66f19
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryActorTest#aChangeOfTheProducersStateHandsNoAliveOverAheadOfACompletionQueuedBeforeIt	1	-	27587883540d
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryActorTest#aClientHeldAtItsReadingOfTheClockForADisableLetsTheRecoverySkipNothingDropped	1	-	f301397fd6e7
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryActorTest#aCloseBetweenTheStartAndItsThreadLeavesNothingToBePublishedAfterItReturns	1	-	10a3bfdc279d
@@ -1810,7 +1810,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryActorTest#theStat
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryActorTest#whatACallerChainsToItsReplyNeverRunsOnTheActor	1	-	f238550fb0fb
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryActorTest#whatEndedTheThreadIsOneShortLine	1	-	e4f53a0760b5
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryActorTest#whatWaitsForTheActorIsCountedForTheWatchdogUntilItIsTaken	1	-	5ff7aeee56c3
-class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryCancellationTest	42bdf54eada3
+class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryCancellationTest	2c3190e5c358
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryCancellationTest#aProducerRecoveryInFlightWhenTheFeedClosesIsCancelled	1	-	43215cc156f4
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryCancellationTest#aRecoveryGivenUpWithALostChannelIsCancelled	1	-	2215e82efb4f
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryCancellationTest#aRecoveryGivenUpWithTheConnectionIsCancelled	1	-	6b788129e784
@@ -1824,7 +1824,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryCancellationTest#
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryCancellationTest#anEventRecoveryThatCompletedIsCancelled	1	-	0c749a48187d
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryCancellationTest#anEventRecoveryThatTimedOutIsCancelled	1	-	b7552619b083
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryCancellationTest#anEventRecoveryTheApiRefusedIsCancelled	1	-	6154baca3d19
-class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryClockTest	18cf840a090e
+class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryClockTest	7ab2cfa137ae
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryClockTest#aCappedRecoveryThatCompletesWhileTheSessionIsLateIsRepeatedFromTheCheckpoint	1	-	4453f878fedb
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryClockTest#aDeferredEventRecoveryExpiresOnTheMonotonicClock	2	@ValueSource(longs = {7_200, -7_200})	689bdb280974
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryClockTest#aFailedRecoveryIsAskedForAgainAfterItsBackoffOnTheMonotonicClock	2	@ValueSource(longs = {30, -30})	5fc729ff9550
@@ -1855,10 +1855,10 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryClockTest#theSnap
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryClockTest#theWindowOfStaleMessagesCountsOnTheMonotonicClock	2	@ValueSource(longs = {90, -90})	ab6716492413
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryClockTest#whatAHeardSnapshotPutsOffIsCountedOnTheMonotonicClock	2	@ValueSource(longs = {600, -600})	ddff0c4a3772
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryClockTest#whatIsPublishedFollowsTheWallClockWhateverTheMonotonicOneDoes	2	@ValueSource(longs = {30, -30})	8570b27be3e4
-class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineDependencyTest	3aff1e691568
+class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineDependencyTest	b87613fb42fb
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineDependencyTest#theStateMachineCallsNothingThatBlocks	1	-	ea7c36f0db1d
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineDependencyTest#theStateMachineReadsNoClockButTheFeedClocksTwoSides	1	-	a530cfc77fbb
-class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineTest	9d548bd52097
+class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineTest	cb0328752444
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineTest#aBackloggedSampleStampedHigherDoesNotShortenTheHold	1	-	7bc790433a21
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineTest#aCallerWhoStoppedWaitingGetsNoInfoLine	1	-	35893f7d14a7
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineTest#aCheckpointPastTheCompletionInsideTheMarginStillHoldsTheRecoveryAndOneAtTheMarkDoesNot	1	-	d12ac58aa22d
@@ -2135,12 +2135,12 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineTest#trigg
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineTest#whatTwoRecoveriesGivenUpStillSendBothPutOffTheDeadlineOfTheNextOne	1	-	09b6b448a0dc
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineTest#whileTheFeedClosesItsSessionsInEitherOrderTheResumePointOnlyGoesBack	1	-	781cdfad2066
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineTest#withTwoSessionsOnlyTheOneThatDiscardedKeepsItsGapAndItsCheckpoint	1	-	ed01f7db4b5a
-class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoverySettingsTest	af5c3d6ab736
+class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoverySettingsTest	eb73fa24f553
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoverySettingsTest#theConfigurationsNumbersMapWithTheirUnits	1	-	00f3ac291ff6
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoverySettingsTest#theOptionsTheBuilderSetsReachTheActor	1	-	ff784877497e
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoverySettingsTest#theRestAreTheDesignsNumbers	1	-	648621bf6d87
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoverySettingsTest#whatTheConfigurationLeavesUnsetStaysUnset	1	-	e1ca173ea08d
-class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryStartFloorBreakerTest	ee4be3513891
+class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryStartFloorBreakerTest	79f751f7d9dc
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryStartFloorBreakerTest#aFailureThatIsNoRangeAnswerIsToTheStartWhatA503IsBeforeAndAfterARangeAnswer	14	@MethodSource("notRange")	8931905daf55
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryStartFloorBreakerTest#aFourHundredThenARangeAnswerThenAFourHundred	1	-	3459dbf6f8ab
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryStartFloorBreakerTest#aRangeAnswerToARequestThatAsksFromNoStartMovesNothing	1	-	4bac8f6aeb77
@@ -2148,7 +2148,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryStartFloorBreaker
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryStartFloorBreakerTest#theClassifierSeesAStatusThroughAnyWrapping	1	-	b860a2bbd36d
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryStartFloorBreakerTest#theFirstStatusInTheChainDecides	1	-	599133bb2d8f
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryStartFloorBreakerTest#theRangeAnswerIsReadFromTheBodyCaseInsensitivelyAndOnlyFromIt	1	-	077365d3f5e2
-class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryWindowStartTest	a9fb0794f7cc
+class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryWindowStartTest	60e7cdcff642
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryWindowStartTest#aClampedRecoveryThatPassesTheMaximumRecoveryTimeIsAskedAgainFromWhereItAsked	1	-	71d039311b07
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryWindowStartTest#aClampedRecoveryThatTimesOutAfterADisableAndAnEnableNumberedTheGapAnewIsAskedAgainFromWhereItAsked	1	-	d96ddbd0d6e6
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryWindowStartTest#aClampedRecoveryThatTimesOutWithoutASnapshotCompleteIsAskedAgainFromWhereItAsked	1	-	d2794633cd58
@@ -2213,11 +2213,11 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryWindowStartTest#t
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryWindowStartTest#theOffsetsOfTheMinuteAreSixtyFourAtMostAndTheEarliestClockAmongThemHoldsTheWindowsStart	1	-	d270d0ce0b73
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryWindowStartTest#twoRecoveriesDiscardedByOneLaneAreAskedAgainFromTheEarlierStartInsideTheWindow	1	-	21316d20f4ee
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryWindowStartTest#whatTheMachineCountsAClampedRecoverysMessagesFromIsTheWindowsStartWithoutTheEdgesMargin	1	-	a98ca1c610aa
-class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RefusedStartFullSnapshotTest	233e107d8b48
+class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RefusedStartFullSnapshotTest	0a80776d1a5a
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RefusedStartFullSnapshotTest#aProducerWithNoWindowSetsNoFlagAndKeepsItsInterval	1	-	e2799ad200d1
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RefusedStartFullSnapshotTest#aRefusedPointMakesTheFreshFeedsFirstRequestAFullSnapshot	2	@ValueSource(booleans = {true, false})	002c6e5aa6d0
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RefusedStartFullSnapshotTest#anAcceptedLaterPointClearsTheFlagAndTheFirstRequestIsTimed	1	-	7c861b4bc357
-class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RejectedLadderBreakerTest	059a022747d2
+class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RejectedLadderBreakerTest	ac5afa0d48bb
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RejectedLadderBreakerTest#aProducerDisabledAndEnabledMidLadder	1	-	e73bfa26e5c1
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RejectedLadderBreakerTest#aRejectedFullSnapshotKeepsBeingAFullSnapshotAndLeavesNoLadder	1	-	627126bbf728
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RejectedLadderBreakerTest#aWallClockStepBackAfterTheFirstRejection	1	-	9594cb47896a
@@ -2232,7 +2232,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RejectedLadderBreakerTest
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RejectedLadderBreakerTest#rejectionFiveHundredRejection	1	-	8c9dd721fbd8
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RejectedLadderBreakerTest#theCoolDownBoundaryMidLadder	1	-	5e94aa5b7fc3
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RejectedLadderBreakerTest#twoProducersHaveIndependentLadders	1	-	15ac070496cd
-class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RejectedLadderMutantTest	5a650fe94ed9
+class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RejectedLadderMutantTest	0dce618d1cac
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RejectedLadderMutantTest#aFullSnapshotOfTheStepsDiscardedAtCloseTakesTheResumePointBackToWhatIsOutstanding	1	-	6d1251b29126
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RejectedLadderMutantTest#aFullSnapshotOfTheStepsThatACompletedSessionDiscardsLaterIsAskedForAgainAsOneFromWhatIsOutstanding	1	-	65527da52735
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RejectedLadderMutantTest#aFullSnapshotOfTheStepsThatASessionDiscardsIsAskedForAgainAsOne	1	-	622306253ee9
@@ -2250,7 +2250,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RejectedLadderMutantTest#
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RejectedLadderMutantTest#thePointPublishedAfterADiscardedFullSnapshotIsTakenByTheSetterOfAProducerWithAWindow	1	-	a1d2ccd66920
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RejectedLadderMutantTest#theSafetyNetResetsASessionWhoseNextRecoveryIsAFullSnapshot	1	-	dde5441a16d8
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RejectedLadderMutantTest#theSafetyNetResetsWhileALateStartHoldsTheStepsOfARejectedStart	1	-	441069bf9b0e
-class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RejectedStartBreakerTest	f981ab129fae
+class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RejectedStartBreakerTest	ed5d34f039e0
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RejectedStartBreakerTest#aMarkBeforeTheWindowsStartDoesNotLowerTheStartOfALaterRecovery	1	-	a43bee72b642
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RejectedStartBreakerTest#aStartInsideTheWindowThatTheApiRejectedIsNotAskedAgain	2	@ValueSource(ints = {4, 5})	17df756fb035
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RejectedStartBreakerTest#aStartTheApiAnsweredWith503IsAskedAgainOfAProducerWithNoStatefulWindow	1	-	2ea0f5f6ac23
@@ -2263,7 +2263,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RejectedStartBreakerTest#
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RejectedStartBreakerTest#aStepBackOfTheProducersClockCapsTheStartPastTheRejectedOneAtItsNow	2	@ValueSource(ints = {30, 70})	bd1e3bf23d97
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RejectedStartBreakerTest#controlAStartTheApiRejectedIsNotAskedAgainWhenALaneOwedItAndNoSecondLossCame	1	-	32d5b819451d
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RejectedStartBreakerTest#twoRejectionsInARowAreFollowedByAFullSnapshot	1	-	117d3033a0b0
-class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RejectedStartConvergenceTest	fa377fe4e941
+class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RejectedStartConvergenceTest	aa541ab97784
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RejectedStartConvergenceTest#aCompletedRecoveryClearsTheSteps	1	-	4037c10536a8
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RejectedStartConvergenceTest#aFailureWithNoAnswerLeavesTheStartAsItIs	1	-	330fbd4cf9e8
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RejectedStartConvergenceTest#aFiveHundredBeforeARejectionDoesNotMoveTheStepsOn	2	@ValueSource(ints = {500, 503})	666ab1ff6c15
@@ -2278,7 +2278,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RejectedStartConvergenceT
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RejectedStartConvergenceTest#aStepBackOfTheProducersClockNeitherAsksFromItsFutureNorResetsTheSteps	1	-	f5ccb8fd00eb
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RejectedStartConvergenceTest#aStreakThatEndsWithNothingMissingClearsTheSteps	1	-	fe63f6850aab
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RejectedStartConvergenceTest#theResumePointAfterAFullSnapshotOfARejectedStartLiesInTheApisRange	1	-	5cb01fb97b6f
-class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RepeatForAnotherSessionTest	c2a89492927a
+class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RepeatForAnotherSessionTest	5d7f233cfd5a
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RepeatForAnotherSessionTest#aDeliveryHandledAfterXLeftTheWindowFindsTheEdge	1	-	f7b2a55730cf
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RepeatForAnotherSessionTest#aLateDeliveryTakenBeforeAnotherSessionsCompletionKeepsX	1	-	ad16305faae8
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RepeatForAnotherSessionTest#aLateSessionKeepsXThroughTroubleOfOthers	5	@EnumSource(Trouble.class)	bc71c0c2a530
@@ -2294,7 +2294,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RepeatForAnotherSessionTe
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RepeatForAnotherSessionTest#sessionStillLateAtAnotherSessionsCompletionAsksFromX	1	-	19ddef887275
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RepeatForAnotherSessionTest#theLateSessionReopenedAsksFromNoLaterThanX	1	-	0381c85b291d
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RepeatForAnotherSessionTest#threeSessionsTakingTurnsAskFromXOnceEach	1	-	ccdb08763209
-class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.ReplayTimeTest	2ca576b21799
+class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.ReplayTimeTest	93cdf3181ab3
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.ReplayTimeTest#aLiveMessageCountsNothing	1	-	ad64c46879c3
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.ReplayTimeTest#aMessageWithNoEndKnownCountsNothing	1	-	4f4000bca5b6
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.ReplayTimeTest#aReplayWithLiveMessagesBetweenItsOwnIsOneEpisode	1	-	aa5caf4e827d
@@ -2303,13 +2303,13 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.ReplayTimeTest#anEpisodeP
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.ReplayTimeTest#oneReplayedMessageCountsNoMoreThanASecond	1	-	cf3a1e8213a6
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.ReplayTimeTest#spansAMergeGapApartAreSeparateEpisodes	1	-	5a61f95fe595
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.ReplayTimeTest#theOldestEpisodeIsForgottenBeyondTheBound	1	-	1697db612fe9
-class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RequestIdsTest	cff5bb6821fe
+class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RequestIdsTest	3ca2f9a2478a
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RequestIdsTest#anIdInFlightIsSkipped	1	-	6f7601af720a
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RequestIdsTest#idsStartAfterARandomSeedAndGoUpByOne	1	-	6f0fecad437a
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RequestIdsTest#theEndOfTheRangeTakesANewRandomStart	1	-	209948657655
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RequestIdsTest#theFirstIdOfASeedOfZeroIsOne	1	-	f26e1375ef17
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RequestIdsTest#theSeedIsDrawnFromThePositive31BitRange	1	-	1613a7c01a8d
-class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.SafetyNetTest	48e620fe9246
+class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.SafetyNetTest	0e14e179962b
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.SafetyNetTest#aBacklogBetweenTheWindowsStartAndTheEdgesMarginIsNotReset	1	-	7204f031bf9a
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.SafetyNetTest#aCheckpointAMarginOfTenMinutesFromTheWindowsStartIsNotReset	1	-	bd30fb5d9748
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.SafetyNetTest#aCheckpointAfterTheProducersClockAtTheLastAcceptanceCancelsTheReset	1	-	2887739f38a9
@@ -2483,11 +2483,11 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.SafetyNetTest#theNetIsPau
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.SafetyNetTest#theNetResetsASessionThreeTimesPerCooldownWithBackoffThenTheSessionLags	1	-	e2b4c45a15d0
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.SafetyNetTest#theNetWaitsWhileAnotherProducerOfTheSessionHasARecoveryInFlight	1	-	0b308dfe5140
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.SafetyNetTest#theNetWaitsWhileAnotherProducersClockOffsetIsStaleAndActsOnceItIsFreshAgain	1	-	56aff3f85a43
-class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.StartsTest	9f238c07ef08
+class	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.StartsTest	127079790612
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.StartsTest#aFullSnapshotAddedToStartsAtTheLimitIsKept	1	-	16d1b5112a60
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.StartsTest#aFullSnapshotIsNotForgottenWhenMoreStartsThanAreKeptAreAdded	1	-	0f460e5b9db0
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.StartsTest#theEarliestStartGoesPastTheLimitWhenNoneIsAFullSnapshot	1	-	408061cd7596
-class	odds-feed:com.oddin.oddsfeedsdk.internal.replay.ReplayTest	91e090922a5b
+class	odds-feed:com.oddin.oddsfeedsdk.internal.replay.ReplayTest	16e8f0963aa2
 test	odds-feed:com.oddin.oddsfeedsdk.internal.replay.ReplayTest#aControlCallTheApiFailsAnswersFalseUnderEitherStrategy	2	@EnumSource(ExceptionHandlingStrategy.class)	b82bd52f1c4a
 test	odds-feed:com.oddin.oddsfeedsdk.internal.replay.ReplayTest#aFailedCallIsOneWarningLineWithItsCauseAndTheStackAtDebug	1	-	419a9a6dfa3d
 test	odds-feed:com.oddin.oddsfeedsdk.internal.replay.ReplayTest#aListTheApiFailsIsNullUnderEitherStrategy	2	@EnumSource(ExceptionHandlingStrategy.class)	4cd1ef857af4
@@ -2505,7 +2505,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.replay.ReplayTest#eachPlaySendsIts
 test	odds-feed:com.oddin.oddsfeedsdk.internal.replay.ReplayTest#theListHoldsTheFactorysEventsInTheApisOrder	2	@EnumSource(ExceptionHandlingStrategy.class)	e4ed1b8944c2
 test	odds-feed:com.oddin.oddsfeedsdk.internal.replay.ReplayTest#theListIsTheFixturesEventByDefault	1	-	e058cc777a7c
 test	odds-feed:com.oddin.oddsfeedsdk.internal.replay.ReplayTest#theStatusIsTheApisWordForThisNode	1	-	30452cee31e1
-class	odds-feed:com.oddin.oddsfeedsdk.internal.rest.ApiClientTest	2670b4aa6cd9
+class	odds-feed:com.oddin.oddsfeedsdk.internal.rest.ApiClientTest	3a951c4cd700
 test	odds-feed:com.oddin.oddsfeedsdk.internal.rest.ApiClientTest#aBodyThatStallsIsStillJudgedByItsStatus	1	-	1f8d2e090546
 test	odds-feed:com.oddin.oddsfeedsdk.internal.rest.ApiClientTest#aBodyThatStallsMidwayIsCutOffAtTheDeadline	1	-	088b4c6f4677
 test	odds-feed:com.oddin.oddsfeedsdk.internal.rest.ApiClientTest#aCallThatNeedsNoBodyIsDoneWhenTheApiAcceptedItWhateverTheSizeOfItsBody	1	-	543dee3e5adc
@@ -2563,14 +2563,14 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.rest.ApiClientTest#tooManyRequests
 test	odds-feed:com.oddin.oddsfeedsdk.internal.rest.ApiClientTest#tooManyRequestsIsRetriedAfterTheTimeTheApiAsksFor	1	-	6c0e16a1e8b9
 test	odds-feed:com.oddin.oddsfeedsdk.internal.rest.ApiClientTest#tooManyRequestsIsRetriedAfterTheUnixTimeTheApiAsksFor	1	-	4c5851727651
 test	odds-feed:com.oddin.oddsfeedsdk.internal.rest.ApiClientTest#twoProducersRecoveriesAreInFlightAtOnceWhileEventRecoveriesHoldTheirPermits	1	-	e979252fe37b
-class	odds-feed:com.oddin.oddsfeedsdk.internal.rest.DeadlineTest	b3633b3b862b
+class	odds-feed:com.oddin.oddsfeedsdk.internal.rest.DeadlineTest	0d7b796439a4
 test	odds-feed:com.oddin.oddsfeedsdk.internal.rest.DeadlineTest#aPassedDeadlineWinsOverALiveOneOnAnotherClock	1	-	914fd8a8ef58
 test	odds-feed:com.oddin.oddsfeedsdk.internal.rest.DeadlineTest#equalTimeLeftReturnsTheReceiver	1	-	e833087ec91b
 test	odds-feed:com.oddin.oddsfeedsdk.internal.rest.DeadlineTest#theOneWithLessLeftWinsWhenItIsOnTheLowerClockToo	1	-	d01b3e4337c0
 test	odds-feed:com.oddin.oddsfeedsdk.internal.rest.DeadlineTest#theOneWithLessLeftWinsWhenTheClocksReadHoursApart	1	-	6c197a3d4755
 test	odds-feed:com.oddin.oddsfeedsdk.internal.rest.DeadlineTest#twoPassedDeadlinesReturnTheReceiver	1	-	4364954b40ee
 test	odds-feed:com.oddin.oddsfeedsdk.internal.rest.DeadlineTest#whatIsLeftNowCountsNotTheBudgetItStartedWith	1	-	083a73da1a82
-class	odds-feed:com.oddin.oddsfeedsdk.internal.rest.HttpStatusExceptionTest	76085aa9dabe
+class	odds-feed:com.oddin.oddsfeedsdk.internal.rest.HttpStatusExceptionTest	e064e0aaba98
 test	odds-feed:com.oddin.oddsfeedsdk.internal.rest.HttpStatusExceptionTest#aFailureWithNoAnswerIsNotRejected	1	-	471faa3c7769
 test	odds-feed:com.oddin.oddsfeedsdk.internal.rest.HttpStatusExceptionTest#aFourHundredIsNotRejectedWhateverItsBody	1	-	f29e506ba96f
 test	odds-feed:com.oddin.oddsfeedsdk.internal.rest.HttpStatusExceptionTest#aFourOhFourThatGivesTheRangeAnswerIsRejected	1	-	32b4647404d7
@@ -2578,7 +2578,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.rest.HttpStatusExceptionTest#aFour
 test	odds-feed:com.oddin.oddsfeedsdk.internal.rest.HttpStatusExceptionTest#anyOtherAnswerIsNotRejected	12	@ValueSource(ints = {301, 400, 401, 403, 405, 408, 409, 429, 500, 502, 503, 504})	0c53389ef9d8
 test	odds-feed:com.oddin.oddsfeedsdk.internal.rest.HttpStatusExceptionTest#anyOtherBodyIsNotTheRangeAnswer	4	@ValueSource(strings = {"", "Not Found", "<response><message>Match not found</message></response>", "3 days"})	f33382e2285d
 test	odds-feed:com.oddin.oddsfeedsdk.internal.rest.HttpStatusExceptionTest#theRangeAnswerIsReadFromTheBodyWhateverItsCase	3	@ValueSource( strings = { "Supported is only 3 day range", "SUPPORTED IS ONLY 3 DAY RANGE", "<response><message>Supported is only 3 day range.</message></response>" })	418e455a3cbc
-class	odds-feed:com.oddin.oddsfeedsdk.internal.rest.RestTransportCancellationTest	4feb85a29fff
+class	odds-feed:com.oddin.oddsfeedsdk.internal.rest.RestTransportCancellationTest	b18290b1b97a
 test	odds-feed:com.oddin.oddsfeedsdk.internal.rest.RestTransportCancellationTest#aCallAnsweredAfterItsRetryWithoutACancelIsDoneAsBefore	1	-	93cd319c3b97
 test	odds-feed:com.oddin.oddsfeedsdk.internal.rest.RestTransportCancellationTest#aCallCancelledBeforeItStartsDoesNotWaitForItsTurn	1	-	ddb07b95b5e8
 test	odds-feed:com.oddin.oddsfeedsdk.internal.rest.RestTransportCancellationTest#aCallCancelledBeforeItStartsSendsNothing	1	-	36aa00942c1f
@@ -2587,9 +2587,9 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.rest.RestTransportCancellationTest
 test	odds-feed:com.oddin.oddsfeedsdk.internal.rest.RestTransportCancellationTest#callsCancelledWhileTheyWaitForTheirTurnSendNothingAndKeepNoPermit	1	-	fbffc54cdd41
 test	odds-feed:com.oddin.oddsfeedsdk.internal.rest.RestTransportCancellationTest#cancellingACallThatEndedChangesNothing	1	-	8d20610ed979
 test	odds-feed:com.oddin.oddsfeedsdk.internal.rest.RestTransportCancellationTest#closingTheTransportEndsAPauseAtOnce	1	-	6df4c9eef905
-class	odds-feed:com.oddin.oddsfeedsdk.internal.rest.RestTransportReleaseTest	f5982c7f647d
+class	odds-feed:com.oddin.oddsfeedsdk.internal.rest.RestTransportReleaseTest	22b9cda23800
 test	odds-feed:com.oddin.oddsfeedsdk.internal.rest.RestTransportReleaseTest#aTransportThatMadeACallOverHttp2IsCollectedOnceItIsClosed	1	-	869f7d2785bc
-class	odds-feed:com.oddin.oddsfeedsdk.internal.rest.RestTransportRetryAfterTest	a834c42979cb
+class	odds-feed:com.oddin.oddsfeedsdk.internal.rest.RestTransportRetryAfterTest	faa116c13ff9
 test	odds-feed:com.oddin.oddsfeedsdk.internal.rest.RestTransportRetryAfterTest#aDateAheadIsTheTimeUntilIt	1	-	993a18b9f6f0
 test	odds-feed:com.oddin.oddsfeedsdk.internal.rest.RestTransportRetryAfterTest#aDateInThePastIsNoWaitAtAll	1	-	fcd4edb8f0fe
 test	odds-feed:com.oddin.oddsfeedsdk.internal.rest.RestTransportRetryAfterTest#aDateMayNameItsZoneAsAnOffset	1	-	c71272f792d0
@@ -2602,7 +2602,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.rest.RestTransportRetryAfterTest#t
 test	odds-feed:com.oddin.oddsfeedsdk.internal.rest.RestTransportRetryAfterTest#theLongestWaitIsOneYearOfSeconds	1	-	748eb06fab02
 test	odds-feed:com.oddin.oddsfeedsdk.internal.rest.RestTransportRetryAfterTest#whatIsNeitherANumberNorADateIsNothing	9	@ValueSource( strings = { "", "soon", "-1", "-1796000003", "1.5", "99999999999999999999", "Sunday, 06-Nov-94 08:49:37 GMT", "Sun Nov 6 08:49:37 1994", "Mon, 06 Nov 1994 08:49:37 GMT" })	3c6fc9b61e18
 test	odds-feed:com.oddin.oddsfeedsdk.internal.rest.RestTransportRetryAfterTest#withoutTheHeaderThereIsNothing	1	-	712775d551f5
-class	odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest	0e48de9deb67
+class	odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest	7af6aa4bbc6b
 test	odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#aBuildForgetsTheInterestAndTheEventsButKeepsTheListener	1	-	8ed16394b62d
 test	odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#aFeedWithoutAnExtendedListenerGivesItsSessionsNone	1	-	034120a01311
 test	odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#aFeedWithoutSessionsStaysUnopenedSoASessionCanStillBeBuilt	1	-	f38ed2e5a930
@@ -2619,7 +2619,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#theBuil
 test	odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#theEventsASessionWasBuiltWithAreItsOwn	1	-	a07e1fea96dd
 test	odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#theRegistryNamesASessionByItsIdOnceTheFeedIsOpen	1	-	7405dde0dbf9
 test	odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#theSessionsAreTakenOnceAndAsTheyWere	1	-	036f47570a0e
-class	odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionReceiversTest	75784204b540
+class	odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionReceiversTest	74b5ef561608
 test	odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionReceiversTest#aSessionOfEventsNextToAPriorityPairTakesNoPartOfTheirReceivers	1	-	15b84ce3f075
 test	odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionReceiversTest#aSpecifiedMatchesSessionWithoutEventsTakesNoCompletesAndReceivesNothing	1	-	695df414bfc0
 test	odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionReceiversTest#anInfoWithANullEventSetOrANullEventIsRefusedAtOnce	1	-	c53f9c428707
@@ -2628,7 +2628,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionReceiversTest#recei
 test	odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionReceiversTest#receivesMatchesAsTheApiResolvesTheEventWhereTheBindingIsOnlyAsTheSessionWasGiven	1	-	751d2aa1b9c5
 test	odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionReceiversTest#theEventsAFeedHandedOverAreCopiedSoALaterChangeOfTheirSetChangesNothing	1	-	55f46f4a1077
 test	odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionReceiversTest#theEventsOfAnInfoCannotBeChangedThroughIt	1	-	2478b5a88891
-class	odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest	188a9bb77a64
+class	odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest	7a278f275f9b
 test	odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#aPlanNeedsSessions	1	-	bebf1d8fe134
 test	odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#aPlanOfSessionsThatDoNotCombineIsRefused	1	-	a8305cf98bad
 test	odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#aPriorityInterestIsRefusedNextToALiveOrAPrematchOne	1	-	4688fd3b5773
@@ -2647,7 +2647,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#theLowPriorit
 test	odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#theProducersNoSessionAsksForAreDisabled	1	-	af62192561d2
 test	odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#theSessionTheRecoveryActorKnowsCarriesItsEvents	1	-	c19ddfd994f0
 test	odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#twoSessionsOfOneInterestAreRefusedBeforeAnythingElse	1	-	bf60697c6088
-class	odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest	d598fb869b62
+class	odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest	f8523f66bce1
 test	odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest#aBodyOverTheLimitIsRefusedBeforeItIsParsed	1	-	9a36d5a7dd65
 test	odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest#aBodyThatIsNotWellFormedIsRefused	1	-	40ab621a12f9
 test	odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest#aDocumentMayUseExactlyTheMostDistinctNames	1	-	c71ed8823ed4
@@ -2679,13 +2679,13 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest#theEnumAccesso
 test	odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest#theEnumsKeepTheirZeroZeroXContract	1	-	ababf89358e2
 test	odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest#theParserItselfHoldsAStartTagToItsLimits	1	-	595fa757da73
 test	odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest#woodstoxSeedsItsHashButNamesSharingAStringHashCollideInItWhateverTheSeed	1	-	813a9fca261d
-class	odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedGoldenTest	8b8f3dbbea29
+class	odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedGoldenTest	a2ee15992ffd
 test	odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedGoldenTest#aSnapshotCompleteCarriesItsRequest	1	-	ea99d3c0ea34
 test	odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedGoldenTest#anAliveCarriesItsProducerTimeAndSubscription	1	-	29a4f29f32eb
 test	odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedGoldenTest#everyFixtureDecodesStrictlyToItsClass	1	-	18f966364a80
 test	odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedGoldenTest#everyFixtureDecodesToWhatItSays	1	-	00f54b086fb6
 test	odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedGoldenTest#everyFixtureDirectoryIsCovered	1	-	20c9e247d4a9
-class	odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestDecoderTest	9f289dd22986
+class	odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestDecoderTest	1f25d099c6a6
 test	odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestDecoderTest#aBodyOverTheLimitIsRefusedBeforeItIsParsed	1	-	fe35a7b59ce4
 test	odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestDecoderTest#aCompetitorProfileListsItsPlayersAsZeroZeroXDid	1	-	5b6433ffdff7
 test	odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestDecoderTest#aMissingScoreboardFlagReadsAsNoScoreboard	1	-	869a2dbd5b79
@@ -2701,61 +2701,61 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestDecoderTest#anInternalEnti
 test	odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestDecoderTest#malformedTextInsideAnElementIsRefusedAsWellFormednessNotThrownPast	1	-	cffedadbf311
 test	odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestDecoderTest#matchStatusDescriptionsAreStaticData	1	-	13ecb78805a0
 test	odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestDecoderTest#theStartTimeFlagReadsTheSameThroughBothGetters	1	-	30a4c601eb82
-class	odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestGoldenTest	be3c105e4804
+class	odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestGoldenTest	83d4d95974e6
 test	odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestGoldenTest#everyFixtureDecodesStrictlyToItsClass	1	-	36b138d21ab3
 test	odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestGoldenTest#everyFixtureDecodesToWhatItSays	1	-	4fb39fd310e9
 test	odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestGoldenTest#everyFixtureDirectoryIsCovered	1	-	20c9e247d4a9
-class	odds-feed:com.oddin.oddsfeedsdk.internal.xml.ShadedJarIT	5e712d33718b
+class	odds-feed:com.oddin.oddsfeedsdk.internal.xml.ShadedJarIT	fcd334719445
 test	odds-feed:com.oddin.oddsfeedsdk.internal.xml.ShadedJarIT#theDecoderInTheJarReadsWithItAndKeepsItsLimits	1	-	e21599edaf0d
 test	odds-feed:com.oddin.oddsfeedsdk.internal.xml.ShadedJarIT#theJarIsTheAutomaticModuleGgOddinOddsfeed	1	-	1f20a7abba5a
 test	odds-feed:com.oddin.oddsfeedsdk.internal.xml.ShadedJarIT#theParserInTheJarStillTellsJaxbItInternsNames	1	-	257f87f5fa2e
 test	odds-feed:com.oddin.oddsfeedsdk.internal.xml.ShadedJarIT#thePublishedPomGivesClientsNoCopyOfTheirOwn	1	-	b61c720a0e45
 test	odds-feed:com.oddin.oddsfeedsdk.internal.xml.ShadedJarIT#woodstoxIsInsideRelocatedAndRegistersNothing	1	-	5feb89b90661
-class	odds-feed:com.oddin.oddsfeedsdk.internal.xml.XmlReaderTest	21a6f1feb1e2
+class	odds-feed:com.oddin.oddsfeedsdk.internal.xml.XmlReaderTest	5429d2801e2e
 test	odds-feed:com.oddin.oddsfeedsdk.internal.xml.XmlReaderTest#readsWithWoodstoxWhateverStaxProviderTheApplicationBrings	1	-	e93a5afc14da
-class	odds-feed:com.oddin.oddsfeedsdk.mq.MessageInterestTest	39096ea05c13
+class	odds-feed:com.oddin.oddsfeedsdk.mq.MessageInterestTest	17a42d6facee
 test	odds-feed:com.oddin.oddsfeedsdk.mq.MessageInterestTest#eachInterestKeepsItsRoutingKeys	1	-	0d1bbfb068be
 test	odds-feed:com.oddin.oddsfeedsdk.mq.MessageInterestTest#theScopedInterestsTakeOnlyTheirProducersAndTheRestTakeAll	1	-	b0e755fbc27c
-class	odds-feed:com.oddin.oddsfeedsdk.schema.feed.v1.FeedEnumsAllocationTest	0f0eeea631b9
+class	odds-feed:com.oddin.oddsfeedsdk.schema.feed.v1.FeedEnumsAllocationTest	36400450fefa
 test	odds-feed:com.oddin.oddsfeedsdk.schema.feed.v1.FeedEnumsAllocationTest#aLookupAllocatesNothing	6	@MethodSource("lookups")	de14fb5a66bf
 test	odds-feed:com.oddin.oddsfeedsdk.schema.feed.v1.FeedEnumsAllocationTest#aLookupOfTheNumberAsDecodedAllocatesNothing	6	@MethodSource("lookups")	2d94690f2701
 test	odds-feed:com.oddin.oddsfeedsdk.schema.feed.v1.FeedEnumsAllocationTest#aNumberAsDecodedIsItsConstantNullForNoneAndUnknownWithoutOne	6	@MethodSource("lookups")	14b222d6f929
-class	odds-feed:com.oddin.oddsfeedsdk.stress.AccessorTableTest	bacdf97a8903
+class	odds-feed:com.oddin.oddsfeedsdk.stress.AccessorTableTest	49304238e745
 test	odds-feed:com.oddin.oddsfeedsdk.stress.AccessorTableTest#anObjectOfNoKnownEntityTypeHasNoAccessors	1	-	72db9cb3a152
 test	odds-feed:com.oddin.oddsfeedsdk.stress.AccessorTableTest#everyNoArgumentAndLocaleGetterOfAnEntityIsListedAndCalled	1	-	fb021a0e2a56
-class	odds-feed:com.oddin.oddsfeedsdk.stress.ChaosApiHookTest	ad3403655025
+class	odds-feed:com.oddin.oddsfeedsdk.stress.ChaosApiHookTest	c0f4ef2af429
 test	odds-feed:com.oddin.oddsfeedsdk.stress.ChaosApiHookTest#aCutOffAnswerReachesTheClientAsAFailure	1	-	19f63988c760
 test	odds-feed:com.oddin.oddsfeedsdk.stress.ChaosApiHookTest#aPathThatOnlyLooksLikeAnExemptOneIsNotExempt	1	-	8edbcb53023c
 test	odds-feed:com.oddin.oddsfeedsdk.stress.ChaosApiHookTest#aStalledAnswerIsReleasedWhenTheClientHasGivenUp	1	-	7d32afba2cf8
 test	odds-feed:com.oddin.oddsfeedsdk.stress.ChaosApiHookTest#anExemptCallIsAnsweredByTheRoutesAndTakesNoOrdinal	1	-	d319d966ff35
 test	odds-feed:com.oddin.oddsfeedsdk.stress.ChaosApiHookTest#anInterruptedWaitStillAnswersAndKeepsTheInterrupt	1	-	afc224634b29
 test	odds-feed:com.oddin.oddsfeedsdk.stress.ChaosApiHookTest#theLatencyIsWaitedOutBeforeTheAnswer	1	-	53cef6c82db7
-class	odds-feed:com.oddin.oddsfeedsdk.stress.ChaosApiTest	b61038eb671c
+class	odds-feed:com.oddin.oddsfeedsdk.stress.ChaosApiTest	e58716cd145a
 test	odds-feed:com.oddin.oddsfeedsdk.stress.ChaosApiTest#eachKindIsAnsweredAsItsName	1	-	fa3f2a92e705
 test	odds-feed:com.oddin.oddsfeedsdk.stress.ChaosApiTest#theCallsOfTheStartAreExemptAndTakeNoOrdinal	1	-	fac14138b41c
 test	odds-feed:com.oddin.oddsfeedsdk.stress.ChaosApiTest#theFaultsComeAtTheStatedRatesAndLatencies	1	-	894375680857
 test	odds-feed:com.oddin.oddsfeedsdk.stress.ChaosApiTest#theMostStallsWithinAWindowAreCountedFromWhenTheyBegan	1	-	b784f9ad3058
 test	odds-feed:com.oddin.oddsfeedsdk.stress.ChaosApiTest#theSameSeedGivesTheSameFaultsInTheSameOrder	1	-	3c8ae10ff90c
-class	odds-feed:com.oddin.oddsfeedsdk.stress.DeadlockSentinelTest	835728994b91
+class	odds-feed:com.oddin.oddsfeedsdk.stress.DeadlockSentinelTest	fe308627ad93
 test	odds-feed:com.oddin.oddsfeedsdk.stress.DeadlockSentinelTest#aDeliberatelyDeadlockedPairIsDetected	1	-	cf629d7a35fa
 test	odds-feed:com.oddin.oddsfeedsdk.stress.DeadlockSentinelTest#aSentinelWithNothingWrongCloses	1	-	7aac1704c3aa
 test	odds-feed:com.oddin.oddsfeedsdk.stress.DeadlockSentinelTest#aWorkerThatIsDoneIsNotStuck	1	-	457058e3cf8d
 test	odds-feed:com.oddin.oddsfeedsdk.stress.DeadlockSentinelTest#aWorkerThatStopsTickingIsStuckOnceTheLimitPasses	1	-	c0b9796844ed
-class	odds-feed:com.oddin.oddsfeedsdk.stress.HealthSentinelTest	e121c63ac3be
+class	odds-feed:com.oddin.oddsfeedsdk.stress.HealthSentinelTest	96fd5f1a4efb
 test	odds-feed:com.oddin.oddsfeedsdk.stress.HealthSentinelTest#aSentinelThatNeverSampledFailsRatherThanPassingVacuously	1	-	a9763f6a0ffc
 test	odds-feed:com.oddin.oddsfeedsdk.stress.HealthSentinelTest#aStalledEventFails	1	-	ca3090252cdd
 test	odds-feed:com.oddin.oddsfeedsdk.stress.HealthSentinelTest#aStalledSampleFails	1	-	ff6efe2b3060
 test	odds-feed:com.oddin.oddsfeedsdk.stress.HealthSentinelTest#closeFailsLoudlyWhenTheSamplerDoesNotStop	1	-	66b0da0b963d
 test	odds-feed:com.oddin.oddsfeedsdk.stress.HealthSentinelTest#closeWaitsForASampleInFlightSoItsResultCanBeRead	1	-	fca4da8f9ee3
 test	odds-feed:com.oddin.oddsfeedsdk.stress.HealthSentinelTest#healthySamplesAndTransitionsPass	1	-	7664ba13d696
-class	odds-feed:com.oddin.oddsfeedsdk.stress.LeakCheckTest	903e4a6bcb1d
+class	odds-feed:com.oddin.oddsfeedsdk.stress.LeakCheckTest	4b771d1149d4
 test	odds-feed:com.oddin.oddsfeedsdk.stress.LeakCheckTest#aLeakedFeedThreadFailsUntilItEnds	1	-	7a01a8d97748
 test	odds-feed:com.oddin.oddsfeedsdk.stress.LeakCheckTest#aLeakedVirtualFeedThreadFailsUntilItEnds	1	-	c5cd292fa88a
 test	odds-feed:com.oddin.oddsfeedsdk.stress.LeakCheckTest#anAmqpThreadCountsToo	1	-	eabf839d087f
 test	odds-feed:com.oddin.oddsfeedsdk.stress.LeakCheckTest#threadsOfOtherNamesAndThreadsFromBeforeAreNotLeaks	1	-	a09d22c68a74
-class	odds-feed:com.oddin.oddsfeedsdk.stress.LedgerRoundTripTest	adaf625aed28
+class	odds-feed:com.oddin.oddsfeedsdk.stress.LedgerRoundTripTest	0df0914bf4ab
 test	odds-feed:com.oddin.oddsfeedsdk.stress.LedgerRoundTripTest#whatIsPublishedForTwoMatchesIsDeliveredExactlyAndCounted	1	-	eca41af3182e
-class	odds-feed:com.oddin.oddsfeedsdk.stress.LedgerTest	86899d172522
+class	odds-feed:com.oddin.oddsfeedsdk.stress.LedgerTest	5e45beeb10af
 test	odds-feed:com.oddin.oddsfeedsdk.stress.LedgerTest#aDeliveryOfAnUnpublishedMessageFails	1	-	74ed8b1be935
 test	odds-feed:com.oddin.oddsfeedsdk.stress.LedgerTest#aDroppedMessageFailsExactAndPrefix	1	-	947f267f5fba
 test	odds-feed:com.oddin.oddsfeedsdk.stress.LedgerTest#aDuplicatedMessageFailsEveryCheck	1	-	d1b75d0a0fa9
@@ -2778,31 +2778,31 @@ test	odds-feed:com.oddin.oddsfeedsdk.stress.LedgerTest#theSequenceRidesInTheTime
 test	odds-feed:com.oddin.oddsfeedsdk.stress.LedgerTest#theTrafficIsLiveNotSnapshotMessages	1	-	06e3d17fa521
 test	odds-feed:com.oddin.oddsfeedsdk.stress.LedgerTest#whatCameSinceAMarkIsCountedPerMatch	1	-	490fb2356257
 test	odds-feed:com.oddin.oddsfeedsdk.stress.LedgerTest#whatWasSentWithAnErrorIsCountedSinceAMark	1	-	cde6c22463df
-class	odds-feed:com.oddin.oddsfeedsdk.stress.LifecycleLoopStressTest	f7498d49a211
+class	odds-feed:com.oddin.oddsfeedsdk.stress.LifecycleLoopStressTest	94c6c013361a
 test	odds-feed:com.oddin.oddsfeedsdk.stress.LifecycleLoopStressTest#aFeedOpenedLoadedAndClosedFromEverySourceLeavesNothingBehind	1	-	db3c29c51ebe
-class	odds-feed:com.oddin.oddsfeedsdk.stress.ReadersWhileDeliveringStressTest	1207f5206d55
+class	odds-feed:com.oddin.oddsfeedsdk.stress.ReadersWhileDeliveringStressTest	4da7da6f21dc
 test	odds-feed:com.oddin.oddsfeedsdk.stress.ReadersWhileDeliveringStressTest#readersHammerEveryAccessorWhileSessionsDeliverAndCachesChurn	1	-	b1b5351abd3c
-class	odds-feed:com.oddin.oddsfeedsdk.stress.ReconnectWhileDeliveringStressTest	774d1bf42be9
+class	odds-feed:com.oddin.oddsfeedsdk.stress.ReconnectWhileDeliveringStressTest	29c4041e0a5f
 test	odds-feed:com.oddin.oddsfeedsdk.stress.ReconnectWhileDeliveringStressTest#aCloseDuringTheBackoffOfAReconnectLeavesNothingBehind	1	-	f1a949013a88
 test	odds-feed:com.oddin.oddsfeedsdk.stress.ReconnectWhileDeliveringStressTest#theFeedReconnectsWhileDeliveringAndLosesOnlyWhatTheContractAllows	1	-	f80383970fa5
-class	odds-feed:com.oddin.oddsfeedsdk.stress.SeedTest	10a3dca0e6d8
+class	odds-feed:com.oddin.oddsfeedsdk.stress.SeedTest	59947bc8e856
 test	odds-feed:com.oddin.oddsfeedsdk.stress.SeedTest#aForcedFailurePrintsTheSeedAndStaysAFailure	1	-	53440dbec84b
 test	odds-feed:com.oddin.oddsfeedsdk.stress.SeedTest#aSettingFixesTheSeedAndNoneDrawsAFreshOne	1	-	76fa7d5bfaae
 test	odds-feed:com.oddin.oddsfeedsdk.stress.SeedTest#derivedSeedsFollowTheMasterAndDifferByName	1	-	ee257e91d22e
-class	odds-feed:com.oddin.oddsfeedsdk.stress.StressFeedTest	d8d96b03f194
+class	odds-feed:com.oddin.oddsfeedsdk.stress.StressFeedTest	f4fc2a0bc1ac
 test	odds-feed:com.oddin.oddsfeedsdk.stress.StressFeedTest#aCallThatNeverReturnsFailsAtItsDeadline	1	-	888fbf6ba079
 test	odds-feed:com.oddin.oddsfeedsdk.stress.StressFeedTest#aCallThatReturnsIsTimedAndWhatItThrowsIsThrown	1	-	c254ffe0f13f
 test	odds-feed:com.oddin.oddsfeedsdk.stress.StressFeedTest#aCleanupAfterAFailedRunAttachesItsProblemsToThatFailure	1	-	645c1e80052c
 test	odds-feed:com.oddin.oddsfeedsdk.stress.StressFeedTest#aCleanupWithNoProblemThrowsNothing	1	-	5fa3c0eca2a5
 test	odds-feed:com.oddin.oddsfeedsdk.stress.StressFeedTest#everyStepRunsAndTheFirstFailureIsTheOneThrown	1	-	70dcc7e4b39e
-class	odds-feed:com.oddin.oddsfeedsdk.subscribe.FeedHealthTest	3af0f7e3b19f
+class	odds-feed:com.oddin.oddsfeedsdk.subscribe.FeedHealthTest	13a42258e1a4
 test	odds-feed:com.oddin.oddsfeedsdk.subscribe.FeedHealthTest#everyNumberOrFlagOfEveryGroupIsACounter	1	-	7f1bd8f8415c
 test	odds-feed:com.oddin.oddsfeedsdk.subscribe.FeedHealthTest#everyValueHasItsOwnNameInAFixedOrder	1	-	06aedab1399c
 test	odds-feed:com.oddin.oddsfeedsdk.subscribe.FeedHealthTest#itsMapsAndListsAreItsOwnAndCannotBeChanged	1	-	625da6bb7411
-class	system-tests:com.oddin.oddsfeed.systemtests.BeforeOpenScenarioIT	d9c8688e80c8
+class	system-tests:com.oddin.oddsfeed.systemtests.BeforeOpenScenarioIT	630a51699e5e
 test	system-tests:com.oddin.oddsfeed.systemtests.BeforeOpenScenarioIT#anEventRecoveryAskedForBeforeOpenIsNotSent	1	-	eb3d72567d5d
 test	system-tests:com.oddin.oddsfeed.systemtests.BeforeOpenScenarioIT#rawApiDataBeforeOpenReachesTheExtendedListener	1	-	fa9c1eab7d36
-class	system-tests:com.oddin.oddsfeed.systemtests.BuildWiringIT	09f456f063cf
+class	system-tests:com.oddin.oddsfeed.systemtests.BuildWiringIT	c58451acaaaf
 test	system-tests:com.oddin.oddsfeed.systemtests.BuildWiringIT#aJaxbImplementationIsPresentAndCanUnmarshal	1	-	8cd03c3e6db4
 test	system-tests:com.oddin.oddsfeed.systemtests.BuildWiringIT#aPublishedPomWouldCarryAResolvedVersion	1	-	1f4b9143537b
 test	system-tests:com.oddin.oddsfeed.systemtests.BuildWiringIT#centralIsSearchedBeforeThePackagesRepository	1	-	21bd45b15057
@@ -2817,22 +2817,22 @@ test	system-tests:com.oddin.oddsfeed.systemtests.BuildWiringIT#theSdkArtifactsAr
 test	system-tests:com.oddin.oddsfeed.systemtests.BuildWiringIT#theSdkIsTheOneThisReactorBuilt	1	-	0c9147e72e35
 test	system-tests:com.oddin.oddsfeed.systemtests.BuildWiringIT#theSdkUnderTestIsOnTheClasspath	1	-	9c10f599efe2
 test	system-tests:com.oddin.oddsfeed.systemtests.BuildWiringIT#theVendoredSchemaAndFixturesAreOnTheTestClasspath	1	-	282b064711a9
-class	system-tests:com.oddin.oddsfeed.systemtests.ClockSkewScenarioIT	d833f1d646f7
+class	system-tests:com.oddin.oddsfeed.systemtests.ClockSkewScenarioIT	b7f163031c9d
 test	system-tests:com.oddin.oddsfeed.systemtests.ClockSkewScenarioIT#aProducerWhoseClockIsFarOffStillWritesTheStatusOfItsMessages	2	@ValueSource(longs = {-1_500, 1_500})	4352a7966ff4
 test	system-tests:com.oddin.oddsfeed.systemtests.ClockSkewScenarioIT#aProducerWhoseClockIsOffComesUpStaysUpAndRecoversFromItsOwnTime	2	@ValueSource(longs = {-30, 30})	f2ffabe4a04c
-class	system-tests:com.oddin.oddsfeed.systemtests.ExceptionStrategyScenarioIT	c90afad731bc
+class	system-tests:com.oddin.oddsfeed.systemtests.ExceptionStrategyScenarioIT	b63cf1acc896
 test	system-tests:com.oddin.oddsfeed.systemtests.ExceptionStrategyScenarioIT#aCompetitorWhoseProfileCannotLoadIsStillListed	1	-	d534ed27e5de
 test	system-tests:com.oddin.oddsfeed.systemtests.ExceptionStrategyScenarioIT#underCatchAGetterTheApiCannotServeReturnsNull	1	-	10ae84614a25
 test	system-tests:com.oddin.oddsfeed.systemtests.ExceptionStrategyScenarioIT#underThrowAGetterTheApiCannotServeThrows	1	-	215e8dab7624
-class	system-tests:com.oddin.oddsfeed.systemtests.FakeFeedIT	8008509c0226
+class	system-tests:com.oddin.oddsfeed.systemtests.FakeFeedIT	12d17c6e661f
 test	system-tests:com.oddin.oddsfeed.systemtests.FakeFeedIT#aPausedBrokerLooksLikeALostConnectionAndResumingRestoresIt	1	-	17a47722f273
 test	system-tests:com.oddin.oddsfeed.systemtests.FakeFeedIT#aSkewedClockMovesTheProducersStampsAndNotTheSdksReceipt	1	-	ef1321af155d
 test	system-tests:com.oddin.oddsfeed.systemtests.FakeFeedIT#theSdkReceivesAnOddsChangeFromTheFake	1	-	3027547b37cc
-class	system-tests:com.oddin.oddsfeed.systemtests.FakeRestServerIT	229526efcd0e
+class	system-tests:com.oddin.oddsfeed.systemtests.FakeRestServerIT	9da33f7d3c4a
 test	system-tests:com.oddin.oddsfeed.systemtests.FakeRestServerIT#anOverrideReachesTheSdk	1	-	22a4a36fb9c9
 test	system-tests:com.oddin.oddsfeed.systemtests.FakeRestServerIT#everyRouteAnswersThePathTheSdkBuilds	1	-	d0889a70b8c2
 test	system-tests:com.oddin.oddsfeed.systemtests.FakeRestServerIT#theSdkReadsWhoamiProducersAndAMatchSummaryFromTheFake	1	-	c9b68229dc1c
-class	system-tests:com.oddin.oddsfeed.systemtests.FeedMessageScenarioIT	8326b2095a3a
+class	system-tests:com.oddin.oddsfeed.systemtests.FeedMessageScenarioIT	2b74d89feda6
 test	system-tests:com.oddin.oddsfeed.systemtests.FeedMessageScenarioIT#aBetCancelReachesOnBetCancelWithItsWindowAndVoidReasons	1	-	6aeb00d4e43c
 test	system-tests:com.oddin.oddsfeed.systemtests.FeedMessageScenarioIT#aBetSettlementReachesOnBetSettlementWithEveryOutcomeResult	1	-	d722467735b6
 test	system-tests:com.oddin.oddsfeed.systemtests.FeedMessageScenarioIT#aBetStopForSeveralGroupsNamesEach	1	-	752067e496b0
@@ -2842,31 +2842,31 @@ test	system-tests:com.oddin.oddsfeed.systemtests.FeedMessageScenarioIT#aFixtureC
 test	system-tests:com.oddin.oddsfeed.systemtests.FeedMessageScenarioIT#aFixtureChangeReachesOnFixtureChange	1	-	50048386c9c6
 test	system-tests:com.oddin.oddsfeed.systemtests.FeedMessageScenarioIT#aRollbackBetCancelReachesOnRollbackBetCancel	1	-	a3ef64dc44df
 test	system-tests:com.oddin.oddsfeed.systemtests.FeedMessageScenarioIT#aRollbackBetSettlementReachesOnRollbackBetSettlement	1	-	0fc3251e625a
-class	system-tests:com.oddin.oddsfeed.systemtests.InvalidationScenarioIT	c8a11bc55e8b
+class	system-tests:com.oddin.oddsfeed.systemtests.InvalidationScenarioIT	b6fc3264c151
 test	system-tests:com.oddin.oddsfeed.systemtests.InvalidationScenarioIT#aFixtureChangeMakesTheNextReadFetchTheMatchAgain	1	-	2befdc3edaf7
 test	system-tests:com.oddin.oddsfeed.systemtests.InvalidationScenarioIT#aRepeatedFixtureChangeIsDeliveredOnce	1	-	84b0e975b056
 test	system-tests:com.oddin.oddsfeed.systemtests.InvalidationScenarioIT#clearingAMatchMakesTheNextReadFetchItAgain	1	-	86d36a4db5ff
-class	system-tests:com.oddin.oddsfeed.systemtests.LocaleScenarioIT	22868d17bc48
+class	system-tests:com.oddin.oddsfeed.systemtests.LocaleScenarioIT	316c980f7f03
 test	system-tests:com.oddin.oddsfeed.systemtests.LocaleScenarioIT#aMatchAskedForInALocaleHasItsNameInThatLocale	1	-	8d50da64447f
 test	system-tests:com.oddin.oddsfeed.systemtests.LocaleScenarioIT#theMatchOfAMessageHasItsNameInEveryLocaleAskedFor	1	-	fea46c38dc49
-class	system-tests:com.oddin.oddsfeed.systemtests.MatchStatusScenarioIT	bcf1240cdaae
+class	system-tests:com.oddin.oddsfeed.systemtests.MatchStatusScenarioIT	c2e10614f65c
 test	system-tests:com.oddin.oddsfeed.systemtests.MatchStatusScenarioIT#aFeedStatusTheSdkDoesNotKnowReadsAsUnknown	1	-	3da2be409162
 test	system-tests:com.oddin.oddsfeed.systemtests.MatchStatusScenarioIT#aMatchCancelledOnTheFeedReadsAsCancelled	1	-	d80ae02d6a23
 test	system-tests:com.oddin.oddsfeed.systemtests.MatchStatusScenarioIT#aSettlementRightAfterTheClosingOddsChangeReadsTheFeedsWinner	1	-	ee57b4c319ec
-class	system-tests:com.oddin.oddsfeed.systemtests.MultiSessionScenarioIT	91ccf84d0eb3
+class	system-tests:com.oddin.oddsfeed.systemtests.MultiSessionScenarioIT	7f524b885bc3
 test	system-tests:com.oddin.oddsfeed.systemtests.MultiSessionScenarioIT#aPrematchAndALiveSessionEachReceiveTheirOwnProducersMessages	1	-	610973b2235f
 test	system-tests:com.oddin.oddsfeed.systemtests.MultiSessionScenarioIT#eachProducerComesUpOnTheSnapshotCompleteOfTheSessionItIsInScopeFor	1	-	805e19752e1e
-class	system-tests:com.oddin.oddsfeed.systemtests.NodeRoutingScenarioIT	b3a567ad36bb
+class	system-tests:com.oddin.oddsfeed.systemtests.NodeRoutingScenarioIT	7ab0bce5b967
 test	system-tests:com.oddin.oddsfeed.systemtests.NodeRoutingScenarioIT#aRecoveryIsAskedForWithTheNodeAndCompletedByTheNodesSnapshotComplete	1	-	e01a6e8ad2b3
 test	system-tests:com.oddin.oddsfeed.systemtests.NodeRoutingScenarioIT#aSessionTakesItsNodesMessagesAndThoseForNoNodeAndNotAnotherNodes	1	-	12ea3d7c9aa3
 test	system-tests:com.oddin.oddsfeed.systemtests.NodeRoutingScenarioIT#aSessionWithoutANodeIdTakesTheMessagesOfEveryNode	1	-	abf8ab40492b
-class	system-tests:com.oddin.oddsfeed.systemtests.OddsChangeScenarioIT	8548919a3851
+class	system-tests:com.oddin.oddsfeed.systemtests.OddsChangeScenarioIT	2d70c11ae465
 test	system-tests:com.oddin.oddsfeed.systemtests.OddsChangeScenarioIT#aMessageThatNeverArrivesFailsSayingWhatArrivedInstead	1	-	179b72b9d7bb
 test	system-tests:com.oddin.oddsfeed.systemtests.OddsChangeScenarioIT#americanOddsAreMoneylineOdds	1	-	5951c93840da
 test	system-tests:com.oddin.oddsfeed.systemtests.OddsChangeScenarioIT#anOddsChangeLeadsToTheMatchItIsAbout	1	-	f7db6eb61926
 test	system-tests:com.oddin.oddsfeed.systemtests.OddsChangeScenarioIT#anOddsChangeWithAnUnknownMarketStatusIsDeliveredAndItsMarketsThrow	1	-	e8b075a27043
 test	system-tests:com.oddin.oddsfeed.systemtests.OddsChangeScenarioIT#closingTheFeedLeavesNothingBehind	1	-	00fda7ba7eb9
-class	system-tests:com.oddin.oddsfeed.systemtests.ProducerRecoveryScenarioIT	359cc3628a84
+class	system-tests:com.oddin.oddsfeed.systemtests.ProducerRecoveryScenarioIT	a2a8e1bf5a72
 test	system-tests:com.oddin.oddsfeed.systemtests.ProducerRecoveryScenarioIT#aMessageFromAnUnknownProducerIsNotDelivered	1	-	9bad3468c956
 test	system-tests:com.oddin.oddsfeed.systemtests.ProducerRecoveryScenarioIT#aProducerListedWithBothScopesHasBoth	1	-	f5d346b334ab
 test	system-tests:com.oddin.oddsfeed.systemtests.ProducerRecoveryScenarioIT#aProducerThatWentDownRecoversFromTheLastAliveItSawWhileUp	1	-	c2f3ebb4c71d
@@ -2874,83 +2874,83 @@ test	system-tests:com.oddin.oddsfeed.systemtests.ProducerRecoveryScenarioIT#aPro
 test	system-tests:com.oddin.oddsfeed.systemtests.ProducerRecoveryScenarioIT#anUnsubscribedAliveForAProducerStillDownIsNotReported	1	-	835b88c0571a
 test	system-tests:com.oddin.oddsfeed.systemtests.ProducerRecoveryScenarioIT#theRecoveryTimestampIsWhatTheSessionProcessedNotALaterAlive	1	-	30ae9f40ef00
 test	system-tests:com.oddin.oddsfeed.systemtests.ProducerRecoveryScenarioIT#theRecoveryTimestampTheClientSetsIsWhereTheFirstRecoveryStarts	1	-	b9e26fd5a755
-class	system-tests:com.oddin.oddsfeed.systemtests.ProducerStatusScenarioIT	9d80c481c5f9
+class	system-tests:com.oddin.oddsfeed.systemtests.ProducerStatusScenarioIT	5a48e91ebc8c
 test	system-tests:com.oddin.oddsfeed.systemtests.ProducerStatusScenarioIT#anAliveSayingTheProducerIsNoLongerSubscribedTakesItDown	1	-	3c51a27d00ca
 test	system-tests:com.oddin.oddsfeed.systemtests.ProducerStatusScenarioIT#anAliveStartsARecoveryAndItsSnapshotCompleteBringsTheProducerUp	1	-	e5b8901d1d16
 test	system-tests:com.oddin.oddsfeed.systemtests.ProducerStatusScenarioIT#theSnapshotCompleteOfAnEventRecoveryCompletesIt	1	-	431bb103a960
-class	system-tests:com.oddin.oddsfeed.systemtests.QuietTrafficScenarioIT	40cef7b63abd
+class	system-tests:com.oddin.oddsfeed.systemtests.QuietTrafficScenarioIT	db586ffe0bf9
 test	system-tests:com.oddin.oddsfeed.systemtests.QuietTrafficScenarioIT#normalTrafficLogsOnlyStateChanges	1	-	c09c5607cfc3
-class	system-tests:com.oddin.oddsfeed.systemtests.ReconnectScenarioIT	e1b0c136374b
+class	system-tests:com.oddin.oddsfeed.systemtests.ReconnectScenarioIT	575b374e113d
 test	system-tests:com.oddin.oddsfeed.systemtests.ReconnectScenarioIT#afterAReconnectMessagesFlowAgainAndTheGapIsRecovered	1	-	7ee0324862fc
 test	system-tests:com.oddin.oddsfeed.systemtests.ReconnectScenarioIT#afterTheBrokerTakesTheSessionsQueueMessagesFlowAgainAndTheGapIsRecovered	1	-	e68057bc8d5d
 test	system-tests:com.oddin.oddsfeed.systemtests.ReconnectScenarioIT#closingTheFeedIsNotReportedAsTheConnectionDown	1	-	6cac357dcb52
-class	system-tests:com.oddin.oddsfeed.systemtests.RecoveryRefusalScenarioIT	1042e5c51e80
+class	system-tests:com.oddin.oddsfeed.systemtests.RecoveryRefusalScenarioIT	7ccf07dd393f
 test	system-tests:com.oddin.oddsfeed.systemtests.RecoveryRefusalScenarioIT#aProducersRecoveryRefusedTwiceIsAskedForAgainAndTheProducerComesUpOnceItIsAccepted	1	-	5e3d28078517
 test	system-tests:com.oddin.oddsfeed.systemtests.RecoveryRefusalScenarioIT#anEventOddsRecoveryTheApiRefusedReturnsNullAndTheFeedCarriesOn	1	-	6da5e4358dd3
 test	system-tests:com.oddin.oddsfeed.systemtests.RecoveryRefusalScenarioIT#anEventStatefulRecoveryTheApiRefusedReturnsNullAndTheFeedCarriesOn	1	-	937e6d0bc8b0
-class	system-tests:com.oddin.oddsfeed.systemtests.ReplayScenarioIT	ae9baabcde4a
+class	system-tests:com.oddin.oddsfeed.systemtests.ReplayScenarioIT	71ce241801cb
 test	system-tests:com.oddin.oddsfeed.systemtests.ReplayScenarioIT#aReplaySessionCannotOpenNextToALiveSession	1	-	86fe87596557
 test	system-tests:com.oddin.oddsfeed.systemtests.ReplayScenarioIT#aReplaySessionReceivesWhatTheReplayPlays	1	-	842261fcf47e
-class	system-tests:com.oddin.oddsfeed.systemtests.RestOutageScenarioIT	759f2873c73b
+class	system-tests:com.oddin.oddsfeed.systemtests.RestOutageScenarioIT	c72d9dc123c5
 test	system-tests:com.oddin.oddsfeed.systemtests.RestOutageScenarioIT#aRecoveryRequestTheApiRefusedIsAskedForAgain	1	-	cb82bb300140
 test	system-tests:com.oddin.oddsfeed.systemtests.RestOutageScenarioIT#messagesKeepArrivingThroughAnOutageAndEntitiesLoadOnceItEnds	1	-	f72a51158df9
 test	system-tests:com.oddin.oddsfeed.systemtests.RestOutageScenarioIT#theListsAnOutageEmptiesAreEmptyUnderEitherStrategy	1	-	d907ef6bbb32
-class	system-tests:com.oddin.oddsfeed.systemtests.ReturnedListsScenarioIT	203a131dac2a
+class	system-tests:com.oddin.oddsfeed.systemtests.ReturnedListsScenarioIT	15f687ed2421
 test	system-tests:com.oddin.oddsfeed.systemtests.ReturnedListsScenarioIT#theListsTheGettersReturnCanBeChanged	1	-	1b17486ea335
-class	system-tests:com.oddin.oddsfeed.systemtests.SessionScenarioIT	205bd9021708
+class	system-tests:com.oddin.oddsfeed.systemtests.SessionScenarioIT	a0d477b5faca
 test	system-tests:com.oddin.oddsfeed.systemtests.SessionScenarioIT#aSessionBuiltAfterOpenIsRefused	1	-	dec9a4207f90
-class	system-tests:com.oddin.oddsfeed.systemtests.StaleFeedScenarioIT	0f8f3592c2a4
+class	system-tests:com.oddin.oddsfeed.systemtests.StaleFeedScenarioIT	8b4393d8a894
 test	system-tests:com.oddin.oddsfeed.systemtests.StaleFeedScenarioIT#aMessageFromHalfAnHourAgoIsStillDelivered	1	-	d278ef60181d
 test	system-tests:com.oddin.oddsfeed.systemtests.StaleFeedScenarioIT#aMessageStampedAheadOfItsProducerDoesNotHoldBackTheCorrectOneThatFollows	1	-	ff549a528d5d
 test	system-tests:com.oddin.oddsfeed.systemtests.StaleFeedScenarioIT#aSessionFarBehindHasItsChannelReplaced	1	-	1102ad1eb133
 test	system-tests:com.oddin.oddsfeed.systemtests.StaleFeedScenarioIT#anOlderMessageDoesNotReplaceTheStatusOfANewerOne	1	-	33f603237bff
-class	system-tests:com.oddin.oddsfeed.systemtests.StartupScenarioIT	7cf0e86f2bc5
+class	system-tests:com.oddin.oddsfeed.systemtests.StartupScenarioIT	d12cc2c56ae5
 test	system-tests:com.oddin.oddsfeed.systemtests.StartupScenarioIT#aTokenTheApiRefusesStopsTheStart	1	-	e7a9bece26b5
 test	system-tests:com.oddin.oddsfeed.systemtests.StartupScenarioIT#aTokenTheBrokerRefusesStopsTheStart	1	-	53f8d1cae8a0
 test	system-tests:com.oddin.oddsfeed.systemtests.StartupScenarioIT#withTheApiDownTheFeedDoesNotStart	1	-	08f614b4edd8
 test	system-tests:com.oddin.oddsfeed.systemtests.StartupScenarioIT#withoutTheProducerListTheFeedDoesNotStart	1	-	32a4abbb1ded
-class	system-tests:com.oddin.oddsfeed.systemtests.ThrowingCallbackScenarioIT	3fd81e6eb050
+class	system-tests:com.oddin.oddsfeed.systemtests.ThrowingCallbackScenarioIT	45fbecceaae7
 test	system-tests:com.oddin.oddsfeed.systemtests.ThrowingCallbackScenarioIT#aCallbackThatThrowsDoesNotStopTheSession	1	-	62f2d7a0d83d
-class	system-tests:com.oddin.oddsfeed.systemtests.UnderageScenarioIT	0f640a369198
+class	system-tests:com.oddin.oddsfeed.systemtests.UnderageScenarioIT	e352f5d63b2b
 test	system-tests:com.oddin.oddsfeed.systemtests.UnderageScenarioIT#aCompetitorsUnderageNumberIsAlsoAStatus	1	-	0e399d0c4914
 test	system-tests:com.oddin.oddsfeed.systemtests.UnderageScenarioIT#aPlayersUnderageIsItsProfilesAndAProfileWithoutItKeepsIt	1	-	a48c64339597
-class	system-tests:com.oddin.oddsfeed.systemtests.load.LoadHarnessIT	42f1e9979033
+class	system-tests:com.oddin.oddsfeed.systemtests.load.LoadHarnessIT	ddfecb2a426d
 test	system-tests:com.oddin.oddsfeed.systemtests.load.LoadHarnessIT#aRestartWithColdMatches	1	-	fb214a283e17
 test	system-tests:com.oddin.oddsfeed.systemtests.load.LoadHarnessIT#aSteadyRate	1	-	13e7cea318a3
-class	system-tests:com.oddin.oddsfeed.systemtests.next.ClockSkewSafetyNetScenarioIT	c1e38d4f2442
+class	system-tests:com.oddin.oddsfeed.systemtests.next.ClockSkewSafetyNetScenarioIT	2080573ff7ed
 test	system-tests:com.oddin.oddsfeed.systemtests.next.ClockSkewSafetyNetScenarioIT#aProducerWhoseClockIsBehindIsNotAFeedFarBehind	1	-	f60961d25274
-class	system-tests:com.oddin.oddsfeed.systemtests.next.EventRecoveryRefusalScenarioIT	6c2eae475913
+class	system-tests:com.oddin.oddsfeed.systemtests.next.EventRecoveryRefusalScenarioIT	120604da2cef
 test	system-tests:com.oddin.oddsfeed.systemtests.next.EventRecoveryRefusalScenarioIT#aRefusedEventRecoveryFailsAndIsCountedWhileTheFeedStaysHealthy	1	-	8821973828c9
-class	system-tests:com.oddin.oddsfeed.systemtests.next.GzipBodyScenarioIT	22e79f99bd32
+class	system-tests:com.oddin.oddsfeed.systemtests.next.GzipBodyScenarioIT	43a848e3756b
 test	system-tests:com.oddin.oddsfeed.systemtests.next.GzipBodyScenarioIT#aGzipBodyReachesTheListenerLikeItsPlainTwin	1	-	af93ad1a1f78
 test	system-tests:com.oddin.oddsfeed.systemtests.next.GzipBodyScenarioIT#aTruncatedGzipBodyIsUnparsableAndTheNextMessageStillArrives	1	-	5a91c6a2bcef
-class	system-tests:com.oddin.oddsfeed.systemtests.next.HealthScenarioIT	468913531a61
+class	system-tests:com.oddin.oddsfeed.systemtests.next.HealthScenarioIT	e1f2ab4ef41b
 test	system-tests:com.oddin.oddsfeed.systemtests.next.HealthScenarioIT#theHealthReadsBeforeTheStartWhileOpenAndOnceClosed	1	-	933238364076
-class	system-tests:com.oddin.oddsfeed.systemtests.next.StraySnapshotCompleteScenarioIT	f883ef853667
+class	system-tests:com.oddin.oddsfeed.systemtests.next.StraySnapshotCompleteScenarioIT	acacf8fee374
 test	system-tests:com.oddin.oddsfeed.systemtests.next.StraySnapshotCompleteScenarioIT#aFeedWithANodeIdOfAnotherInterestTakesOnlyItsNodesCompletions	1	-	ea83b32d3664
 test	system-tests:com.oddin.oddsfeed.systemtests.next.StraySnapshotCompleteScenarioIT#aFeedWithANodeIdOfInterestAllTakesItsNodesAndThoseWithoutOneAndTellsAStrayOnceWithTheNode	1	-	94eb5fbd8361
 test	system-tests:com.oddin.oddsfeed.systemtests.next.StraySnapshotCompleteScenarioIT#aFeedWithoutANodeIdOfAnotherInterestTakesOnlyTheCompletionsOfInstancesWithoutOne	1	-	27401fe997d5
 test	system-tests:com.oddin.oddsfeed.systemtests.next.StraySnapshotCompleteScenarioIT#aFeedWithoutANodeIdOfInterestAllTakesTheCompletionsOfEveryInstanceAndLogsThemQuietly	1	-	19c050c9a3fb
-class	system-tests:com.oddin.oddsfeed.systemtests.support.KnownDifferenceListTest	f76d88ce0763
+class	system-tests:com.oddin.oddsfeed.systemtests.support.KnownDifferenceListTest	e0d37c396c06
 test	system-tests:com.oddin.oddsfeed.systemtests.support.KnownDifferenceListTest#everyDifferenceHasItsEntryAndEveryPinnedEntryItsDifference	1	-	d4fbd804c959
 test	system-tests:com.oddin.oddsfeed.systemtests.support.KnownDifferenceListTest#everyEntryIsComplete	1	-	d405e7867b76
 test	system-tests:com.oddin.oddsfeed.systemtests.support.KnownDifferenceListTest#theListAndTheCodeAgreeOnWhatIsDecided	1	-	67a5827c2fa3
 test	system-tests:com.oddin.oddsfeed.systemtests.support.KnownDifferenceListTest#theTestsAnEntryNamesExist	1	-	2d1c9a15bd85
-class	system-tests:com.oddin.oddsfeed.systemtests.support.NextOnlyConditionTest	552ffb3f95ec
+class	system-tests:com.oddin.oddsfeed.systemtests.support.NextOnlyConditionTest	8777640f42fc
 test	system-tests:com.oddin.oddsfeed.systemtests.support.NextOnlyConditionTest#aTaggedClassIsDisabledOnTheLegacyLineAndEnabledOnTheNewOne	1	-	5f74d129357d
 test	system-tests:com.oddin.oddsfeed.systemtests.support.NextOnlyConditionTest#theAnnotationCarriesTheCondition	1	-	64241b1e4afa
 test	system-tests:com.oddin.oddsfeed.systemtests.support.NextOnlyConditionTest#theConditionAsksTheLineUnderTest	1	-	e6ceba0a859f
-class	system-tests:com.oddin.oddsfeed.systemtests.support.NextOnlyGuardTest	e10222225aa8
+class	system-tests:com.oddin.oddsfeed.systemtests.support.NextOnlyGuardTest	232d79a82737
 test	system-tests:com.oddin.oddsfeed.systemtests.support.NextOnlyGuardTest#noClassOutsideThePackageIsTagged	1	-	75e4030520d3
 test	system-tests:com.oddin.oddsfeed.systemtests.support.NextOnlyGuardTest#theGroupIsNeverEmptyAndEveryClassInItIsAScenarioTaggedAsSuch	1	-	4deea935ea3b
 test	system-tests:com.oddin.oddsfeed.systemtests.support.NextOnlyGuardTest#thePomLeavesTheGroupOutOfTheLegacyRunAndNothingOutOfTheOther	1	-	9b2909fb5a0f
 test	system-tests:com.oddin.oddsfeed.systemtests.support.NextOnlyGuardTest#theRunLeavesOutExactlyWhatTheLineUnderTestCannotRun	1	-	3fdc08a313db
 test	system-tests:com.oddin.oddsfeed.systemtests.support.NextOnlyGuardTest#theTagIsRecognisedWhateverWayItIsWritten	1	-	41ed3ff85036
-class	system-tests:com.oddin.oddsfeed.systemtests.support.PendingOnNextListTest	a7334ce4afa3
+class	system-tests:com.oddin.oddsfeed.systemtests.support.PendingOnNextListTest	8365dd8260bd
 test	system-tests:com.oddin.oddsfeed.systemtests.support.PendingOnNextListTest#aLineThatIsNotAnEntryIsRefused	1	-	1a74207176c1
 test	system-tests:com.oddin.oddsfeed.systemtests.support.PendingOnNextListTest#anEntryIsAClassOrAMethodWithAnOptionalReason	1	-	07653b831fe6
 test	system-tests:com.oddin.oddsfeed.systemtests.support.PendingOnNextListTest#everyEntryNamesATestThatExists	1	-	08612e228bfe
-class	test-fakes:com.oddin.oddsfeed.fakes.FakeFeedRoutingKeyTest	0d4af19bed83
+class	test-fakes:com.oddin.oddsfeed.fakes.FakeFeedRoutingKeyTest	bc6770dc9c18
 test	test-fakes:com.oddin.oddsfeed.fakes.FakeFeedRoutingKeyTest#aLiveEventMessageCarriesItsTypeAndEvent	1	-	651e8c9f246c
 test	test-fakes:com.oddin.oddsfeed.fakes.FakeFeedRoutingKeyTest#aNodeReplacesTheAnyNodeOfTheKey	1	-	2b8109ebfd2e
 test	test-fakes:com.oddin.oddsfeed.fakes.FakeFeedRoutingKeyTest#aSnapshotCompleteForANodeCarriesItAtTheEnd	1	-	129d337fe2d3
@@ -2960,18 +2960,18 @@ test	test-fakes:com.oddin.oddsfeed.fakes.FakeFeedRoutingKeyTest#noNodeIsTheKeyFo
 test	test-fakes:com.oddin.oddsfeed.fakes.FakeFeedRoutingKeyTest#somethingElseIsRefused	1	-	1672674e4c24
 test	test-fakes:com.oddin.oddsfeed.fakes.FakeFeedRoutingKeyTest#systemMessagesCarryOnlyTheirType	1	-	5485108d685f
 test	test-fakes:com.oddin.oddsfeed.fakes.FakeFeedRoutingKeyTest#theProducerDecidesPrematchOrLive	1	-	2d1fae16f329
-class	test-fakes:com.oddin.oddsfeed.fakes.FakeFeedStampTest	7b7254403c85
+class	test-fakes:com.oddin.oddsfeed.fakes.FakeFeedStampTest	09cc6a96b859
 test	test-fakes:com.oddin.oddsfeed.fakes.FakeFeedStampTest#aMessageWithoutATimestampIsLeftAlone	1	-	419aef989729
 test	test-fakes:com.oddin.oddsfeed.fakes.FakeFeedStampTest#aProducerAheadStampsAfterNow	1	-	3dc7414e3079
 test	test-fakes:com.oddin.oddsfeed.fakes.FakeFeedStampTest#aProducerBehindStampsBeforeNow	1	-	7e66421ff37d
 test	test-fakes:com.oddin.oddsfeed.fakes.FakeFeedStampTest#onlyTheRootTimestampMoves	1	-	21a858dc6e2b
 test	test-fakes:com.oddin.oddsfeed.fakes.FakeFeedStampTest#withoutSkewAMessageIsStampedWithNow	1	-	b33e26d622a1
-class	test-fakes:com.oddin.oddsfeed.fakes.FakeRestServerHookTest	d39c9b965414
+class	test-fakes:com.oddin.oddsfeed.fakes.FakeRestServerHookTest	7070fdb8fede
 test	test-fakes:com.oddin.oddsfeed.fakes.FakeRestServerHookTest#aHookBeatsAnOverrideOfTheSamePathButAnOutageBeatsTheHook	1	-	9fe16c9ff03c
 test	test-fakes:com.oddin.oddsfeed.fakes.FakeRestServerHookTest#aHookReplyAnswersAndNullLeavesTheRequestToTheRoutes	1	-	cc947ed9d326
 test	test-fakes:com.oddin.oddsfeed.fakes.FakeRestServerHookTest#closingStopsTheServerEvenWhenARequestNeverEnds	1	-	fc7668690d37
 test	test-fakes:com.oddin.oddsfeed.fakes.FakeRestServerHookTest#releasingTheStallsEndsAStalledReplyAtOnce	1	-	52078cc427b1
-class	test-fakes:com.oddin.oddsfeed.fakes.FakeRestServerRefusalTest	076ff8340895
+class	test-fakes:com.oddin.oddsfeed.fakes.FakeRestServerRefusalTest	2fdf40abd8ab
 test	test-fakes:com.oddin.oddsfeed.fakes.FakeRestServerRefusalTest#aProducersRecoveryIsRefusedForTheChosenNumberOfRequestsAndThenAccepted	1	-	de6a6c070b4c
 test	test-fakes:com.oddin.oddsfeed.fakes.FakeRestServerRefusalTest#aRefusalTouchesNeitherTheOtherProducerNorARequestThatIsNotAPost	1	-	499e2a684ed9
 test	test-fakes:com.oddin.oddsfeed.fakes.FakeRestServerRefusalTest#aRefusalWithoutACountHoldsUntilTheRecoveriesAreAcceptedAgain	1	-	00f8c5e21725
