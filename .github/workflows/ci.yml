@@ -34,6 +34,24 @@ jobs:
       - name: Test Release Tag Check
         run: scripts/release-tag-check-test.sh
 
+      - name: Test Java Test List Scripts
+        run: |
+          scripts/java-tests-test.sh
+          scripts/java-test-map-test.sh
+
+      # the list is made again from the pinned commit of the Java SDK; it must be the committed one
+      - name: Check Java Test List
+        run: |
+          repository="$(jq -er .repository java-reference.json)"
+          commit="$(jq -er .commit java-reference.json)"
+          git init --quiet "$RUNNER_TEMP/javasdk"
+          git -C "$RUNNER_TEMP/javasdk" fetch --quiet --depth 1 "$repository" "$commit"
+          git -C "$RUNNER_TEMP/javasdk" checkout --quiet --detach FETCH_HEAD
+          python3 scripts/java-tests.py check "$RUNNER_TEMP/javasdk"
+
+      - name: Check Java Test Map
+        run: python3 scripts/java-test-map.py rules
+
       - name: Set up .NET SDK
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
@@ -63,9 +81,13 @@ jobs:
           dotnet test --project tests/Oddin.OddsFeedSdk.Tests/Oddin.OddsFeedSdk.Tests.csproj
           --configuration Release --no-build --zero-tests-policy strict
           --coverlet --coverlet-output-format cobertura
+          --report-xunit-xml --report-xunit-xml-filename unit.xml
           --results-directory coverage-results
         env:
           EXPECTED_RUNTIME_MAJOR: 10
+
+      - name: Check Twins of Java Tests
+        run: python3 scripts/java-test-map.py run unit coverage-results/unit.xml
 
       - name: Collect Coverage Report
         run: |
@@ -124,6 +146,11 @@ jobs:
         run: >
           dotnet test --project tests/Oddin.OddsFeedSdk.ScenarioTests/Oddin.OddsFeedSdk.ScenarioTests.csproj
           --configuration Release --zero-tests-policy strict
+          --report-xunit-xml --report-xunit-xml-filename scenario.xml
+          --results-directory test-results
+
+      - name: Check Twins of Java Tests
+        run: python3 scripts/java-test-map.py run scenario test-results/scenario.xml
 
   timing_tests:
     name: Timing Tests
@@ -144,6 +171,11 @@ jobs:
         run: >
           dotnet test --project tests/Oddin.OddsFeedSdk.TimingTests/Oddin.OddsFeedSdk.TimingTests.csproj
           --configuration Release --zero-tests-policy strict
+          --report-xunit-xml --report-xunit-xml-filename timing.xml
+          --results-directory test-results
+
+      - name: Check Twins of Java Tests
+        run: python3 scripts/java-test-map.py run timing test-results/timing.xml
 
   check_tag:
     name: Check Release Tag

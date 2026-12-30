@@ -1,0 +1,5 @@
+odds-feed:com.oddin.oddsfeedsdk	part	feed-9
+odds-feed:com.oddin.oddsfeedsdk.OddsFeedClockStepTest	part	in-feed
+odds-feed:com.oddin.oddsfeedsdk.OddsFeedWatchdogTest	part	replay-health
+odds-feed:com.oddin.oddsfeedsdk.RecoveryCompletionOrderTest	part	in-feed
+odds-feed:com.oddin.oddsfeedsdk.RecoveryMarkerBreakerTest	part	in-feed

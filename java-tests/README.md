@@ -1,0 +1,38 @@
+# The tests of the Java SDK and what became of them
+
+Version 2.0 is a port of the Java SDK at the commit in `java-reference.json`. The files here say, for every test of
+that commit, where its .NET twin is, which later part of the port brings it, or why there will be none. CI checks them.
+
+All files are tab-separated, sorted by the first field; `#` starts a comment.
+
+| File | Made by | Holds |
+|---|---|---|
+| `list.tsv` | `scripts/java-tests.py list` | every Java test class and method, the number of its cases and a hash of its text |
+| `counted.tsv` | hand | the number of cases where the text alone does not tell it (`@MethodSource`), valid for one hash of the file |
+| `parts.tsv` | hand | the parts of the port, `open` or `finished` |
+| `map/<module>.<package>.tsv` | hand | one row for every Java test, class or package |
+
+## Rows of the map
+
+The first field is a test (`module:package.Class#method`), a class or a package. The most specific row counts.
+
+- `part <part>`: the part of the port that will bring it. It must be `open`.
+- `twin <target>`: the .NET test, `Class.Method` in the unit tests, `scenario/Class.Method` or `timing/Class.Method`;
+  `=` is the same class and the same method with a capital letter. The twin must have passed with exactly as many cases as
+  the Java test. Cases left out are written as two more fields, their number and the reason.
+- `difference <reason>`: there will be no twin. On a class or a package a fourth field holds the number of tests it
+  covers, so that a new Java test does not disappear under it.
+
+A .NET test may be skipped only with the reason `waits for <part>`, and only while that part is `open`.
+
+The PR that finishes a part turns its `part` rows into twins or differences and sets the part to `finished`.
+
+## Moving to another Java commit
+
+1. Keep the old list: `cp java-tests/list.tsv /tmp/old.tsv`.
+2. Set the commit in `java-reference.json` and check that commit out in a clone of the Java SDK.
+3. `scripts/java-tests.py list <clone> --out java-tests/list.tsv`. It stops at a test whose cases have to be counted
+   again; count them and update `counted.tsv`.
+4. `scripts/java-tests.py diff /tmp/old.tsv java-tests/list.tsv` shows the new, removed and changed tests. Go through
+   each: the twin of a changed test may need the same change, and a changed class may mean a changed helper.
+5. `scripts/java-test-map.py rules` names what the map still lacks.

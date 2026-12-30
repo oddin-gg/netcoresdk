@@ -1,0 +1,1 @@
+system-tests:com.oddin.oddsfeed.systemtests.support	difference	Checks the switch that runs the scenarios against the old or the new Java SDK; .NET runs one SDK.	15

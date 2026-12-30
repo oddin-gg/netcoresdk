@@ -1,0 +1,3 @@
+system-tests:com.oddin.oddsfeed.systemtests	part	in-feed
+system-tests:com.oddin.oddsfeed.systemtests.BuildWiringIT	difference	Checks the Maven build and its classpath; the .NET solution has no twin of it.	14
+system-tests:com.oddin.oddsfeed.systemtests.ReplayScenarioIT	part	replay-health

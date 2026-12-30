@@ -1,0 +1,4 @@
+odds-feed:com.oddin.oddsfeedsdk.internal.xml	part	feed-3
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestDecoderTest	part	feed-2
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestGoldenTest	part	feed-2
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.ShadedJarIT	difference	Checks the shaded Java jar and its module name; the .NET package shades nothing.	5
