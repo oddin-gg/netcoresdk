@@ -415,14 +415,14 @@ public class RecoveryActorLoopTests
     [Fact]
     public async Task ARecoveryCompletedByItsAnswerCountsItsDurationToTheHandling()
     {
-        var clock = new HarnessClock(false);
-        await using var harness = new ActorHarness(clock: clock);
+        var clock = new HarnessClock(true);
+        await using var harness = new ActorHarness(clock: clock, split: true);
         harness.Open(1, MessageInterest.LowPriorityMessages, false);
         var response = new TaskCompletionSource<RequestOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
         harness.Requests.OnSend = (_, _) => response.Task;
         harness.StartUp();
-        long start = harness.Now();
-        harness.Actor.Alive(Harness.Pre, start, Stamp.Of(start), true);
+        Stamp start = harness.FeedClock.Stamp();
+        harness.Actor.Alive(Harness.Pre, start.Wall, start, true);
         await harness.Requests.NextAsync().OrHang("the request");
 
         var answered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -445,15 +445,15 @@ public class RecoveryActorLoopTests
     [Fact]
     public async Task ARefusedAnswerCountsItsBackoffFromTheHandlingNotTheAnswer()
     {
-        var clock = new HarnessClock(false);
+        var clock = new HarnessClock(true);
         RecoverySettings settings = Harness.Settings() with { Tick = TimeSpan.FromSeconds(1) };
-        await using var harness = new ActorHarness(settings, clock: clock);
+        await using var harness = new ActorHarness(settings, clock: clock, split: true);
         harness.Open(1, MessageInterest.AllMessages);
         var response = new TaskCompletionSource<RequestOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
         harness.Requests.OnSend = (_, _) => response.Task;
         harness.StartUp();
-        long start = harness.Now();
-        harness.Actor.Alive(Harness.Pre, start, Stamp.Of(start), true);
+        Stamp start = harness.FeedClock.Stamp();
+        harness.Actor.Alive(Harness.Pre, start.Wall, start, true);
         await harness.Requests.NextAsync().OrHang("the first request");
 
         var answered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
