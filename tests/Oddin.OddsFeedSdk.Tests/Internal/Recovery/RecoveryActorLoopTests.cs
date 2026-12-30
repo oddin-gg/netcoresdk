@@ -139,6 +139,39 @@ public class RecoveryActorLoopTests
         Assert.True(aliveAt >= 0 && tickAt > aliveAt, "the alive handled before the tick");
     }
 
+    /// <summary>
+    /// A turn that closes the actor ends without its tick: the drain before the tick leaves the alives
+    /// of a closed actor, and the tick would tell the listener of a silence there was not.
+    /// </summary>
+    [Fact]
+    public async Task NoTickRunsInTheTurnThatClosesTheActor()
+    {
+        var clock = new HarnessClock(false);
+        RecoverySettings settings = Harness.Settings() with { Tick = TimeSpan.FromSeconds(1) };
+        await using var harness = new ActorHarness(settings, clock: clock);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        harness.StartUp();
+        await harness.BothUpAsync(session);
+        await harness.Actor.Barrier().OrHang("the actor's settling");
+        int told = -1;
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.Processed)
+            {
+                clock.Advance(TimeSpan.FromSeconds(25));
+                told = harness.Told.Causes.Count;
+                _ = harness.Actor.Close();
+            }
+        };
+
+        session.Processed(Harness.Pre, harness.Now(), Stamp.Of(harness.Now()), 0);
+        await harness.Actor.Barrier().OrHang("the sample's turn");
+        await harness.Actor.Close().OrHang("the close");
+
+        Assert.NotEqual(-1, told);
+        Assert.Equal(told, harness.Told.Causes.Count);
+    }
+
     [Fact]
     public async Task AnEssentialFactPostedWhileASampleIsHeldIsHandledFirstAndNoneLost()
     {
