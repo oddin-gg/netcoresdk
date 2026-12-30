@@ -74,7 +74,7 @@ LC_ALL=C sort "$tmp/upstream-raw" > "$tmp/upstream" || fail_git "sort failed"
 [[ -d "$vendored/schema" && -d "$vendored/test/fixtures" ]] \
   || fail_git "$vendored has no schema/ or test/fixtures/"
 
-(cd "$vendored" && find schema test/fixtures -type f) > "$tmp/vendored-raw" \
+(cd "$vendored" && find schema test/fixtures ! -type d) > "$tmp/vendored-raw" \
   || fail_git "cannot list $vendored"
 LC_ALL=C sort "$tmp/vendored-raw" > "$tmp/vendored" || fail_git "sort failed"
 

@@ -48,32 +48,39 @@
 
   <ItemGroup>
     <ModelSchema Include="$(MSBuildThisFileDirectory)../../vendor/oddsfeedschema/schema/**/*.xsd" />
+    <!-- Visual Studio decides by the times of these alone whether it starts a build; a refresh always writes SOURCE anew. -->
+    <UpToDateCheckInput Include="@(ModelSchema);$(MSBuildThisFileDirectory)../../vendor/oddsfeedschema/SOURCE" />
   </ItemGroup>
 
   <PropertyGroup>
-    <ModelGeneratorDll>$(MSBuildThisFileDirectory)../../tools/Oddin.OddsFeedSdk.ModelGenerator/bin/$(Configuration)/$(TargetFramework)/Oddin.OddsFeedSdk.ModelGenerator.dll</ModelGeneratorDll>
+    <ModelGeneratorDirectory>$(MSBuildThisFileDirectory)../../tools/Oddin.OddsFeedSdk.ModelGenerator/bin/$(Configuration)/$(TargetFramework)/</ModelGeneratorDirectory>
     <!-- Not set by every host of MSBuild. -->
     <ModelGeneratorHost>$(DOTNET_HOST_PATH)</ModelGeneratorHost>
     <ModelGeneratorHost Condition="'$(ModelGeneratorHost)' == ''">dotnet</ModelGeneratorHost>
     <ModelSchemaDirectory>$(MSBuildThisFileDirectory)../../vendor/oddsfeedschema/schema</ModelSchemaDirectory>
   </PropertyGroup>
 
-  <!-- The list is an input too: a deleted schema file leaves no newer file behind. -->
-  <Target Name="WriteModelSchemaList" DependsOnTargets="PrepareForBuild">
-    <MakeDir Directories="$(IntermediateOutputPath)" />
-    <WriteLinesToFile File="$(IntermediateOutputPath)model-schema-list.txt"
-                      Lines="@(ModelSchema)"
+  <!-- Hashes, not file times: a refreshed schema may bring older files, and a deleted one leaves no newer file behind. -->
+  <Target Name="WriteModelInputs" DependsOnTargets="PrepareForBuild;ResolveProjectReferences">
+    <ItemGroup>
+      <ModelInput Include="@(ModelSchema);$(ModelGeneratorDirectory)*.dll" />
+    </ItemGroup>
+    <GetFileHash Files="@(ModelInput)">
+      <Output TaskParameter="Items" ItemName="ModelInputHash" />
+    </GetFileHash>
+    <WriteLinesToFile File="$(IntermediateOutputPath)model-inputs.txt"
+                      Lines="@(ModelInputHash->'%(FileHash) %(Identity)')"
                       Overwrite="true"
                       WriteOnlyWhenDifferent="true" />
   </Target>
 
   <Target Name="GenerateModel"
           BeforeTargets="CoreCompile"
-          DependsOnTargets="WriteModelSchemaList"
-          Inputs="@(ModelSchema);$(ModelGeneratorDll);$(IntermediateOutputPath)model-schema-list.txt"
+          DependsOnTargets="WriteModelInputs"
+          Inputs="$(IntermediateOutputPath)model-inputs.txt"
           Outputs="$(IntermediateOutputPath)Oddin.OddsFeedSdk.AMQP.Messages.cs;$(IntermediateOutputPath)Oddin.OddsFeedSdk.API.Models.cs">
     <!-- The dot: on Windows the path ends with a backslash, which would escape the quote. -->
-    <Exec Command="&quot;$(ModelGeneratorHost)&quot; &quot;$(ModelGeneratorDll)&quot; &quot;$(ModelSchemaDirectory)&quot; &quot;$(IntermediateOutputPath).&quot;" />
+    <Exec Command="&quot;$(ModelGeneratorHost)&quot; &quot;$(ModelGeneratorDirectory)Oddin.OddsFeedSdk.ModelGenerator.dll&quot; &quot;$(ModelSchemaDirectory)&quot; &quot;$(IntermediateOutputPath).&quot;" />
   </Target>
 
   <Target Name="IncludeGeneratedModel" BeforeTargets="CoreCompile" DependsOnTargets="GenerateModel">
@@ -82,7 +89,7 @@
       <Compile Include="$(IntermediateOutputPath)Oddin.OddsFeedSdk.API.Models.cs" />
       <FileWrites Include="$(IntermediateOutputPath)Oddin.OddsFeedSdk.AMQP.Messages.cs" />
       <FileWrites Include="$(IntermediateOutputPath)Oddin.OddsFeedSdk.API.Models.cs" />
-      <FileWrites Include="$(IntermediateOutputPath)model-schema-list.txt" />
+      <FileWrites Include="$(IntermediateOutputPath)model-inputs.txt" />
     </ItemGroup>
   </Target>
 

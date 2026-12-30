@@ -9,12 +9,12 @@ removed | Oddin.OddsFeedSdk.AMQP.Messages.alive property virtual System.Int32 Pr
 removed | Oddin.OddsFeedSdk.AMQP.Messages.alive property virtual System.Int64 GeneratedAt get | use timestamp, it was a copy of it
 changed | Oddin.OddsFeedSdk.AMQP.Messages.betSettlementMarket property Oddin.OddsFeedSdk.AMQP.Messages.betSettlementMarketOutcome[] Items get | Oddin.OddsFeedSdk.AMQP.Messages.betSettlementMarket property System.Collections.Generic.List<Oddin.OddsFeedSdk.AMQP.Messages.betSettlementMarketoutcome> outcome get | replaced by outcome, a List<betSettlementMarketoutcome>
 changed | Oddin.OddsFeedSdk.AMQP.Messages.betSettlementMarket property Oddin.OddsFeedSdk.AMQP.Messages.betSettlementMarketOutcome[] Items set | Oddin.OddsFeedSdk.AMQP.Messages.betSettlementMarket property System.Collections.Generic.List<Oddin.OddsFeedSdk.AMQP.Messages.betSettlementMarketoutcome> outcome set | replaced by outcome, a List<betSettlementMarketoutcome>
-removed | Oddin.OddsFeedSdk.AMQP.Messages.betSettlementMarket property System.Boolean void_reasonSpecified get | the schema has no such attribute on this type
-removed | Oddin.OddsFeedSdk.AMQP.Messages.betSettlementMarket property System.Boolean void_reasonSpecified set | the schema has no such attribute on this type
-removed | Oddin.OddsFeedSdk.AMQP.Messages.betSettlementMarket property System.Boolean void_reason_idSpecified get | the schema has no such attribute on this type
-removed | Oddin.OddsFeedSdk.AMQP.Messages.betSettlementMarket property System.Boolean void_reason_idSpecified set | the schema has no such attribute on this type
-removed | Oddin.OddsFeedSdk.AMQP.Messages.betSettlementMarket property System.Boolean void_reason_paramsSpecified get | the schema has no such attribute on this type
-removed | Oddin.OddsFeedSdk.AMQP.Messages.betSettlementMarket property System.Boolean void_reason_paramsSpecified set | the schema has no such attribute on this type
+removed | Oddin.OddsFeedSdk.AMQP.Messages.betSettlementMarket property System.Boolean void_reasonSpecified get | the flag of void_reason, which the schema does not have on this type
+removed | Oddin.OddsFeedSdk.AMQP.Messages.betSettlementMarket property System.Boolean void_reasonSpecified set | the flag of void_reason, which the schema does not have on this type
+removed | Oddin.OddsFeedSdk.AMQP.Messages.betSettlementMarket property System.Boolean void_reason_idSpecified get | the flag of void_reason_id, which the schema does not have on this type
+removed | Oddin.OddsFeedSdk.AMQP.Messages.betSettlementMarket property System.Boolean void_reason_idSpecified set | the flag of void_reason_id, which the schema does not have on this type
+removed | Oddin.OddsFeedSdk.AMQP.Messages.betSettlementMarket property System.Boolean void_reason_paramsSpecified get | the flag of void_reason_params, which the schema does not have on this type
+removed | Oddin.OddsFeedSdk.AMQP.Messages.betSettlementMarket property System.Boolean void_reason_paramsSpecified set | the flag of void_reason_params, which the schema does not have on this type
 removed | Oddin.OddsFeedSdk.AMQP.Messages.betSettlementMarket property System.Int32 refid get | the schema has no such attribute on this type
 removed | Oddin.OddsFeedSdk.AMQP.Messages.betSettlementMarket property System.Int32 refid set | the schema has no such attribute on this type
 removed | Oddin.OddsFeedSdk.AMQP.Messages.betSettlementMarket property System.Int32 status get | the schema has no such attribute on this type
@@ -47,8 +47,8 @@ removed | Oddin.OddsFeedSdk.AMQP.Messages.oddsChangeMarket property Oddin.OddsFe
 removed | Oddin.OddsFeedSdk.AMQP.Messages.oddsChangeMarket property Oddin.OddsFeedSdk.AMQP.Messages.marketMetadata market_metadata set | the schema has no such element
 changed | Oddin.OddsFeedSdk.AMQP.Messages.oddsChangeMarket property Oddin.OddsFeedSdk.AMQP.Messages.oddsChangeMarketOutcome[] outcome get | Oddin.OddsFeedSdk.AMQP.Messages.oddsChangeMarket property System.Collections.Generic.List<Oddin.OddsFeedSdk.AMQP.Messages.oddsChangeMarketoutcome> outcome get | the list is List<T> now, not an array
 changed | Oddin.OddsFeedSdk.AMQP.Messages.oddsChangeMarket property Oddin.OddsFeedSdk.AMQP.Messages.oddsChangeMarketOutcome[] outcome set | Oddin.OddsFeedSdk.AMQP.Messages.oddsChangeMarket property System.Collections.Generic.List<Oddin.OddsFeedSdk.AMQP.Messages.oddsChangeMarketoutcome> outcome set | the list is List<T> now, not an array
-removed | Oddin.OddsFeedSdk.AMQP.Messages.oddsChangeMarket property System.Boolean cashout_statusSpecified get | the schema has no such attribute on this type
-removed | Oddin.OddsFeedSdk.AMQP.Messages.oddsChangeMarket property System.Boolean cashout_statusSpecified set | the schema has no such attribute on this type
+removed | Oddin.OddsFeedSdk.AMQP.Messages.oddsChangeMarket property System.Boolean cashout_statusSpecified get | the flag of cashout_status, which the schema does not have on this type
+removed | Oddin.OddsFeedSdk.AMQP.Messages.oddsChangeMarket property System.Boolean cashout_statusSpecified set | the flag of cashout_status, which the schema does not have on this type
 removed | Oddin.OddsFeedSdk.AMQP.Messages.oddsChangeMarket property System.Int32 cashout_status get | the schema has no such attribute on this type
 removed | Oddin.OddsFeedSdk.AMQP.Messages.oddsChangeMarket property System.Int32 cashout_status set | the schema has no such attribute on this type
 removed | Oddin.OddsFeedSdk.AMQP.Messages.oddsChangeMarket property System.Int32 refid get | the schema has no such attribute on this type
@@ -62,8 +62,8 @@ removed | Oddin.OddsFeedSdk.AMQP.Messages.odds_change property Oddin.OddsFeedSdk
 removed | Oddin.OddsFeedSdk.AMQP.Messages.odds_change property Oddin.OddsFeedSdk.AMQP.Messages.oddsGenerationProperties odds_generation_properties set | the schema has no such element
 changed | Oddin.OddsFeedSdk.AMQP.Messages.odds_change property Oddin.OddsFeedSdk.AMQP.Messages.odds_changeOdds odds get | Oddin.OddsFeedSdk.AMQP.Messages.odds_change property Oddin.OddsFeedSdk.AMQP.Messages.odds_changeodds? odds get | replaced by odds_changeodds
 changed | Oddin.OddsFeedSdk.AMQP.Messages.odds_change property Oddin.OddsFeedSdk.AMQP.Messages.odds_changeOdds odds set | Oddin.OddsFeedSdk.AMQP.Messages.odds_change property Oddin.OddsFeedSdk.AMQP.Messages.odds_changeodds? odds set | replaced by odds_changeodds
-removed | Oddin.OddsFeedSdk.AMQP.Messages.odds_change property System.Boolean odds_change_reasonSpecified get | the schema has no such attribute on this type
-removed | Oddin.OddsFeedSdk.AMQP.Messages.odds_change property System.Boolean odds_change_reasonSpecified set | the schema has no such attribute on this type
+removed | Oddin.OddsFeedSdk.AMQP.Messages.odds_change property System.Boolean odds_change_reasonSpecified get | the flag of odds_change_reason, which the schema does not have on this type
+removed | Oddin.OddsFeedSdk.AMQP.Messages.odds_change property System.Boolean odds_change_reasonSpecified set | the flag of odds_change_reason, which the schema does not have on this type
 removed | Oddin.OddsFeedSdk.AMQP.Messages.odds_change property System.Int32 odds_change_reason get | the schema has no such attribute on this type
 removed | Oddin.OddsFeedSdk.AMQP.Messages.odds_change property System.Int32 odds_change_reason set | the schema has no such attribute on this type
 removed | Oddin.OddsFeedSdk.AMQP.Messages.odds_change property System.String event_refid get | the schema has no such attribute on this type
@@ -89,24 +89,24 @@ changed | Oddin.OddsFeedSdk.AMQP.Messages.sportEventStatus property Oddin.OddsFe
 changed | Oddin.OddsFeedSdk.AMQP.Messages.sportEventStatus property Oddin.OddsFeedSdk.AMQP.Messages.periodScoresType period_scores set | Oddin.OddsFeedSdk.AMQP.Messages.sportEventStatus property Oddin.OddsFeedSdk.AMQP.Messages.periodscoresType? period_scores set | replaced by periodscoresType
 removed | Oddin.OddsFeedSdk.AMQP.Messages.sportEventStatus property Oddin.OddsFeedSdk.AMQP.Messages.resultType results get | the schema has no such element
 removed | Oddin.OddsFeedSdk.AMQP.Messages.sportEventStatus property Oddin.OddsFeedSdk.AMQP.Messages.resultType results set | the schema has no such element
-removed | Oddin.OddsFeedSdk.API.Models.competitorProfileEndpoint property System.Boolean generated_atSpecified get | the schema has no such attribute on this type
-removed | Oddin.OddsFeedSdk.API.Models.competitorProfileEndpoint property System.Boolean generated_atSpecified set | the schema has no such attribute on this type
+removed | Oddin.OddsFeedSdk.API.Models.competitorProfileEndpoint property System.Boolean generated_atSpecified get | the flag of generated_at, which the schema does not have on this type
+removed | Oddin.OddsFeedSdk.API.Models.competitorProfileEndpoint property System.Boolean generated_atSpecified set | the flag of generated_at, which the schema does not have on this type
 changed | Oddin.OddsFeedSdk.API.Models.competitorProfileEndpoint property System.Collections.Generic.List<Oddin.OddsFeedSdk.API.Models.player_profilePlayer> players get | Oddin.OddsFeedSdk.API.Models.competitorProfileEndpoint property Oddin.OddsFeedSdk.API.Models.competitorProfileEndpointplayers? players get | the schema wraps the players in a players element
 changed | Oddin.OddsFeedSdk.API.Models.competitorProfileEndpoint property System.Collections.Generic.List<Oddin.OddsFeedSdk.API.Models.player_profilePlayer> players set | Oddin.OddsFeedSdk.API.Models.competitorProfileEndpoint property Oddin.OddsFeedSdk.API.Models.competitorProfileEndpointplayers? players set | the schema wraps the players in a players element
 removed | Oddin.OddsFeedSdk.API.Models.competitorProfileEndpoint property System.DateTime generated_at get | the schema has no such attribute on this type
 removed | Oddin.OddsFeedSdk.API.Models.competitorProfileEndpoint property System.DateTime generated_at set | the schema has no such attribute on this type
 removed | Oddin.OddsFeedSdk.API.Models.fixture property Oddin.OddsFeedSdk.API.Models.delayedInfo delayed_info get | the schema has no such element
 removed | Oddin.OddsFeedSdk.API.Models.fixture property Oddin.OddsFeedSdk.API.Models.delayedInfo delayed_info set | the schema has no such element
-changed | Oddin.OddsFeedSdk.API.Models.fixture property Oddin.OddsFeedSdk.API.Models.info[] extra_info get | Oddin.OddsFeedSdk.API.Models.sportEvent property Oddin.OddsFeedSdk.API.Models.extraInfo? extra_info get | the schema wraps the list in an extra_info element; the property is on sportEvent now
-changed | Oddin.OddsFeedSdk.API.Models.fixture property Oddin.OddsFeedSdk.API.Models.info[] extra_info set | Oddin.OddsFeedSdk.API.Models.sportEvent property Oddin.OddsFeedSdk.API.Models.extraInfo? extra_info set | the schema wraps the list in an extra_info element; the property is on sportEvent now
+changed | Oddin.OddsFeedSdk.API.Models.fixture property Oddin.OddsFeedSdk.API.Models.info[] extra_info get | Oddin.OddsFeedSdk.API.Models.sportEvent property Oddin.OddsFeedSdk.API.Models.extraInfo? extra_info get | the schema wraps the list in an extra_info element; fixture inherits the property from sportEvent
+changed | Oddin.OddsFeedSdk.API.Models.fixture property Oddin.OddsFeedSdk.API.Models.info[] extra_info set | Oddin.OddsFeedSdk.API.Models.sportEvent property Oddin.OddsFeedSdk.API.Models.extraInfo? extra_info set | the schema wraps the list in an extra_info element; fixture inherits the property from sportEvent
 changed | Oddin.OddsFeedSdk.API.Models.fixture property Oddin.OddsFeedSdk.API.Models.tvChannel[] tv_channels get | Oddin.OddsFeedSdk.API.Models.fixture property Oddin.OddsFeedSdk.API.Models.tvChannels? tv_channels get | the schema wraps the channels in a tv_channels element
 changed | Oddin.OddsFeedSdk.API.Models.fixture property Oddin.OddsFeedSdk.API.Models.tvChannel[] tv_channels set | Oddin.OddsFeedSdk.API.Models.fixture property Oddin.OddsFeedSdk.API.Models.tvChannels? tv_channels set | the schema wraps the channels in a tv_channels element
-removed | Oddin.OddsFeedSdk.API.Models.fixture property System.Boolean next_live_timeSpecified get | the schema has no such attribute on this type
-removed | Oddin.OddsFeedSdk.API.Models.fixture property System.Boolean next_live_timeSpecified set | the schema has no such attribute on this type
+removed | Oddin.OddsFeedSdk.API.Models.fixture property System.Boolean next_live_timeSpecified get | the flag of next_live_time, which the schema does not have on this type
+removed | Oddin.OddsFeedSdk.API.Models.fixture property System.Boolean next_live_timeSpecified set | the flag of next_live_time, which the schema does not have on this type
 removed | Oddin.OddsFeedSdk.API.Models.fixture property System.Boolean start_time_confirmed get | the schema has no such attribute on this type
 removed | Oddin.OddsFeedSdk.API.Models.fixture property System.Boolean start_time_confirmed set | the schema has no such attribute on this type
-removed | Oddin.OddsFeedSdk.API.Models.fixture property System.Boolean start_time_confirmedSpecified get | the schema has no such attribute on this type
-removed | Oddin.OddsFeedSdk.API.Models.fixture property System.Boolean start_time_confirmedSpecified set | the schema has no such attribute on this type
+removed | Oddin.OddsFeedSdk.API.Models.fixture property System.Boolean start_time_confirmedSpecified get | the flag of start_time_confirmed, which the schema does not have on this type
+removed | Oddin.OddsFeedSdk.API.Models.fixture property System.Boolean start_time_confirmedSpecified set | the flag of start_time_confirmed, which the schema does not have on this type
 removed | Oddin.OddsFeedSdk.API.Models.fixture property System.DateTime next_live_time get | the schema has no such attribute on this type
 removed | Oddin.OddsFeedSdk.API.Models.fixture property System.DateTime next_live_time set | the schema has no such attribute on this type
 changed | Oddin.OddsFeedSdk.API.Models.fixtureChangesEndpoint property Oddin.OddsFeedSdk.API.Models.fixtureChange[] fixture_change get | Oddin.OddsFeedSdk.API.Models.fixtureChangesEndpoint property System.Collections.Generic.List<Oddin.OddsFeedSdk.API.Models.fixtureChange> fixture_change get | the list is List<T> now, not an array
@@ -137,20 +137,20 @@ changed | Oddin.OddsFeedSdk.API.Models.team property System.Boolean virtualSpeci
 changed | Oddin.OddsFeedSdk.API.Models.team property System.Boolean virtualSpecified set | Oddin.OddsFeedSdk.API.Models.team property System.Boolean _virtualSpecified set | virtual is a C# keyword, so the property is _virtualSpecified now
 removed | Oddin.OddsFeedSdk.API.Models.team property System.String refid get | the schema has no such attribute on this type
 removed | Oddin.OddsFeedSdk.API.Models.team property System.String refid set | the schema has no such attribute on this type
-changed | Oddin.OddsFeedSdk.API.Models.teamExtended property Oddin.OddsFeedSdk.API.Models.sport[] sport get | Oddin.OddsFeedSdk.API.Models.teamExtended property Oddin.OddsFeedSdk.API.Models.sport? sport get | the schema has one sport element now, not an array
-changed | Oddin.OddsFeedSdk.API.Models.teamExtended property Oddin.OddsFeedSdk.API.Models.sport[] sport set | Oddin.OddsFeedSdk.API.Models.teamExtended property Oddin.OddsFeedSdk.API.Models.sport? sport set | the schema has one sport element now, not an array
+changed | Oddin.OddsFeedSdk.API.Models.teamExtended property Oddin.OddsFeedSdk.API.Models.sport[] sport get | Oddin.OddsFeedSdk.API.Models.teamExtended property Oddin.OddsFeedSdk.API.Models.sport? sport get | the schema has at most one sport element, not a list
+changed | Oddin.OddsFeedSdk.API.Models.teamExtended property Oddin.OddsFeedSdk.API.Models.sport[] sport set | Oddin.OddsFeedSdk.API.Models.teamExtended property Oddin.OddsFeedSdk.API.Models.sport? sport set | the schema has at most one sport element, not a list
 changed | Oddin.OddsFeedSdk.API.Models.tournament property System.Int32 riskTier get | Oddin.OddsFeedSdk.API.Models.tournament property System.Int32 risk_tier get | renamed to risk_tier, the schema attribute name
 changed | Oddin.OddsFeedSdk.API.Models.tournament property System.Int32 riskTier set | Oddin.OddsFeedSdk.API.Models.tournament property System.Int32 risk_tier set | renamed to risk_tier, the schema attribute name
 removed | Oddin.OddsFeedSdk.API.Models.tournament property System.String refid get | the schema has no such attribute on this type
 removed | Oddin.OddsFeedSdk.API.Models.tournament property System.String refid set | the schema has no such attribute on this type
 changed | Oddin.OddsFeedSdk.API.Models.tournamentExtended property Oddin.OddsFeedSdk.API.Models.team[] competitors get | Oddin.OddsFeedSdk.API.Models.tournamentExtended property Oddin.OddsFeedSdk.API.Models.competitors? competitors get | the schema wraps the competitors in a competitors element
 changed | Oddin.OddsFeedSdk.API.Models.tournamentExtended property Oddin.OddsFeedSdk.API.Models.team[] competitors set | Oddin.OddsFeedSdk.API.Models.tournamentExtended property Oddin.OddsFeedSdk.API.Models.competitors? competitors set | the schema wraps the competitors in a competitors element
-removed | type class Oddin.OddsFeedSdk.AMQP.Messages.betSettlementMarketOutcome | replaced by betSettlementMarketoutcome
+removed | type class Oddin.OddsFeedSdk.AMQP.Messages.betSettlementMarketOutcome | replaced by betSettlementMarketoutcome; the schema has no dead_heat_factor and no refid
 removed | type class Oddin.OddsFeedSdk.AMQP.Messages.clockType | the schema has no such type
 removed | type class Oddin.OddsFeedSdk.AMQP.Messages.marketMetadata | the schema has no such type
-removed | type class Oddin.OddsFeedSdk.AMQP.Messages.oddsChangeMarketOutcome | replaced by oddsChangeMarketoutcome
+removed | type class Oddin.OddsFeedSdk.AMQP.Messages.oddsChangeMarketOutcome | replaced by oddsChangeMarketoutcome; the schema has no refid, no team and of the probabilities only probabilities itself
 removed | type class Oddin.OddsFeedSdk.AMQP.Messages.oddsGenerationProperties | the schema has no such type
-removed | type class Oddin.OddsFeedSdk.AMQP.Messages.odds_changeOdds | replaced by odds_changeodds
+removed | type class Oddin.OddsFeedSdk.AMQP.Messages.odds_changeOdds | replaced by odds_changeodds; the schema has no betting_status and no betstop_reason
 removed | type class Oddin.OddsFeedSdk.AMQP.Messages.periodScoresType | replaced by periodscoresType
 removed | type class Oddin.OddsFeedSdk.AMQP.Messages.resultType | the schema has no such type
 removed | type class Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_cancelMarket | replaced by rollback_bet_cancelmarket
@@ -159,13 +159,13 @@ removed | type class Oddin.OddsFeedSdk.AMQP.Messages.statisticsScoreType | the s
 removed | type class Oddin.OddsFeedSdk.AMQP.Messages.statisticsType | the schema has no such type
 removed | type class Oddin.OddsFeedSdk.API.Models.BookmakerDetailsModel | replaced by bookmakerDetail
 removed | type class Oddin.OddsFeedSdk.API.Models.FixturesEndpointModel | replaced by fixturesEndpoint
-removed | type class Oddin.OddsFeedSdk.API.Models.HeroesModel | replaced by heroes
-removed | type class Oddin.OddsFeedSdk.API.Models.MarketDescriptionsModel | replaced by market_descriptions
-removed | type class Oddin.OddsFeedSdk.API.Models.MarketVoidReasonsModel | replaced by void_reasons
-removed | type class Oddin.OddsFeedSdk.API.Models.MatchStatusModel | replaced by match_status_descriptions
+removed | type class Oddin.OddsFeedSdk.API.Models.HeroesModel | replaced by heroes; its list heroes is hero now, response_code is a string without a flag
+removed | type class Oddin.OddsFeedSdk.API.Models.MarketDescriptionsModel | replaced by market_descriptions; response_code is a string without a flag
+removed | type class Oddin.OddsFeedSdk.API.Models.MarketVoidReasonsModel | replaced by void_reasons; its list void_reasons is void_reason now, response_code is a string without a flag
+removed | type class Oddin.OddsFeedSdk.API.Models.MatchStatusModel | replaced by match_status_descriptions; response_code is a string without a flag
 removed | type class Oddin.OddsFeedSdk.API.Models.MatchSummaryModel | replaced by matchSummaryEndpoint
 removed | type class Oddin.OddsFeedSdk.API.Models.NewPlayerModelDataSet | the schema has no such type
-removed | type class Oddin.OddsFeedSdk.API.Models.ProducersModel | replaced by producers
+removed | type class Oddin.OddsFeedSdk.API.Models.ProducersModel | replaced by producers; response_code is a string without a flag
 removed | type class Oddin.OddsFeedSdk.API.Models.ReplayEndpointModel | replaced by replayEndpoint
 removed | type class Oddin.OddsFeedSdk.API.Models.ReplayEvent | replaced by replayEvent
 removed | type class Oddin.OddsFeedSdk.API.Models.ReplayStatusEndpointModel | replaced by replayStatusEndpoint
@@ -178,18 +178,18 @@ removed | type class Oddin.OddsFeedSdk.API.Models.TournamentScheduleModel | repl
 removed | type class Oddin.OddsFeedSdk.API.Models.TournamentsModel | replaced by sportTournaments
 removed | type class Oddin.OddsFeedSdk.API.Models.delayedInfo | the schema has no such element
 removed | type class Oddin.OddsFeedSdk.API.Models.hero | replaced by heroeshero
-removed | type class Oddin.OddsFeedSdk.API.Models.outcome_descriptionOutcome | replaced by outcome_descriptionoutcome
-removed | type class Oddin.OddsFeedSdk.API.Models.periodScoreBase | merged into periodScore
+removed | type class Oddin.OddsFeedSdk.API.Models.outcome_descriptionOutcome | replaced by outcome_descriptionoutcome; the schema has no refid
+removed | type class Oddin.OddsFeedSdk.API.Models.periodScoreBase | merged into periodScore; number is required in the schema, so numberSpecified is gone
 removed | type class Oddin.OddsFeedSdk.API.Models.player_profile | replaced by playerProfileEndpoint
-removed | type class Oddin.OddsFeedSdk.API.Models.player_profilePlayer | replaced by player
+removed | type class Oddin.OddsFeedSdk.API.Models.player_profilePlayer | replaced by player; sportID is sport now, the schema attribute name
 removed | type class Oddin.OddsFeedSdk.API.Models.specifier_descriptionSpecifier | replaced by specifier_descriptionspecifier
-removed | type class Oddin.OddsFeedSdk.API.Models.sportEventStatusBase | merged into sportEventStatus
-removed | type class Oddin.OddsFeedSdk.API.Models.void_reason | replaced by void_reasonsvoid_reason
+removed | type class Oddin.OddsFeedSdk.API.Models.sportEventStatusBase | merged into sportEventStatus; the schema has no match_status, winning_reason, decided_by_fed and period
+removed | type class Oddin.OddsFeedSdk.API.Models.void_reason | replaced by void_reasonsvoid_reason; its list void_reason_params is param now
 removed | type class Oddin.OddsFeedSdk.API.Models.void_reason_param | replaced by void_reasonsvoid_reasonparam
 removed | type class abstract Oddin.OddsFeedSdk.AMQP.Messages.FeedMessageModel | the schema classes have no common base class
-removed | type class bet_cancel | moved to Oddin.OddsFeedSdk.AMQP.Messages
-removed | type class bet_cancel_market | replaced by market in Oddin.OddsFeedSdk.AMQP.Messages
-removed | type class fixture_change | moved to Oddin.OddsFeedSdk.AMQP.Messages
+removed | type class bet_cancel | moved to Oddin.OddsFeedSdk.AMQP.Messages; no base class, so use product and timestamp instead of ProducerId and GeneratedAt; the schema has no event_refid and no superceded_by
+removed | type class bet_cancel_market | replaced by market in Oddin.OddsFeedSdk.AMQP.Messages; the schema has no refid, extended_specifiers and groups; void_reason_params has no flag, it is null when it is missing
+removed | type class fixture_change | moved to Oddin.OddsFeedSdk.AMQP.Messages; no base class, so use product and timestamp instead of ProducerId and GeneratedAt, and Key() is gone; the schema has no event_refid, start_time and next_live_time
 removed | type enum Oddin.OddsFeedSdk.AMQP.Messages.eventStatus : System.Int32 | status is an int now, an unknown value must not fail the message
 removed | type enum Oddin.OddsFeedSdk.API.Models.ResponseCode : System.Int32 | ResponseCode is a string now, with the same values
 removed | type enum Oddin.OddsFeedSdk.API.Models.response_code : System.Int32 | response_code is a string now, with the same values

@@ -117,6 +117,12 @@ make_vendor "$extra" "$pinned_sha"
 printf '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>\n' > "$extra/vendor/oddsfeedschema/schema/feed/extra.xsd"
 run_case 1 "extra: schema/feed/extra.xsd" "$extra"
 
+# A link the vendor has and upstream lacks is named too; the build would read it.
+link="$tmp/link"
+make_vendor "$link" "$pinned_sha"
+ln -s a.xsd "$link/vendor/oddsfeedschema/schema/feed/link.xsd"
+run_case 1 "extra: schema/feed/link.xsd" "$link"
+
 # A file whose content differs is named.
 changed="$tmp/changed"
 make_vendor "$changed" "$pinned_sha"
