@@ -178,7 +178,7 @@ jobs:
           path: ./artifacts
 
       - name: Push to GitHub Packages
-        run: dotnet nuget push ./artifacts/*.nupkg --source "https://nuget.pkg.github.com/oddin-gg/index.json" --api-key "$GITHUB_TOKEN"
+        run: dotnet nuget push "./artifacts/Oddin.OddsFeedSdk.${GITHUB_REF_NAME#v}.nupkg" --source "https://nuget.pkg.github.com/oddin-gg/index.json" --api-key "$GITHUB_TOKEN"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -213,8 +213,8 @@ jobs:
         with:
           user: ${{ vars.NUGET_USER }}
 
-      # the .snupkg beside each .nupkg is pushed with it, to the symbol server; a rerun skips what is already there
+      # the .snupkg beside the .nupkg is pushed with it, to the symbol server; a rerun skips what is already there; the exact name fails the job for a package of another version
       - name: Push to nuget.org
-        run: dotnet nuget push ./artifacts/*.nupkg --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY" --skip-duplicate
+        run: dotnet nuget push "./artifacts/Oddin.OddsFeedSdk.${GITHUB_REF_NAME#v}.nupkg" --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY" --skip-duplicate
         env:
           NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
