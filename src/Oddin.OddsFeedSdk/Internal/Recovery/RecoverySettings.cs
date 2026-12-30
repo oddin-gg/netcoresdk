@@ -1,0 +1,34 @@
+namespace Oddin.OddsFeedSdk.Internal.Recovery;
+
+/// <summary>The numbers the recovery actor works with.</summary>
+internal sealed record RecoverySettings(
+    TimeSpan MaxInactivity,
+    TimeSpan MaxRecoveryTime,
+    TimeSpan SnapshotCompleteTimeout,
+    TimeSpan? InitialSnapshotInterval,
+    int? NodeId,
+    int Reissues,
+    TimeSpan FirstReissueBackoff,
+    TimeSpan Cooldown,
+    TimeSpan AliveInterval,
+    TimeSpan StaleLimit,
+    TimeSpan StaleWindow,
+    int Resets,
+    TimeSpan FirstResetBackoff,
+    int EventRecoveries,
+    TimeSpan Tick)
+{
+    /// <summary>The design's default numbers; the configuration sets the rest.</summary>
+    internal static class Defaults
+    {
+        internal static readonly TimeSpan SnapshotCompleteTimeout = TimeSpan.FromMinutes(5);
+        internal const int Reissues = 3;
+        internal static readonly TimeSpan FirstReissueBackoff = TimeSpan.FromSeconds(5);
+        internal static readonly TimeSpan Cooldown = TimeSpan.FromMinutes(10);
+        internal static readonly TimeSpan AliveInterval = TimeSpan.FromSeconds(10);
+        internal const int Resets = 3;
+        internal static readonly TimeSpan FirstResetBackoff = TimeSpan.FromMinutes(1);
+        internal const int EventRecoveries = 128;
+        internal static readonly TimeSpan Tick = TimeSpan.FromSeconds(1);
+    }
+}
