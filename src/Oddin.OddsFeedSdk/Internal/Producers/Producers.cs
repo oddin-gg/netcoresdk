@@ -7,21 +7,45 @@ namespace Oddin.OddsFeedSdk.Internal.Producers;
 
 /// <summary>
 /// The producers of the producer list, and the state the feed keeps for each. The list is fixed at
-/// startup; the state of each producer changes by whole records.
+/// startup; the state of each producer changes by whole records, so a reader sees one moment,
+/// never half of a change.
 /// </summary>
 internal sealed class Producers
 {
     /// <summary>Hears of a change of a producer's enabled state.</summary>
     internal delegate Action StateListener(long producerId, bool enabled);
 
-    private readonly Dictionary<long, Entry> _producers;
+    private readonly Entry[] _producers;
+    private readonly Dictionary<long, Entry> _byId;
     private readonly TimeProvider _clock;
-    internal StateListener _stateListener = (_, _) => () => { };
+
+    /// <summary>
+    /// Held by <see cref="SetProducerState"/> from before its change until the listener has heard of it,
+    /// so the epochs are drawn in the order the changes are written and the listener hears the changes
+    /// of a producer in the order they were made.
+    /// </summary>
+    private readonly Lock _stateChangeLock = new();
+
+    /// <summary>
+    /// Raised each time any producer is enabled or disabled, once the change is written: the enable
+    /// epochs are drawn from it.
+    /// </summary>
+    private long _stateChanges;
+
+    /// <summary>Who hears of each change of a producer's enabled state: the recovery, once it runs.</summary>
+    private StateListener _stateListener = (_, _) => () => { };
+
+    /// <summary>Held by a recovery start's check and write, and by <see cref="Opened"/>, so none lands after it.</summary>
+    private readonly Lock _recoveryStarts = new();
+
+    /// <summary>Whether the feed has begun to open, and so reads, or has read, the recovery starts.</summary>
+    private bool _opened;
 
     /// <summary>With the clock the producers' delays and the recovery window are read by.</summary>
     internal Producers(IEnumerable<ProducerDescription> list, TimeProvider clock)
     {
         _clock = clock;
+        var order = new List<long>();
         var byId = new Dictionary<long, Entry>();
         foreach (var producer in list)
         {
@@ -29,11 +53,24 @@ internal sealed class Producers
             Required(producer.Description, producer, "description");
             Required(producer.ApiUrl, producer, "api_url");
             var scope = Required(producer.Scopes, producer, "scope");
+            if (!byId.ContainsKey(producer.Id))
+            {
+                order.Add(producer.Id);
+            }
+
             byId[producer.Id] = new Entry(producer, Scopes(scope));
         }
 
-        _producers = byId;
+        _byId = byId;
+        _producers = order.Select(id => byId[id]).ToArray();
+        Descriptions = _producers.Select(entry => entry.Description).ToArray();
     }
+
+    /// <summary>A test's hook, run once a change of a producer's state is written, before the count of changes is raised.</summary>
+    internal Action AfterStateWritten { get; set; } = () => { };
+
+    /// <summary>Every producer of the list, in its order, for the recovery machine, which must not hold a view.</summary>
+    internal IReadOnlyList<ProducerDescription> Descriptions { get; }
 
     /// <summary>An attribute the schema requires; without it the list fails the startup.</summary>
     private static string Required(string? value, ProducerDescription producer, string attribute)
@@ -77,9 +114,9 @@ internal sealed class Producers
     internal Dictionary<long, ProducerView> GetAvailableProducers()
     {
         var all = new Dictionary<long, ProducerView>();
-        foreach (var (id, entry) in _producers)
+        foreach (var entry in _producers)
         {
-            all[id] = new ProducerView(entry.Description, entry.Scopes, _clock);
+            all[entry.Description.Id] = new ProducerView(entry.State, _clock);
         }
 
         return all;
@@ -89,11 +126,11 @@ internal sealed class Producers
     internal Dictionary<long, ProducerView> GetActiveProducers()
     {
         var active = new Dictionary<long, ProducerView>();
-        foreach (var (id, entry) in _producers)
+        foreach (var entry in _producers)
         {
-            if (entry.Description.Active)
+            if (entry.State.Read().Description.Active)
             {
-                active[id] = new ProducerView(entry.Description, entry.Scopes, _clock);
+                active[entry.Description.Id] = new ProducerView(entry.State, _clock);
             }
         }
 
@@ -104,11 +141,12 @@ internal sealed class Producers
     internal Dictionary<long, ProducerView> GetActiveProducersInScope(ProducerScope scope)
     {
         var inScope = new Dictionary<long, ProducerView>();
-        foreach (var (id, entry) in _producers)
+        foreach (var entry in _producers)
         {
-            if (entry.Description.Active && entry.Scopes.Contains(scope))
+            var now = entry.State.Read();
+            if (now.Description.Active && now.Scopes.Contains(scope))
             {
-                inScope[id] = new ProducerView(entry.Description, entry.Scopes, _clock);
+                inScope[entry.Description.Id] = new ProducerView(entry.State, _clock);
             }
         }
 
@@ -116,82 +154,327 @@ internal sealed class Producers
     }
 
     /// <summary>As the recovery last told it; a new message each time, with the producer as it is now.</summary>
-    internal ProducerStatus? GetProducerStatus(long id) => throw new NotImplementedException();
+    internal ProducerStatus? GetProducerStatus(long id)
+    {
+        if (!_byId.TryGetValue(id, out var entry))
+        {
+            return null;
+        }
+
+        var last = entry.Told.Read();
+        if (last is null)
+        {
+            return null;
+        }
+
+        return new ProducerStatus(
+            new ProducerView(entry.State, _clock),
+            new MessageTimestamp(last.At, last.At, last.At, last.At),
+            last.Down,
+            last.Delayed,
+            last.Reason);
+    }
 
     /// <summary>The status the recovery tells the client of the producer, as it tells it.</summary>
     internal void StatusTold(long id, bool down, bool delayed, ProducerStatusReason reason, long at)
-        => throw new NotImplementedException();
+    {
+        if (_byId.TryGetValue(id, out var entry))
+        {
+            entry.Told.Write(new Told(down, delayed, reason, at));
+        }
+    }
 
     /// <summary>The producer, or null when the list does not have it.</summary>
     internal ProducerView? GetProducer(long id)
-        => _producers.TryGetValue(id, out var entry)
-            ? new ProducerView(entry.Description, entry.Scopes, _clock)
+        => _byId.TryGetValue(id, out var entry)
+            ? new ProducerView(entry.State, _clock)
             : null;
 
-    /// <summary>Enables or disables the producer.</summary>
-    internal void SetProducerState(long id, bool enabled) => throw new NotImplementedException();
+    /// <summary>
+    /// Enables or disables the producer. A change is told to the listener as it is about to be made,
+    /// before anyone can read it, and once it is made, in the order the changes were made, also when
+    /// two threads change one producer at once; a call that changes nothing tells nothing.
+    /// </summary>
+    internal void SetProducerState(long id, bool enabled)
+    {
+        if (!_byId.TryGetValue(id, out var entry))
+        {
+            return;
+        }
 
-    /// <summary>Who hears of each change of a producer's enabled state from now on, in place of whoever did.</summary>
+        lock (_stateChangeLock)
+        {
+            // only this changes the enabled state, under the lock, so the state read here is the one changed
+            if (entry.State.Read().Enabled != enabled)
+            {
+                // before the change: what the listener reads now, the clock say, comes before any message a
+                // dispatcher drops for it
+                var made = _stateListener(id, enabled);
+                // the changes are made one at a time, so the count is the next and the epoch before is the one it has
+                var epoch = Volatile.Read(ref _stateChanges) + 1;
+                entry.State.Update(current => current.WithEnabled(enabled, epoch));
+                AfterStateWritten();
+                Volatile.Write(ref _stateChanges, epoch);
+                made();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Who hears of each change of a producer's enabled state from now on, in place of whoever did. It is
+    /// called on the client's thread that makes the change, under a lock that orders the changes, so it must
+    /// neither block nor call back into this: first as the change is about to be made, when nothing reads it
+    /// yet, and then, through what that call returned, once it is made; the <see cref="EnableEpoch"/> it
+    /// reads then is the change's. A change is heard by the listener before or after this, never by both nor
+    /// by neither.
+    /// </summary>
     internal void Listen(StateListener listener)
     {
-        _stateListener = listener;
+        lock (_stateChangeLock)
+        {
+            _stateListener = listener;
+        }
     }
 
     /// <summary>The producer's enable epoch.</summary>
-    internal long EnableEpoch(long id) => throw new NotImplementedException();
+    internal long EnableEpoch(long id)
+        => _byId.TryGetValue(id, out var entry) ? entry.State.Read().EnableEpoch : 0;
 
     /// <summary>How many times any producer has been enabled or disabled.</summary>
-    internal long StateChanges() => throw new NotImplementedException();
+    internal long StateChanges() => Volatile.Read(ref _stateChanges);
 
     /// <summary>The producer's enable epoch as of an earlier reading of <see cref="StateChanges"/>.</summary>
-    internal long EnableEpochAt(long id, long stateChanges) => throw new NotImplementedException();
+    internal long EnableEpochAt(long id, long stateChanges) => Math.Min(EnableEpoch(id), stateChanges);
 
     /// <summary>Whether the producer may have been enabled when <see cref="StateChanges"/> was <paramref name="epoch"/>.</summary>
-    internal bool MayHaveBeenEnabledAt(long id, long epoch) => throw new NotImplementedException();
+    internal bool MayHaveBeenEnabledAt(long id, long epoch)
+    {
+        if (!_byId.TryGetValue(id, out var entry))
+        {
+            return false;
+        }
+
+        var now = entry.State.Read();
+        if (epoch >= now.EnableEpoch)
+        {
+            return now.Enabled;
+        }
+
+        if (epoch >= now.PreviousEnableEpoch)
+        {
+            return !now.Enabled;
+        }
+
+        return epoch < now.EarlierEnableEpoch || now.Enabled;
+    }
 
     /// <summary>Whether the producer was enabled in <paramref name="epoch"/>.</summary>
-    internal bool EnabledIn(long id, long epoch) => throw new NotImplementedException();
+    internal bool EnabledIn(long id, long epoch)
+    {
+        if (!_byId.TryGetValue(id, out var entry))
+        {
+            return false;
+        }
+
+        var now = entry.State.Read();
+        if (epoch >= now.EnableEpoch)
+        {
+            return now.Enabled;
+        }
+
+        return epoch >= now.PreviousEnableEpoch && !now.Enabled;
+    }
 
     /// <summary>Whether the producer is enabled with <paramref name="epoch"/> its enable epoch still.</summary>
-    internal bool EnabledStillIn(long id, long epoch) => throw new NotImplementedException();
+    internal bool EnabledStillIn(long id, long epoch)
+    {
+        if (!_byId.TryGetValue(id, out var entry))
+        {
+            return false;
+        }
+
+        var now = entry.State.Read();
+        return now.EnableEpoch == epoch && now.Enabled;
+    }
 
     /// <summary>Whether something that arrived in <paramref name="epoch"/> came after a change later than <paramref name="heard"/>.</summary>
-    internal bool ArrivedAfterUnheardChange(long id, long epoch, long heard) => throw new NotImplementedException();
+    internal bool ArrivedAfterUnheardChange(long id, long epoch, long heard)
+    {
+        if (!_byId.TryGetValue(id, out var entry))
+        {
+            return false;
+        }
 
-    /// <summary>Where recovery of this producer starts, epoch millis, 0 for a full snapshot.</summary>
+        var now = entry.State.Read();
+        return (now.EnableEpoch > heard && now.EnableEpoch <= epoch)
+            || (now.PreviousEnableEpoch > heard && now.PreviousEnableEpoch <= epoch);
+    }
+
+    /// <summary>
+    /// Where recovery of this producer starts, epoch millis, 0 for a full snapshot. After
+    /// <see cref="Opened"/> it throws and changes nothing, as in 1.1; before that a start further back
+    /// than the producer's stateful recovery window is refused with its message, and records that the
+    /// producer's first recovery must be a full snapshot.
+    /// </summary>
     internal void SetProducerRecoveryFromTimestamp(long producerId, long timestamp)
-        => throw new NotImplementedException();
+    {
+        lock (_recoveryStarts)
+        {
+            if (_opened)
+            {
+                throw new InvalidOperationException("Producers cannot be changed after the feed was opened!");
+            }
 
-    /// <summary>The feed has begun to open, and reads the recovery starts.</summary>
-    internal void Opened() => throw new NotImplementedException();
+            if (!_byId.TryGetValue(producerId, out var entry))
+            {
+                return;
+            }
+
+            if (timestamp != 0)
+            {
+                var window = entry.State.Read().Description.StatefulRecoveryWindowInMinutes;
+                // a negative one is further back than any window; for the rest both are at least 0, so
+                // the difference cannot overflow, as it would for one near long.MinValue
+                if (timestamp < 0
+                    || _clock.GetUtcNow().ToUnixTimeMilliseconds() - timestamp > (long)window * 60_000)
+                {
+                    if (timestamp > 0 && window > 0)
+                    {
+                        // refused as too old for a producer with a window: its first recovery must be a full
+                        // snapshot, whether the client then passes 0 or nothing
+                        entry.State.Update(s => s with { FullSnapshotAtStart = true });
+                    }
+
+                    throw new ArgumentException(string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"Last received message timestamp can not be more than '{window}' minutes ago, producerId:{producerId} timestamp:{timestamp} (max recovery = '{window}' minutes ago)"));
+                }
+            }
+
+            entry.State.Update(s => s with
+            {
+                RecoveryFrom = timestamp,
+                FullSnapshotAtStart = timestamp == 0 && s.FullSnapshotAtStart
+            });
+        }
+    }
+
+    /// <summary>
+    /// The feed has begun to open, and reads the recovery starts: <see cref="SetProducerRecoveryFromTimestamp"/>
+    /// changes nothing from now on. Returns once a set under way has landed, so the feed reads it.
+    /// </summary>
+    internal void Opened()
+    {
+        lock (_recoveryStarts)
+        {
+            _opened = true;
+        }
+    }
 
     /// <summary>Where the client asked recovery of the producer to start, epoch millis, 0 for a full snapshot.</summary>
-    internal long RecoveryFrom(long id) => throw new NotImplementedException();
+    internal long RecoveryFrom(long id)
+        => _byId.TryGetValue(id, out var entry) ? entry.State.Read().RecoveryFrom : 0;
 
     /// <summary>Whether the client's recovery start was refused as too old for the producer's stateful recovery window.</summary>
-    internal bool FullSnapshotAtStart(long id) => throw new NotImplementedException();
+    internal bool FullSnapshotAtStart(long id)
+        => _byId.TryGetValue(id, out var entry) && entry.State.Read().FullSnapshotAtStart;
 
     /// <summary>The producer's first recovery delivered the full snapshot it owed at start.</summary>
-    internal void ClearFullSnapshotAtStart(long id) => throw new NotImplementedException();
+    internal void ClearFullSnapshotAtStart(long id)
+        => Update(id, state => state with { FullSnapshotAtStart = false });
 
-    internal bool IsProducerEnabled(long id) => throw new NotImplementedException();
+    internal bool IsProducerEnabled(long id)
+        => _byId.TryGetValue(id, out var entry) && entry.State.Read().Enabled;
 
-    internal bool IsProducerDown(long id) => throw new NotImplementedException();
+    internal bool IsProducerDown(long id)
+        => !_byId.TryGetValue(id, out var entry) || entry.State.Read().Down;
 
     /// <summary>Whether the producer list has this producer.</summary>
-    internal bool IsKnown(long id) => _producers.ContainsKey(id);
+    internal bool IsKnown(long id) => _byId.ContainsKey(id);
 
-    internal void SetDown(long id, bool down) => throw new NotImplementedException();
+    internal void SetDown(long id, bool down)
+        => Update(id, state => state with { Down = down });
 
-    /// <summary>When the last message from the producer arrived, epoch millis.</summary>
-    internal void SetLastMessageTimestamp(long id, long timestamp) => throw new NotImplementedException();
+    /// <summary>When the last message from the producer arrived, epoch millis: the latest one set, never an earlier.</summary>
+    internal void SetLastMessageTimestamp(long id, long timestamp)
+    {
+        if (timestamp <= 0)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(timestamp),
+                string.Create(CultureInfo.InvariantCulture, $"a message timestamp is positive, was {timestamp}"));
+        }
 
-    internal void SetLastProcessedMessageGenTimestamp(long id, long timestamp) => throw new NotImplementedException();
+        Update(id, state => state with
+        {
+            LastMessageTimestamp = Math.Max(state.LastMessageTimestamp, timestamp)
+        });
+    }
+
+    internal void SetLastProcessedMessageGenTimestamp(long id, long timestamp)
+        => Update(id, state => state with { LastProcessedMessageGenTimestamp = timestamp });
 
     /// <summary>Where a recovery of the producer would have to start now for no session to miss anything.</summary>
-    internal void SetResumePoint(long id, long timestamp) => throw new NotImplementedException();
+    internal void SetResumePoint(long id, long timestamp)
+    {
+        if (timestamp < 0)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(timestamp),
+                string.Create(CultureInfo.InvariantCulture, $"a resume point is 0 or more, was {timestamp}"));
+        }
 
-    internal void SetRecoveryInfo(long id, Recovery recovery) => throw new NotImplementedException();
+        Update(id, state => state with { ResumePoint = timestamp });
+    }
 
-    private sealed record Entry(ProducerDescription Description, ImmutableHashSet<ProducerScope> Scopes);
+    internal void SetRecoveryInfo(long id, Recovery recovery)
+        => Update(id, state => state with { RecoveryInfo = recovery });
+
+    private void Update(long id, Func<ProducerState, ProducerState> change)
+    {
+        if (_byId.TryGetValue(id, out var entry))
+        {
+            entry.State.Update(change);
+        }
+    }
+
+    private sealed record Told(bool Down, bool Delayed, ProducerStatusReason Reason, long At);
+
+    private sealed class ToldHolder
+    {
+        private Told? _told;
+
+        internal Told? Read() => Volatile.Read(ref _told);
+
+        internal void Write(Told value) => Volatile.Write(ref _told, value);
+    }
+
+    private sealed class Entry
+    {
+        internal Entry(ProducerDescription description, ImmutableHashSet<ProducerScope> scopes)
+        {
+            Description = description;
+            State = new ProducerStateHolder(new ProducerState(
+                description,
+                scopes,
+                description.Active,
+                0,
+                0,
+                0,
+                true,
+                0,
+                0,
+                ProducerState.NoResumePoint,
+                0,
+                false,
+                null));
+            Told = new ToldHolder();
+        }
+
+        internal ProducerDescription Description { get; }
+
+        internal ProducerStateHolder State { get; }
+
+        internal ToldHolder Told { get; }
+    }
 }
