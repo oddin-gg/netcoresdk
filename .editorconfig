@@ -1,0 +1,28 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+# Public method names are given by 1.1.x.
+dotnet_diagnostic.VSTHRD200.severity = none
+
+[*.cs]
+indent_style = space
+indent_size = 4
+dotnet_diagnostic.IDE0161.severity = warning
+dotnet_diagnostic.IDE0005.severity = warning
+
+[*.{csproj,props,slnx,json,yml,config}]
+indent_style = space
+indent_size = 2
+
+[src/**/*.cs]
+dotnet_diagnostic.CA2007.severity = warning
+
+[tests/**/*.cs]
+# Tests do not need ConfigureAwait.
+dotnet_diagnostic.CA2007.severity = none
+# Test method names use underscores.
+dotnet_diagnostic.CA1707.severity = none

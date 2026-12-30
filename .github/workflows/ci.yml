@@ -1,162 +1,191 @@
+# nuget.org trusted publishing names this workflow file, so keep the file name.
 name: Dotnet SDK CI
 
 on:
   pull_request:
     branches:
-      - 'main'
-      - 'release/1.1'
+      - next
+      - main
   push:
     branches:
-      - 'main'
-      - 'release/1.1'
+      - next
+      - main
     tags:
       - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build_and_test_library:
     name: Build & Test Library
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Test Release Tag Check
         run: scripts/release-tag-check-test.sh
 
       - name: Set up .NET SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          dotnet-version: 6.0.x
+          global-json-file: global.json
+          dotnet-version: 11.0.x
           cache: true
-          cache-dependency-path: src/Oddin.OddsFeedSdk/Oddin.OddsFeedSdk/Oddin.OddsFeedSdk.csproj
-          
-      - name: Restore NuGet packages for Library
-        run: dotnet restore src/Oddin.OddsFeedSdk/Oddin.OddsFeedSdk/Oddin.OddsFeedSdk.csproj
+          cache-dependency-path: |
+            Directory.Packages.props
+            **/*.csproj
 
-      - name: Build the Library
-        run: dotnet build src/Oddin.OddsFeedSdk/Oddin.OddsFeedSdk/Oddin.OddsFeedSdk.csproj --configuration Release --no-restore
+      - name: Extract version from tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: echo "VERSION_ARG=-p:Version=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
 
-      - name: Restore NuGet packages for Tests
-        run: dotnet restore src/Oddin.OddsFeedSdk/Oddin.OddsFeedSdk.Tests/Oddin.OddsFeedSdk.Tests.csproj
+      - name: Restore NuGet packages
+        run: dotnet restore Oddin.OddsFeedSdk.slnx
 
-      - name: Run Library Tests with Coverage
+      - name: Build the Solution
         run: >
-          dotnet test src/Oddin.OddsFeedSdk/Oddin.OddsFeedSdk.Tests/Oddin.OddsFeedSdk.Tests.csproj
-          --collect:"XPlat Code Coverage"
-          --results-directory ./coverage-results
+          dotnet build Oddin.OddsFeedSdk.slnx
+          --configuration Release --no-restore
+          ${VERSION_ARG:+"$VERSION_ARG"}
 
-      - name: Rename Cobertura report for skald
+      - name: Run Unit Tests on .NET 10
+        run: >
+          dotnet test --project tests/Oddin.OddsFeedSdk.Tests/Oddin.OddsFeedSdk.Tests.csproj
+          --configuration Release --no-build
+          --coverlet --coverlet-output-format cobertura
+          --results-directory coverage-results
+        env:
+          EXPECTED_RUNTIME_MAJOR: 10
+
+      - name: Collect Coverage Report
         run: |
-          # Coverlet writes coverage.cobertura.xml under a guid dir; skald only
-          # accepts coverage.xml, so copy to the expected name at a fixed path.
-          src=$(find ./coverage-results -name 'coverage.cobertura.xml' | head -1)
-          if [ -z "$src" ]; then
-            echo "No coverage report produced — Coverlet did not run."
+          mapfile -t reports < <(find coverage-results -type f -name '*cobertura*.xml')
+          if [ "${#reports[@]}" -ne 1 ]; then
+            echo "expected exactly one cobertura report, found ${#reports[@]}" >&2
             exit 1
           fi
-          cp "$src" ./coverage.xml
+          cp "${reports[0]}" coverage.xml
 
       - name: Upload Coverage Report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-report
           path: coverage.xml
-          if-no-files-found: warn
+          if-no-files-found: error
 
-      - name: Extract version from tag
-        id: version
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            echo "PACK_ARGS=/p:Version=${GITHUB_REF#refs/tags/v}" >> "$GITHUB_OUTPUT"
-          else
-            echo "PACK_ARGS=" >> "$GITHUB_OUTPUT"
-          fi
+      - name: Run Unit Tests on .NET 11
+        run: >
+          dotnet exec --roll-forward LatestMajor
+          tests/Oddin.OddsFeedSdk.Tests/bin/Release/net10.0/Oddin.OddsFeedSdk.Tests.dll
+        env:
+          EXPECTED_RUNTIME_MAJOR: 11
 
       - name: Create NuGet Package
         run: >
-          dotnet pack src/Oddin.OddsFeedSdk/Oddin.OddsFeedSdk/Oddin.OddsFeedSdk.csproj
-          --configuration Release
+          dotnet pack src/Oddin.OddsFeedSdk/Oddin.OddsFeedSdk.csproj
+          --configuration Release --no-build
           -o ./artifacts
-          ${{ steps.version.outputs.PACK_ARGS }}
+          ${VERSION_ARG:+"$VERSION_ARG"}
 
       - name: Upload NuGet Package as Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nuget-package
           path: ./artifacts
 
-  build_and_test_examples:
-    name: Build & Test Examples
-    needs: build_and_test_library
+  scenario_tests:
+    name: Scenario Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up .NET SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          dotnet-version: 6.0.x
-          cache: true
-          cache-dependency-path: src/Oddin.OddsFeedSdk/Oddin.OddsFeedSdkDemoIntegration/Oddin.OddsFeedSdkDemoIntegration.csproj
-          
-      - name: Download NuGet Package Artifact
-        uses: actions/download-artifact@v4
+          global-json-file: global.json
+
+      - name: Run Scenario Tests
+        run: >
+          dotnet test --project tests/Oddin.OddsFeedSdk.ScenarioTests/Oddin.OddsFeedSdk.ScenarioTests.csproj
+          --configuration Release
+
+  timing_tests:
+    name: Timing Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          name: nuget-package
-          path: ./local-packages
+          persist-credentials: false
 
-      - name: Add Local NuGet Source
-        run: dotnet nuget add source "${{ github.workspace }}/local-packages" -n local-feed
+      - name: Set up .NET SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
 
-      - name: Restore NuGet packages for Examples
-        run: dotnet restore src/Oddin.OddsFeedSdk/Oddin.OddsFeedSdkDemoIntegration/Oddin.OddsFeedSdkDemoIntegration.csproj
-        
-      - name: Build the Examples
-        run: dotnet build src/Oddin.OddsFeedSdk/Oddin.OddsFeedSdkDemoIntegration/Oddin.OddsFeedSdkDemoIntegration.csproj --configuration Release --no-restore
-
-      - name: Run Examples Tests
-        run: dotnet test src/Oddin.OddsFeedSdk/Oddin.OddsFeedSdkDemoIntegration/Oddin.OddsFeedSdkDemoIntegration.csproj --no-build
+      - name: Run Timing Tests
+        run: >
+          dotnet test --project tests/Oddin.OddsFeedSdk.TimingTests/Oddin.OddsFeedSdk.TimingTests.csproj
+          --configuration Release
 
   check_tag:
     name: Check Release Tag
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
+    timeout-minutes: 15
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      # this workflow publishes the 1.1 line only; the 2.x branch passes its own line here
       - name: Check Tag Matches Release Line
-        run: scripts/release-tag-check.sh 1.1 "$GITHUB_REF_NAME" "$GITHUB_SHA"
+        run: scripts/release-tag-check.sh 2 "$GITHUB_REF_NAME" "$GITHUB_SHA"
 
   publish_nuget:
     name: Publish to GitHub Packages
-    needs: [build_and_test_library, build_and_test_examples, check_tag]
+    # the examples job belongs here again once it exists
+    needs: [check_tag, build_and_test_library, scenario_tests, timing_tests]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
       packages: write
     steps:
       - name: Download NuGet Package Artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: nuget-package
           path: ./artifacts
 
       - name: Push to GitHub Packages
-        run: dotnet nuget push ./artifacts/*.nupkg --source "https://nuget.pkg.github.com/oddin-gg/index.json" --api-key ${{ secrets.GITHUB_TOKEN }}
+        run: dotnet nuget push ./artifacts/*.nupkg --source "https://nuget.pkg.github.com/oddin-gg/index.json" --api-key "$GITHUB_TOKEN"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   publish_nuget_org:
     name: Publish to nuget.org
-    needs: [build_and_test_library, build_and_test_examples, check_tag]
+    # the examples job belongs here again once it exists
+    needs: [check_tag, build_and_test_library, scenario_tests, timing_tests]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     # the environment holds the release approval and NUGET_USER; nuget.org's trusted publishing policy names it too
     environment: nuget-org
     permissions:
@@ -164,15 +193,15 @@ jobs:
       id-token: write
     steps:
       - name: Download NuGet Package Artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: nuget-package
           path: ./artifacts
 
       - name: Set up .NET SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          dotnet-version: 6.0.x
+          dotnet-version: 10.0.x
 
       # trusted publishing: the job's OIDC token is exchanged for an API key valid for an hour, no stored secret
       - name: NuGet login
@@ -183,4 +212,6 @@ jobs:
 
       # the .snupkg beside each .nupkg is pushed with it, to the symbol server; a rerun skips what is already there
       - name: Push to nuget.org
-        run: dotnet nuget push ./artifacts/*.nupkg --source https://api.nuget.org/v3/index.json --api-key ${{ steps.login.outputs.NUGET_API_KEY }} --skip-duplicate
+        run: dotnet nuget push ./artifacts/*.nupkg --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY" --skip-duplicate
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
