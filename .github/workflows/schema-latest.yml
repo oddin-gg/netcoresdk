@@ -1,0 +1,24 @@
+name: Schema Latest
+
+on:
+  schedule:
+    # GitHub runs a schedule only from the default branch.
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  schema_latest:
+    name: Check Schema Latest
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check Schema Against Main
+        run: scripts/schema-check.sh --latest
