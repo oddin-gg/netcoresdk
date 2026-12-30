@@ -1,4 +1,4 @@
-base-2	open	message and API classes generated from the schema
+base-2	finished	message and API classes generated from the schema
 base-3	finished	comparison of the public API with 1.1.39
 base-4	open	fake REST server, broker in a container, base of the scenario tests
 docs	open	documentation, upgrade guide and examples

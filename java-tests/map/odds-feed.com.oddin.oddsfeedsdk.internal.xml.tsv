@@ -1,6 +1,10 @@
 odds-feed:com.oddin.oddsfeedsdk.internal.xml	part	feed-3
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedGoldenTest#everyFixtureDecodesToWhatItSays	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedGoldenTest#everyFixtureDirectoryIsCovered	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestDecoderTest	part	feed-2
 odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestGoldenTest	part	feed-2
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestGoldenTest#everyFixtureDecodesToWhatItSays	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestGoldenTest#everyFixtureDirectoryIsCovered	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.xml.ShadedJarIT#theDecoderInTheJarReadsWithItAndKeepsItsLimits	difference	Checks the shaded Java jar and its module name; the .NET package shades nothing.
 odds-feed:com.oddin.oddsfeedsdk.internal.xml.ShadedJarIT#theJarIsTheAutomaticModuleGgOddinOddsfeed	difference	Checks the shaded Java jar and its module name; the .NET package shades nothing.
 odds-feed:com.oddin.oddsfeedsdk.internal.xml.ShadedJarIT#theParserInTheJarStillTellsJaxbItInternsNames	difference	Checks the shaded Java jar and its module name; the .NET package shades nothing.
