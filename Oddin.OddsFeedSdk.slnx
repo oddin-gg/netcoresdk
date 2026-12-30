@@ -2,6 +2,9 @@
   <Folder Name="/src/">
     <Project Path="src/Oddin.OddsFeedSdk/Oddin.OddsFeedSdk.csproj" />
   </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/Oddin.OddsFeedSdk.ModelGenerator/Oddin.OddsFeedSdk.ModelGenerator.csproj" />
+  </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Oddin.OddsFeedSdk.Tests/Oddin.OddsFeedSdk.Tests.csproj" />
     <Project Path="tests/Oddin.OddsFeedSdk.ScenarioTests/Oddin.OddsFeedSdk.ScenarioTests.csproj" />

@@ -1,2 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <None Include="../../vendor/oddsfeedschema/test/fixtures/feed/alive/alive.xml" Link="fixtures/alive.xml" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../vendor/oddsfeedschema/test/fixtures/feed/odds_change/odds_change_rounds_scoreboard.xml" Link="fixtures/odds_change_rounds_scoreboard.xml" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

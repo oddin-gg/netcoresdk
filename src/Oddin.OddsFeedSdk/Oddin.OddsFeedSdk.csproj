@@ -41,6 +41,52 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="../../tools/Oddin.OddsFeedSdk.ModelGenerator/Oddin.OddsFeedSdk.ModelGenerator.csproj"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ModelSchema Include="$(MSBuildThisFileDirectory)../../vendor/oddsfeedschema/schema/**/*.xsd" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <ModelGeneratorDll>$(MSBuildThisFileDirectory)../../tools/Oddin.OddsFeedSdk.ModelGenerator/bin/$(Configuration)/$(TargetFramework)/Oddin.OddsFeedSdk.ModelGenerator.dll</ModelGeneratorDll>
+    <!-- Not set by every host of MSBuild. -->
+    <ModelGeneratorHost>$(DOTNET_HOST_PATH)</ModelGeneratorHost>
+    <ModelGeneratorHost Condition="'$(ModelGeneratorHost)' == ''">dotnet</ModelGeneratorHost>
+    <ModelSchemaDirectory>$(MSBuildThisFileDirectory)../../vendor/oddsfeedschema/schema</ModelSchemaDirectory>
+  </PropertyGroup>
+
+  <!-- The list is an input too: a deleted schema file leaves no newer file behind. -->
+  <Target Name="WriteModelSchemaList" DependsOnTargets="PrepareForBuild">
+    <MakeDir Directories="$(IntermediateOutputPath)" />
+    <WriteLinesToFile File="$(IntermediateOutputPath)model-schema-list.txt"
+                      Lines="@(ModelSchema)"
+                      Overwrite="true"
+                      WriteOnlyWhenDifferent="true" />
+  </Target>
+
+  <Target Name="GenerateModel"
+          BeforeTargets="CoreCompile"
+          DependsOnTargets="WriteModelSchemaList"
+          Inputs="@(ModelSchema);$(ModelGeneratorDll);$(IntermediateOutputPath)model-schema-list.txt"
+          Outputs="$(IntermediateOutputPath)Oddin.OddsFeedSdk.AMQP.Messages.cs;$(IntermediateOutputPath)Oddin.OddsFeedSdk.API.Models.cs">
+    <!-- The dot: on Windows the path ends with a backslash, which would escape the quote. -->
+    <Exec Command="&quot;$(ModelGeneratorHost)&quot; &quot;$(ModelGeneratorDll)&quot; &quot;$(ModelSchemaDirectory)&quot; &quot;$(IntermediateOutputPath).&quot;" />
+  </Target>
+
+  <Target Name="IncludeGeneratedModel" BeforeTargets="CoreCompile" DependsOnTargets="GenerateModel">
+    <ItemGroup>
+      <Compile Include="$(IntermediateOutputPath)Oddin.OddsFeedSdk.AMQP.Messages.cs" />
+      <Compile Include="$(IntermediateOutputPath)Oddin.OddsFeedSdk.API.Models.cs" />
+      <FileWrites Include="$(IntermediateOutputPath)Oddin.OddsFeedSdk.AMQP.Messages.cs" />
+      <FileWrites Include="$(IntermediateOutputPath)Oddin.OddsFeedSdk.API.Models.cs" />
+      <FileWrites Include="$(IntermediateOutputPath)model-schema-list.txt" />
+    </ItemGroup>
+  </Target>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="Oddin.OddsFeedSdk.Tests" />
     <InternalsVisibleTo Include="Oddin.OddsFeedSdk.ScenarioTests" />
     <InternalsVisibleTo Include="Oddin.OddsFeedSdk.TimingTests" />

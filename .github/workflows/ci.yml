@@ -53,6 +53,12 @@ jobs:
           scripts/java-tests-test.sh
           scripts/java-test-map-test.sh
 
+      - name: Test Schema Check Scripts
+        run: scripts/schema-check-test.sh
+
+      - name: Check Vendored Schema
+        run: scripts/schema-check.sh
+
       # the list is made again from the pinned commit of the Java SDK; it must be the committed one
       - name: Check Java Test List
         run: |
@@ -88,6 +94,9 @@ jobs:
           dotnet build Oddin.OddsFeedSdk.slnx
           --configuration Release --no-restore
           ${VERSION_ARG:+"$VERSION_ARG"}
+
+      - name: Test Model Generation
+        run: scripts/model-generation-test.sh
 
       # strict: a run whose tests are all skipped fails, here and in the jobs below
       - name: Run Unit Tests on .NET 10
