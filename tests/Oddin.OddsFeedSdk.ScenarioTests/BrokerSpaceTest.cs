@@ -105,6 +105,23 @@ public class BrokerSpaceTest : ScenarioTest
         Assert.Contains("certificate", error.ToString(), StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public async Task NothingOfADisposedSpaceStaysInTheBroker()
+    {
+        var other = await _broker.OpenAsync(Clock).OrHang("the other broker space");
+        var virtualHost = $"api/vhosts/{Uri.EscapeDataString(other.VirtualHost)}";
+        Assert.Equal(200, (await _broker.SendAsync(HttpMethod.Get, virtualHost).OrHang("the virtual host")).Status);
+
+        await other.DisposeAsync().AsTask().OrHang("the dispose");
+
+        Assert.Equal(404, (await _broker.SendAsync(HttpMethod.Get, virtualHost).OrHang("the virtual host")).Status);
+        await Assert.ThrowsAnyAsync<Exception>(
+            () => BrokerClient.ConnectAsync(other).OrHang("the connection to the old relay"));
+        var oldToken = BrokerClient.Factory(Broker);
+        oldToken.UserName = other.Token;
+        await AssertRefusedAsync(oldToken, "ACCESS_REFUSED");
+    }
+
     private static async Task AssertRefusedAsync(ConnectionFactory factory, string reason)
     {
         var error = await Assert.ThrowsAnyAsync<Exception>(
