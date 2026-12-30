@@ -821,20 +821,34 @@ public class RecoveryActorLoopTests
         using var release = new ManualResetEventSlim(false);
         CancellationToken cancellation = TestContext.Current.CancellationToken;
         Task<long?> reply = harness.Actor.RecoverEvent(Harness.Pre, Harness.Match, false);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Task chained = reply.ContinueWith(
-            _ => release.Wait(cancellation),
+            _ =>
+            {
+                entered.TrySetResult();
+                release.Wait(cancellation);
+            },
             CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,
             InlineScheduler.Instance);
 
         // never started, so the actor is ended by the close itself, before it returns
-        Task close = await Task.Factory
-            .StartNew(harness.Actor.Close, cancellation, TaskCreationOptions.None, TaskScheduler.Default)
-            .OrHang("the actor's end");
-        await reply.OrHang("the reply");
-        Assert.False(close.IsCompleted, "closed with a reply under way");
+        Task close;
+        try
+        {
+            close = await Task.Factory
+                .StartNew(harness.Actor.Close, cancellation, TaskCreationOptions.None, TaskScheduler.Default)
+                .OrHang("the actor's end");
+            // not the reply itself: an await of it could be queued behind the continuation held here
+            await entered.Task.OrHang("the reply continuation");
+            Assert.True(reply.IsCompletedSuccessfully);
+            Assert.False(close.IsCompleted, "closed with a reply under way");
+        }
+        finally
+        {
+            release.Set();
+        }
 
-        release.Set();
         await close.OrHang("the close");
         await chained.OrHang("the chained continuation");
     }
