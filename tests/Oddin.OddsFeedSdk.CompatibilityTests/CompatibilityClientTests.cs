@@ -20,6 +20,8 @@ public class CompatibilityClientTests
         var generation = RealApi.Generation.Value;
         var implementing = generation.Parts.Count(p => p.Kind == PartKind.Implementing);
         Assert.True(implementing >= 69, $"expected at least 69 implementing classes, got {implementing}");
+        Assert.Equal(90, generation.Parts.Count(p => p.Kind == PartKind.Derived));
+        Assert.Equal(88, generation.Parts.Count(p => p.Kind == PartKind.ConstructorCall));
         Assert.Equal(ExpectedSkippedInterfaces, generation.SkippedInterfaces);
         Assert.DoesNotContain(generation.Parts, p => p.Name.Contains("IProducerManager", StringComparison.Ordinal));
     }
@@ -34,7 +36,12 @@ public class CompatibilityClientTests
         var analyses = ClientHarness.Analyze(baseline, baseline, parts, "# empty\n", "# empty\n", compilation);
         Assert.All(analyses, a => Assert.Equal(PartStatus.Active, a.Status));
         var outcome = ClientHarness.Verify(compilation, analyses, RealApi.BaselinePath, allowMissingForeignDependencies: true);
-        File.WriteAllLines(Path.Combine(AppContext.BaseDirectory, "control-missing-dependencies.txt"), outcome.Run.AcceptedMissingDependencies);
+        Assert.Equal(
+            [
+                "ReadmeConfiguration: System.Configuration.ConfigurationManager",
+                "ReadmeSubscribe: System.Configuration.ConfigurationManager",
+            ],
+            outcome.Run.AcceptedMissingDependencies);
         Assert.Empty(outcome.CompileFailures);
         Assert.True(outcome.Run.Failures.Count == 0, string.Join(Environment.NewLine, outcome.Run.Failures));
         Assert.Equal(analyses.Select(a => a.Part.Name), outcome.Run.RanParts);
@@ -155,7 +162,87 @@ public class CompatibilityClientTests
         var analyses = ClientHarness.Analyze(oldSurface, newSurface, generation.Parts, "#\n", "#\n", baselineCompilation);
         Assert.All(analyses, a => Assert.Equal(PartStatus.Active, a.Status));
         var outcome = ClientHarness.Verify(baselineCompilation, analyses, TestLibraries.Emit(newCompilation), allowMissingForeignDependencies: false);
-        Assert.NotEmpty(outcome.Failures);
+        Assert.NotEmpty(outcome.CompileFailures);
+        Assert.NotEmpty(outcome.Run.Failures);
+        Assert.Contains(outcome.Run.Failures, f => f.Contains("Impl_", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void DerivedPartRunsAndFailsWhenTheBaseBreaks()
+    {
+        const string oldSource =
+            "namespace N; public interface I { int P { get; } void M(int a); void M<T>(int a); } " +
+            "public abstract class A : I { protected A() { } public abstract int X { get; } public abstract void N(); public abstract int P { get; } public void M(int a) { } public abstract void M<T>(int a); } " +
+            "public abstract class B { protected B() { } public abstract void O(int a); public abstract void O<T>(int a); }";
+        const string sealedSource =
+            "namespace N; public interface I { int P { get; } void M(int a); void M<T>(int a); } " +
+            "public sealed class A : I { protected A() { } public int X => 1; public void N() { } public int P => 1; public void M(int a) { } public void M<T>(int a) { } } " +
+            "public abstract class B { protected B() { } public abstract void O(int a); public abstract void O<T>(int a); }";
+        const string noProtectedCtorSource =
+            "namespace N; public interface I { int P { get; } void M(int a); void M<T>(int a); } " +
+            "public abstract class A : I { internal A() { } public abstract int X { get; } public abstract void N(); public abstract int P { get; } public void M(int a) { } public abstract void M<T>(int a); } " +
+            "public abstract class B { protected B() { } public abstract void O(int a); public abstract void O<T>(int a); }";
+        const string addedAbstractSource =
+            "namespace N; public interface I { int P { get; } void M(int a); void M<T>(int a); } " +
+            "public abstract class A : I { protected A() { } public abstract int X { get; } public abstract void N(); public abstract int P { get; } public abstract void Added(); public void M(int a) { } public abstract void M<T>(int a); } " +
+            "public abstract class B { protected B() { } public abstract void O(int a); public abstract void O<T>(int a); }";
+
+        var oldCompilation = TestLibraries.Compile(oldSource, "Lib");
+        var oldSurface = TestLibraries.Surface(oldCompilation);
+        var generation = ClientGenerator.Generate(RoslynReferences.LoadAssembly(oldCompilation.ToMetadataReference()));
+        Assert.Contains(generation.Parts, p => p.Name == "Derived_N_A");
+        Assert.Contains(generation.Parts, p => p.Name == "Derived_N_B");
+        var baselineCompilation = ClientHarness.Compile(generation.Parts, oldCompilation.ToMetadataReference());
+        Assert.Empty(baselineCompilation.Errors);
+        var analyses = ClientHarness.Analyze(oldSurface, oldSurface, generation.Parts, "#\n", "#\n", baselineCompilation);
+        Assert.All(analyses, a => Assert.Equal(PartStatus.Active, a.Status));
+        var clean = ClientHarness.Verify(baselineCompilation, analyses, TestLibraries.Emit(oldCompilation), allowMissingForeignDependencies: false);
+        Assert.Empty(clean.CompileFailures);
+        Assert.Empty(clean.Run.Failures);
+
+        var sealedOutcome = ClientHarness.Verify(baselineCompilation, analyses, TestLibraries.Emit(TestLibraries.Compile(sealedSource, "Lib")), allowMissingForeignDependencies: false);
+        Assert.Contains(sealedOutcome.Run.Failures, f => f.Contains("Derived_N_A", StringComparison.Ordinal));
+
+        var noCtorOutcome = ClientHarness.Verify(baselineCompilation, analyses, TestLibraries.Emit(TestLibraries.Compile(noProtectedCtorSource, "Lib")), allowMissingForeignDependencies: false);
+        Assert.Contains(noCtorOutcome.Run.Failures, f => f.Contains("Derived_N_A", StringComparison.Ordinal));
+
+        var addedAbstractOutcome = ClientHarness.Verify(baselineCompilation, analyses, TestLibraries.Emit(TestLibraries.Compile(addedAbstractSource, "Lib")), allowMissingForeignDependencies: false);
+        Assert.Contains(addedAbstractOutcome.Run.Failures, f => f.Contains("Derived_N_A", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void GenericParameterUsesItsConstraintTypeWhenNoImplementationExists()
+    {
+        const string source = "namespace N; public interface ISportEvent { internal void Lock(); } public interface IEventMessage<T> where T : ISportEvent { }";
+        var compilation = TestLibraries.Compile(source, "Lib");
+        var surface = TestLibraries.Surface(compilation);
+        var generation = ClientGenerator.Generate(RoslynReferences.LoadAssembly(compilation.ToMetadataReference()));
+        var baselineCompilation = ClientHarness.Compile(generation.Parts, compilation.ToMetadataReference());
+        Assert.Empty(baselineCompilation.Errors);
+        var analyses = ClientHarness.Analyze(surface, surface, generation.Parts, "#\n", "#\n", baselineCompilation);
+        Assert.All(analyses, a => Assert.Equal(PartStatus.Active, a.Status));
+        var outcome = ClientHarness.Verify(baselineCompilation, analyses, TestLibraries.Emit(compilation), allowMissingForeignDependencies: false);
+        Assert.Empty(outcome.CompileFailures);
+        Assert.Empty(outcome.Run.Failures);
+    }
+
+    [Fact]
+    public void FileLoadExceptionFailsAGeneratedPart()
+    {
+        const string source =
+            "namespace N; public sealed class C { public C() { throw new System.IO.FileLoadException(\"load\"); } } " +
+            "public sealed class D { public D() { throw new System.InvalidOperationException(\"outer\", new System.IO.FileLoadException(\"inner\")); } }";
+        var compilation = TestLibraries.Compile(source, "Lib");
+        var surface = TestLibraries.Surface(compilation);
+        var generation = ClientGenerator.Generate(RoslynReferences.LoadAssembly(compilation.ToMetadataReference()));
+        var baselineCompilation = ClientHarness.Compile(generation.Parts, compilation.ToMetadataReference());
+        Assert.Empty(baselineCompilation.Errors);
+        var analyses = ClientHarness.Analyze(surface, surface, generation.Parts, "#\n", "#\n", baselineCompilation);
+        Assert.All(analyses, a => Assert.Equal(PartStatus.Active, a.Status));
+        var outcome = ClientHarness.Verify(baselineCompilation, analyses, TestLibraries.Emit(compilation), allowMissingForeignDependencies: false);
+        Assert.Empty(outcome.CompileFailures);
+        Assert.Contains(outcome.Run.Failures, f => f.Contains("Ctor_N_C", StringComparison.Ordinal) && f.Contains("FileLoadException", StringComparison.Ordinal));
+        Assert.Contains(outcome.Run.Failures, f => f.Contains("Ctor_N_D", StringComparison.Ordinal) && f.Contains("FileLoadException", StringComparison.Ordinal));
     }
 
     [Fact]

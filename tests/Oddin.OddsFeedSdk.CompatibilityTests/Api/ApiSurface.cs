@@ -30,6 +30,7 @@ public sealed class LineDescriptor
     public string? ParamKey { get; init; }
     public string Identity { get; init; } = "";
     public bool IsAbstract { get; init; }
+    public bool IsOverride { get; init; }
     public bool IsVisible { get; init; }
     public string? DocId { get; init; }
 }
@@ -225,7 +226,7 @@ public sealed class ApiSurface
         }
 
         var memberLines = new List<LineDescriptor>();
-        BuildMemberLines(symbol, displayName, identity, memberLines);
+        BuildMemberLines(symbol, assembly, displayName, identity, memberLines);
 
         return new SurfaceType
         {
@@ -310,7 +311,7 @@ public sealed class ApiSurface
         }
     }
 
-    private static void BuildMemberLines(INamedTypeSymbol typeSymbol, string typeDisplay, string typeIdentity, List<LineDescriptor> lines)
+    private static void BuildMemberLines(INamedTypeSymbol typeSymbol, IAssemblySymbol assembly, string typeDisplay, string typeIdentity, List<LineDescriptor> lines)
     {
         var typeKind = typeSymbol.TypeKind;
         var isDerivable = typeKind == TypeKind.Class && !typeSymbol.IsSealed && !typeSymbol.IsStatic
@@ -371,7 +372,9 @@ public sealed class ApiSurface
                         if (field.IsStatic) mods.Add("static");
                         var acc = AccessibilityModifier(field.DeclaredAccessibility);
                         if (acc.Length > 0) mods.Add(acc);
+                        if (field.IsRequired) mods.Add("required");
                         if (field.IsReadOnly) mods.Add("readonly");
+                        if (field.IsVolatile) mods.Add("volatile");
                     }
                     var modText = mods.Count == 0 ? "" : string.Join(" ", mods) + " ";
                     var value = field.IsConst ? " = " + FormatConstant(field.ConstantValue) : "";
@@ -417,7 +420,10 @@ public sealed class ApiSurface
                             accessor.DeclaredAccessibility,
                             property.IsAbstract,
                             property.IsVirtual,
+                            property.IsOverride,
+                            property.IsOverride && IsOverrideRootOutsideAssembly(property, assembly),
                             property.IsSealed,
+                            property.IsRequired,
                             typeKind,
                             isDerivable);
                         var modText = mods.Count == 0 ? "" : string.Join(" ", mods) + " ";
@@ -447,6 +453,7 @@ public sealed class ApiSurface
                         ParamKey = paramKey,
                         Identity = property.IsIndexer ? "named:this[" + paramKey + "]" : "named:" + property.Name,
                         IsAbstract = property.IsAbstract,
+                        IsOverride = property.IsOverride,
                         IsVisible = IsVisibleAccessibility(accessor.DeclaredAccessibility),
                         DocId = property.GetDocumentationCommentId() + "#" + accessorKind,
                     });
@@ -467,7 +474,10 @@ public sealed class ApiSurface
                         ev.DeclaredAccessibility,
                         ev.IsAbstract,
                         ev.IsVirtual,
+                        ev.IsOverride,
+                        ev.IsOverride && IsOverrideRootOutsideAssembly(ev, assembly),
                         ev.IsSealed,
+                        isRequired: false,
                         typeKind,
                         isDerivable);
                     var modText = mods.Count == 0 ? "" : string.Join(" ", mods) + " ";
@@ -483,6 +493,7 @@ public sealed class ApiSurface
                     MemberName = ev.Name,
                     Identity = "named:" + ev.Name,
                     IsAbstract = ev.IsAbstract,
+                    IsOverride = ev.IsOverride,
                     IsVisible = eventVisible,
                     DocId = ev.GetDocumentationCommentId(),
                 });
@@ -509,7 +520,10 @@ public sealed class ApiSurface
                         methodSymbol.DeclaredAccessibility,
                         methodSymbol.IsAbstract,
                         methodSymbol.IsVirtual,
+                        methodSymbol.IsOverride,
+                        methodSymbol.IsOverride && IsOverrideRootOutsideAssembly(methodSymbol, assembly),
                         methodSymbol.IsSealed,
+                        isRequired: false,
                         typeKind,
                         isDerivable);
                     var modText = mods.Count == 0 ? "" : string.Join(" ", mods) + " ";
@@ -537,8 +551,14 @@ public sealed class ApiSurface
                     TypeIdentity = typeIdentity,
                     MemberName = methodSymbol.Name,
                     ParamKey = paramKey,
-                    Identity = (isCtor ? "ctor:" : isOperator ? "operator:" : "method:") + methodSymbol.Name + "(" + paramKey + ")",
+                    Identity = isCtor
+                        ? "ctor:" + methodSymbol.Name + "(" + paramKey + ")"
+                        : isOperator
+                            ? "operator:" + methodSymbol.Name + "(" + paramKey + ")"
+                                + (methodSymbol.MethodKind == MethodKind.Conversion ? "->" + FormatType(methodSymbol.ReturnType, includeNullable: false) : "")
+                            : "method:" + methodSymbol.Name + "`" + methodSymbol.TypeParameters.Length + "(" + paramKey + ")",
                     IsAbstract = methodSymbol.IsAbstract,
+                    IsOverride = methodSymbol.IsOverride,
                     IsVisible = visible,
                     DocId = methodSymbol.GetDocumentationCommentId(),
                 });
@@ -546,12 +566,34 @@ public sealed class ApiSurface
         }
     }
 
+    private static bool IsOverrideRootOutsideAssembly(ISymbol symbol, IAssemblySymbol assembly)
+    {
+        ISymbol root = symbol;
+        while (true)
+        {
+            ISymbol? overridden = root switch
+            {
+                IMethodSymbol method => method.OverriddenMethod,
+                IPropertySymbol property => property.OverriddenProperty,
+                IEventSymbol ev => ev.OverriddenEvent,
+                _ => null,
+            };
+            if (overridden is null)
+                break;
+            root = overridden;
+        }
+        return !SymbolEqualityComparer.Default.Equals(root.ContainingAssembly, assembly);
+    }
+
     private static List<string> MemberModifiers(
         bool isStatic,
         Accessibility accessibility,
         bool isAbstract,
         bool isVirtual,
+        bool isOverride,
+        bool overrideRootOutsideAssembly,
         bool isSealed,
+        bool isRequired,
         TypeKind typeKind,
         bool isDerivable)
     {
@@ -559,9 +601,16 @@ public sealed class ApiSurface
         if (isStatic) mods.Add("static");
         var acc = AccessibilityModifier(accessibility);
         if (acc.Length > 0) mods.Add(acc);
+        if (isRequired) mods.Add("required");
         if (isAbstract)
         {
             mods.Add("abstract");
+        }
+        else if (isOverride && overrideRootOutsideAssembly)
+        {
+            if (isSealed && typeKind == TypeKind.Class && isDerivable)
+                mods.Add("sealed");
+            mods.Add("override");
         }
         else if (isSealed)
         {
@@ -569,7 +618,7 @@ public sealed class ApiSurface
             if (typeKind == TypeKind.Class && isDerivable)
                 mods.Add("sealed");
         }
-        else if (isVirtual)
+        else if (isVirtual || isOverride)
         {
             if (typeKind == TypeKind.Interface)
                 mods.Add("virtual");

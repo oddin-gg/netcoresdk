@@ -307,11 +307,31 @@ public static class ApiComparison
             yield break;
         yield return type;
         // Constructors are not inherited.
-        if (type.Kind == TypeKind.Class && baseline.Kind != LineKind.Constructor)
+        if (type.Kind != TypeKind.Class || baseline.Kind == LineKind.Constructor)
+            yield break;
+        if (Hides(type, baseline))
+            yield break;
+        foreach (var baseType in type.BaseTypes)
         {
-            foreach (var baseType in type.BaseTypes)
-                yield return baseType;
+            yield return baseType;
+            if (Hides(baseType, baseline))
+                yield break;
         }
+    }
+
+    // Methods and indexers hide only the same signature, everything else hides by its name.
+    // An override stands for the accessors it has; the others are still inherited.
+    private static bool Hides(SurfaceType type, LineDescriptor baseline)
+    {
+        foreach (var member in type.MemberLines)
+        {
+            if (member.MemberName != baseline.MemberName || (member.IsOverride && member.Accessor != baseline.Accessor))
+                continue;
+            var canOverload = member.Kind == baseline.Kind && (member.Kind is LineKind.Method or LineKind.IndexerAccessor);
+            if (!canOverload || member.Identity == baseline.Identity)
+                return true;
+        }
+        return false;
     }
 
     private static bool IsPresent(LineDescriptor baseline, ApiSurface current)
@@ -481,42 +501,21 @@ public static class ApiComparison
             if (!current.Types.TryGetValue(identity, out var currentType) || currentType.Kind != TypeKind.Interface)
                 continue;
 
-            var baselineKeys = new HashSet<string>(baselineType.MemberLines.Select(InterfaceMemberKey), StringComparer.Ordinal);
             foreach (var member in currentType.MemberLines)
             {
                 if (changedNewLines.Contains(member.FullLine))
                     continue;
-                if (!baselineKeys.Contains(InterfaceMemberKey(member)))
+                if (!baselineType.MemberLines.Any(b => Matches(b, member)))
                     problems.Add($"new member on interface {currentType.DisplayName}: {member.FullLine}");
             }
 
-            var baselineSupers = new HashSet<string>(baselineType.SupertypeLines.Select(s => s.MemberName), StringComparer.Ordinal);
             foreach (var super in currentType.SupertypeLines)
             {
                 if (changedNewLines.Contains(super.FullLine))
                     continue;
-                if (!baselineSupers.Contains(super.MemberName))
+                if (!baselineType.SupertypeLines.Any(b => Matches(b, super)))
                     problems.Add($"new supertype on interface {currentType.DisplayName}: {super.FullLine}");
             }
-        }
-    }
-
-    private static string InterfaceMemberKey(LineDescriptor member)
-    {
-        switch (member.Kind)
-        {
-            case LineKind.PropertyAccessor:
-            case LineKind.IndexerAccessor:
-                return "prop:" + member.MemberName
-                    + (member.Kind == LineKind.IndexerAccessor ? "[" + member.ParamKey + "]" : "")
-                    + ":" + member.Accessor;
-            case LineKind.Event:
-                return "event:" + member.MemberName;
-            case LineKind.Field:
-            case LineKind.EnumMember:
-                return "field:" + member.MemberName;
-            default:
-                return member.Identity;
         }
     }
 
