@@ -1,3 +1,16 @@
 system-tests:com.oddin.oddsfeed.systemtests	part	in-feed
-system-tests:com.oddin.oddsfeed.systemtests.BuildWiringIT	difference	Checks the Maven build and its classpath; the .NET solution has no twin of it.	14
+system-tests:com.oddin.oddsfeed.systemtests.BuildWiringIT#aJaxbImplementationIsPresentAndCanUnmarshal	difference	Checks the Maven build and its classpath; the .NET solution has no twin of it.
+system-tests:com.oddin.oddsfeed.systemtests.BuildWiringIT#aPublishedPomWouldCarryAResolvedVersion	difference	Checks the Maven build and its classpath; the .NET solution has no twin of it.
+system-tests:com.oddin.oddsfeed.systemtests.BuildWiringIT#centralIsSearchedBeforeThePackagesRepository	difference	Checks the Maven build and its classpath; the .NET solution has no twin of it.
+system-tests:com.oddin.oddsfeed.systemtests.BuildWiringIT#nothingInDotMvnCanRedirectResolution	difference	Checks the Maven build and its classpath; the .NET solution has no twin of it.
+system-tests:com.oddin.oddsfeed.systemtests.BuildWiringIT#onlyOneArtifactProvidesTheJaxbApi	difference	Checks the Maven build and its classpath; the .NET solution has no twin of it.
+system-tests:com.oddin.oddsfeed.systemtests.BuildWiringIT#pluginsAndExtensionsComeFromCentralOnly	difference	Checks the Maven build and its classpath; the .NET solution has no twin of it.
+system-tests:com.oddin.oddsfeed.systemtests.BuildWiringIT#repositoriesAreFoundWhereverTheyHide	difference	Checks the Maven build and its classpath; the .NET solution has no twin of it.
+system-tests:com.oddin.oddsfeed.systemtests.BuildWiringIT#repositoryPoliciesAreReadTheWayMavenReadsThem	difference	Checks the Maven build and its classpath; the .NET solution has no twin of it.
+system-tests:com.oddin.oddsfeed.systemtests.BuildWiringIT#theNewSdkCarriesItsOwnParser	difference	Checks the Maven build and its classpath; the .NET solution has no twin of it.
+system-tests:com.oddin.oddsfeed.systemtests.BuildWiringIT#theRootPomDeclaresNoRepositories	difference	Checks the Maven build and its classpath; the .NET solution has no twin of it.
+system-tests:com.oddin.oddsfeed.systemtests.BuildWiringIT#theSdkArtifactsAreTheOnesWeKnow	difference	Checks the Maven build and its classpath; the .NET solution has no twin of it.
+system-tests:com.oddin.oddsfeed.systemtests.BuildWiringIT#theSdkIsTheOneThisReactorBuilt	difference	Checks the Maven build and its classpath; the .NET solution has no twin of it.
+system-tests:com.oddin.oddsfeed.systemtests.BuildWiringIT#theSdkUnderTestIsOnTheClasspath	difference	Checks the Maven build and its classpath; the .NET solution has no twin of it.
+system-tests:com.oddin.oddsfeed.systemtests.BuildWiringIT#theVendoredSchemaAndFixturesAreOnTheTestClasspath	difference	Checks the Maven build and its classpath; the .NET solution has no twin of it.
 system-tests:com.oddin.oddsfeed.systemtests.ReplayScenarioIT	part	replay-health
