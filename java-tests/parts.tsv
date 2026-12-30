@@ -14,7 +14,7 @@ feed-8	open	market descriptions, names, void reasons and match statuses
 feed-9	open	open, close and dispose of the whole feed
 in-feed	open	recovery in the feed
 joined	open	recovery actor with the connection, the sessions and the REST client
-recovery-1	open	contracts of the recovery, request ids, clocks
+recovery-1	finished	contracts of the recovery, request ids, clocks
 recovery-2	open	liveness and the first recovery, minimal actor
 recovery-3	open	asking again, cool-down, give-up and both timers
 recovery-4	open	window, start floor, refused start and full snapshot

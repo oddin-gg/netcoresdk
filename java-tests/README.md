@@ -19,7 +19,7 @@ The recovery package is mapped method by method, there a class or package row is
 
 - `part <part>`: the part of the port that will bring it. It must be `open`.
 - `twin <target>`: the .NET test, `Class.Method` in the unit tests, `scenario/Class.Method` or `timing/Class.Method`;
-  `=` is the same class and the same method with a capital letter. The twin must have passed with exactly as many cases as
+  `=` is the same class and the same method with a capital letter. Only on a test. The twin must have passed with exactly as many cases as
   the Java test. Cases left out are written as two more fields, their number and the reason.
 - `difference <reason>`: there will be no twin. Only on a test, so that a new Java test does not disappear under its
   class or package.
@@ -27,6 +27,12 @@ The recovery package is mapped method by method, there a class or package row is
 A .NET test may be skipped only with the reason `waits for <part>`, and only while that part is `open`.
 
 The PR that finishes a part turns its `part` rows into twins or differences and sets the part to `finished`.
+
+## Traces of the recovery
+
+`trace/expected` holds what the Java recovery machine does in three scenarios, one line per request, reset and event.
+`RecoveryTraceTests` runs the same steps on the .NET machine and compares. `scripts/java-traces.sh <clone>` writes the
+files again from a clone at the pinned commit; it needs Java and Maven, so CI does not run it.
 
 ## Moving to another Java commit
 
@@ -38,4 +44,5 @@ The PR that finishes a part turns its `part` rows into twins or differences and 
 4. `scripts/java-tests.py diff /tmp/old.tsv java-tests/list.tsv` shows the new, removed and changed tests. Go through
    each: the twin of a changed test may need the same change, and a changed class may mean a changed helper. Files
    without a test (shared helpers, resources) are not in the list: see `git diff --stat <old> <new> -- '*/src/test/*'`.
-5. `scripts/java-test-map.py rules` names what the map still lacks.
+5. `scripts/java-traces.sh <clone>` writes the traces again; a difference is a change of the recovery to port.
+6. `scripts/java-test-map.py rules` names what the map still lacks.
