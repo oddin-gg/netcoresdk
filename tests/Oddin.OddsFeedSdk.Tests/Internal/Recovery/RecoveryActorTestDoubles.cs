@@ -224,10 +224,12 @@ internal sealed class ActorHarness : IAsyncDisposable
         int sampleCapacity = RecoveryActor.SampleCapacity,
         int issuedKept = RecoveryActor.IssuedKept,
         int requestsPerTurn = RecoveryActor.RequestsPerTurn,
-        int samplesPerTurn = RecoveryActor.SamplesPerTurn)
+        int samplesPerTurn = RecoveryActor.SamplesPerTurn,
+        bool split = false)
     {
-        Clock = clock ?? new HarnessClock(false);
-        FeedClock = FeedClock.Following(Clock);
+        Clock = clock ?? new HarnessClock(split);
+        // split: the monotonic side reads another number than the wall
+        FeedClock = split ? FeedClock.Of(Clock) : FeedClock.Following(Clock);
         Producers = new ProducersType(producerList ?? Harness.List(4320), Clock);
         Actor = new RecoveryActor(
             Producers,
