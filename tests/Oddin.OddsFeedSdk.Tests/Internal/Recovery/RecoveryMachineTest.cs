@@ -54,6 +54,39 @@ public class RecoveryMachineTest
     }
 
     [Fact]
+    public void AProducersStatusReadsAsTheClientWasLastToldIt()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        // down since the open, nothing told
+        Assert.Null(feed.Producers.GetProducerStatus(Harness.Pre));
+
+        feed.BothUp(1);
+        var up = feed.Producers.GetProducerStatus(Harness.Pre)!;
+        Assert.False(up.Down);
+        Assert.Equal(ProducerStatusReason.UpFirstRecoveryCompleted, up.Reason);
+
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        feed.Machine.ConnectionDown();
+        long lostAt = feed.Now();
+        var down = feed.Producers.GetProducerStatus(Harness.Pre)!;
+        Assert.True(down.Down);
+        Assert.Equal(ProducerStatusReason.DownOther, down.Reason);
+        Assert.Equal(lostAt, down.Timestamp.Created);
+
+        // down for another cause, but for the same public reason: 0.0.x's callback hears nothing
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        int told = feed.PublicStatuses.Count;
+        feed.Machine.ConnectionUp();
+        feed.Unsubscribed(Harness.Pre);
+        Assert.Equal(StatusCause.Unsubscribed, feed.LastStatus(Harness.Pre)!.Cause);
+        // told to onProducerStatusChange
+        Assert.Equal(told, feed.PublicStatuses.Count);
+        // as last told
+        Assert.Equal(lostAt, feed.Producers.GetProducerStatus(Harness.Pre)!.Timestamp.Created);
+    }
+
+    [Fact]
     public void ACompletionForAnIdNotInFlightIsIgnoredAndCounted()
     {
         feed.Open(1, MessageInterest.AllMessages);
@@ -65,6 +98,32 @@ public class RecoveryMachineTest
         Assert.True(feed.Producers.IsProducerDown(Harness.Pre));
         Assert.True(feed.Producers.IsProducerDown(Harness.Live));
         Assert.Equal(2, feed.Counters.UnknownCompletions());
+    }
+
+    [Fact]
+    public void AClientsAliveOnlySessionReceivesNoProducer()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Open(new SessionInfo(2, MessageInterest.SystemAliveOnlyMessages, true));
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        var recovery = feed.LastSnapshot(Harness.Pre);
+        feed.Accept(recovery);
+        feed.Machine.SnapshotComplete(1, Harness.Pre, recovery.RequestId);
+        // up without the alive-only session's snapshot complete
+        Assert.False(feed.Producers.IsProducerDown(Harness.Pre));
+        // no lane
+        Assert.Equal(-1, feed.Machine.Checkpoint(2, Harness.Pre));
+
+        int before = feed.Statuses.Count;
+        feed.Machine.ChannelLost(2);
+        // after its channel was lost
+        Assert.False(feed.Producers.IsProducerDown(Harness.Pre));
+        // status changes
+        Assert.Equal(before, feed.Statuses.Count);
+        feed.Machine.ChannelReopened(2);
+        // recoveries
+        Assert.Single(feed.Snapshots(Harness.Pre));
     }
 
     [Fact]
@@ -91,6 +150,37 @@ public class RecoveryMachineTest
         Assert.DoesNotContain(feed.Statuses, change => !change.Down);
         Assert.True(feed.Producers.IsProducerDown(Harness.Pre));
         Assert.True(feed.Producers.IsProducerDown(Harness.Live));
+    }
+
+    [Fact]
+    public void ASessionThatClosesLeavesTheCompletionsAndTheCheckpointsAtOnce()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Open(2, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        var recovery = feed.LastSnapshot(Harness.Pre);
+        feed.Accept(recovery);
+        feed.Machine.SnapshotComplete(1, Harness.Pre, recovery.RequestId);
+        Assert.True(feed.Producers.IsProducerDown(Harness.Pre));
+
+        feed.Close(2);
+        // the closed session was all it waited for
+        Assert.False(feed.Producers.IsProducerDown(Harness.Pre));
+        Assert.Equal(-1, feed.Machine.Checkpoint(2, Harness.Pre));
+
+        // the closed session's checkpoint no longer holds a recovery back
+        // a millisecond after the completion: a take in its millisecond counts as one before it
+        feed.Clock.Advance(TimeSpan.FromMilliseconds(1));
+        feed.Machine.Processed(1, Harness.Pre, feed.Now(), Stamp.Of(feed.Now()), 0);
+        feed.Machine.ConnectionDown();
+        feed.Machine.ConnectionUp();
+        feed.Alive(Harness.Pre);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(feed.Now()), feed.LastSnapshot(Harness.Pre).After);
+        // a late fact of the closed session changes nothing
+        feed.Machine.Processed(2, Harness.Pre, 1, Stamp.Of(feed.Now()), 0);
+        feed.Machine.SnapshotComplete(2, Harness.Pre, feed.LastSnapshot(Harness.Pre).RequestId);
+        Assert.True(feed.Producers.IsProducerDown(Harness.Pre));
     }
 
     [Fact]
@@ -460,6 +550,1156 @@ public class RecoveryMachineTest
     }
 
     [Fact]
+    public void ADiscardOfAnEarlierRequestArrivingDuringTheNextTakesNothingOutOfIt()
+    {
+        var first = LiveFirstRecoveryInFlight(1);
+        feed.Machine.SnapshotComplete(1, Harness.Live, first.RequestId);
+        feed.Machine.ChannelLost(1);
+        feed.Machine.ChannelReopened(1);
+        var second = feed.LastSnapshot(Harness.Live);
+        Assert.NotEqual(first.RequestId, second.RequestId);
+        Assert.Equal(second.RequestId, feed.Machine.InFlightRecovery(Harness.Live));
+        feed.Accept(second);
+
+        // late, and of the request that is over: the second is the one in flight
+        feed.Machine.RecoveryDiscarded(1, Harness.Live, first.RequestId);
+        // the second still waits for its snapshot complete
+        Assert.Equal(second.RequestId, feed.Machine.InFlightRecovery(Harness.Live));
+        feed.Machine.SnapshotComplete(1, Harness.Live, second.RequestId);
+
+        Assert.Equal(2, feed.Counters.Completed());
+        Assert.Equal(0, feed.Counters.Abandoned());
+        // no third one
+        Assert.Equal(2, feed.Snapshots(Harness.Live).Count);
+        Assert.False(feed.Producers.IsProducerDown(Harness.Live));
+    }
+
+    [Fact]
+    public void ADiscardOfARequestThisFeedNeverAskedForOrOfAnUnknownSessionOrProducerChangesNothing()
+    {
+        var first = LiveFirstRecoveryInFlight(1);
+        feed.Machine.RecoveryDiscarded(1, Harness.Live, 999);
+        feed.Machine.RecoveryDiscarded(1, Harness.Live, 0);
+        feed.Machine.RecoveryDiscarded(1, 9, first.RequestId);
+        feed.Machine.RecoveryDiscarded(5, Harness.Live, first.RequestId);
+        Assert.Equal(first.RequestId, feed.Machine.InFlightRecovery(Harness.Live));
+        feed.Machine.SnapshotComplete(1, Harness.Live, first.RequestId);
+        Assert.Equal(1, feed.Counters.Completed());
+        Assert.Equal(0, feed.Counters.Abandoned());
+        Assert.Single(feed.Snapshots(Harness.Live));
+    }
+
+    [Fact]
+    public void ADiscardAfterTheSessionsOwnMarkerSaysNothingAgainstIt()
+    {
+        var first = LiveFirstRecoveryInFlight(1, 2);
+        feed.Machine.SnapshotComplete(1, Harness.Live, first.RequestId);
+        feed.Machine.RecoveryDiscarded(1, Harness.Live, first.RequestId);
+        feed.Machine.SnapshotComplete(2, Harness.Live, first.RequestId);
+        Assert.Equal(1, feed.Counters.Completed());
+        Assert.Single(feed.Snapshots(Harness.Live));
+        Assert.False(feed.Producers.IsProducerDown(Harness.Live));
+    }
+
+    [Fact]
+    public void WithTwoSessionsOnlyTheOneThatDiscardedKeepsItsGapAndItsCheckpoint()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Open(2, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1, 2);
+        // session 1 has handled something it took after its first recoveries' snapshot completes, which moves no
+        // checkpoint: a loss starts where they moved it
+        // a millisecond after the completion: a take in its millisecond counts as one before it
+        feed.Clock.Advance(TimeSpan.FromMilliseconds(1));
+        feed.Machine.SessionAlive(1, Harness.Live, feed.Now(), Stamp.Of(feed.Now()), false);
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        // session 2 has taken a live message since, session 1 nothing: their checkpoints differ
+        feed.LiveMessage(2, Harness.Live, TimeSpan.Zero);
+        long late = feed.Machine.Checkpoint(2, Harness.Live);
+        long early = feed.Machine.Checkpoint(1, Harness.Live);
+        Assert.True(late > early);
+        // time passes, so that the request is later than what session 2 took
+        feed.Clock.Advance(TimeSpan.FromSeconds(5));
+        feed.Alive(Harness.Live);
+        feed.Alive(Harness.Pre);
+
+        feed.Machine.ConnectionDown();
+        feed.Machine.ConnectionUp();
+        var first = feed.LastSnapshot(Harness.Live);
+        // from the older checkpoint
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(early), first.After);
+        feed.Accept(first);
+        feed.Machine.RecoveryDiscarded(2, Harness.Live, first.RequestId);
+        feed.Machine.SnapshotComplete(1, Harness.Live, first.RequestId);
+        feed.Machine.SnapshotComplete(2, Harness.Live, first.RequestId);
+
+        // it got the snapshot
+        Assert.True(feed.Machine.Checkpoint(1, Harness.Live) > early);
+        // it did not
+        Assert.Equal(late, feed.Machine.Checkpoint(2, Harness.Live));
+        // the first recovery, the one after the loss, and again
+        Assert.Equal(3, feed.Snapshots(Harness.Live).Count);
+        // asked again from where the discarded one began: session 2 missed what it sent
+        Assert.Equal(first.After, feed.LastSnapshot(Harness.Live).After);
+        // the first two and the live one after the loss, which session 1 received
+        Assert.Equal(3, feed.Counters.Completed());
+        // a session that received it remains
+        Assert.Equal(0, feed.Counters.Abandoned());
+    }
+
+    [Fact]
+    public void ASessionThatHadNoGapOfItsOwnGetsOneWhereTheDiscardedRecoveryBegan()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Open(2, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1, 2);
+        feed.Alive(Harness.Live);
+        // only session 1 lost its channel: session 2 has no gap, and the recovery is session 1's
+        feed.Machine.ChannelLost(1);
+        feed.Machine.ChannelReopened(1);
+        var first = feed.LastSnapshot(Harness.Live);
+        feed.Accept(first);
+        feed.Machine.RecoveryDiscarded(2, Harness.Live, first.RequestId);
+        feed.Machine.SnapshotComplete(1, Harness.Live, first.RequestId);
+        feed.Machine.SnapshotComplete(2, Harness.Live, first.RequestId);
+
+        // session 2 missed what it sent
+        Assert.Equal(3, feed.Snapshots(Harness.Live).Count);
+        Assert.Equal(first.After, feed.LastSnapshot(Harness.Live).After);
+    }
+
+    [Fact]
+    public void ASessionTakenOutOfARecoveryByItsDiscardIsNotGivenUpWithAChannelItLosesAfterwards()
+    {
+        var first = LiveFirstRecoveryInFlight(1, 2);
+        feed.Machine.RecoveryDiscarded(2, Harness.Live, first.RequestId);
+        feed.Machine.ChannelLost(2);
+
+        // the recovery awaits nothing of session 2 any more
+        Assert.Equal(first.RequestId, feed.Machine.InFlightRecovery(Harness.Live));
+        Assert.Equal(0, feed.Counters.Abandoned());
+        feed.Machine.SnapshotComplete(1, Harness.Live, first.RequestId);
+        // by session 1's marker alone
+        Assert.Equal(1, feed.Counters.Completed());
+        // not up: session 2's gap stays, with its loss in it
+        Assert.True(feed.Producers.IsProducerDown(Harness.Live));
+    }
+
+    [Fact]
+    public void ASessionThatDiscardsKeepsTheStartOfTheProducerWideGapTheRecoveryCoveredNotOnlyItsOwnLaterGap()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        long lastSubscribedAlive = feed.Now();
+        feed.Clock.Advance(TimeSpan.FromSeconds(5));
+        // the session's checkpoint is later than the last subscribed alive, which the producer's own gap starts at
+        feed.LiveMessage(1, Harness.Live, TimeSpan.Zero);
+        feed.Machine.ChannelLost(1);
+        feed.Unsubscribed(Harness.Live);
+        feed.Machine.ChannelReopened(1);
+        var first = feed.LastSnapshot(Harness.Live);
+        // from the older of the two gaps
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(lastSubscribedAlive), first.After);
+        feed.Accept(first);
+        Assert.True(feed.Machine.Checkpoint(1, Harness.Live) > lastSubscribedAlive);
+
+        feed.Machine.RecoveryDiscarded(1, Harness.Live, first.RequestId);
+        feed.Machine.SnapshotComplete(1, Harness.Live, first.RequestId);
+
+        // asked again
+        Assert.Equal(3, feed.Snapshots(Harness.Live).Count);
+        // from the producer's gap too, not from the session's later one
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(lastSubscribedAlive),
+            feed.LastSnapshot(Harness.Live).After);
+    }
+
+    [Fact]
+    public void ALowPrioritySessionsDiscardWhileTheRecoveryIsInFlightLeavesItsLaneAGapAndTheHighPriorityOneClosesItsOwn()
+    {
+        var split = SplitFeed();
+        split.Alive(Harness.Live);
+        var first = split.LastSnapshot(Harness.Live);
+        split.Accept(first);
+        long high = split.Machine.Checkpoint(1, Harness.Live);
+        long low = split.Machine.Checkpoint(2, Harness.Live);
+
+        split.Machine.RecoveryDiscarded(2, Harness.Live, first.RequestId);
+        // it awaits the high priority session's marker alone
+        Assert.Equal(first.RequestId, split.Machine.InFlightRecovery(Harness.Live));
+        split.Machine.SnapshotComplete(1, Harness.Live, first.RequestId);
+
+        // the high priority session got it
+        Assert.Equal(1, split.Counters.Completed());
+        // its lane closed normally
+        Assert.True(split.Machine.Checkpoint(1, Harness.Live) > high);
+        // the low priority lane did not
+        Assert.Equal(low, split.Machine.Checkpoint(2, Harness.Live));
+        // the low priority lane asks again
+        Assert.Equal(2, split.Snapshots(Harness.Live).Count);
+        Assert.Equal(first.After, split.LastSnapshot(Harness.Live).After);
+        Assert.True(split.Producers.IsProducerDown(Harness.Live));
+
+        split.Complete(split.LastSnapshot(Harness.Live), 1);
+        Assert.False(split.Producers.IsProducerDown(Harness.Live));
+        Assert.Equal(2, split.Snapshots(Harness.Live).Count);
+    }
+
+    [Fact]
+    public void ALowPrioritySessionsDiscardAfterTheHighPriorityMarkerCompletedTheRecoveryStillAsksForItAgain()
+    {
+        var split = SplitFeed();
+        split.BothUp(1);
+        var recovered = split.LastSnapshot(Harness.Live);
+        // completed on the marker of session 1
+        Assert.Equal(0, split.Machine.InFlightRecovery(Harness.Live));
+        Assert.False(split.Producers.IsProducerDown(Harness.Live));
+
+        split.Machine.RecoveryDiscarded(2, Harness.Live, recovered.RequestId);
+
+        Assert.Equal(2, split.Snapshots(Harness.Live).Count);
+        // from where the one it discarded began
+        Assert.Equal(recovered.After, split.LastSnapshot(Harness.Live).After);
+        Assert.True(split.Producers.IsProducerDown(Harness.Live));
+        Assert.Equal(StatusCause.RecoveryDiscarded, split.LastStatus(Harness.Live)!.Cause);
+        split.Complete(split.LastSnapshot(Harness.Live), 1);
+        Assert.False(split.Producers.IsProducerDown(Harness.Live));
+        Assert.Equal(StatusCause.RecoveryCompleted, split.LastStatus(Harness.Live)!.Cause);
+        Assert.Equal(2, split.Snapshots(Harness.Live).Count);
+    }
+
+    [Fact]
+    public void ALowPrioritySessionsDiscardOfARecoveryThatIsNotTheLatestCompletedOneStillAsksForIt()
+    {
+        var split = SplitFeed();
+        split.BothUp(1);
+        var early = split.LastSnapshot(Harness.Live);
+        split.Machine.ChannelLost(1);
+        split.Machine.ChannelReopened(1);
+        var later = split.LastSnapshot(Harness.Live);
+        split.Complete(later, 1);
+        Assert.Equal(2, split.Snapshots(Harness.Live).Count);
+
+        split.Machine.RecoveryDiscarded(2, Harness.Live, early.RequestId);
+        // it is asked for again
+        Assert.Equal(3, split.Snapshots(Harness.Live).Count);
+        Assert.Equal(early.After, split.LastSnapshot(Harness.Live).After);
+    }
+
+    [Fact]
+    public void ADiscardToldWhileTheMachineRememberedTheRecoveryAsksForNothingWhenToldAgainOnceItIsForgotten()
+    {
+        var split = SplitFeed();
+        split.BothUp(1);
+        var first = split.LastSnapshot(Harness.Live);
+        split.Machine.RecoveryDiscarded(2, Harness.Live, first.RequestId);
+        // asked for again
+        Assert.Equal(2, split.Snapshots(Harness.Live).Count);
+        split.Complete(split.LastSnapshot(Harness.Live), 1);
+        for (int more = 0; more < 8; more++)
+        {
+            split.Machine.ChannelLost(1);
+            split.Machine.ChannelReopened(1);
+            split.Complete(split.LastSnapshot(Harness.Live), 1);
+        }
+
+        Assert.Equal(10, split.Snapshots(Harness.Live).Count);
+        Assert.False(split.Producers.IsProducerDown(Harness.Live));
+
+        split.Machine.RecoveryDiscarded(2, Harness.Live, first.RequestId);
+
+        // nothing more asked for
+        Assert.Equal(10, split.Snapshots(Harness.Live).Count);
+        Assert.False(split.Producers.IsProducerDown(Harness.Live));
+    }
+
+    [Fact]
+    public void ALaneKeepsItsLastEightForgottenDiscardsAndTheFirstToldAgainAfterThemAsksAgain()
+    {
+        var split = SplitFeed();
+        split.BothUp(1);
+        var completed = new List<IOutbox.Call.Snapshot> { split.LastSnapshot(Harness.Live) };
+        for (int more = 0; more < 16; more++)
+        {
+            split.Machine.ChannelLost(1);
+            split.Machine.ChannelReopened(1);
+            split.Complete(split.LastSnapshot(Harness.Live), 1);
+            completed.Add(split.LastSnapshot(Harness.Live));
+        }
+
+        // the machine remembers the last eight: the first nine are forgotten
+        for (int i = 0; i < 9; i++)
+        {
+            int asked = split.Snapshots(Harness.Live).Count;
+            split.Machine.RecoveryDiscarded(2, Harness.Live, completed[i].RequestId);
+            // discard i+1 asked for again
+            Assert.Equal(asked + 1, split.Snapshots(Harness.Live).Count);
+            split.Complete(split.LastSnapshot(Harness.Live), 1);
+        }
+
+        int before = split.Snapshots(Harness.Live).Count;
+
+        split.Machine.RecoveryDiscarded(2, Harness.Live, completed[8].RequestId);
+        // the ninth told again
+        Assert.Equal(before, split.Snapshots(Harness.Live).Count);
+        split.Machine.RecoveryDiscarded(2, Harness.Live, completed[0].RequestId);
+        // the first told again, no longer among the last eight
+        Assert.Equal(before + 1, split.Snapshots(Harness.Live).Count);
+    }
+
+    [Fact]
+    public void AQueueLostBackToARememberedRecoveryCountsAsItsDiscardOnceTheRecoveryIsForgotten()
+    {
+        var split = SplitFeed();
+        split.BothUp(1);
+        var first = split.LastSnapshot(Harness.Live);
+        split.Machine.ChannelLost(2);
+        split.Machine.ChannelReopened(2);
+        var again = split.LastSnapshot(Harness.Live);
+        // asked for again after the loss
+        Assert.NotEqual(first.RequestId, again.RequestId);
+        split.Complete(again, 1);
+        for (int more = 0; more < 8; more++)
+        {
+            split.Machine.ChannelLost(1);
+            split.Machine.ChannelReopened(1);
+            split.Complete(split.LastSnapshot(Harness.Live), 1);
+        }
+
+        int asked = split.Snapshots(Harness.Live).Count;
+
+        split.Machine.RecoveryDiscarded(2, Harness.Live, first.RequestId);
+
+        // nothing more asked for
+        Assert.Equal(asked, split.Snapshots(Harness.Live).Count);
+        Assert.False(split.Producers.IsProducerDown(Harness.Live));
+    }
+
+    [Fact]
+    public void ADiscardOfARequestTheMachineNoLongerRemembersAsksForNothingOnceTheLaneHasPassedWhatTheRecoveriesSent()
+    {
+        var split = SplitFeed();
+        var first = LiveRecoveredNineTimesWhileTheLowPrioritySessionIsBehindTheFirst(split);
+        // session 2 takes alives sent after the last recovery completed: its queue holds none of them
+        split.RunWithAlives(TimeSpan.FromSeconds(30));
+
+        split.Machine.RecoveryDiscarded(2, Harness.Live, first.RequestId);
+
+        Assert.Equal(9, split.Snapshots(Harness.Live).Count);
+        Assert.False(split.Producers.IsProducerDown(Harness.Live));
+    }
+
+    [Fact]
+    public void ALowPrioritySessionsDiscardOfARememberedRecoveryThatEndedWithoutCompletingAsksForNothingMore()
+    {
+        var split = SplitFeed();
+        split.BothUp(1);
+        var first = split.LastSnapshot(Harness.Live);
+        // session 1 has handled something it took after its snapshot complete, which moves no checkpoint: a loss
+        // starts where the completion moved it
+        // a millisecond after the completion: a take in its millisecond counts as one before it
+        split.Clock.Advance(TimeSpan.FromMilliseconds(1));
+        split.Machine.SessionAlive(1, Harness.Live, split.Now(), Stamp.Of(split.Now()), false);
+        split.Machine.ChannelLost(1);
+        split.Machine.ChannelReopened(1);
+        var refused = split.LastSnapshot(Harness.Live);
+        // the refused one asks from later
+        Assert.True(refused.After!.Value > first.After!.Value);
+        split.Refuse(refused);
+        int changes = split.StatusesOf(Harness.Live).Count;
+
+        split.Machine.RecoveryDiscarded(2, Harness.Live, refused.RequestId);
+        // nothing asked for
+        Assert.Equal(2, split.Snapshots(Harness.Live).Count);
+        // no status change
+        Assert.Equal(changes, split.StatusesOf(Harness.Live).Count);
+
+        split.Advance(TimeSpan.FromSeconds(6));
+        // the retry after the backoff
+        Assert.Equal(3, split.Snapshots(Harness.Live).Count);
+        // from where the refused one began
+        Assert.Equal(refused.After, split.LastSnapshot(Harness.Live).After);
+    }
+
+    [Fact]
+    public void AHighPrioritySessionsDiscardTakesItOutAndTheLowPriorityLaneClosesItsGapAsUsual()
+    {
+        var split = SplitFeed();
+        split.Alive(Harness.Live);
+        var first = split.LastSnapshot(Harness.Live);
+        split.Accept(first);
+        long low = split.Machine.Checkpoint(2, Harness.Live);
+
+        split.Machine.RecoveryDiscarded(1, Harness.Live, first.RequestId);
+
+        // the only session awaited discarded
+        Assert.Equal(1, split.Counters.Abandoned());
+        Assert.Equal(0, split.Counters.Completed());
+        // asked again for the high priority lane
+        Assert.Equal(2, split.Snapshots(Harness.Live).Count);
+        Assert.Equal(first.After, split.LastSnapshot(Harness.Live).After);
+        Assert.Equal(low, split.Machine.Checkpoint(2, Harness.Live));
+        split.Complete(split.LastSnapshot(Harness.Live), 1);
+        Assert.False(split.Producers.IsProducerDown(Harness.Live));
+        // the low priority lane's gap went with the first
+        Assert.Equal(2, split.Snapshots(Harness.Live).Count);
+    }
+
+    [Fact]
+    public void ALowPrioritySessionThatLosesItsQueueAfterTheHighPriorityMarkerCompletedTheRecoveryAsksFromItsStart()
+    {
+        var split = SplitFeedRecoveringLivesOwnGap();
+        var recovery = split.LastSnapshot(Harness.Live);
+        split.Machine.SnapshotComplete(1, Harness.Live, recovery.RequestId);
+        Assert.False(split.Producers.IsProducerDown(Harness.Live));
+
+        // the recovery's payload was still in session 2's queue
+        split.Machine.ChannelLost(2);
+        split.Machine.ChannelReopened(2);
+
+        Assert.Equal(3, split.Snapshots(Harness.Live).Count);
+        // session 2 lost what the recovery sent from the producer's gap on
+        Assert.Equal(recovery.After, split.LastSnapshot(Harness.Live).After);
+        Assert.True(split.Producers.IsProducerDown(Harness.Live));
+        Assert.Equal(StatusCause.ChannelLost, split.LastStatus(Harness.Live)!.Cause);
+        split.Complete(split.LastSnapshot(Harness.Live), 1);
+        Assert.False(split.Producers.IsProducerDown(Harness.Live));
+        Assert.Equal(3, split.Snapshots(Harness.Live).Count);
+    }
+
+    [Fact]
+    public void ALowPrioritySessionThatLosesItsQueueWhileTheRecoveryIsInFlightAsksFromItsStartOnceItCompletes()
+    {
+        var split = SplitFeedRecoveringLivesOwnGap();
+        var recovery = split.LastSnapshot(Harness.Live);
+        split.Machine.ChannelLost(2);
+        split.Machine.ChannelReopened(2);
+        // it does not wait for session 2
+        Assert.Equal(recovery.RequestId, split.Machine.InFlightRecovery(Harness.Live));
+
+        split.Machine.SnapshotComplete(1, Harness.Live, recovery.RequestId);
+
+        Assert.NotEqual(recovery.RequestId, split.LastSnapshot(Harness.Live).RequestId);
+        // session 2 lost what the recovery sent from the producer's gap on
+        Assert.Equal(recovery.After, split.LastSnapshot(Harness.Live).After);
+        Assert.True(split.Producers.IsProducerDown(Harness.Live));
+        split.Complete(split.LastSnapshot(Harness.Live), 1);
+        Assert.False(split.Producers.IsProducerDown(Harness.Live));
+    }
+
+    [Fact]
+    public void ALostConnectionAfterTheHighPriorityMarkerCompletedTheRecoveryAsksFromItsStart()
+    {
+        var split = SplitFeedRecoveringLivesOwnGap();
+        var recovery = split.LastSnapshot(Harness.Live);
+        split.Machine.SnapshotComplete(1, Harness.Live, recovery.RequestId);
+
+        split.Machine.ConnectionDown();
+        split.Machine.ConnectionUp();
+
+        Assert.Equal(3, split.Snapshots(Harness.Live).Count);
+        // session 2's queue went with what the recovery sent
+        Assert.Equal(recovery.After, split.LastSnapshot(Harness.Live).After);
+        Assert.True(split.Producers.IsProducerDown(Harness.Live));
+    }
+
+    [Fact]
+    public void ALoneLowPrioritySessionThatLosesItsQueueAfterTheRecoveryCompletedOnItsAcceptanceAsksFromItsStart()
+    {
+        var lone = new Harness();
+        lone.Open(new SessionInfo(1, MessageInterest.LowPriorityMessages, false));
+        lone.Start();
+        lone.Alive(Harness.Pre);
+        lone.Alive(Harness.Live);
+        lone.Accept(lone.LastSnapshot(Harness.Pre));
+        lone.Accept(lone.LastSnapshot(Harness.Live));
+        // completed on the API's answer: held until nothing of them came for the snapshot complete timeout
+        lone.RunWithAlives(TimeSpan.FromMinutes(6));
+        lone.Clock.Advance(TimeSpan.FromSeconds(5));
+        lone.LiveMessage(1, Harness.Live, TimeSpan.Zero);
+        lone.Unsubscribed(Harness.Live);
+        var recovery = lone.LastSnapshot(Harness.Live);
+        lone.Accept(recovery);
+        // no session takes its snapshot complete: completed on the acceptance
+        Assert.False(lone.Producers.IsProducerDown(Harness.Live));
+
+        lone.Machine.ChannelLost(1);
+        lone.Machine.ChannelReopened(1);
+
+        Assert.NotEqual(recovery.RequestId, lone.LastSnapshot(Harness.Live).RequestId);
+        Assert.Equal(recovery.After, lone.LastSnapshot(Harness.Live).After);
+    }
+
+    [Fact]
+    public void AHighPrioritySessionThatLosesItsQueueAfterItsMarkerAsksFromItsCheckpointAsBefore()
+    {
+        var split = SplitFeedRecoveringLivesOwnGap();
+        var recovery = split.LastSnapshot(Harness.Live);
+        split.Machine.SnapshotComplete(1, Harness.Live, recovery.RequestId);
+        // and has handled something it took since, which moves no checkpoint: nothing it took before its marker is
+        // still on its way to the machine
+        // a millisecond after the completion: a take in its millisecond counts as one before it
+        split.Clock.Advance(TimeSpan.FromMilliseconds(1));
+        split.Machine.SessionAlive(1, Harness.Live, split.Now(), Stamp.Of(split.Now()), false);
+        long checkpoint = split.Machine.Checkpoint(1, Harness.Live);
+        // its marker moved it to the request
+        Assert.True(DateTimeOffset.FromUnixTimeMilliseconds(checkpoint) > recovery.After!.Value);
+
+        split.Machine.ChannelLost(1);
+        split.Machine.ChannelReopened(1);
+
+        Assert.Equal(3, split.Snapshots(Harness.Live).Count);
+        // it took everything the recovery sent before its marker
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(checkpoint), split.LastSnapshot(Harness.Live).After);
+    }
+
+    [Fact]
+    public void ASessionThatSawTheMarkerOfALaterRecoveryHasTakenWhatAnEarlierOneSentWithoutItsMarker()
+    {
+        var split = SplitFeedRecoveringLivesOwnGap();
+        var recovery = split.LastSnapshot(Harness.Live);
+        // a high priority session opened while the recovery is in flight: the recovery does not wait for it
+        split.Open(3, MessageInterest.HighPriorityMessages);
+        split.Machine.SnapshotComplete(1, Harness.Live, recovery.RequestId);
+        var next = split.LastSnapshot(Harness.Live);
+        // asked for the session opened
+        Assert.NotEqual(recovery.RequestId, next.RequestId);
+        split.Complete(next, 1, 3);
+        // and has handled something it took since, which moves no checkpoint: nothing it took before its marker is
+        // still on its way to the machine
+        // a millisecond after the completion: a take in its millisecond counts as one before it
+        split.Clock.Advance(TimeSpan.FromMilliseconds(1));
+        split.Machine.SessionAlive(3, Harness.Live, split.Now(), Stamp.Of(split.Now()), false);
+        long checkpoint = split.Machine.Checkpoint(3, Harness.Live);
+        Assert.True(DateTimeOffset.FromUnixTimeMilliseconds(checkpoint) > recovery.After!.Value);
+
+        split.Machine.ChannelLost(3);
+        split.Machine.ChannelReopened(3);
+
+        // what the first sent queued ahead of the marker it saw
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(checkpoint), split.LastSnapshot(Harness.Live).After);
+    }
+
+    [Fact]
+    public void ASingleSessionThatLosesItsQueueAfterItsMarkerAsksFromItsCheckpointAsBefore()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.Clock.Advance(TimeSpan.FromSeconds(5));
+        feed.LiveMessage(1, Harness.Live, TimeSpan.Zero);
+        feed.Unsubscribed(Harness.Live);
+        var recovery = feed.LastSnapshot(Harness.Live);
+        feed.Complete(recovery, 1);
+        long checkpoint = feed.Machine.Checkpoint(1, Harness.Live);
+
+        feed.Machine.ChannelLost(1);
+        feed.Machine.ChannelReopened(1);
+
+        var after = feed.LastSnapshot(Harness.Live).After;
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(checkpoint), after);
+        Assert.True(after!.Value > recovery.After!.Value);
+    }
+
+    [Fact]
+    public void ALowPrioritySessionThatTookWhatTheProducerSentAfterTheRecoveryAsksFromItsCheckpointOnly()
+    {
+        var split = SplitFeedRecoveringLivesOwnGap();
+        var recovery = split.LastSnapshot(Harness.Live);
+        split.Machine.SnapshotComplete(1, Harness.Live, recovery.RequestId);
+        // alives in every session's queue, the last past the completion by more than the maximum inactivity
+        split.RunWithAlives(TimeSpan.FromSeconds(40));
+        long checkpoint = split.Machine.Checkpoint(2, Harness.Live);
+
+        split.Machine.ChannelLost(2);
+        split.Machine.ChannelReopened(2);
+
+        // what queued behind the recovery's payload is taken: the payload was too
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(checkpoint), split.LastSnapshot(Harness.Live).After);
+    }
+
+    [Fact]
+    public void ASecondLossAfterTheLowPrioritySessionTookTheRepeatAsksOnlyFromItsCheckpoint()
+    {
+        var split = SplitFeedRecoveringLivesOwnGap();
+        var recovery = split.LastSnapshot(Harness.Live);
+        split.Machine.SnapshotComplete(1, Harness.Live, recovery.RequestId);
+        split.Machine.ChannelLost(2);
+        split.Machine.ChannelReopened(2);
+        var repeat = split.LastSnapshot(Harness.Live);
+        Assert.Equal(recovery.After, repeat.After);
+        split.Complete(repeat, 1);
+        split.RunWithAlives(TimeSpan.FromSeconds(40));
+        long checkpoint = split.Machine.Checkpoint(2, Harness.Live);
+
+        split.Machine.ChannelLost(2);
+        split.Machine.ChannelReopened(2);
+
+        Assert.Equal(4, split.Snapshots(Harness.Live).Count);
+        // neither the recovery nor its repeat is asked for again
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(checkpoint), split.LastSnapshot(Harness.Live).After);
+    }
+
+    [Fact]
+    public void ADiscardOfACompletedRecoveryToldAfterTheLossAskedForItAgainAsksForNothingMore()
+    {
+        var split = SplitFeedRecoveringLivesOwnGap();
+        var recovery = split.LastSnapshot(Harness.Live);
+        split.Machine.SnapshotComplete(1, Harness.Live, recovery.RequestId);
+        split.Machine.ChannelLost(2);
+        split.Machine.ChannelReopened(2);
+        var repeat = split.LastSnapshot(Harness.Live);
+        Assert.Equal(recovery.After, repeat.After);
+
+        // the dispatcher discarded a message of it from the queue that went, and tells it only now
+        split.Machine.RecoveryDiscarded(2, Harness.Live, recovery.RequestId);
+        split.Complete(repeat, 1);
+
+        // the repeat covers it
+        Assert.Equal(3, split.Snapshots(Harness.Live).Count);
+        Assert.False(split.Producers.IsProducerDown(Harness.Live));
+    }
+
+    [Fact]
+    public void ADiscardOfARecoveryInFlightAtTheLossToldOnceItCompletedAsksForNothingMore()
+    {
+        var split = SplitFeedRecoveringLivesOwnGap();
+        var recovery = split.LastSnapshot(Harness.Live);
+        split.Machine.ChannelLost(2);
+        split.Machine.ChannelReopened(2);
+        split.Machine.SnapshotComplete(1, Harness.Live, recovery.RequestId);
+        var repeat = split.LastSnapshot(Harness.Live);
+        Assert.Equal(recovery.After, repeat.After);
+
+        split.Machine.RecoveryDiscarded(2, Harness.Live, recovery.RequestId);
+        split.Complete(repeat, 1);
+
+        // the repeat covers it
+        Assert.Equal(3, split.Snapshots(Harness.Live).Count);
+        Assert.False(split.Producers.IsProducerDown(Harness.Live));
+    }
+
+    [Fact]
+    public void ADiscardOfAnEarlierRecoveryThanTheLossWentBackToStillAsksFromItsStart()
+    {
+        var split = SplitFeedRecoveringLivesOwnGap();
+        var first = split.Snapshots(Harness.Live)[0];
+        // a full snapshot, which session 2 has taken
+        Assert.Null(first.After);
+        var recovery = split.LastSnapshot(Harness.Live);
+        split.Machine.SnapshotComplete(1, Harness.Live, recovery.RequestId);
+        split.Machine.ChannelLost(2);
+        split.Machine.ChannelReopened(2);
+        var repeat = split.LastSnapshot(Harness.Live);
+        Assert.Equal(recovery.After, repeat.After);
+
+        // a message of the first its dispatcher discarded, told only now: the loss did not go back that far
+        split.Machine.RecoveryDiscarded(2, Harness.Live, first.RequestId);
+        split.Complete(repeat, 1);
+
+        Assert.NotEqual(repeat.RequestId, split.LastSnapshot(Harness.Live).RequestId);
+        // from where the first began
+        Assert.Null(split.LastSnapshot(Harness.Live).After);
+    }
+
+    [Fact]
+    public void ALowPrioritySessionThatLosesItsQueueAfterMoreThanEightCompletedRecoveriesAsksFromTheFirstsStart()
+    {
+        var split = new Harness();
+        split.Open(1, MessageInterest.HighPriorityMessages);
+        split.Open(new SessionInfo(2, MessageInterest.LowPriorityMessages, false));
+        split.Start();
+        split.BothUp(1);
+        split.RunWithAlives(TimeSpan.FromSeconds(40));
+        split.Clock.Advance(TimeSpan.FromSeconds(5));
+        split.LiveMessage(2, Harness.Live, TimeSpan.Zero);
+        var recoveries = new List<IOutbox.Call.Snapshot>();
+        for (int i = 0; i < 10; i++)
+        {
+            split.Clock.Advance(TimeSpan.FromSeconds(1));
+            if (i > 0)
+            {
+                // the next gap starts here, after session 2's checkpoint
+                split.Alive(Harness.Live);
+            }
+
+            split.Unsubscribed(Harness.Live);
+            recoveries.Add(split.LastSnapshot(Harness.Live));
+            split.Complete(recoveries[^1], 1);
+        }
+
+        Assert.Equal(recoveries.Count, recoveries.Select(call => call.RequestId).Distinct().Count());
+        // the last began after session 2's checkpoint
+        Assert.True(
+            recoveries[^1].After!.Value >
+            DateTimeOffset.FromUnixTimeMilliseconds(split.Machine.Checkpoint(2, Harness.Live)));
+
+        split.Machine.ChannelLost(2);
+        split.Machine.ChannelReopened(2);
+
+        // the first's start is kept past the eight completed recoveries remembered
+        Assert.Equal(recoveries[0].After, split.LastSnapshot(Harness.Live).After);
+    }
+
+    [Fact]
+    public void AMergedRecordHoldsUntilTheLaterMark()
+    {
+        var split = SplitFeedRecoveringLivesOwnGap();
+        var first = split.LastSnapshot(Harness.Live);
+        split.Machine.SnapshotComplete(1, Harness.Live, first.RequestId);
+        split.Clock.Advance(TimeSpan.FromSeconds(15));
+        split.Alive(Harness.Live);
+        split.Unsubscribed(Harness.Live);
+        var second = split.LastSnapshot(Harness.Live);
+        Assert.NotEqual(first.RequestId, second.RequestId);
+        split.Complete(second, 1);
+        // session 2 takes an alive past the first's mark, not past the second's
+        split.Clock.Advance(TimeSpan.FromSeconds(10));
+        split.SessionAlive(2, Harness.Live);
+
+        split.Machine.ChannelLost(2);
+        split.Machine.ChannelReopened(2);
+
+        Assert.Equal(first.After, split.LastSnapshot(Harness.Live).After);
+    }
+
+    [Fact]
+    public void ALowPrioritySessionThatLosesItsQueueTwiceBeforeTheHighPriorityMarkerAsksOnceFromTheRecoverysStart()
+    {
+        var split = SplitFeedRecoveringLivesOwnGap();
+        var recovery = split.LastSnapshot(Harness.Live);
+        int asked = split.Snapshots(Harness.Live).Count;
+        for (int loss = 0; loss < 2; loss++)
+        {
+            split.Machine.ChannelLost(2);
+            split.Machine.ChannelReopened(2);
+        }
+
+        Assert.Equal(recovery.RequestId, split.Machine.InFlightRecovery(Harness.Live));
+
+        split.Machine.SnapshotComplete(1, Harness.Live, recovery.RequestId);
+
+        Assert.Equal(asked + 1, split.Snapshots(Harness.Live).Count);
+        Assert.Equal(recovery.After, split.LastSnapshot(Harness.Live).After);
+        split.Complete(split.LastSnapshot(Harness.Live), 1);
+        Assert.False(split.Producers.IsProducerDown(Harness.Live));
+        // one repeat for both losses
+        Assert.Equal(asked + 1, split.Snapshots(Harness.Live).Count);
+    }
+
+    [Fact]
+    public void ASessionsOwnMessageOrAliveIsASampleOfTheProducersClockThatTheMarkCountsFrom()
+    {
+        foreach (bool alive in new[] { false, true })
+        {
+            var split = SplitFeed();
+            split.Machine.Alive(Harness.Live, split.Now() - 10_000, split.FeedClock.Stamp(), true);
+            var first = split.LastSnapshot(Harness.Live);
+            if (alive)
+            {
+                split.SessionAlive(1, Harness.Live);
+            }
+            else
+            {
+                split.LiveMessage(1, Harness.Live, TimeSpan.Zero);
+            }
+
+            split.Complete(first, 1);
+            split.Clock.Advance(TimeSpan.FromSeconds(16));
+            split.Machine.Processed(2, Harness.Live, split.Now() - 1_000, split.FeedClock.Stamp(), 0);
+
+            split.Machine.ChannelLost(2);
+            split.Machine.ChannelReopened(2);
+
+            // session 1's message or alive as the sample
+            Assert.Equal(first.After, split.LastSnapshot(Harness.Live).After);
+        }
+    }
+
+    [Fact]
+    public void AMessageSentBeforeAClockJumpedForwardDoesNotPassTheMarkOfARecoveryQueuedBehindIt()
+    {
+        long jump = (long)TimeSpan.FromHours(1).TotalMilliseconds;
+        var split = SplitFeedRecoveringLivesOwnGap();
+        var first = split.LastSnapshot(Harness.Live);
+        split.Machine.SnapshotComplete(1, Harness.Live, first.RequestId);
+        split.Clock.Advance(TimeSpan.FromSeconds(5));
+        // the jump: stamped an hour ahead, marked at the producer's now by the alives of the last minute
+        AheadAlive(split, jump, 0, false);
+        var recovery = split.LastSnapshot(Harness.Live);
+        Assert.NotEqual(first.RequestId, recovery.RequestId);
+        long sentBefore = split.Now() + jump - 1_000;
+        split.Complete(recovery, 1);
+
+        // the minute is over: the dispatcher marks the live producer's stamps as they are
+        for (int second = 1; second <= 70; second++)
+        {
+            split.Clock.Advance(TimeSpan.FromSeconds(1));
+            if (second % 10 == 0)
+            {
+                AheadAlive(split, jump, jump, true);
+            }
+        }
+
+        split.Machine.Processed(2, Harness.Live, sentBefore, sentBefore, split.FeedClock.Stamp(), 0);
+        // session 2 has not taken what the recovery sent
+        Assert.Equal(recovery.After, split.TimestampForRecovery(Harness.Live));
+        split.Machine.ChannelLost(2);
+        split.Machine.ChannelReopened(2);
+        Assert.Equal(recovery.After, split.LastSnapshot(Harness.Live).After);
+    }
+
+    [Fact]
+    public void AMessageSentBeforeAClockRanAheadAndSteppedBackDoesNotPassTheMarkOfARecoveryQueuedBehindIt()
+    {
+        foreach (long lead in new[]
+                 {
+                     (long)TimeSpan.FromMinutes(1).TotalMilliseconds,
+                     (long)TimeSpan.FromHours(1).TotalMilliseconds
+                 })
+        {
+            foreach (int delivered in new[] { 25, 35 })
+            {
+                string which = "a lead of " + lead + " ms, delivered " + delivered + " s after the completion";
+                var split = new Harness();
+                split.Open(1, MessageInterest.HighPriorityMessages);
+                split.Open(new SessionInfo(2, MessageInterest.LowPriorityMessages, false));
+                split.Start();
+                split.BothUp(1);
+                // the producer's clock runs ahead for longer than the dispatcher's minute; both sessions keep up
+                for (int second = 1; second <= 70; second++)
+                {
+                    split.Clock.Advance(TimeSpan.FromSeconds(1));
+                    if (second % 10 == 0)
+                    {
+                        AheadAlive(split, lead, lead, true);
+                        foreach (int session in new[] { 1, 2 })
+                        {
+                            split.Machine.SessionAlive(
+                                session,
+                                Harness.Live,
+                                split.Now() + lead,
+                                Math.Min(split.Now() + lead, split.Now()),
+                                split.FeedClock.Stamp(),
+                                true);
+                        }
+                    }
+                }
+
+                long sentBeforeTheStep = split.Now() + lead - 1_000;
+                // the step back: on time again, then unsubscribed, which asks for a recovery
+                split.Clock.Advance(TimeSpan.FromSeconds(5));
+                split.Alive(Harness.Live);
+                split.Unsubscribed(Harness.Live);
+                var recovery = split.LastSnapshot(Harness.Live);
+                split.Clock.Advance(TimeSpan.FromSeconds(10));
+                split.Alive(Harness.Live);
+                split.Complete(recovery, 1);
+
+                for (int second = 1; second <= delivered; second++)
+                {
+                    split.Clock.Advance(TimeSpan.FromSeconds(1));
+                    if (second % 10 == 0)
+                    {
+                        split.Alive(Harness.Live);
+                    }
+                }
+
+                split.Machine.Processed(2, Harness.Live, sentBeforeTheStep, split.Now(), split.FeedClock.Stamp(), 0);
+                // session 2 has not taken what the recovery sent
+                Assert.True(recovery.After == split.TimestampForRecovery(Harness.Live), which);
+                split.Alive(Harness.Live);
+                split.Machine.ChannelLost(2);
+                split.Machine.ChannelReopened(2);
+                Assert.True(recovery.After == split.LastSnapshot(Harness.Live).After, which);
+            }
+        }
+    }
+
+    [Fact]
+    public void ASteadilyDelayedAliveChannelDoesNotLetAMessageSentBeforeTheCompletionPassTheMark()
+    {
+        foreach (long delay in new[] { 12_000L, 15_000L })
+        {
+            string which = "alives " + delay + " ms late";
+            var split = new Harness();
+            split.Open(1, MessageInterest.HighPriorityMessages);
+            split.Open(new SessionInfo(2, MessageInterest.LowPriorityMessages, false));
+            split.Start();
+            split.Alive(Harness.Pre);
+            DelayedAlive(split, delay, true);
+            split.Complete(split.LastSnapshot(Harness.Pre), 1);
+            split.Complete(split.LastSnapshot(Harness.Live), 1);
+            // session 2 takes the alives' copies past the first recoveries' marks
+            for (int second = 1; second <= 60; second++)
+            {
+                split.Clock.Advance(TimeSpan.FromSeconds(1));
+                if (second % 10 == 0)
+                {
+                    split.Alive(Harness.Pre);
+                    DelayedAlive(split, delay, true);
+                    split.Machine.SessionAlive(2, Harness.Live, split.Now() - delay, split.FeedClock.Stamp(), true);
+                }
+            }
+
+            split.Clock.Advance(TimeSpan.FromSeconds(10));
+            long lastStamp = split.Now() - delay;
+            DelayedAlive(split, delay, false);
+            var recovery = split.LastSnapshot(Harness.Live);
+            // the completion, 21 or 24 s after the producer stamped the alive just taken
+            split.Clock.Advance(TimeSpan.FromSeconds(9));
+            split.Complete(recovery, 1);
+            long sentBefore = split.Now();
+            Assert.True(sentBefore - lastStamp == delay + 9_000, which);
+
+            split.Machine.Processed(2, Harness.Live, sentBefore, split.FeedClock.Stamp(), 0);
+            split.Machine.ChannelLost(2);
+            split.Machine.ChannelReopened(2);
+            // the recovery after session 2's loss
+            Assert.True(recovery.After == split.LastSnapshot(Harness.Live).After, which);
+        }
+    }
+
+    [Fact]
+    public void ABackloggedSampleStampedHigherDoesNotShortenTheHold()
+    {
+        long delay = 15_000;
+        foreach (bool asAlive in new[] { false, true })
+        {
+            string which = asAlive ? "an alive copy" : "a live message";
+            var split = new Harness();
+            split.Open(1, MessageInterest.HighPriorityMessages);
+            split.Open(new SessionInfo(2, MessageInterest.LowPriorityMessages, false));
+            split.Start();
+            split.Alive(Harness.Pre);
+            DelayedAlive(split, delay, true);
+            split.Complete(split.LastSnapshot(Harness.Pre), 1);
+            split.Complete(split.LastSnapshot(Harness.Live), 1);
+            for (int second = 1; second <= 60; second++)
+            {
+                split.Clock.Advance(TimeSpan.FromSeconds(1));
+                if (second % 10 == 0)
+                {
+                    split.Alive(Harness.Pre);
+                    DelayedAlive(split, delay, true);
+                    split.Machine.SessionAlive(2, Harness.Live, split.Now() - delay, split.FeedClock.Stamp(), true);
+                }
+            }
+
+            // T - 9 s: the alive stamped T - 24 s, unsubscribed, which asks for the recovery
+            split.Clock.Advance(TimeSpan.FromSeconds(1));
+            long completion = split.Now() + 9_000;
+            DelayedAlive(split, delay, false);
+            var recovery = split.LastSnapshot(Harness.Live);
+            // T - 1 s: session 1 takes what was stamped T - 23 s
+            split.Clock.Advance(TimeSpan.FromSeconds(8));
+            long backlogged = completion - 23_000;
+            if (asAlive)
+            {
+                split.Machine.SessionAlive(1, Harness.Live, backlogged, split.FeedClock.Stamp(), true);
+            }
+            else
+            {
+                split.Machine.Processed(1, Harness.Live, backlogged, split.FeedClock.Stamp(), 0);
+            }
+
+            split.Clock.Advance(TimeSpan.FromSeconds(1));
+            Assert.Equal(completion, split.Now());
+            split.Complete(recovery, 1);
+
+            split.Machine.Processed(2, Harness.Live, completion - 500, split.FeedClock.Stamp(), 0);
+            split.Machine.ChannelLost(2);
+            split.Machine.ChannelReopened(2);
+            // the recovery after session 2's loss, session 1 having taken the message or alive copy
+            Assert.True(recovery.After == split.LastSnapshot(Harness.Live).After, which);
+        }
+    }
+
+    [Fact]
+    public void AProducerClockSetBackByMoreThanTheMarginDoesNotLetAnOlderCheckpointPassTheMark()
+    {
+        var split = SplitFeedRecoveringLivesOwnGap();
+        var recovery = split.LastSnapshot(Harness.Live);
+        // session 2 takes alives while the recovery is on its way
+        split.RunWithAlives(TimeSpan.FromSeconds(60));
+        long checkpoint = split.Machine.Checkpoint(2, Harness.Live);
+        // the producer's clock steps forty seconds back
+        long now = split.Now();
+        split.Machine.Alive(Harness.Live, now - 40_000, split.FeedClock.Stamp(), true);
+        split.Machine.SnapshotComplete(1, Harness.Live, recovery.RequestId);
+        // the checkpoint is past the producer's now at the completion and the margin
+        Assert.True(checkpoint > now - 40_000 + (long)split.ConfiguredSettings.MaxInactivity.TotalMilliseconds);
+
+        split.Machine.ChannelLost(2);
+        split.Machine.ChannelReopened(2);
+
+        // nothing session 2 took since was sent after what the recovery sent
+        Assert.Equal(recovery.After, split.LastSnapshot(Harness.Live).After);
+    }
+
+    [Fact]
+    public void ALaneThatTookMoreThanTheAliveChannelSawIsHeldUntilItsCheckpointPassesTheMarkToo()
+    {
+        var split = SplitFeedRecoveringLivesOwnGap();
+        var recovery = split.LastSnapshot(Harness.Live);
+        // the alive channel takes a subscribed alive, then none for longer than the margin, while session 2 takes
+        // live messages: its checkpoint is ahead of everything the alive channel saw
+        split.Clock.Advance(TimeSpan.FromSeconds(55));
+        split.Alive(Harness.Live);
+        long safePoint = split.Now();
+        split.Clock.Advance(TimeSpan.FromSeconds(25));
+        split.LiveMessage(2, Harness.Live, TimeSpan.Zero);
+        long checkpoint = split.Machine.Checkpoint(2, Harness.Live);
+        // the lane's checkpoint is past the margin from the alive channel's marks
+        Assert.True(checkpoint > safePoint + (long)split.ConfiguredSettings.MaxInactivity.TotalMilliseconds);
+        // the producer's clock steps back to the safe point: its now and the last alive's mark lie there
+        split.Machine.Alive(Harness.Live, safePoint, split.FeedClock.Stamp(), true);
+        split.Machine.SnapshotComplete(1, Harness.Live, recovery.RequestId);
+
+        split.Machine.ChannelLost(2);
+        split.Machine.ChannelReopened(2);
+
+        Assert.True(DateTimeOffset.FromUnixTimeMilliseconds(safePoint) > recovery.After!.Value);
+        // what session 2 took is before the mark: the recovery's payload may be queued behind it
+        Assert.Equal(recovery.After, split.LastSnapshot(Harness.Live).After);
+    }
+
+    [Fact]
+    public void ARecoveryTheLowPrioritySessionPassedTheMarkOfIsNotAskedForAgainWithALaterOne()
+    {
+        var split = SplitFeedRecoveringLivesOwnGap();
+        var first = split.LastSnapshot(Harness.Live);
+        split.Machine.SnapshotComplete(1, Harness.Live, first.RequestId);
+        // session 2 takes alives past the first one's mark
+        split.RunWithAlives(TimeSpan.FromSeconds(60));
+        Assert.True(
+            DateTimeOffset.FromUnixTimeMilliseconds(split.Machine.Checkpoint(2, Harness.Live)) > first.After!.Value);
+        // a later recovery, whose mark session 2 has not passed
+        split.Clock.Advance(TimeSpan.FromSeconds(5));
+        split.LiveMessage(2, Harness.Live, TimeSpan.Zero);
+        split.Unsubscribed(Harness.Live);
+        var second = split.LastSnapshot(Harness.Live);
+        Assert.NotEqual(first.RequestId, second.RequestId);
+        Assert.True(second.After!.Value > first.After!.Value);
+        split.Complete(second, 1);
+
+        split.Machine.ChannelLost(2);
+        split.Machine.ChannelReopened(2);
+
+        // what session 2 took of the first is not in its queue any more
+        Assert.Equal(second.After, split.LastSnapshot(Harness.Live).After);
+    }
+
+    [Fact]
+    public void AMessageOfARecoveryWhoseSnapshotCompleteWasSeenHoldsTheSessionThatTookItOnly()
+    {
+        var split = SplitFeedWithTwoLowPrioritySessions(false);
+        var recovery = split.LastSnapshot(Harness.Live);
+        split.Machine.SnapshotComplete(1, Harness.Live, recovery.RequestId);
+        split.RunWithAlives(TimeSpan.FromSeconds(40));
+
+        split.Machine.Processed(2, Harness.Live, split.Now(), split.FeedClock.Stamp(), recovery.RequestId);
+
+        // session 2 still held it
+        Assert.Equal(recovery.After, split.TimestampForRecovery(Harness.Live));
+        long checkpoint = split.Machine.Checkpoint(3, Harness.Live);
+        split.Machine.ChannelLost(3);
+        split.Machine.ChannelReopened(3);
+        // session 3 took all of it before the alives it took since
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(checkpoint), split.LastSnapshot(Harness.Live).After);
+    }
+
+    [Fact]
+    public void AMessageOfARecoveryCompletedWithoutASnapshotCompleteHoldsEverySession()
+    {
+        var split = SplitFeedWithTwoLowPrioritySessions(true);
+        var recovery = split.LastSnapshot(Harness.Live);
+        Assert.Equal(0, split.Machine.InFlightRecovery(Harness.Live));
+        split.RunWithAlives(TimeSpan.FromMinutes(6));
+
+        split.Machine.Processed(2, Harness.Live, split.Now(), split.FeedClock.Stamp(), recovery.RequestId);
+
+        split.Machine.ChannelLost(3);
+        split.Machine.ChannelReopened(3);
+        // it is still being published: session 3 may still get its part
+        Assert.Equal(recovery.After, split.LastSnapshot(Harness.Live).After);
+    }
+
+    [Fact]
+    public void ARecoveryCompletedOnTheApisAnswerIsHeldWhileItsSnapshotMayStillBePublished()
+    {
+        var split = SplitFeedWhoseHighPrioritySessionClosed();
+        var recovery = split.LastSnapshot(Harness.Live);
+        // alives go on in session 2's queue, ahead of a snapshot the API publishes later than its answer
+        split.RunWithAlives(TimeSpan.FromSeconds(60));
+
+        split.Machine.ChannelLost(2);
+        split.Machine.ChannelReopened(2);
+
+        Assert.NotEqual(recovery.RequestId, split.LastSnapshot(Harness.Live).RequestId);
+        Assert.Equal(recovery.After, split.LastSnapshot(Harness.Live).After);
+    }
+
+    [Fact]
+    public void ADiscardOfACompletedRecoveryToldAgainAsksForNothingMoreThanTheFirstTime()
+    {
+        var split = SplitFeed();
+        split.BothUp(1);
+        var recovered = split.LastSnapshot(Harness.Live);
+        split.Machine.RecoveryDiscarded(2, Harness.Live, recovered.RequestId);
+        var again = split.LastSnapshot(Harness.Live);
+        Assert.Equal(2, split.Snapshots(Harness.Live).Count);
+
+        // the dispatcher forgot it among eight others, and tells it again while the retry is in flight
+        split.Machine.RecoveryDiscarded(2, Harness.Live, recovered.RequestId);
+        split.Complete(again, 1);
+        // the retry covers both
+        Assert.Equal(2, split.Snapshots(Harness.Live).Count);
+        Assert.False(split.Producers.IsProducerDown(Harness.Live));
+
+        // and once more after the retry completed
+        split.Machine.RecoveryDiscarded(2, Harness.Live, recovered.RequestId);
+        Assert.Equal(2, split.Snapshots(Harness.Live).Count);
+        Assert.False(split.Producers.IsProducerDown(Harness.Live));
+    }
+
+    [Fact]
+    public void ADiscardToldWhileTheRecoveryWasInFlightAndAgainOnceItCompletedAsksForItOnce()
+    {
+        var split = SplitFeed();
+        split.Alive(Harness.Live);
+        var first = split.LastSnapshot(Harness.Live);
+        split.Accept(first);
+        split.Machine.RecoveryDiscarded(2, Harness.Live, first.RequestId);
+        split.Machine.SnapshotComplete(1, Harness.Live, first.RequestId);
+        var again = split.LastSnapshot(Harness.Live);
+        Assert.Equal(2, split.Snapshots(Harness.Live).Count);
+
+        split.Machine.RecoveryDiscarded(2, Harness.Live, first.RequestId);
+        split.Complete(again, 1);
+        // the retry covers both
+        Assert.Equal(2, split.Snapshots(Harness.Live).Count);
+        Assert.False(split.Producers.IsProducerDown(Harness.Live));
+    }
+
+    [Fact]
+    public void ClosingTheLastSessionWhileTheConnectionIsDownKeepsTheProducerDownUntilItIsBack()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.Machine.ConnectionDown();
+        feed.Close(1);
+        Assert.True(feed.Producers.IsProducerDown(Harness.Pre));
+        feed.Machine.ConnectionUp();
+        // no session misses anything
+        Assert.False(feed.Producers.IsProducerDown(Harness.Pre));
+    }
+
+    [Fact]
     public void ARecoveryThatFailsWithNothingLeftToRecoverBringsTheProducerUp()
     {
         feed.Open(1, MessageInterest.AllMessages);
@@ -645,6 +1885,101 @@ public class RecoveryMachineTest
         Assert.Single(feed.Statuses);
         // the recovery still asked for, and joined
         Assert.Single(feed.Snapshots(Harness.Pre));
+    }
+
+    [Fact]
+    public void CausesSharingAPublicReasonRaiseOnePublicEventAndACauseEventEach()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        int publicBefore = feed.PublicStatuses.Count;
+        int causesBefore = feed.Statuses.Count;
+        feed.Unsubscribed(Harness.Pre);
+        feed.Machine.ChannelLost(1);
+        // down, for OTHER, once
+        Assert.Equal(
+            new[] { StatusCause.Unsubscribed },
+            feed.PublicStatuses.Skip(publicBefore)
+                .Where(change => change.ProducerId == Harness.Pre)
+                .Select(change => change.Cause)
+                .ToArray());
+        Assert.Equal(
+            new[] { StatusCause.Unsubscribed, StatusCause.ChannelLost },
+            feed.Statuses.Skip(causesBefore)
+                .Where(change => change.ProducerId == Harness.Pre)
+                .Select(change => change.Cause)
+                .ToArray());
+
+        // another public reason: both events
+        for (int second = 0; second < 21; second++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(1));
+        }
+
+        Assert.Equal(
+            new[]
+            {
+                StatusCause.FirstRecoveryCompleted,
+                StatusCause.Unsubscribed,
+                StatusCause.ChannelLost,
+                StatusCause.AliveIntervalViolation
+            },
+            feed.Statuses
+                .Where(change => change.ProducerId == Harness.Pre)
+                .Select(change => change.Cause)
+                .ToArray());
+        Assert.Equal(
+            new[]
+            {
+                ProducerStatusReason.UpFirstRecoveryCompleted,
+                ProducerStatusReason.DownOther,
+                ProducerStatusReason.DownAliveIntervalViolation
+            },
+            feed.PublicStatuses
+                .Where(change => change.ProducerId == Harness.Pre)
+                .Select(change => change.Reason())
+                .ToArray());
+    }
+
+    [Fact]
+    public void AMessageStampedAheadOfItsProducerMovesTheCheckpointOnlyToTheMarkItIsGiven()
+    {
+        var feed = Harness.UpWith(MessageInterest.AllMessages);
+        feed.Clock.Advance(TimeSpan.FromMinutes(1));
+        long t = feed.Now();
+        long tenMinutesAhead = t + (long)TimeSpan.FromMinutes(10).TotalMilliseconds;
+        feed.Machine.Processed(1, Harness.Pre, tenMinutesAhead, t, Stamp.Of(t), 0);
+        Assert.Equal(t, feed.Machine.Checkpoint(1, Harness.Pre));
+
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        feed.Machine.ConnectionDown();
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        feed.Machine.ConnectionUp();
+        feed.Alive(Harness.Pre);
+        // the last real stamp, not the request's time
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(t), feed.LastSnapshot(Harness.Pre).After);
+        // what the client reads of the producer is the message's own stamp
+        Assert.Equal(
+            tenMinutesAhead,
+            feed.Producers.GetProducer(Harness.Pre)!.GetLastProcessedMessageGenTimestamp());
+    }
+
+    [Fact]
+    public void AnAliveOfTheSessionStampedAheadOfItsProducerMovesTheCheckpointOnlyToTheMarkItIsGiven()
+    {
+        var feed = Harness.UpWith(MessageInterest.AllMessages);
+        feed.Clock.Advance(TimeSpan.FromMinutes(1));
+        long t = feed.Now();
+        feed.Machine.SessionAlive(1, Harness.Pre, t + (long)TimeSpan.FromMinutes(10).TotalMilliseconds, t, Stamp.Of(t), true);
+        Assert.Equal(t, feed.Machine.Checkpoint(1, Harness.Pre));
+
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        feed.Machine.ConnectionDown();
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        feed.Machine.ConnectionUp();
+        feed.Alive(Harness.Pre);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(t), feed.LastSnapshot(Harness.Pre).After);
     }
 
     [Fact]
@@ -873,6 +2208,54 @@ public class RecoveryMachineTest
     }
 
     [Fact]
+    public void AGapOpenedAfterARecoveryGivenUpDoesNotAskForItsFullSnapshotAgain()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Live);
+        var first = feed.LastSnapshot(Harness.Live);
+        // session 1 closes before the API's answer: the recovery stays in flight, waiting for nobody
+        feed.Close(1);
+        // a session opened now starts from the last subscribed alive, which the recovery does not cover
+        feed.Open(2, MessageInterest.AllMessages);
+        // the connection goes, and the recovery with it
+        feed.Machine.ConnectionDown();
+        feed.Machine.ConnectionUp();
+
+        var next = feed.LastSnapshot(Harness.Live);
+        Assert.NotEqual(first.RequestId, next.RequestId);
+        // from session 2's gap, not a full snapshot
+        Assert.NotNull(next.After);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(feed.Machine.Checkpoint(2, Harness.Live)), next.After);
+    }
+
+    [Fact]
+    public void ALostQueueOfAFullSnapshotRecoveryAsksForAFullSnapshotAgain()
+    {
+        var feed = new Harness(Harness.WithInitialSnapshotInterval(TimeSpan.FromHours(1)));
+        // the client's start is too old for the producer's window: its first recovery must be a full snapshot
+        Assert.Throws<ArgumentException>(() => feed.Producers.SetProducerRecoveryFromTimestamp(
+            Harness.Live, feed.Now() - (long)TimeSpan.FromDays(4).TotalMilliseconds));
+        feed.Open(new SessionInfo(1, MessageInterest.LowPriorityMessages, false));
+        feed.Start();
+        feed.Alive(Harness.Live);
+        var first = feed.LastSnapshot(Harness.Live);
+        Assert.Null(first.After);
+        feed.Accept(first);
+        // the session takes no snapshot complete: the recovery completes on the acceptance, and its payload may
+        // still be in the session's queue
+        Assert.False(feed.Producers.IsProducerDown(Harness.Live));
+
+        feed.Machine.ChannelLost(1);
+        feed.Machine.ChannelReopened(1);
+
+        var next = feed.LastSnapshot(Harness.Live);
+        Assert.NotEqual(first.RequestId, next.RequestId);
+        // what the full snapshot sent went with the queue: asked for as a full snapshot again
+        Assert.Null(next.After);
+    }
+
+    [Fact]
     public void AMarkerOfASessionTheRecoveryDoesNotWaitForSaysTheApiTookItButCompletesNothing()
     {
         feed.Open(1, MessageInterest.AllMessages);
@@ -921,6 +2304,93 @@ public class RecoveryMachineTest
         feed.Machine.ConnectionUp();
 
         Assert.Single(feed.Snapshots(Harness.Pre));
+    }
+
+    [Fact]
+    public void AQueueLostAfterACompletionAsksFromTheCheckpointBeforeItWhileAnEarlierDeliveryMayBeUnhandled()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.Clock.Advance(TimeSpan.FromSeconds(5));
+        feed.LiveMessage(1, Harness.Live, TimeSpan.Zero);
+        var handled = feed.Clock.GetUtcNow();
+        feed.Clock.Advance(TimeSpan.FromSeconds(3));
+        feed.Unsubscribed(Harness.Live);
+        feed.Complete(feed.LastSnapshot(Harness.Live), 1);
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+
+        // the machine has handled nothing the session took since the completion: the queue may hold what came before it
+        feed.Machine.ChannelLost(1);
+        feed.Machine.ChannelReopened(1);
+
+        Assert.Equal(handled, feed.LastSnapshot(Harness.Live).After);
+    }
+
+    [Fact]
+    public void AQueueLostAfterADeliveryTakenSinceTheCompletionAsksFromThatDelivery()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.Clock.Advance(TimeSpan.FromSeconds(5));
+        feed.LiveMessage(1, Harness.Live, TimeSpan.Zero);
+        feed.Clock.Advance(TimeSpan.FromSeconds(3));
+        feed.Unsubscribed(Harness.Live);
+        feed.Complete(feed.LastSnapshot(Harness.Live), 1);
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        feed.LiveMessage(1, Harness.Live, TimeSpan.Zero);
+        var handled = feed.Clock.GetUtcNow();
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+
+        feed.Machine.ChannelLost(1);
+        feed.Machine.ChannelReopened(1);
+
+        Assert.Equal(handled, feed.LastSnapshot(Harness.Live).After);
+    }
+
+    [Fact]
+    public void ADeliveryTakenInTheMillisecondOfACompletionCountsAsTakenBeforeIt()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.Clock.Advance(TimeSpan.FromSeconds(5));
+        feed.LiveMessage(1, Harness.Live, TimeSpan.Zero);
+        var handled = feed.Clock.GetUtcNow();
+        feed.Clock.Advance(TimeSpan.FromSeconds(3));
+        feed.Unsubscribed(Harness.Live);
+        feed.Complete(feed.LastSnapshot(Harness.Live), 1);
+        feed.LiveMessage(1, Harness.Live, TimeSpan.FromSeconds(3));
+
+        feed.Machine.ChannelLost(1);
+        feed.Machine.ChannelReopened(1);
+
+        Assert.Equal(handled, feed.LastSnapshot(Harness.Live).After);
+    }
+
+    [Fact]
+    public void AQueueLostAfterMoreThanEightCompletionsStillAsksFromTheCheckpointBeforeTheFirst()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.Clock.Advance(TimeSpan.FromSeconds(5));
+        feed.LiveMessage(1, Harness.Live, TimeSpan.Zero);
+        var handled = feed.Clock.GetUtcNow();
+        for (int completion = 0; completion < 10; completion++)
+        {
+            feed.Clock.Advance(TimeSpan.FromSeconds(1));
+            feed.Alive(Harness.Live);
+            feed.Unsubscribed(Harness.Live);
+            feed.Complete(feed.LastSnapshot(Harness.Live), 1);
+        }
+
+        feed.Machine.ChannelLost(1);
+        feed.Machine.ChannelReopened(1);
+
+        Assert.Equal(12, feed.Snapshots(Harness.Live).Count);
+        Assert.Equal(handled, feed.LastSnapshot(Harness.Live).After);
     }
 
     [Fact]
@@ -1125,4 +2595,65 @@ public class RecoveryMachineTest
     /// <summary>An alive of the live producer, stamped <c>lead</c> and marked <c>markedLead</c> ahead of the SDK's clock.</summary>
     private static void AheadAlive(Harness feed, long lead, long markedLead, bool subscribed)
         => feed.Machine.Alive(Harness.Live, feed.Now() + lead, feed.Now() + markedLead, feed.FeedClock.Stamp(), subscribed);
+
+    /// <summary>An alive of the live producer, on the SDK's clock, received <paramref name="delay"/> after it was stamped.</summary>
+    private static void DelayedAlive(Harness feed, long delay, bool subscribed)
+        => feed.Machine.Alive(Harness.Live, feed.Now() - delay, feed.FeedClock.Stamp(), subscribed);
+
+    /// <summary>A high priority session 1 and a low priority session 2, started; the first recovery goes from a fixed time.</summary>
+    private static Harness SplitFeed()
+    {
+        var split = new Harness(Harness.WithInitialSnapshotInterval(TimeSpan.FromHours(1)));
+        split.Open(1, MessageInterest.HighPriorityMessages);
+        split.Open(new SessionInfo(2, MessageInterest.LowPriorityMessages, false));
+        split.Start();
+        return split;
+    }
+
+    /// <summary>
+    /// A high priority session 1 and two low priority sessions, 2 and 3, up past their first recoveries; both low
+    /// priority ones have taken a live message after live's last subscribed alive, then live says unsubscribed, and
+    /// its recovery is asked for and accepted.
+    /// </summary>
+    private static Harness SplitFeedWithTwoLowPrioritySessions(bool highClosed)
+    {
+        var split = new Harness();
+        split.Open(1, MessageInterest.HighPriorityMessages);
+        split.Open(new SessionInfo(2, MessageInterest.LowPriorityMessages, false));
+        split.Open(new SessionInfo(3, MessageInterest.LowPriorityMessages, false));
+        split.Start();
+        split.BothUp(1);
+        split.RunWithAlives(TimeSpan.FromSeconds(40));
+        if (highClosed)
+        {
+            split.Close(1);
+        }
+
+        split.Clock.Advance(TimeSpan.FromSeconds(5));
+        split.LiveMessage(2, Harness.Live, TimeSpan.Zero);
+        split.LiveMessage(3, Harness.Live, TimeSpan.Zero);
+        split.Unsubscribed(Harness.Live);
+        split.Accept(split.LastSnapshot(Harness.Live));
+        return split;
+    }
+
+    /// <summary>
+    /// Live's first recovery completed on the high priority marker, and eight more after it, while the low priority
+    /// session is still behind the first one's payload: the machine remembers the last eight only.
+    /// </summary>
+    private static IOutbox.Call.Snapshot LiveRecoveredNineTimesWhileTheLowPrioritySessionIsBehindTheFirst(Harness split)
+    {
+        split.BothUp(1);
+        var first = split.LastSnapshot(Harness.Live);
+        for (int more = 0; more < 8; more++)
+        {
+            split.Machine.ChannelLost(1);
+            split.Machine.ChannelReopened(1);
+            split.Complete(split.LastSnapshot(Harness.Live), 1);
+        }
+
+        Assert.Equal(9, split.Snapshots(Harness.Live).Count);
+        Assert.False(split.Producers.IsProducerDown(Harness.Live));
+        return first;
+    }
 }

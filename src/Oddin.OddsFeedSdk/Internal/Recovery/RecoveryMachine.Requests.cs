@@ -114,14 +114,14 @@ internal sealed partial class RecoveryMachine
                && Receivers(track) > 0
                && AliveRecent(track, mono)
                && !track.AwaitsAlive
-               // later (recovery-2): a session whose channel is lost holds the request back
+               && !AwaitsChannel(track)
                && mono >= track.RetryAt;
     }
 
     private void Request(Track track, long mono)
     {
         // later (recovery-6): downWhileResetting(track)
-        // later (recovery-2): downWhileDropped(track)
+        DownWhileDropped(track);
         // later (recovery-5): a lane on time again hands its late start to the recovery
         long wall = Wall();
         long gapStart = OldestGap(track);
@@ -202,8 +202,14 @@ internal sealed partial class RecoveryMachine
         // a snapshot complete a session saw says all the recovery sent is published: see Lane.owed
         long start = RecoveryStart(track, active);
         bool marked = active.Seen.Count > 0;
-        Remember(track.FinishedList, new Finished(active.RequestId, active.Seq, start, active.After, marked));
-        // later (recovery-2): forget the discards of the forgotten recovery
+        Finished? forgotten = Remember(
+            track.FinishedList,
+            new Finished(active.RequestId, active.Seq, start, active.After, active.Discarded, marked));
+        if (forgotten != null)
+        {
+            ForgetDiscards(track, forgotten);
+        }
+
         // later (recovery-5): where the producer's own gap this completion closes began, for a late lane
         if (track.ProducerGap != null && track.ProducerGap.Seq <= active.Covers)
         {
@@ -223,7 +229,8 @@ internal sealed partial class RecoveryMachine
 
             if (lane != null && active.Seen.Contains(session.Info.Id()))
             {
-                // later (recovery-5): jump(lane, mono)
+                // later (recovery-5): where the gap this completion closes began, for a late lane
+                AddJump(lane, mono);
                 // the snapshot is as of the request, and what came after was in the queue before it
                 lane.Checkpoint = Math.Max(lane.Checkpoint, active.PointAt);
                 // and so was everything an earlier recovery sent
@@ -241,23 +248,50 @@ internal sealed partial class RecoveryMachine
         // later (recovery-4): track.refused = false; track.rejections = 0
         track.RetryAt = 0;
         // later (recovery-3): track.capSpentAt = 0
-        // later (recovery-2): a recovery every awaited session discarded delivered nothing
-        _counters.IncrementCompleted();
-        track.EverRecovered = true;
-        if (active.After == 0 && _producers.FullSnapshotAtStart(track.Id))
+        bool delivered = !active.TookOut;
+        if (!delivered)
         {
-            // only a full snapshot pays what a refused start owed
-            _producers.ClearFullSnapshotAtStart(track.Id);
+            foreach (int id in active.Seen)
+            {
+                if (_sessions.ContainsKey(id))
+                {
+                    delivered = true;
+                    break;
+                }
+            }
         }
 
-        _log.Completed(active.RequestId, track.Id, mono - active.IssuedMono, active.Causes);
+        if (delivered)
+        {
+            _counters.IncrementCompleted();
+            track.EverRecovered = true;
+            if (active.After == 0 && _producers.FullSnapshotAtStart(track.Id))
+            {
+                // only a full snapshot pays what a refused start owed
+                _producers.ClearFullSnapshotAtStart(track.Id);
+            }
+
+            _log.Completed(active.RequestId, track.Id, mono - active.IssuedMono, active.Causes);
+        }
+        else
+        {
+            _counters.IncrementAbandoned();
+            _log.EndedNotDelivered(active.RequestId, track.Id, active.Causes);
+        }
+
         if (HasDownGaps(track))
         {
             MaybeRequest(track, mono);
         }
-        else
+        else if (delivered)
         {
             BringUp(track, StatusCause.RecoveryCompleted);
+        }
+        else
+        {
+            // it delivered nothing: up only for nothing missing, as when the last session closes, so not before the
+            // producer's first recovery
+            UpIfNothingMissing(track);
         }
     }
 

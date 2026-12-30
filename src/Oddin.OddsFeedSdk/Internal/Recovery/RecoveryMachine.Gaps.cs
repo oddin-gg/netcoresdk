@@ -566,4 +566,399 @@ internal sealed partial class RecoveryMachine
 
     private static long Corrected(Track track, long offset, Stamp at)
         => track.LastAliveAt == 0 ? offset : ClockOffset.Corrected(offset, track.Skew, at);
+
+    // ---- lost queues and discarded recoveries
+
+    /// <summary>
+    /// The session's queue lost what it held: it misses everything after its checkpoints, or after
+    /// where a recovery began whose messages it may still have held, and a recovery or event recovery
+    /// that waited for its snapshot complete will not see it. <paramref name="ended"/> is the epoch of the
+    /// queue lost, 0 for one not named.
+    /// </summary>
+    private void QueueLost(SessionState session, StatusCause cause, long mono, long askedUpTo, long ended)
+    {
+        foreach (var entry in session.Lanes)
+        {
+            Lose(TrackOf(entry.Key), session, entry.Value, ended);
+        }
+
+        foreach (long producerId in session.Lanes.Keys)
+        {
+            MarkDown(TrackOf(producerId), cause);
+        }
+
+        NotSeen(session, mono, askedUpTo);
+    }
+
+    /// <summary>
+    /// Where a lane's gap starts when its session's queue lost what it held: at its checkpoint, or
+    /// earlier where a recovery began whose messages the queue may still have held. A session takes
+    /// everything a recovery sent before the recovery's snapshot complete, so one that saw it, or that
+    /// the recovery in flight waits for, needs nothing more: the recovery in flight is given up for it,
+    /// and the gaps it covers stay open. A session that sees no snapshot complete - one opened after the
+    /// recovery was asked for, or one taken out of it - may hold what the
+    /// recovery in flight has sent so far, and what a completed one sent until it has taken something
+    /// the producer sent after: see <see cref="Lane.OwedMessages"/>. What it held of them goes with the
+    /// queue, so its gap goes back to where they began, a lost connection's and a reset's as a lost
+    /// channel's; a later live message it took moved its checkpoint past that start, and says nothing of
+    /// them. Once its checkpoint has passed what the last of them owes, a loss starts at the checkpoint
+    /// again.
+    /// </summary>
+    private static long LostFrom(Track track, SessionState session, Lane lane)
+    {
+        long from = LossStart(session, lane);
+        Active? active = track.ActiveRecovery;
+        if (active != null && !active.Awaited.Contains(session.Info.Id()))
+        {
+            from = Math.Min(from, RecoveryStart(track, active));
+        }
+
+        return from;
+    }
+
+    /// <summary>
+    /// What the recoveries whose messages a lost queue may have held asked from, each: one that asks for
+    /// them again asks from no later than the earliest still inside the window.
+    /// </summary>
+    private static Starts LostAsked(Track track, SessionState session, Lane lane)
+    {
+        Starts asked = LaneAsked(lane);
+        Active? active = track.ActiveRecovery;
+        if (active != null && !active.Awaited.Contains(session.Info.Id()))
+        {
+            asked = asked.With(active.After);
+        }
+
+        return asked;
+    }
+
+    /// <summary>
+    /// Where a loss of the session's queue opens the lane's gap: the lane's start (<see cref="LaneStart"/>),
+    /// where it was late from included, or earlier where what the loss drops itself starts (<see cref="DropStart"/>).
+    /// </summary>
+    private static long LossStart(SessionState session, Lane lane)
+        => Math.Min(LaneStart(lane), DropStart(session, lane));
+
+    /// <summary>
+    /// Where what a loss of the session's queue drops itself starts: where the lane's queue held from at
+    /// the first delivery the session took and the machine has not handled yet, or at the lane's own last
+    /// take, completions since accounted for (<see cref="StartAt"/>). A late start before it is where the
+    /// queue's limit may have dropped messages already: they are gone, or were delivered, whatever happens
+    /// to the queue now. The safety net checks its reset's window against this point, so that the recovery
+    /// after the reset can repeat what the reset drops; the recovery starts at the lane's gap, clamped to
+    /// the window, all the same.
+    /// </summary>
+    private static long DropStart(SessionState session, Lane lane)
+    {
+        long at = lane.LastAt != 0 ? Math.Min(session.Settled, lane.LastAt) : session.Settled;
+        return StartAt(lane, at);
+    }
+
+    /// <summary>
+    /// Where the lane's queue held from when it took a delivery at <paramref name="taken"/>, on the
+    /// monotonic clock: the checkpoint it had then (<see cref="CheckpointAt"/>), or earlier where the
+    /// completed recoveries began that it may still hold, while it may (<see cref="HeldFrom"/>): what a
+    /// queue length limit drops of a late lane may be their messages too.
+    /// </summary>
+    private static long StartAt(Lane lane, long taken)
+    {
+        long from = CheckpointAt(lane, taken);
+        Owed? owed = lane.OwedMessages;
+        return owed != null && Owes(lane) ? Math.Min(from, owed.From) : from;
+    }
+
+    /// <summary>
+    /// The checkpoint the lane had when it took a delivery at <paramref name="taken"/>, on the monotonic
+    /// clock, as far as the completions since moved it: the one the earliest completion not before
+    /// <paramref name="taken"/> moved on from, since a checkpoint only moves on. A completion in the same
+    /// millisecond counts as after the take, which the clock cannot tell apart: the start is then the
+    /// earlier one, which repeats what the lane had finished and skips nothing.
+    /// </summary>
+    private static long CheckpointAt(Lane lane, long taken)
+    {
+        foreach (Jump jump in lane.Jumps)
+        {
+            if (taken <= jump.At)
+            {
+                return Math.Min(lane.Checkpoint, jump.From);
+            }
+        }
+
+        return lane.Checkpoint;
+    }
+
+    /// <summary>
+    /// A completion at <paramref name="at"/>, on the monotonic clock, moves the lane's checkpoint on from
+    /// where it is now: a delivery taken before it and handled after it started from there. Beyond
+    /// <see cref="MaxJumps"/> the two oldest are joined, the earlier checkpoint with the later time: a
+    /// delivery taken between them starts further back, which repeats what it had finished, and never skips
+    /// what it had not.
+    /// </summary>
+    private static void AddJump(Lane lane, long at)
+    {
+        List<Jump> jumps = lane.Jumps;
+        jumps.Add(new Jump(at, lane.Checkpoint));
+        if (jumps.Count > MaxJumps)
+        {
+            Jump first = jumps[0];
+            jumps.RemoveAt(0);
+            jumps[0] = new Jump(jumps[0].At, first.From);
+        }
+    }
+
+    /// <summary>The lane's queue is gone: where it was late from, its last take and its age were that queue's.</summary>
+    private static void ForgetLateness(Lane lane)
+    {
+        // later (recovery-5): the lane's late start, its repeat, what it asked and whether it is genuine
+        lane.LastAt = 0;
+        // later (recovery-6): lane.Age = UnknownAge
+    }
+
+    /// <summary>
+    /// The lane's queue lost what it held: its gap joins one from <see cref="LostFrom"/>. A recovery whose
+    /// start the gap now reaches back to - whether from this loss or from where a reset handed over earlier
+    /// fixed it - counts as discarded by the session, as when its dispatcher tells so: what it may have
+    /// discarded of it from the queue that went, told only now, asks for nothing the gap does not already
+    /// ask for. The gap takes where the lane was late from with it; what the lane took, and how old, was of
+    /// the queue that is gone - unless it took a delivery of a later queue already, handled before the loss -
+    /// so the new one has none yet, and a lane that has taken nothing counts as on time.
+    /// </summary>
+    /// <param name="track">the producer of the lane.</param>
+    /// <param name="session">the session whose queue lost what it held.</param>
+    /// <param name="lane">the session's lane of the producer.</param>
+    /// <param name="ended">the epoch of the queue lost, 0 for one not named</param>
+    private void Lose(Track track, SessionState session, Lane lane, long ended)
+    {
+        int id = session.Info.Id();
+        Active? active = track.ActiveRecovery;
+        Gap gap = OpenGap(track, lane.LaneGap, LostFrom(track, session, lane));
+        // later (recovery-5): RepeatInto(gap, lane)
+        gap.Asked = gap.Asked.With(LostAsked(track, session, lane));
+        if (active != null && active.Awaited.Contains(id) && !active.Seen.Contains(id))
+        {
+            // the recovery waits for this session's snapshot complete, which went with its queue: it is given up next
+            // (notSeen), and the gap asks for it again from where it asked, as askedAgainFrom has the gaps it covers
+            // do; this one is numbered anew, so it is not among them
+            gap.Asked = gap.Asked.With(active.After);
+        }
+
+        lane.LaneGap = gap;
+        // later (recovery-6): lane.Above = false
+        if (ended == 0 || lane.EvidenceEpoch <= ended)
+        {
+            ForgetLateness(lane);
+        }
+
+        long start = RequestStart(gap);
+        if (active != null && !active.Awaited.Contains(id) && start <= RecoveryStart(track, active))
+        {
+            active.Discarded.Add(id);
+        }
+
+        foreach (Finished finished in track.FinishedList)
+        {
+            if (start <= finished.From)
+            {
+                finished.Discarded.Add(id);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The session will not see the snapshot completes it has not seen yet: the recoveries and event
+    /// recoveries waiting for them are given up, and asked for again as far as anything is missing.
+    /// </summary>
+    /// <param name="session">the session that will see no more snapshot completes.</param>
+    /// <param name="mono">the monotonic clock now.</param>
+    /// <param name="askedUpTo">
+    /// the recoveries asked for up to this request in the order sent are given up as well, those the
+    /// session did not wait for included: what they sent went with its queue, and one that stays in
+    /// flight holds back the recovery that repeats it. 0 for none.
+    /// </param>
+    private void NotSeen(SessionState session, long mono, long askedUpTo)
+    {
+        int id = session.Info.Id();
+        // later (recovery-7): GiveUpEvents(id)
+        foreach (long producerId in session.Lanes.Keys)
+        {
+            Track track = TrackOf(producerId);
+            Active? active = track.ActiveRecovery;
+            if (active != null)
+            {
+                if (active.Awaited.Contains(id) && !active.Seen.Contains(id))
+                {
+                    GiveUp(track, mono, "its snapshot went with session " + id + "'s queue");
+                }
+
+                // later (recovery-6): else if (active.Seq <= askedUpTo) give up what went with the reset's queue
+            }
+
+            MaybeRequest(track, mono);
+        }
+    }
+
+    /// <summary>
+    /// A producer with a gap that stands for a recovery a session discarded is down for it, with its own cause,
+    /// once it can be told: it was disabled when the gap opened, or it came up meanwhile. A processing delay
+    /// does not lift it.
+    /// </summary>
+    private void DownWhileDropped(Track track)
+    {
+        if ((!track.Down || track.Cause == StatusCause.ProcessingDelay) && HasDroppedGap(track))
+        {
+            MarkDown(track, StatusCause.RecoveryDiscarded);
+        }
+    }
+
+    private bool HasDroppedGap(Track track)
+    {
+        foreach (SessionState session in _sessions.Values)
+        {
+            Lane? lane = session.Lanes.GetValueOrDefault(track.Id);
+            if (lane != null && lane.LaneGap != null && lane.LaneGap.Dropped)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// The session leaves the recovery: it has the gap that asks for the recovery again, and the recovery no
+    /// longer waits for its snapshot complete. A marker of the session that follows is ignored, as it is no
+    /// awaited session; a lost channel gives nothing up for it, as the recovery awaits nothing of it, and
+    /// merges its loss into the gap; its checkpoint does not move; and a reset of its own that asked for the
+    /// recovery is cancelled, as when it has what the recovery sent. The producer is down for the gap, with
+    /// its own cause. When it was the last session awaited the recovery ends as it does when the last one
+    /// closes, and counts no failure: the gap, which no recovery in flight covers, asks again.
+    /// </summary>
+    private void TakeOutOfRecovery(Track track, Active active, SessionState session)
+    {
+        long mono = Mono();
+        RetryWhatWasDropped(track, session, RecoveryStart(track, active), Starts.Of(active.After));
+        active.Awaited.Remove(session.Info.Id());
+        active.TookOut = true;
+        // later (recovery-6): cancel the session's reset that asked for this recovery
+        DownWhileDropped(track);
+        _log.TakenOutOfRecovery(active.RequestId, track.Id, session.Info.Id());
+        if (track.ActiveRecovery == active
+            && active.Seen.IsSupersetOf(active.Awaited)
+            && (active.Accepted || active.Seen.Count > 0))
+        {
+            Complete(track, active, mono);
+        }
+    }
+
+    /// <summary>
+    /// The session's lane has a gap that asks for the recovery again: from the earliest of where the recovery
+    /// started, where the producer's gap started when the recovery covered it, and where the lane's own gap
+    /// started, which a recovery that was asked for with a window's clamp may have moved on. The gap is merged
+    /// with the lane's, so the earlier start is kept, and it has a new number, later than anything the recovery
+    /// covers, so it stays open when the recovery ends. A mark of a reset not made yet is cleared: the gap
+    /// stands for a recovery that is missing now. A recovery that was a full snapshot asks for one again
+    /// (<see cref="Gap.Asked"/>): the gap keeps the start of what is outstanding, which the resume point
+    /// published for it counts from, and the request asks for a full snapshot whatever that start is.
+    /// </summary>
+    private void RetryWhatWasDropped(Track track, SessionState session, long from, Starts asked)
+    {
+        Lane lane = session.Lanes[track.Id];
+        Gap gap = OpenGap(track, lane.LaneGap, from);
+        gap.Dropped = true;
+        gap.Asked = gap.Asked.With(asked);
+        lane.LaneGap = gap;
+    }
+
+    /// <summary>
+    /// A discard told of a recovery the session's gap already asks for again, after its own first telling or
+    /// after a lost queue went back to where the recovery began: the gap is not renumbered, so the retry
+    /// already asked for still covers it, but it stands for a discarded recovery while it reaches back to the
+    /// recovery's start, and the producer is down for it - after the loss of a disabled producer's queue, which
+    /// put nothing down, once it is enabled.
+    /// </summary>
+    private static void DroppedAgain(Track track, SessionState session, long from)
+    {
+        Gap? gap = session.Lanes[track.Id].LaneGap;
+        if (gap != null && RequestStart(gap) <= from)
+        {
+            gap.Dropped = true;
+        }
+    }
+
+    /// <summary>
+    /// A session that takes no snapshot completes discarded a message of a recovery of the producer the actor
+    /// asked for and the machine no longer remembers: a completed recovery that left the last eight, or a
+    /// request that ended without completing, which the machine cannot tell from it once it has forgotten
+    /// them. While the lane may still hold what a completed recovery sent (<see cref="Owes"/>), the request may
+    /// be one of those, and the lane gets the gap from where its queue may hold them from
+    /// (<see cref="HeldFrom"/>), as for a completed recovery the machine remembers; the cost when it was none
+    /// of them is one recovery more. Once per request among the lane's last eight such, so one told again asks
+    /// for nothing the gap does not ask for; a completed recovery whose discard the lane told while the machine
+    /// remembered it is among them once it is forgotten. A lane that has passed what every completed recovery
+    /// sent holds none of their messages any more: the request was none of them.
+    /// </summary>
+    private void ForgottenDiscarded(Track track, SessionState session, long requestId)
+    {
+        Lane lane = session.Lanes[track.Id];
+        if (!Owes(lane))
+        {
+            return;
+        }
+
+        long from = HeldFrom(lane);
+        if (lane.ForgottenDiscards.Contains(requestId))
+        {
+            DroppedAgain(track, session, from);
+            DownWhileDropped(track);
+            return;
+        }
+
+        RememberDiscard(lane.ForgottenDiscards, requestId);
+        RetryWhatWasDropped(track, session, from, HeldAsked(lane));
+        DownWhileDropped(track);
+        MaybeRequest(track, Mono());
+    }
+
+    /// <summary>
+    /// A completed recovery the machine forgets: the sessions whose discard of it was told already, or that
+    /// lost their queue back to where it began, keep its request id among their forgotten discards, so the
+    /// discard told again once it is forgotten asks for nothing the lane's gap does not already ask for (see
+    /// <see cref="ForgottenDiscarded"/>), as it asked for nothing while it was remembered.
+    /// </summary>
+    private void ForgetDiscards(Track track, Finished forgotten)
+    {
+        foreach (int id in forgotten.Discarded)
+        {
+            SessionState? session = _sessions.GetValueOrDefault(id);
+            Lane? lane = session?.Lanes.GetValueOrDefault(track.Id);
+            if (lane != null && !lane.ForgottenDiscards.Contains(forgotten.RequestId))
+            {
+                RememberDiscard(lane.ForgottenDiscards, forgotten.RequestId);
+            }
+        }
+    }
+
+    /// <summary>Remembers <paramref name="one"/> first, keeping at most <see cref="EndedRemembered"/>.</summary>
+    private static void RememberDiscard(LinkedList<long> remembered, long one)
+    {
+        remembered.AddFirst(one);
+        if (remembered.Count > EndedRemembered)
+        {
+            remembered.RemoveLast();
+        }
+    }
+
+    /// <summary>Whether the producer's ended recoveries still remember this request id.</summary>
+    private static bool HasEnded(Track track, long requestId)
+    {
+        foreach (Ended one in track.EndedList)
+        {
+            if (one.RequestId == requestId)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 }

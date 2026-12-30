@@ -150,6 +150,24 @@ internal sealed partial class RecoveryMachine
         return Enabled(track) && _producers.EnabledStillIn(track.Id, track.StateEpoch);
     }
 
+    /// <summary>
+    /// Whether a session that receives the producer has no bound queue to send to yet: its reset is
+    /// with the transport, or its lost channel has not been opened again.
+    /// </summary>
+    private bool AwaitsChannel(Track track)
+    {
+        foreach (SessionState session in _sessions.Values)
+        {
+            // later (recovery-6): || session.Underway != 0
+            if (session.Lost && session.Lanes.ContainsKey(track.Id))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private int Receivers(Track track)
     {
         int receivers = 0;

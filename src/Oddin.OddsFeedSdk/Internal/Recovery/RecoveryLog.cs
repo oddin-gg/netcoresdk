@@ -37,12 +37,35 @@ internal sealed partial class RecoveryLog
     [LoggerMessage(EventId = 12, Level = LogLevel.Warning, Message = "A fact about producer {ProducerId}, which the producer list does not have, is ignored, {Unknown} so far")]
     internal partial void UnknownProducer(long producerId, long unknown);
 
+    [LoggerMessage(EventId = 13, Level = LogLevel.Information, Message = "Recovery {RequestId} of producer {ProducerId} ended, for {Causes}: every session it waited for discarded what it sent while the producer was disabled")]
+    private static partial void LogEndedNotDelivered(ILogger logger, long requestId, long producerId, string causes);
+
+    [LoggerMessage(EventId = 14, Level = LogLevel.Information, Message = "Recovery {RequestId} of producer {ProducerId} did not reach session {Session}: the producer was disabled while it arrived; asked for again once it is enabled")]
+    private static partial void LogTakenOutOfRecovery(ILogger logger, long requestId, long producerId, int session);
+
     internal void Completed(long requestId, long producerId, long millis, SortedSet<StatusCause> causes)
     {
         if (_logger.IsEnabled(LogLevel.Information))
         {
             string text = CausesText(causes);
             LogCompleted(_logger, requestId, producerId, millis, text);
+        }
+    }
+
+    internal void EndedNotDelivered(long requestId, long producerId, SortedSet<StatusCause> causes)
+    {
+        if (_logger.IsEnabled(LogLevel.Information))
+        {
+            string text = CausesText(causes);
+            LogEndedNotDelivered(_logger, requestId, producerId, text);
+        }
+    }
+
+    internal void TakenOutOfRecovery(long requestId, long producerId, int session)
+    {
+        if (_logger.IsEnabled(LogLevel.Information))
+        {
+            LogTakenOutOfRecovery(_logger, requestId, producerId, session);
         }
     }
 
