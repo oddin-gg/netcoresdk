@@ -24,7 +24,7 @@ internal sealed partial class RecoveryActor
                     {
                         if (held is Fact.RecoverEvent recover && recover.Reply is not null)
                         {
-                            Replies.Complete(recover.Reply, null);
+                            Answer(recover.Reply, null);
                         }
                     }
                     else
@@ -40,11 +40,14 @@ internal sealed partial class RecoveryActor
                 long now = _clock.MonoNanos();
                 if (now - nextTick >= 0)
                 {
+                    // read before the drain counts what waits: whatever came by then is handled before the tick,
+                    // so a stall, wherever in the turn, is never taken for the producer's silence
+                    long at = _clock.MonoMillis();
                     DrainEssential();
                     if (!_closed)
                     {
                         // the drain leaves the alives of a closed actor, so the tick would take them for silence
-                        Handle(new Fact.Tick());
+                        Handle(new Fact.Tick(at));
                     }
 
                     nextTick = now + _tickNanos;
@@ -125,7 +128,7 @@ internal sealed partial class RecoveryActor
                 if (fact is Fact.RecoverEvent recover && recover.Reply is not null)
                 {
                     // taken from the queue the close drains: answered here instead
-                    Replies.Complete(recover.Reply, null);
+                    Answer(recover.Reply, null);
                 }
 
                 break;
@@ -273,7 +276,7 @@ internal sealed partial class RecoveryActor
                         // later (recovery-7): the machine answers event recoveries
                         if (recover.Reply is not null)
                         {
-                            Replies.Complete(recover.Reply, null);
+                            Answer(recover.Reply, null);
                         }
 
                         throw;
@@ -301,8 +304,8 @@ internal sealed partial class RecoveryActor
                     }
 
                     break;
-                case Fact.Tick:
-                    _machine.Tick();
+                case Fact.Tick tick:
+                    _machine.Tick(tick.At);
                     break;
                 case Fact.Closing:
                     _machine.Closing();

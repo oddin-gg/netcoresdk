@@ -56,6 +56,7 @@ public class RecoveryMachineEntryPointsTests
         ("Answered", new[] { typeof(long), typeof(RequestOutcome) }),
         ("RecoverEvent", new[] { typeof(long), typeof(URN), typeof(bool), typeof(TaskCompletionSource<long?>) }),
         ("PendingCompletions", Type.EmptyTypes),
+        ("Tick", new[] { typeof(long) }),
         ("Tick", Type.EmptyTypes),
         ("Edge", new[] { typeof(long) }),
         ("PublishResumePoints", Type.EmptyTypes),

@@ -441,9 +441,11 @@ internal sealed partial class RecoveryMachine
     /// The clock moved on: recoveries time out, producers without alives go down, recoveries waiting
     /// for their backoff go out, and event recoveries expire.
     /// </summary>
-    internal void Tick()
+    internal void Tick() => Tick(Mono());
+
+    /// <summary>As above, as of <paramref name="mono"/>: an alive received since is ahead of it, and no silence.</summary>
+    internal void Tick(long mono)
     {
-        long mono = Mono();
         // later (recovery-6): cancelResetsWaitingForDisabledProducers(mono)
         // later (recovery-6): stopLaggingIfCaughtUp for every session
         foreach (Track track in _tracks.Values)

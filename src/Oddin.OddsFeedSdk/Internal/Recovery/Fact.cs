@@ -75,7 +75,11 @@ internal abstract record Fact
     /// </summary>
     internal sealed record StateChanged(long ProducerId, bool Enabled, long EnableEpoch, Stamp At) : Fact;
 
-    internal sealed record Tick() : Fact;
+    /// <summary>
+    /// The time to look at the deadlines, as it was at <see cref="At"/>, in milliseconds of the monotonic
+    /// clock: read before the actor took the facts that waited, so none that came by then is missed.
+    /// </summary>
+    internal sealed record Tick(long At) : Fact;
 
     /// <summary>The feed has begun to close.</summary>
     internal sealed record Closing() : Fact;

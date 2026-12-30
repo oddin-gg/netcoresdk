@@ -95,10 +95,10 @@ internal sealed partial class RecoveryActor
         }
 
         public void Reply(TaskCompletionSource<long?> reply, long? requestId)
-            => Replies.Complete(reply, requestId);
+            => _actor.Answer(reply, requestId);
 
         public void Fail(TaskCompletionSource<long?> reply, Exception failure)
-            => Replies.Fail(reply, failure);
+            => _actor.TrackTask(Task.Run(() => reply.TrySetException(failure)));
 
         /// <summary>On a worker: the call, then its answer back to the actor, whatever came of it.</summary>
         private async Task SendAsync(IOutbox.Call call, CancellationTokenSource cancellation)
@@ -125,20 +125,5 @@ internal sealed partial class RecoveryActor
             ((ICollection<KeyValuePair<long, CancellationTokenSource>>)_calls).Remove(
                 new KeyValuePair<long, CancellationTokenSource>(requestId, cancellation));
         }
-    }
-
-    /// <summary>
-    /// Completes callers' tasks on the thread pool, each in a work item of its own, never on the
-    /// actor's thread, so what one caller chains to its task cannot hold up another's reply, nor the
-    /// actor. The order in which separate callers hear their replies is therefore not defined,
-    /// whatever order the machine handed them over in.
-    /// </summary>
-    private static class Replies
-    {
-        internal static void Complete(TaskCompletionSource<long?> reply, long? requestId)
-            => ThreadPool.UnsafeQueueUserWorkItem(_ => reply.TrySetResult(requestId), null);
-
-        internal static void Fail(TaskCompletionSource<long?> reply, Exception failure)
-            => ThreadPool.UnsafeQueueUserWorkItem(_ => reply.TrySetException(failure), null);
     }
 }
