@@ -337,11 +337,21 @@ internal sealed partial class RecoveryActor
             return;
         }
 
-        // read before the transport opens, so before anything it delivers: what a producer disabled by then
-        // sends is dropped after this, however late the actor handles the start
-        PostEssential(new Fact.Start(_clock.Stamp()));
-        // without the caller's execution context, which the thread would hold for as long as the feed lives
-        _thread.UnsafeStart();
+        try
+        {
+            // read before the transport opens, so before anything it delivers: what a producer disabled by then
+            // sends is dropped after this, however late the actor handles the start
+            PostEssential(new Fact.Start(_clock.Stamp()));
+            // without the caller's execution context, which the thread would hold for as long as the feed lives
+            _thread.UnsafeStart();
+        }
+        catch
+        {
+            // no thread, the system refused it say: nobody else would end the actor, and its close would wait for ever
+            Stop();
+            Finish();
+            throw;
+        }
     }
 
     /// <summary>
@@ -502,7 +512,8 @@ internal sealed partial class RecoveryActor
     /// </summary>
     /// <remarks>
     /// Never started, the actor is ended here; started, its thread ends it as its loop ends. The
-    /// returned task completes when the loop has ended and every REST task and cancellation has ended.
+    /// returned task completes when the loop has ended, every reply is given, and every REST task and
+    /// cancellation has ended.
     /// A call that ignores its cancellation holds that task, not the actor; the caller has its own
     /// deadline.
     /// </remarks>
@@ -523,12 +534,18 @@ internal sealed partial class RecoveryActor
 
     /// <summary>
     /// A barrier a test awaits: it completes once the loop has done a turn that started after this
-    /// call and found nothing waiting, so everything posted before it was handled.
+    /// call and found nothing waiting, so everything posted before it was handled; at once when the loop
+    /// has ended.
     /// </summary>
     internal Task Barrier()
     {
         lock (_barrierLock)
         {
+            if (_loopEndedFlag)
+            {
+                return Task.CompletedTask;
+            }
+
             _barrier ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             _barrierRequested = true;
             Task task = _barrier.Task;
@@ -560,14 +577,14 @@ internal sealed partial class RecoveryActor
             _held = null;
             if (held is Fact.RecoverEvent heldRecover && heldRecover.Reply is not null)
             {
-                Replies.Complete(heldRecover.Reply, null);
+                Answer(heldRecover.Reply, null);
             }
 
             while (_control.Reader.TryRead(out Fact? waiting))
             {
                 if (waiting is Fact.RecoverEvent recover && recover.Reply is not null)
                 {
-                    Replies.Complete(recover.Reply, null);
+                    Answer(recover.Reply, null);
                 }
             }
 
@@ -583,9 +600,9 @@ internal sealed partial class RecoveryActor
             {
                 _barrier?.TrySetResult();
                 _barrier = null;
+                _loopEndedFlag = true;
             }
 
-            _loopEndedFlag = true;
             MarkLoopEnded();
         }
     }
@@ -617,6 +634,14 @@ internal sealed partial class RecoveryActor
             _closeTcs.TrySetResult();
         }
     }
+
+    /// <summary>
+    /// Completes a caller's task on the thread pool, never on the actor's thread, so what one caller
+    /// chains to its task cannot hold up another's reply, nor the actor. The order in which separate
+    /// callers hear their replies is therefore not defined, whatever order the machine handed them over in.
+    /// </summary>
+    private void Answer(TaskCompletionSource<long?> reply, long? requestId)
+        => TrackTask(Task.Run(() => reply.TrySetResult(requestId)));
 
     private void TrackTask(Task task)
     {

@@ -7,6 +7,7 @@ using Oddin.OddsFeedSdk.Internal.Producers;
 using Oddin.OddsFeedSdk.Internal.Recovery;
 using Oddin.OddsFeedSdk.Sessions;
 using Oddin.OddsFeedSdk.TestFakes;
+using Xunit;
 using ProducersType = Oddin.OddsFeedSdk.Internal.Producers.Producers;
 
 namespace Oddin.OddsFeedSdk.Tests.Internal.Recovery;
@@ -256,9 +257,23 @@ internal sealed class ActorHarness : IAsyncDisposable
         Actor.Up();
     }
 
-    /// <summary>Both producers brought up, each by its first recovery, on a session that takes snapshot completes.</summary>
+    /// <summary>
+    /// Both producers brought up, each by its first recovery, on a session that takes snapshot completes.
+    /// The answers of both calls are handled too, which a worker may post late, and nothing waits.
+    /// </summary>
     internal async Task BothUpAsync(ISessionFacts session, long behind = 0)
     {
+        var answered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int answers = 0;
+        Action<Fact> hook = Actor.BeforeHandle;
+        Actor.BeforeHandle = fact =>
+        {
+            hook(fact);
+            if (fact is Fact.Answered && ++answers == 2)
+            {
+                answered.TrySetResult();
+            }
+        };
         long now = Now();
         Actor.Alive(Harness.Pre, now - behind, Stamp.Of(now), true);
         Actor.Alive(Harness.Live, now - behind, Stamp.Of(now), true);
@@ -268,6 +283,43 @@ internal sealed class ActorHarness : IAsyncDisposable
         session.SnapshotComplete(second.ProducerId, second.RequestId);
         await Told.WaitForCauseAsync(Harness.Pre, false).OrHang("producer pre up");
         await Told.WaitForCauseAsync(Harness.Live, false).OrHang("producer live up");
+        await answered.Task.OrHang("both calls answered");
+        Actor.BeforeHandle = hook;
+        await Actor.Barrier().OrHang("everything handled");
+    }
+
+    /// <summary>Posts while the actor is held in a fact of its own, so it finds all of it at once.</summary>
+    internal async Task PostedTogetherAsync(Action posts)
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim(false);
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        bool held = false;
+        Action<Fact> hook = Actor.BeforeHandle;
+        Actor.BeforeHandle = fact =>
+        {
+            if (!held)
+            {
+                held = true;
+                entered.TrySetResult();
+                release.Wait(cancellation);
+            }
+
+            hook(fact);
+        };
+        Actor.Up();
+        await entered.Task.OrHang("the actor held");
+        try
+        {
+            posts();
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        await Actor.Barrier().OrHang("everything handled");
+        Actor.BeforeHandle = hook;
     }
 
     public async ValueTask DisposeAsync()

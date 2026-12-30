@@ -42,7 +42,6 @@ public class RecoveryActorLoopTests
         ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
         harness.StartUp();
         await harness.BothUpAsync(session);
-        await harness.Actor.Barrier().OrHang("the answers handled");
 
         // the loop is held in an essential fact while the clock moves, so the traffic is there when the tick is due
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -140,6 +139,49 @@ public class RecoveryActorLoopTests
     }
 
     /// <summary>
+    /// The actor stalls past the silence limit in the last facts before the tick, or as the tick begins, and
+    /// alives come meanwhile: the tick judges by the time before those facts, so the stall is no silence.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AStallRightBeforeTheTickIsNoSilence(bool inTheTick)
+    {
+        var clock = new HarnessClock(false);
+        RecoverySettings settings = Harness.Settings() with { Tick = TimeSpan.FromSeconds(1) };
+        await using var harness = new ActorHarness(settings, clock: clock);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        harness.StartUp();
+        await harness.BothUpAsync(session);
+        int told = harness.Told.Causes.Count;
+
+        // the sample makes the tick due and leaves one essential fact, which the drain before the tick takes
+        bool stalled = false;
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.Processed)
+            {
+                clock.Advance(TimeSpan.FromSeconds(1));
+                harness.Actor.Up();
+            }
+            else if (!stalled && (inTheTick ? fact is Fact.Tick : fact is Fact.Connection))
+            {
+                stalled = true;
+                clock.Advance(TimeSpan.FromSeconds(25));
+                long now = harness.Now();
+                harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+                harness.Actor.Alive(Harness.Live, now, Stamp.Of(now), true);
+            }
+        };
+        long start = harness.Now();
+        session.Processed(Harness.Pre, start, Stamp.Of(start), 0);
+        await harness.Actor.Barrier().OrHang("the stall over");
+
+        Assert.True(stalled);
+        Assert.Equal(told, harness.Told.Causes.Count);
+    }
+
+    /// <summary>
     /// A turn that closes the actor ends without its tick: the drain before the tick leaves the alives
     /// of a closed actor, and the tick would tell the listener of a silence there was not.
     /// </summary>
@@ -152,7 +194,6 @@ public class RecoveryActorLoopTests
         ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
         harness.StartUp();
         await harness.BothUpAsync(session);
-        await harness.Actor.Barrier().OrHang("the actor's settling");
         int told = -1;
         harness.Actor.BeforeHandle = fact =>
         {
@@ -192,14 +233,13 @@ public class RecoveryActorLoopTests
                 session.Processed(Harness.Pre, now, Stamp.Of(now), 0);
             }
         };
-        long start = harness.Now();
-        session.Processed(Harness.Pre, start, Stamp.Of(start), 0);
+        harness.Actor.Wake();
         await harness.Actor.Barrier().OrHang("the facts handled");
 
         int essentialAt = facts.FindIndex(fact => fact is Fact.ChannelReopened);
         int sampleAt = facts.FindIndex(fact => fact is Fact.Processed);
         Assert.True(essentialAt >= 0 && sampleAt > essentialAt, "the essential fact handled before the held sample");
-        Assert.Equal(2, facts.Count(fact => fact is Fact.Processed));
+        Assert.Single(facts.OfType<Fact.Processed>());
         Assert.Equal(0, harness.Actor.Counters().FactsDropped());
         Assert.Equal(0, harness.Actor.Pending());
     }
@@ -661,11 +701,13 @@ public class RecoveryActorLoopTests
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new ManualResetEventSlim(false);
         var cancellation = TestContext.Current.CancellationToken;
-        int once = 1;
+        // the request is posted by the hook too: posted from here, a poll begun before the hook could take it
+        Task<long?>? reply = null;
         harness.Actor.BeforeRequestPoll = () =>
         {
-            if (Interlocked.Exchange(ref once, 0) == 1)
+            if (reply == null)
             {
+                reply = harness.Actor.RecoverEvent(Harness.Pre, Harness.Match, false);
                 harness.Actor.Up();
             }
         };
@@ -677,14 +719,172 @@ public class RecoveryActorLoopTests
                 release.Wait(cancellation);
             }
         };
-        Task<long?> reply = harness.Actor.RecoverEvent(Harness.Pre, Harness.Match, false);
+        harness.Actor.Wake();
         await entered.Task.OrHang("the essential fact handled");
 
         Task close = harness.Actor.Close();
         release.Set();
         await close.OrHang("the close");
 
-        Assert.Null(await reply.OrHang("the held reply"));
+        Assert.Null(await reply!.OrHang("the held reply"));
+    }
+
+    /// <summary>The close comes between the look at the queue and the take, so the queue it answers has the request no more.</summary>
+    [Fact]
+    public async Task CloseAnswersARecoverEventTakenAsItCame()
+    {
+        await using var harness = new ActorHarness();
+        harness.Open(1, MessageInterest.AllMessages);
+        harness.StartUp();
+        await harness.Actor.Barrier().OrHang("the start handled");
+
+        Task<long?>? reply = null;
+        int waited = -1;
+        harness.Actor.BeforeRequestPoll = () =>
+        {
+            if (reply == null)
+            {
+                reply = harness.Actor.RecoverEvent(Harness.Pre, Harness.Match, false);
+                _ = harness.Actor.Close();
+                waited = harness.Actor.Pending();
+            }
+        };
+        harness.Actor.Wake();
+        await harness.Actor.Barrier().OrHang("the closing turn");
+        await harness.Actor.Close().OrHang("the close");
+
+        Assert.Equal(1, waited);
+        Assert.True(reply!.IsCompleted, "answered by the time the close completes");
+        Assert.Null(await reply);
+    }
+
+    /// <summary>
+    /// The reply of a caller whose continuation blocks is under way as the actor ends: the close waits
+    /// for it, so whoever awaited the close finds every event recovery answered.
+    /// </summary>
+    [Fact]
+    public async Task CloseWaitsForTheRepliesUnderWay()
+    {
+        await using var harness = new ActorHarness();
+        using var release = new ManualResetEventSlim(false);
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        Task<long?> reply = harness.Actor.RecoverEvent(Harness.Pre, Harness.Match, false);
+        Task chained = reply.ContinueWith(
+            _ => release.Wait(cancellation),
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            InlineScheduler.Instance);
+
+        // never started, so the actor is ended by the close itself, before it returns
+        Task close = await Task.Factory
+            .StartNew(harness.Actor.Close, cancellation, TaskCreationOptions.None, TaskScheduler.Default)
+            .OrHang("the actor's end");
+        await reply.OrHang("the reply");
+        Assert.False(close.IsCompleted, "closed with a reply under way");
+
+        release.Set();
+        await close.OrHang("the close");
+        await chained.OrHang("the chained continuation");
+    }
+
+    /// <summary>
+    /// A recovery given up ends its call: the call's own callbacks run off the actor, which goes on while
+    /// one of them blocks, and the close waits for them.
+    /// </summary>
+    [Fact]
+    public async Task AGivenUpRecoveryCancelsItsCallOffTheActor()
+    {
+        await using var harness = new ActorHarness();
+        harness.Open(1, MessageInterest.AllMessages);
+        using var release = new ManualResetEventSlim(false);
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        var cancelledOn = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ended = new TaskCompletionSource<RequestOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Requests.OnSend = (_, token) =>
+        {
+            token.Register(() =>
+            {
+                cancelledOn.TrySetResult(Thread.CurrentThread.Name);
+                release.Wait(cancellation);
+            });
+            return ended.Task;
+        };
+        harness.StartUp();
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+        await harness.Requests.NextAsync().OrHang("a request");
+        await harness.Actor.Barrier().OrHang("the request handled");
+
+        try
+        {
+            harness.Actor.Down("lost");
+
+            Assert.NotEqual("oddsfeed-recovery", await cancelledOn.Task.OrHang("the cancellation"));
+            await harness.Actor.Barrier().OrHang("the actor going on");
+            ended.SetResult(new RequestOutcome.Failed(null, "cancelled"));
+            Task close = harness.Actor.Close();
+            await harness.Actor.Barrier().OrHang("the loop's end");
+            Assert.False(close.IsCompleted, "closed with a cancellation under way");
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        await harness.Actor.Close().OrHang("the close");
+    }
+
+    [Fact]
+    public async Task AStartThatFailsEndsTheActorAndItsCloseCompletes()
+    {
+        var failing = new FailingTimeProvider(new HarnessClock(false));
+        await using var harness = new ActorHarness(clock: failing);
+        Task<long?> waiting = harness.Actor.RecoverEvent(Harness.Pre, Harness.Match, false);
+        failing.Broken = true;
+
+        Assert.Throws<InvalidOperationException>(harness.Actor.Start);
+
+        await harness.Actor.Close().OrHang("the close");
+        Assert.Null(await waiting.OrHang("the waiting reply"));
+        Assert.Null(await harness.Actor.RecoverEvent(Harness.Pre, Harness.Match, false).OrHang("the refused reply"));
+        Assert.False(harness.Actor.ThreadStarted());
+    }
+
+    [Fact]
+    public async Task ABarrierAfterTheEndCompletesAtOnce()
+    {
+        await using var harness = new ActorHarness();
+        harness.StartUp();
+        await harness.Actor.Close().OrHang("the close");
+
+        Assert.True(harness.Actor.Barrier().IsCompletedSuccessfully);
+    }
+
+    /// <summary>A discard waits once, however often it is told, and is handled again once it was taken.</summary>
+    [Fact]
+    public async Task ARepeatedDiscardIsQueuedOnceWhileItWaits()
+    {
+        await using var harness = new ActorHarness();
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        harness.StartUp();
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+        RecordedRequest request = await harness.Requests.NextAsync().OrHang("a request");
+        int handled = 0;
+        harness.Actor.BeforeHandle = fact => handled += fact is Fact.RecoveryDiscarded ? 1 : 0;
+
+        await harness.PostedTogetherAsync(() =>
+        {
+            for (int i = 0; i < 1_000; i++)
+            {
+                session.RecoveryDiscarded(Harness.Pre, request.RequestId);
+            }
+        });
+        Assert.Equal(1, handled);
+
+        session.RecoveryDiscarded(Harness.Pre, request.RequestId);
+        await harness.Actor.Barrier().OrHang("the later discard handled");
+        Assert.Equal(2, handled);
     }
 
     [Fact]

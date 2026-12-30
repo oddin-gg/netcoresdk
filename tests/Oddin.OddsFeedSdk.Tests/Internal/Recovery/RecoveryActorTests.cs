@@ -175,13 +175,15 @@ public class RecoveryActorTests
 
         // both sessions take a live message past what the first full snapshots owed, so the resume point
         // moves past the recovery's start; fresh alives keep the producers from going silent meanwhile
-        clock.Advance(TimeSpan.FromSeconds(400));
-        long later = harness.Now();
-        harness.Actor.Alive(Harness.Pre, later, Stamp.Of(later), true);
-        harness.Actor.Alive(Harness.Live, later, Stamp.Of(later), true);
-        high.Processed(Harness.Live, later, Stamp.Of(later), 0);
-        low.Processed(Harness.Live, later, Stamp.Of(later), 0);
-        await harness.Actor.Barrier().OrHang("the live messages handled");
+        await harness.PostedTogetherAsync(() =>
+        {
+            clock.Advance(TimeSpan.FromSeconds(400));
+            long later = harness.Now();
+            harness.Actor.Alive(Harness.Pre, later, Stamp.Of(later), true);
+            harness.Actor.Alive(Harness.Live, later, Stamp.Of(later), true);
+            high.Processed(Harness.Live, later, Stamp.Of(later), 0);
+            low.Processed(Harness.Live, later, Stamp.Of(later), 0);
+        });
         ProducerView held = harness.Producers.GetProducer(Harness.Live)!;
         Assert.NotEqual(recovery.After, held.GetTimestampForRecovery());
 
@@ -281,6 +283,25 @@ public class RecoveryActorTests
 
         Assert.Equal(StatusCause.ConnectionLost, down.Cause);
         Assert.Equal(1, harness.Actor.Counters().Abandoned());
+    }
+
+    [Fact]
+    public async Task AClosedFactEndsTheWaitForTheSessionsCompletion()
+    {
+        await using var harness = new ActorHarness();
+        ISessionFacts first = harness.Open(1, MessageInterest.AllMessages);
+        ISessionFacts second = harness.Open(2, MessageInterest.AllMessages);
+        harness.StartUp();
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+        RecordedRequest request = await harness.Requests.NextAsync().OrHang("a request");
+        first.SnapshotComplete(Harness.Pre, request.RequestId);
+        await harness.Actor.Barrier().OrHang("the first session's completion handled");
+        Assert.DoesNotContain(harness.Told.Causes, change => !change.Down);
+
+        second.Closed();
+
+        await harness.Told.WaitForCauseAsync(Harness.Pre, false).OrHang("producer pre up");
     }
 
     [Fact]
