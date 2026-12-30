@@ -20,6 +20,9 @@ CLASS_METHOD_RE = re.compile(rf"^{IDENT}\.{IDENT}$")
 DIGITS_RE = re.compile(r"^[0-9]+$")
 HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
 
+# In these packages every test method has its own row: a new Java test must not pass under the row of its class.
+METHOD_BY_METHOD = ("odds-feed:com.oddin.oddsfeedsdk.internal.recovery",)
+
 
 class Errors:
     def __init__(self) -> None:
@@ -467,6 +470,8 @@ def cmd_rules(root: Path, errors: Errors) -> dict[str, int]:
     for row in rows:
         if row.get("key_type") in ("class", "package"):
             test_keys = tests_for_row(row)
+            if any(package_key_of_test(tests[test_key]) in METHOD_BY_METHOD for test_key in test_keys):
+                errors.add(row["key"], f"{row['file']}:{row['line']}: this package is mapped method by method", "give each test method its own row")
             if not test_keys:
                 errors.add(row["key"], f"{row['file']}:{row['line']}: row matches no test in list.tsv", "remove the row")
             elif all(winning.get(test_key) is not row for test_key in test_keys):
