@@ -76,6 +76,7 @@ internal sealed class Harness
     internal Action OnReset = () => { };
 
     internal readonly RecoveryMachine Machine;
+    internal readonly IOutbox Outbox;
 
     private readonly List<Change> _held = new();
 
@@ -108,12 +109,12 @@ internal sealed class Harness
         FeedClock = split ? ClockType.Of(Clock) : ClockType.Following(Clock);
         Producers = new ProducersType(List(statefulWindowMinutes), Clock);
         RecoveryStatuses = new EventRecoveryStatuses(FeedClock, Counters);
-        var outbox = new HarnessOutbox(this);
+        Outbox = new HarnessOutbox(this);
         var recorded = new HarnessEvents(this);
         Machine = new RecoveryMachine(
             Producers,
             settings,
-            outbox,
+            Outbox,
             recorded,
             FeedClock,
             Counters,

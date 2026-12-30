@@ -77,7 +77,9 @@ public class MessageInterestTest
         {
             new URN("od:match:1"),
             new URN("od:match:1"),
-            new URN("od:tournament:2")
+            new URN("od:tournament:2"),
+            new URN("x:match:1"),
+            new URN("od:competitor:1")
         });
 
         Assert.Equal("specific_events", interest.Name);
@@ -85,7 +87,9 @@ public class MessageInterestTest
         Assert.Collection(
             interest.RoutingKeys,
             key => Assert.Equal("#.od:match.1", key),
-            key => Assert.Equal("#.od:tournament.2", key));
+            key => Assert.Equal("#.od:tournament.2", key),
+            key => Assert.Equal("#.x:match.1", key),
+            key => Assert.Equal("#.od:competitor.1", key));
     }
 
     [Fact]

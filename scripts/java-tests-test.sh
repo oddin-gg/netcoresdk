@@ -947,7 +947,7 @@ if [[ $rc -ne 0 ]]; then
   fail_case "counted hash mismatch setup (exit $rc: $out)"
 else
   printf 'mod:pkg.MethodTest#test\t2\t000000000000\n' > "$root/java-tests/counted.tsv"
-  expect_list_error "counted.tsv hash mismatch" "count again: mod:pkg.MethodTest#test, file hash $out" "$repo"
+  expect_list_error "counted.tsv hash mismatch" "count again: mod:pkg.MethodTest#test, hash $out" "$repo"
 fi
 
 repo=$(new_repo counted-unused)
@@ -976,7 +976,7 @@ class Main {
 }
 EOF
 commit_all "$repo" > /dev/null
-expect_list_error "second pass main java" "@Test or @ParameterizedTest in mod/src/main/java/pkg/Main.java does not belong to a test row" "$repo"
+expect_list_error "second pass main java" "test annotation in mod/src/main/java/pkg/Main.java does not belong to a test row" "$repo"
 
 repo=$(new_repo main-kotlin)
 write_text "$repo/mod/src/main/kotlin/pkg/Main.kt" <<'EOF'
@@ -989,7 +989,7 @@ class Main {
 }
 EOF
 commit_all "$repo" > /dev/null
-expect_list_error "second pass kotlin" "@Test or @ParameterizedTest in mod/src/main/kotlin/pkg/Main.kt does not belong to a test row" "$repo"
+expect_list_error "second pass kotlin" "test annotation in mod/src/main/kotlin/pkg/Main.kt does not belong to a test row" "$repo"
 
 # ---- negative: a class with tests that another class extends
 repo=$(new_repo extends)
@@ -1092,6 +1092,527 @@ EOF
       pass "test hash includes the provider method and the enum"
     fi
   fi
+fi
+
+# ---- positive: a bare @MethodSource finds the provider named like the test
+repo=$(new_repo method-bare)
+write_text "$repo/mod/src/test/java/pkg/MethodTest.java" <<'EOF'
+package pkg;
+
+import java.util.stream.Stream;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+
+class MethodTest {
+    @ParameterizedTest
+    @MethodSource
+    void test(String s) {}
+
+    static Stream<String> test() {
+        return Stream.of("a", "b");
+    }
+}
+EOF
+commit_all "$repo" > /dev/null
+rc=0
+out=$(python3 "$script" hash "$repo" mod:pkg.MethodTest 2>&1) || rc=$?
+if [[ $rc -ne 0 ]]; then
+  fail_case "bare method source setup (exit $rc: $out)"
+else
+  printf 'mod:pkg.MethodTest#test\t2\t%s\n' "$out" > "$root/java-tests/counted.tsv"
+  run_list "$repo" --out "$tmp/method-bare-old.tsv"
+  if [[ $rc -ne 0 ]]; then
+    fail_case "bare method source (exit $rc: $out)"
+  elif ! grep -q $'^test\tmod:pkg.MethodTest#test\t2\t@MethodSource\t' "$tmp/method-bare-old.tsv"; then
+    fail_case "bare method source: count from counted.tsv"
+  else
+    write_text "$repo/mod/src/test/java/pkg/MethodTest.java" <<'EOF'
+package pkg;
+
+import java.util.stream.Stream;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+
+class MethodTest {
+    @ParameterizedTest
+    @MethodSource
+    void test(String s) {}
+
+    static Stream<String> test() {
+        return Stream.of("a", "b", "c");
+    }
+}
+EOF
+    commit_all "$repo" > /dev/null
+    rc=0
+    out=$(python3 "$script" hash "$repo" mod:pkg.MethodTest 2>&1) || rc=$?
+    printf 'mod:pkg.MethodTest#test\t3\t%s\n' "$out" > "$root/java-tests/counted.tsv"
+    run_list "$repo" --out "$tmp/method-bare-new.tsv"
+    old_hash=$(grep $'^test\tmod:pkg.MethodTest#test\t' "$tmp/method-bare-old.tsv" | cut -f5)
+    new_hash=$(grep $'^test\tmod:pkg.MethodTest#test\t' "$tmp/method-bare-new.tsv" | cut -f5)
+    if [[ $rc -ne 0 ]]; then
+      fail_case "bare method source changed provider (exit $rc: $out)"
+    elif [[ -z "$old_hash" || "$old_hash" == "$new_hash" ]]; then
+      fail_case "bare method source: provider change must change the test hash"
+    else
+      pass "bare @MethodSource uses counted.tsv and its provider change changes the test hash"
+    fi
+  fi
+fi
+
+# ---- negative/positive: @CsvSource with an attribute the script does not evaluate
+repo=$(new_repo csv-headers)
+write_text "$repo/mod/src/test/java/pkg/CsvTest.java" <<'EOF'
+package pkg;
+
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+
+class CsvTest {
+    @ParameterizedTest
+    @CsvSource(useHeadersInDisplayName = true, textBlock = """
+        a, 1
+        b, 2
+        """)
+    void text(String s, int n) {}
+
+    @ParameterizedTest
+    @CsvSource(useHeadersInDisplayName = true, value = {"a, 1", "b, 2", "c, 3"})
+    void values(String s, int n) {}
+}
+EOF
+commit_all "$repo" > /dev/null
+rc=0
+out=$(python3 "$script" list "$repo" 2>&1) || rc=$?
+if [[ $rc -ne 2 || "$out" != *"count again: mod:pkg.CsvTest#text, hash "* ]]; then
+  fail_case "CsvSource useHeadersInDisplayName without counted.tsv (exit $rc: $out)"
+else
+  csv_hash=$(printf '%s\n' "$out" | sed -nE 's/.*, hash ([0-9a-f]{12}).*/\1/p')
+  printf 'mod:pkg.CsvTest#text\t1\t%s\n' "$csv_hash" > "$root/java-tests/counted.tsv"
+  printf 'mod:pkg.CsvTest#values\t2\t%s\n' "$csv_hash" >> "$root/java-tests/counted.tsv"
+  run_list "$repo"
+  if [[ $rc -ne 0 ]]; then
+    fail_case "CsvSource useHeadersInDisplayName with counted.tsv (exit $rc: $out)"
+  elif [[ "$out" != *"test	mod:pkg.CsvTest#text	1	@CsvSource(useHeadersInDisplayName = true, textBlock = \"\"\""* ]]; then
+    fail_case "CsvSource useHeadersInDisplayName: textBlock count from counted.tsv"
+  elif [[ "$out" != *"test	mod:pkg.CsvTest#values	2	@CsvSource(useHeadersInDisplayName = true, value = {\"a, 1\", \"b, 2\", \"c, 3\"})	"* ]]; then
+    fail_case "CsvSource useHeadersInDisplayName: value count from counted.tsv"
+  else
+    pass "CsvSource with an unknown attribute needs counted.tsv"
+  fi
+fi
+
+# ---- negative/positive: @EnumSource with from/to asks for a manual count
+repo=$(new_repo enum-range)
+write_text "$repo/mod/src/main/java/pkg/Kind.java" <<'EOF'
+package pkg;
+
+public enum Kind { A, B, C, D }
+EOF
+write_text "$repo/mod/src/test/java/pkg/EnumTest.java" <<'EOF'
+package pkg;
+
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+class EnumTest {
+    @ParameterizedTest
+    @EnumSource(value = Kind.class, from = "B", to = "C")
+    void range(Kind k) {}
+
+    @ParameterizedTest
+    @EnumSource(value = Kind.class, from = "B", to = "D", mode = EnumSource.Mode.INCLUDE)
+    void rangeInclude(Kind k) {}
+
+    @ParameterizedTest
+    @EnumSource(value = Kind.class, from = "B", to = "D", mode = EnumSource.Mode.EXCLUDE)
+    void rangeExclude(Kind k) {}
+}
+EOF
+commit_all "$repo" > /dev/null
+rc=0
+out=$(python3 "$script" list "$repo" 2>&1) || rc=$?
+if [[ $rc -ne 2 || "$out" != *"count again: mod:pkg.EnumTest#range, hash "* ]]; then
+  fail_case "enum range without counted.tsv (exit $rc: $out)"
+else
+  enum_hash=$(printf '%s\n' "$out" | sed -nE 's/.*, hash ([0-9a-f]{12}).*/\1/p')
+  printf 'mod:pkg.EnumTest#range\t2\t%s\n' "$enum_hash" > "$root/java-tests/counted.tsv"
+  printf 'mod:pkg.EnumTest#rangeInclude\t3\t%s\n' "$enum_hash" >> "$root/java-tests/counted.tsv"
+  printf 'mod:pkg.EnumTest#rangeExclude\t2\t%s\n' "$enum_hash" >> "$root/java-tests/counted.tsv"
+  run_list "$repo" --out "$tmp/enum-range-old.tsv"
+  if [[ $rc -ne 0 ]]; then
+    fail_case "enum range with counted.tsv (exit $rc: $out)"
+  elif ! grep -q $'^test\tmod:pkg.EnumTest#range\t2\t' "$tmp/enum-range-old.tsv" \
+    || ! grep -q $'^test\tmod:pkg.EnumTest#rangeInclude\t3\t' "$tmp/enum-range-old.tsv" \
+    || ! grep -q $'^test\tmod:pkg.EnumTest#rangeExclude\t2\t' "$tmp/enum-range-old.tsv"; then
+    fail_case "enum range: manual counts from counted.tsv"
+  else
+    write_text "$repo/mod/src/main/java/pkg/Kind.java" <<'EOF'
+package pkg;
+
+public enum Kind { A, B, C, D, E }
+EOF
+    commit_all "$repo" > /dev/null
+    rc=0
+    out=$(python3 "$script" list "$repo" 2>&1) || rc=$?
+    if [[ $rc -ne 2 || "$out" != *"count again: mod:pkg.EnumTest#range, hash "* ]]; then
+      fail_case "enum range after enum change (exit $rc: $out)"
+    else
+      new_enum_hash=$(printf '%s\n' "$out" | sed -nE 's/.*, hash ([0-9a-f]{12}).*/\1/p')
+      if [[ "$new_enum_hash" == "$enum_hash" ]]; then
+        fail_case "enum range: enum change must change the fingerprint"
+      else
+        printf 'mod:pkg.EnumTest#range\t2\t%s\n' "$new_enum_hash" > "$root/java-tests/counted.tsv"
+        printf 'mod:pkg.EnumTest#rangeInclude\t3\t%s\n' "$new_enum_hash" >> "$root/java-tests/counted.tsv"
+        printf 'mod:pkg.EnumTest#rangeExclude\t2\t%s\n' "$new_enum_hash" >> "$root/java-tests/counted.tsv"
+        run_list "$repo" --out "$tmp/enum-range-new.tsv"
+        old_hash=$(grep $'^test\tmod:pkg.EnumTest#range\t' "$tmp/enum-range-old.tsv" | cut -f5)
+        new_hash=$(grep $'^test\tmod:pkg.EnumTest#range\t' "$tmp/enum-range-new.tsv" | cut -f5)
+        if [[ $rc -ne 0 ]]; then
+          fail_case "enum range after new count (exit $rc: $out)"
+        elif [[ -z "$old_hash" || "$old_hash" == "$new_hash" ]]; then
+          fail_case "enum range: enum change must change the test hash"
+        else
+          pass "EnumSource with from/to needs counted.tsv, notices an enum change and hashes the enum"
+        fi
+      fi
+    fi
+  fi
+fi
+
+# ---- negative: a @MethodSource value that is not a string literal
+repo=$(new_repo method-constant)
+write_text "$repo/mod/src/test/java/pkg/BadTest.java" <<'EOF'
+package pkg;
+
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+
+class BadTest {
+    static final String INPUTS = "inputs";
+
+    @ParameterizedTest
+    @MethodSource(INPUTS)
+    void test(String s) {}
+
+    static java.util.stream.Stream<String> inputs() {
+        return java.util.stream.Stream.of("a");
+    }
+}
+EOF
+commit_all "$repo" > /dev/null
+rc=0
+out=$(python3 "$script" hash "$repo" mod:pkg.BadTest 2>&1) || rc=$?
+if [[ $rc -ne 0 ]]; then
+  fail_case "MethodSource constant setup (exit $rc: $out)"
+else
+  printf 'mod:pkg.BadTest#test\t1\t%s\n' "$out" > "$root/java-tests/counted.tsv"
+  expect_list_error "MethodSource constant" "MethodSource provider of mod:pkg.BadTest#test is not a string literal" "$repo"
+fi
+
+# ---- negative: @EnumSource without an enum class
+repo=$(new_repo enum-no-class)
+write_text "$repo/mod/src/test/java/pkg/BadTest.java" <<'EOF'
+package pkg;
+
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+class BadTest {
+    @ParameterizedTest
+    @EnumSource(names = "A")
+    void test(Kind k) {}
+}
+EOF
+commit_all "$repo" > /dev/null
+rc=0
+out=$(python3 "$script" hash "$repo" mod:pkg.BadTest 2>&1) || rc=$?
+if [[ $rc -ne 0 ]]; then
+  fail_case "EnumSource no class setup (exit $rc: $out)"
+else
+  printf 'mod:pkg.BadTest#test\t1\t%s\n' "$out" > "$root/java-tests/counted.tsv"
+  expect_list_error "EnumSource names no enum class" "EnumSource of mod:pkg.BadTest#test names no enum class" "$repo"
+fi
+
+# ---- negative: @RepeatedTest, @TestFactory and @TestTemplate outside test paths
+for ann in RepeatedTest TestFactory TestTemplate; do
+  repo=$(new_repo "main-java-$ann")
+  write_text "$repo/mod/src/main/java/pkg/Main.java" <<EOF
+package pkg;
+
+import org.junit.jupiter.api.$ann;
+
+class Main {
+    @$ann void test() {}
+}
+EOF
+  commit_all "$repo" > /dev/null
+  expect_list_error "second pass main java @$ann" "test annotation in mod/src/main/java/pkg/Main.java does not belong to a test row" "$repo"
+done
+
+repo=$(new_repo main-kotlin-repeated)
+write_text "$repo/mod/src/main/kotlin/pkg/Main.kt" <<'EOF'
+package pkg
+
+import org.junit.jupiter.api.RepeatedTest
+
+class Main {
+    @RepeatedTest(3) fun test() {}
+}
+EOF
+commit_all "$repo" > /dev/null
+expect_list_error "second pass kotlin @RepeatedTest" "test annotation in mod/src/main/kotlin/pkg/Main.kt does not belong to a test row" "$repo"
+
+# ---- positive: an import change changes the class hash only
+repo=$(new_repo import-hash)
+write_text "$repo/mod/src/test/java/pkg/ImportTest.java" <<'EOF'
+package pkg;
+
+import org.junit.jupiter.api.Test;
+
+class ImportTest {
+    @Test
+    void test() {}
+}
+EOF
+commit_all "$repo" > /dev/null
+run_list "$repo" --out "$tmp/import-old.tsv"
+if [[ $rc -ne 0 ]]; then
+  fail_case "import hash setup (exit $rc: $out)"
+else
+  write_text "$repo/mod/src/test/java/pkg/ImportTest.java" <<'EOF'
+package pkg;
+
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+class ImportTest {
+    @Test
+    void test() {}
+}
+EOF
+  commit_all "$repo" > /dev/null
+  run_list "$repo" --out "$tmp/import-new.tsv"
+  if [[ $rc -ne 0 ]]; then
+    fail_case "import hash new list (exit $rc: $out)"
+  else
+    old_class=$(grep $'^class\tmod:pkg.ImportTest\t' "$tmp/import-old.tsv" | cut -f3)
+    new_class=$(grep $'^class\tmod:pkg.ImportTest\t' "$tmp/import-new.tsv" | cut -f3)
+    old_test=$(grep $'^test\tmod:pkg.ImportTest#test\t' "$tmp/import-old.tsv")
+    new_test=$(grep $'^test\tmod:pkg.ImportTest#test\t' "$tmp/import-new.tsv")
+    rc=0
+    out=$(python3 "$script" diff "$tmp/import-old.tsv" "$tmp/import-new.tsv" 2>&1) || rc=$?
+    if [[ $rc -ne 0 ]]; then
+      fail_case "import hash diff (exit $rc: $out)"
+    elif [[ -z "$old_class" || "$old_class" == "$new_class" ]]; then
+      fail_case "import hash: class hash must change"
+    elif [[ "$old_test" != "$new_test" ]]; then
+      fail_case "import hash: test hash must not change"
+    elif [[ "$out" != *"changed classes: 1"* || "$out" != *"mod:pkg.ImportTest"* ]]; then
+      fail_case "import hash: diff must name the class ($out)"
+    else
+      pass "an import change changes the class hash only, and diff names the class"
+    fi
+  fi
+fi
+
+# ---- negative: @MethodSource provider found twice
+repo=$(new_repo method-twice)
+write_text "$repo/mod/src/test/java/pkg/BadTest.java" <<'EOF'
+package pkg;
+
+import java.util.stream.Stream;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+
+class BadTest {
+    @ParameterizedTest
+    @MethodSource("inputs")
+    void test(String s) {}
+
+    static Stream<String> inputs() {
+        return Stream.of("a");
+    }
+
+    static Stream<String> inputs(int x) {
+        return Stream.of("b");
+    }
+}
+EOF
+commit_all "$repo" > /dev/null
+expect_list_error "MethodSource provider found twice" "MethodSource provider inputs found twice in mod/src/test/java/pkg/BadTest.java for mod:pkg.BadTest#test" "$repo"
+
+# ---- negative: unknown enum constant
+repo=$(new_repo enum-constant)
+write_text "$repo/mod/src/main/java/pkg/Kind.java" <<'EOF'
+package pkg;
+
+enum Kind { A, B }
+EOF
+write_text "$repo/mod/src/test/java/pkg/BadTest.java" <<'EOF'
+package pkg;
+
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+class BadTest {
+    @ParameterizedTest
+    @EnumSource(value = Kind.class, names = "Z")
+    void test(Kind k) {}
+}
+EOF
+commit_all "$repo" > /dev/null
+expect_list_error "unknown enum constant" "enum constant Z not found in Kind for mod:pkg.BadTest#test" "$repo"
+
+# ---- negative: parameterized test with no cases
+repo=$(new_repo no-cases)
+write_text "$repo/mod/src/test/java/pkg/BadTest.java" <<'EOF'
+package pkg;
+
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+class BadTest {
+    @ParameterizedTest
+    @ValueSource(ints = {})
+    void test(int x) {}
+}
+EOF
+commit_all "$repo" > /dev/null
+expect_list_error "parameterized test with no cases" "test mod:pkg.BadTest#test has no cases" "$repo"
+
+# ---- negative: counted.tsv rules
+repo=$(new_repo counted-rules)
+write_text "$repo/mod/src/test/java/pkg/PlainTest.java" <<'EOF'
+package pkg;
+
+import org.junit.jupiter.api.Test;
+
+class PlainTest {
+    @Test void test() {}
+}
+EOF
+commit_all "$repo" > /dev/null
+printf 'mod:pkg.Other#x\t2\t000000000000\nmod:pkg.Other#x\t3\t000000000000\n' > "$root/java-tests/counted.tsv"
+expect_list_error "counted.tsv duplicate key" "counted.tsv duplicate key mod:pkg.Other#x" "$repo"
+printf 'mod:pkg.Other#x\t0\t000000000000\n' > "$root/java-tests/counted.tsv"
+expect_list_error "counted.tsv zero cases" "counted.tsv line 1: case count must be at least 1" "$repo"
+printf 'mod:pkg.Other#x\t2\n' > "$root/java-tests/counted.tsv"
+expect_list_error "counted.tsv two fields" "counted.tsv line 1: expected 3 fields" "$repo"
+
+# ---- negative: no counted.tsv entry for a @MethodSource test
+repo=$(new_repo counted-missing)
+write_text "$repo/mod/src/test/java/pkg/MethodTest.java" <<'EOF'
+package pkg;
+
+import java.util.stream.Stream;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+
+class MethodTest {
+    @ParameterizedTest
+    @MethodSource("inputs")
+    void test(String s) {}
+
+    static Stream<String> inputs() {
+        return Stream.of("a", "b");
+    }
+}
+EOF
+commit_all "$repo" > /dev/null
+rc=0
+out=$(python3 "$script" hash "$repo" mod:pkg.MethodTest 2>&1) || rc=$?
+if [[ $rc -ne 0 ]]; then
+  fail_case "counted missing setup (exit $rc: $out)"
+else
+  expect_list_error "counted.tsv missing MethodSource entry" "count again: mod:pkg.MethodTest#test, hash $out" "$repo"
+fi
+
+# ---- negative: a changed provider with the old counted.tsv
+repo=$(new_repo counted-stale-provider)
+write_text "$repo/mod/src/test/java/pkg/ProviderTest.java" <<'EOF'
+package pkg;
+
+import java.util.stream.Stream;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+
+class ProviderTest {
+    @ParameterizedTest
+    @MethodSource("inputs")
+    void method(String s) {}
+
+    static Stream<String> inputs() {
+        return Stream.of("a");
+    }
+}
+EOF
+commit_all "$repo" > /dev/null
+rc=0
+out=$(python3 "$script" hash "$repo" mod:pkg.ProviderTest 2>&1) || rc=$?
+if [[ $rc -ne 0 ]]; then
+  fail_case "changed provider setup (exit $rc: $out)"
+else
+  printf 'mod:pkg.ProviderTest#method\t1\t%s\n' "$out" > "$root/java-tests/counted.tsv"
+  run_list "$repo"
+  if [[ $rc -ne 0 ]]; then
+    fail_case "changed provider old counted.tsv setup (exit $rc: $out)"
+  else
+    write_text "$repo/mod/src/test/java/pkg/ProviderTest.java" <<'EOF'
+package pkg;
+
+import java.util.stream.Stream;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+
+class ProviderTest {
+    @ParameterizedTest
+    @MethodSource("inputs")
+    void method(String s) {}
+
+    static Stream<String> inputs() {
+        return Stream.of("a", "b");
+    }
+}
+EOF
+    commit_all "$repo" > /dev/null
+    rc=0
+    out=$(python3 "$script" hash "$repo" mod:pkg.ProviderTest 2>&1) || rc=$?
+    if [[ $rc -ne 0 ]]; then
+      fail_case "changed provider new hash (exit $rc: $out)"
+    else
+      new_file_hash=$out
+      expect_list_error "changed provider with old counted.tsv" "count again: mod:pkg.ProviderTest#method, hash $new_file_hash" "$repo"
+      printf 'mod:pkg.ProviderTest#method\t2\t%s\n' "$new_file_hash" > "$root/java-tests/counted.tsv"
+      run_list "$repo"
+      if [[ $rc -ne 0 || "$out" != *"test	mod:pkg.ProviderTest#method	2	@MethodSource(\"inputs\")	"* ]]; then
+        fail_case "changed provider after new count (exit $rc: $out)"
+      else
+        pass "a changed provider needs a new counted.tsv entry"
+      fi
+    fi
+  fi
+fi
+
+# ---- ci.yml: every git fetch has -- before the repository
+ci="$script_dir/../.github/workflows/ci.yml"
+fetch_count=0
+ci_ok=1
+while IFS= read -r line; do
+  if [[ "$line" =~ git[[:space:]].*fetch ]]; then
+    fetch_count=$((fetch_count + 1))
+    before="${line%%\"\$repository\"*}"
+    if [[ "$before" == "$line" || "$before" != *" -- "* ]]; then
+      ci_ok=0
+    fi
+  fi
+done < "$ci"
+if [[ $fetch_count -eq 0 ]]; then
+  fail_case "ci.yml has at least one git fetch line"
+elif [[ $ci_ok -ne 1 ]]; then
+  fail_case "ci.yml git fetch has -- before the repository"
+else
+  pass "ci.yml git fetch lines have -- before the repository"
 fi
 
 if [[ $failures -ne 0 ]]; then

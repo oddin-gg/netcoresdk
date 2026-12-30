@@ -465,6 +465,13 @@ def cmd_rules(root: Path, errors: Errors) -> dict[str, int]:
             row["key_type"] = "class"
         elif key in tests_under_package:
             row["key_type"] = "package"
+            own_file = f"{key.replace(':', '.', 1)}.tsv"
+            if row["file"] != f"java-tests/map/{own_file}":
+                errors.add(
+                    key,
+                    f"{row['file']}:{row['line']}: package row belongs to another package file, '{own_file}'",
+                    "move the row to that file",
+                )
         else:
             row["key_type"] = None
             errors.add(key, f"{row['file']}:{row['line']}: key matches nothing in list.tsv", "fix the key or add the test to list.tsv")

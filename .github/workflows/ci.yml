@@ -52,6 +52,7 @@ jobs:
         run: |
           scripts/java-tests-test.sh
           scripts/java-test-map-test.sh
+          scripts/java-traces-test.sh
 
       - name: Test Schema Check Scripts
         run: scripts/schema-check-test.sh
@@ -65,7 +66,7 @@ jobs:
           repository="$(jq -er .repository java-reference.json)"
           commit="$(jq -er .commit java-reference.json)"
           git init --quiet "$RUNNER_TEMP/javasdk"
-          git -C "$RUNNER_TEMP/javasdk" fetch --quiet --depth 1 "$repository" "$commit"
+          git -C "$RUNNER_TEMP/javasdk" fetch --quiet --depth 1 -- "$repository" "$commit"
           git -C "$RUNNER_TEMP/javasdk" checkout --quiet --detach FETCH_HEAD
           python3 scripts/java-tests.py check "$RUNNER_TEMP/javasdk"
 

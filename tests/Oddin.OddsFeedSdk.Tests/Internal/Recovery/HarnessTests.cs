@@ -69,8 +69,9 @@ public class HarnessTests
     }
 
     [Fact]
-    public void AContinuationOfAReplyReadsTheStateAtTheMomentOfTheReply()
+    public async Task AContinuationOfAReplyReadsTheStateAtTheMomentOfTheReply()
     {
+        var harness = new Harness();
         var reply = Harness.NewReply();
         var state = "before";
         string? read = null;
@@ -80,10 +81,29 @@ public class HarnessTests
             TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
 
-        reply.SetResult(1);
+        harness.Outbox.Reply(reply, 1);
         state = "after";
 
         Assert.Equal("before", read);
+        Assert.Contains(reply, harness.Replied);
+        Assert.Equal(1L, (await reply.Task)!.Value);
+
+        var failed = Harness.NewReply();
+        state = "before";
+        read = null;
+        _ = failed.Task.ContinueWith(
+            _ => read = state,
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+        var failure = new FormatException("failed");
+
+        harness.Outbox.Fail(failed, failure);
+        state = "after";
+
+        Assert.Equal("before", read);
+        Assert.Contains(failed, harness.Replied);
+        Assert.Same(failure, await Assert.ThrowsAsync<FormatException>(() => failed.Task));
     }
 
     [Fact]
