@@ -107,10 +107,12 @@ public class RecoveryMachineDependencyTest
             violation => violation.Contains(expected, StringComparison.Ordinal));
     }
 
-    [Fact]
-    public void ACleanClassGivesNoViolation()
+    [Theory]
+    [InlineData(typeof(CleanDependency))]
+    [InlineData(typeof(CleanCompilerForms))]
+    public void ACleanClassGivesNoViolation(Type root)
     {
-        var result = DependencyWalker.Walk(typeof(CleanDependency));
+        var result = DependencyWalker.Walk(root);
 
         Assert.True(result.Violations.Count == 0, string.Join(" | ", result.Violations));
     }

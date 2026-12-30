@@ -396,10 +396,16 @@ internal sealed class Harness
 
     internal TaskCompletionSource<long?> RecoverEvent(long producer, URN eventId)
     {
-        var reply = new TaskCompletionSource<long?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reply = NewReply();
         Machine.RecoverEvent(producer, eventId, false, reply);
         return reply;
     }
+
+    /// <summary>
+    /// A continuation with ExecuteSynchronously runs before the completing call returns, as in Java: it reads the
+    /// state at the moment the caller is told.
+    /// </summary>
+    internal static TaskCompletionSource<long?> NewReply() => new();
 
     private sealed class HarnessOutbox : IOutbox
     {
