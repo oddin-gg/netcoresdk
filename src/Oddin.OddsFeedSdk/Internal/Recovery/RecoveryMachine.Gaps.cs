@@ -49,11 +49,15 @@ internal sealed partial class RecoveryMachine
 
     /// <summary>
     /// The producer stopped sending: every session misses what came after its last subscribed alive,
-    /// or after <paramref name="fallback"/> when there was none. Without either, nothing was received to miss.
+    /// or after its first alive when none was subscribed: <paramref name="fallback"/>, the alive that opens
+    /// the gap, may come after a completed recovery, and the producer may have lost the subscription at any
+    /// time since it. Without an alive, nothing was received to miss.
     /// </summary>
     private void OpenProducerGap(Track track, long fallback)
     {
-        long from = track.SafePoint > 0 ? track.SafePoint : fallback;
+        // a bad stamp may have placed the first alive before 1970: no start to ask from
+        long unseen = track.FirstPoint > 0 ? Math.Min(fallback, track.FirstPoint) : fallback;
+        long from = track.SafePoint > 0 ? track.SafePoint : unseen;
         if (from > 0)
         {
             track.ProducerGap = OpenGap(track, track.ProducerGap, from);

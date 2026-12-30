@@ -407,6 +407,13 @@ public class ProducersTest
         Assert.Null(producers.GetProducerStatus(1));
 
         producers.StatusTold(1, false, true, ProducerStatusReason.UpFirstRecoveryCompleted, 1_000);
+        var told = producers.GetProducerStatus(1);
+        Assert.NotNull(told);
+        Assert.False(told.Down);
+        Assert.True(told.Delayed);
+        Assert.Equal(ProducerStatusReason.UpFirstRecoveryCompleted, told.Reason);
+        Assert.Equal(1_000, told.Timestamp.Created);
+
         producers.StatusTold(1, true, false, ProducerStatusReason.DownProcessingQueueDelayViolation, 2_000);
         producers.StatusTold(7, false, true, ProducerStatusReason.UpFirstRecoveryCompleted, 2_000);
         var status = producers.GetProducerStatus(1);

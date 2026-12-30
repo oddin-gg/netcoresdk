@@ -873,24 +873,133 @@ public class RecoveryMachineTest
     }
 
     [Fact]
-    public void AfterAnAcceptedRecoveryAnUnsubscribedAliveMakesTheNextRequestWaitForTheNextAlive()
+    public void AMarkerOfASessionTheRecoveryDoesNotWaitForSaysTheApiTookItButCompletesNothing()
     {
         feed.Open(1, MessageInterest.AllMessages);
         feed.Start();
         feed.Alive(Harness.Pre);
         var first = feed.LastSnapshot(Harness.Pre);
+        // opened after the request, so the recovery does not wait for it
+        feed.Open(2, MessageInterest.AllMessages);
+
+        feed.Machine.SnapshotComplete(2, Harness.Pre, first.RequestId);
+        Assert.True(feed.Producers.GetProducer(Harness.Pre)!.GetRecoveryInfo()!.Successful);
+        Assert.Equal(first.RequestId, feed.Machine.InFlightRecovery(Harness.Pre));
+        // a refusal after the marker fails nothing
+        feed.Refuse(first);
+        Assert.Equal(0, feed.Counters.Failed());
+        Assert.Equal(first.RequestId, feed.Machine.InFlightRecovery(Harness.Pre));
+
+        feed.Machine.SnapshotComplete(1, Harness.Pre, first.RequestId);
+        // the next one, for the gap of session 2
+        Assert.NotEqual(first.RequestId, feed.Machine.InFlightRecovery(Harness.Pre));
+        Assert.Equal(2, feed.Snapshots(Harness.Pre).Count);
+    }
+
+    [Fact]
+    public void AMarkerOfAnUnknownSessionDoesNotSayTheApiTookTheRecovery()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        var first = feed.LastSnapshot(Harness.Pre);
+
+        feed.Machine.SnapshotComplete(7, Harness.Pre, first.RequestId);
+
+        Assert.Null(feed.Producers.GetProducer(Harness.Pre)!.GetRecoveryInfo());
+    }
+
+    [Fact]
+    public void ARecoveryIsAskedForOnlyOnceTheConnectionIsUp()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Machine.Start();
+        feed.Alive(Harness.Pre);
+        feed.Advance(TimeSpan.FromSeconds(1));
+        Assert.Empty(feed.Calls);
+
+        feed.Machine.ConnectionUp();
+
+        Assert.Single(feed.Snapshots(Harness.Pre));
+    }
+
+    [Fact]
+    public void ASafePointIsTheMarkOfTheAliveAlsoWhenItIsEarlierThanTheReceipt()
+    {
+        var up = Harness.UpWith(MessageInterest.AllMessages);
+        up.Clock.Advance(TimeSpan.FromMinutes(1));
+        long t = up.Now();
+        up.Machine.Alive(Harness.Pre, t - 1_000, t - 3_000, up.FeedClock.Stamp(), true);
+        up.Clock.Advance(TimeSpan.FromSeconds(10));
+
+        up.Unsubscribed(Harness.Pre);
+
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(t - 3_000), up.LastSnapshot(Harness.Pre).After);
+    }
+
+    [Fact]
+    public void WithNoSubscribedAliveYetAnUnsubscribedOneAfterARecoveryAsksAgainFromTheFirstAlive()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        long firstAlive = feed.Now();
+        feed.Unsubscribed(Harness.Pre);
+        feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+        Assert.Equal(0, feed.Machine.InFlightRecovery(Harness.Pre));
+
+        // the producer lost the subscription somewhere between the recovery and this alive
+        feed.Advance(TimeSpan.FromSeconds(10));
+        feed.Unsubscribed(Harness.Pre);
+
+        Assert.Equal(2, feed.Snapshots(Harness.Pre).Count);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(firstAlive), feed.LastSnapshot(Harness.Pre).After);
+    }
+
+    [Fact]
+    public void AnAliveStampedNextToNothingHidesNoLaterLossOfTheSubscription()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Machine.Start();
+        feed.Unsubscribed(Harness.Pre);
+        feed.Clock.Advance(TimeSpan.FromSeconds(5));
+        // places the first alive before 1970
+        feed.Machine.Alive(Harness.Pre, 1, feed.FeedClock.Stamp(), false);
+        feed.Clock.Advance(TimeSpan.FromSeconds(5));
+        feed.Machine.ConnectionUp();
+        feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+        Assert.Equal(0, feed.Machine.InFlightRecovery(Harness.Pre));
+
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        long again = feed.Now();
+        feed.Unsubscribed(Harness.Pre);
+
+        Assert.Equal(2, feed.Snapshots(Harness.Pre).Count);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(again), feed.LastSnapshot(Harness.Pre).After);
+    }
+
+    [Fact]
+    public void AfterAnAcceptedRecoveryAnUnsubscribedAliveMakesTheNextRequestWaitForTheNextAlive()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        long lastSubscribed = feed.Now();
+        feed.Advance(TimeSpan.FromSeconds(10));
+        feed.Unsubscribed(Harness.Pre);
+        var first = feed.LastSnapshot(Harness.Pre);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(lastSubscribed), first.After);
         feed.Accept(first);
         feed.Unsubscribed(Harness.Pre);
         Assert.Equal(0, feed.Machine.InFlightRecovery(Harness.Pre));
-        Assert.Single(feed.Snapshots(Harness.Pre));
+        Assert.Equal(2, feed.Snapshots(Harness.Pre).Count);
 
         feed.Advance(TimeSpan.FromSeconds(5));
-        Assert.Single(feed.Snapshots(Harness.Pre));
+        Assert.Equal(2, feed.Snapshots(Harness.Pre).Count);
 
         feed.Alive(Harness.Pre);
         var second = feed.LastSnapshot(Harness.Pre);
         Assert.NotEqual(first.RequestId, second.RequestId);
-        Assert.Equal(2, feed.Snapshots(Harness.Pre).Count);
+        Assert.Equal(3, feed.Snapshots(Harness.Pre).Count);
         Assert.Equal(first.After, second.After);
     }
 
@@ -970,7 +1079,7 @@ public class RecoveryMachineTest
     /// live's last subscribed alive, then live says unsubscribed: its recovery starts at that alive, before session
     /// 2's checkpoint, and is accepted.
     /// </summary>
-    private static Harness SplitFeedRecoveringLivesOwnGap()
+    internal static Harness SplitFeedRecoveringLivesOwnGap()
     {
         var split = new Harness();
         split.Open(1, MessageInterest.HighPriorityMessages);
