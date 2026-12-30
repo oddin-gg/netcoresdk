@@ -904,6 +904,35 @@ public class ProducersTest
         Assert.Equal(1, secondHeard);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AListenerThatThrowsLeavesTheStateWholeAndTheNextChangeWorks(bool beforeTheChange)
+    {
+        var producers = Producers();
+        producers.Listen((_, _) => beforeTheChange
+            ? throw new FormatException()
+            : () => throw new FormatException());
+
+        Assert.Throws<FormatException>(() => producers.SetProducerState(1, false));
+
+        Assert.Equal(beforeTheChange, producers.IsProducerEnabled(1));
+        Assert.Equal(beforeTheChange ? 0 : 1, producers.EnableEpoch(1));
+        Assert.Equal(beforeTheChange ? 0 : 1, producers.StateChanges());
+
+        // on another thread, which would wait for ever for a lock left held
+        var next = new Thread(() =>
+        {
+            producers.Listen((_, _) => () => { });
+            producers.SetProducerState(2, false);
+        })
+        { IsBackground = true };
+        next.Start();
+        next.Join();
+        Assert.Equal(beforeTheChange ? 1 : 2, producers.EnableEpoch(2));
+        Assert.Equal(producers.EnableEpoch(2), producers.StateChanges());
+    }
+
     [Fact]
     public void ClearFullSnapshotAtStartClearsTheFlag()
     {
