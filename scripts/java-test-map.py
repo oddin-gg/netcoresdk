@@ -24,6 +24,7 @@ IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
 CLASS_METHOD_RE = re.compile(rf"^{IDENT}\.{IDENT}$")
 DIGITS_RE = re.compile(r"^[0-9]+$")
 HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
+LATER_RE = re.compile(r"\blater\s*\(([^)]+)\)\s*:")
 
 # In these packages every test method has its own row: a new Java test must not pass under the row of its class.
 METHOD_BY_METHOD = ("odds-feed:com.oddin.oddsfeedsdk.internal.recovery",)
@@ -386,11 +387,40 @@ def load_map(root: Path, errors: Errors) -> tuple[list[dict], dict[str, dict]] |
     return rows, rows_by_key
 
 
+def check_later_markers(root: Path, parts: dict | None, errors: Errors) -> None:
+    if parts is None:
+        return
+    src = root / "src"
+    if not src.is_dir():
+        return
+    for path in sorted(src.rglob("*.cs")):
+        rel = path.relative_to(root).as_posix()
+        text = read_text(path, errors, rel)
+        if text is None:
+            continue
+        for lineno, line in enumerate(text.splitlines(), 1):
+            for match in LATER_RE.finditer(line):
+                part = match.group(1).strip()
+                if part not in parts:
+                    errors.add(
+                        f"{rel}:{lineno}",
+                        f"line {lineno}: marker '// later ({part}):' names part '{part}' which is not in parts.tsv",
+                        "name a part from parts.tsv",
+                    )
+                elif parts[part]["state"] == "finished":
+                    errors.add(
+                        f"{rel}:{lineno}",
+                        f"line {lineno}: marker '// later ({part}):' names part '{part}' which is finished",
+                        "finish the work or name an open part",
+                    )
+
+
 def cmd_rules(root: Path, errors: Errors) -> dict[str, int]:
     list_info = load_list(root, errors)
     parts = load_parts(root, errors)
     loaded = load_map(root, errors)
     rows, rows_by_key = loaded if loaded is not None else ([], {})
+    check_later_markers(root, parts, errors)
 
     if list_info is not None:
         reference_path = root / "java-reference.json"
