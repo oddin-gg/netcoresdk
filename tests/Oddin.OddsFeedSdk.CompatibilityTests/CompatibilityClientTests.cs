@@ -52,7 +52,7 @@ public class CompatibilityClientTests
     {
         var analyses = RealApi.Analyses.Value;
         var active = analyses.Where(a => a.Status == PartStatus.Active).ToList();
-        Assert.DoesNotContain(analyses, a => a.Status == PartStatus.AcceptedChange);
+        Assert.Empty(analyses.Where(a => a.Status == PartStatus.AcceptedChange).Select(a => a.Part.Name));
         var outcome = ClientHarness.Verify(RealApi.BaselineCompilation.Value, active, RealApi.CurrentPath, allowMissingForeignDependencies: false);
         Assert.Empty(outcome.CompileFailures);
         Assert.True(outcome.Run.Failures.Count == 0, string.Join(Environment.NewLine, outcome.Run.Failures));
@@ -330,5 +330,110 @@ public class CompatibilityClientTests
         Assert.All(analyses, a => Assert.Equal(PartStatus.Active, a.Status));
         var outcome = ClientHarness.Verify(baselineCompilation, analyses, TestLibraries.Emit(newCompilation), allowMissingForeignDependencies: false);
         Assert.NotEmpty(outcome.Run.Failures);
+    }
+
+    [Fact]
+    public void PartsThatMustBeActiveTodayAreActive()
+    {
+        var active = RealApi.Analyses.Value
+            .Where(a => a.Status == PartStatus.Active)
+            .Select(a => a.Part.Name)
+            .ToHashSet(StringComparer.Ordinal);
+        string[] required =
+        [
+            "ReadmeUrn",
+            "ReadmeMessageInterest",
+            "Ctor_Oddin_OddsFeedSdk_Common_URN",
+            "Derived_Oddin_OddsFeedSdk_Common_URN",
+        ];
+        Assert.All(required, name => Assert.Contains(name, active));
+    }
+
+    [Fact]
+    public void PartThatUsesOnlyAnUnlistedMemberStaysActive()
+    {
+        const string oldSource = "namespace N; public interface IA { int A { get; } } public interface IB { int B { get; } }";
+        const string newSource = "namespace N; public interface IA { } public interface IB { int B { get; } }";
+        var oldCompilation = TestLibraries.Compile(oldSource, "Lib");
+        var newCompilation = TestLibraries.Compile(newSource, "Lib");
+        var oldSurface = TestLibraries.Surface(oldCompilation);
+        var newSurface = TestLibraries.Surface(newCompilation);
+        var generation = ClientGenerator.Generate(RoslynReferences.LoadAssembly(oldCompilation.ToMetadataReference()));
+        var handWritten = ClientGenerator.ReadHandWritten(
+            "public static class UseB { public static void Run() { System.Func<N.IB, int> f = x => x.B; } } " +
+            "public static class UseA { public static void Run() { System.Func<N.IA, int> f = x => x.A; } }");
+        var parts = generation.Parts.Concat(handWritten).ToList();
+        var baselineCompilation = ClientHarness.Compile(parts, oldCompilation.ToMetadataReference());
+        Assert.Empty(baselineCompilation.Errors);
+        var line = oldSurface.Lines.Single(l => l.Contains("IA property", StringComparison.Ordinal));
+
+        foreach (var (notYet, accepted, generatedStatus, handStatus) in new[]
+        {
+            ($"#\n{line}\n", "#\n", PartStatus.Waiting, PartStatus.Waiting),
+            ("#\n", $"#\nremoved | {line} | reason\n", PartStatus.LeftOut, PartStatus.AcceptedChange),
+        })
+        {
+            var analyses = ClientHarness.Analyze(oldSurface, newSurface, parts, notYet, accepted, baselineCompilation);
+            Assert.Equal(PartStatus.Active, analyses.Single(a => a.Part.Name == "Impl_N_IB").Status);
+            Assert.Equal(PartStatus.Active, analyses.Single(a => a.Part.Name == "UseB").Status);
+            Assert.Equal(generatedStatus, analyses.Single(a => a.Part.Name == "Impl_N_IA").Status);
+            Assert.Equal(handStatus, analyses.Single(a => a.Part.Name == "UseA").Status);
+
+            var outcome = ClientHarness.Verify(baselineCompilation, analyses, TestLibraries.Emit(newCompilation), allowMissingForeignDependencies: false);
+            Assert.Empty(outcome.CompileFailures);
+            Assert.Empty(outcome.Run.Failures);
+            Assert.Equal(["Impl_N_IB", "UseB"], outcome.Run.RanParts);
+        }
+    }
+
+    [Fact]
+    public void PartThatUsesAWaitingAndAnAcceptedLineTakesTheAcceptedStatus()
+    {
+        const string oldSource = "namespace N; public interface IFoo { int A { get; } int B { get; } }";
+        const string newSource = "namespace N; public interface IFoo { }";
+        var oldCompilation = TestLibraries.Compile(oldSource, "Lib");
+        var newCompilation = TestLibraries.Compile(newSource, "Lib");
+        var oldSurface = TestLibraries.Surface(oldCompilation);
+        var newSurface = TestLibraries.Surface(newCompilation);
+        var generation = ClientGenerator.Generate(RoslynReferences.LoadAssembly(oldCompilation.ToMetadataReference()));
+        var handWritten = ClientGenerator.ReadHandWritten(
+            "public static class UseIt { public static void Run() { N.IFoo f = null; int a = f.A; int b = f.B; } }");
+        var parts = generation.Parts.Concat(handWritten).ToList();
+        var baselineCompilation = ClientHarness.Compile(parts, oldCompilation.ToMetadataReference());
+        Assert.Empty(baselineCompilation.Errors);
+        var lineA = oldSurface.Lines.Single(l => l.Contains("IFoo property", StringComparison.Ordinal) && l.Contains(" A get", StringComparison.Ordinal));
+        var lineB = oldSurface.Lines.Single(l => l.Contains("IFoo property", StringComparison.Ordinal) && l.Contains(" B get", StringComparison.Ordinal));
+        var notYet = $"#\n{lineA}\n";
+        var accepted = $"#\nremoved | {lineB} | reason\n";
+
+        var generated = ClientHarness.Analyze(oldSurface, newSurface, generation.Parts, notYet, accepted, baselineCompilation);
+        Assert.Equal(PartStatus.LeftOut, generated.Single().Status);
+
+        var handAnalysis = ClientHarness.Analyze(oldSurface, newSurface, handWritten, notYet, accepted, baselineCompilation);
+        Assert.Equal(PartStatus.AcceptedChange, handAnalysis.Single().Status);
+    }
+
+    [Fact]
+    public void OrdinaryExceptionFailsAHandWrittenPartButNotAGeneratedOne()
+    {
+        const string oldSource = "namespace N; public class C { public C() { } }";
+        const string newSource = "namespace N; public class C { public C() { throw new System.InvalidOperationException(\"boom\"); } }";
+        var oldCompilation = TestLibraries.Compile(oldSource, "Lib");
+        var newCompilation = TestLibraries.Compile(newSource, "Lib");
+        var oldSurface = TestLibraries.Surface(oldCompilation);
+        var newSurface = TestLibraries.Surface(newCompilation);
+        var generation = ClientGenerator.Generate(RoslynReferences.LoadAssembly(oldCompilation.ToMetadataReference()));
+        var handWritten = ClientGenerator.ReadHandWritten(
+            "public static class UseIt { public static void Run() { new N.C(); } }");
+        var parts = generation.Parts.Concat(handWritten).ToList();
+        var baselineCompilation = ClientHarness.Compile(parts, oldCompilation.ToMetadataReference());
+        Assert.Empty(baselineCompilation.Errors);
+        var analyses = ClientHarness.Analyze(oldSurface, newSurface, parts, "#\n", "#\n", baselineCompilation);
+        Assert.All(analyses, a => Assert.Equal(PartStatus.Active, a.Status));
+        var outcome = ClientHarness.Verify(baselineCompilation, analyses, TestLibraries.Emit(newCompilation), allowMissingForeignDependencies: false);
+        Assert.Empty(outcome.CompileFailures);
+        Assert.Contains(outcome.Run.Failures, f => f.Contains("UseIt", StringComparison.Ordinal) && f.Contains("InvalidOperationException", StringComparison.Ordinal));
+        Assert.DoesNotContain(outcome.Run.Failures, f => f.Contains("Ctor_N_C", StringComparison.Ordinal));
+        Assert.Contains("Ctor_N_C", outcome.Run.RanParts);
     }
 }

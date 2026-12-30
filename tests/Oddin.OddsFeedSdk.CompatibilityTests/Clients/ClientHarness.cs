@@ -104,10 +104,10 @@ public static class ClientHarness
             var tree = baselineCompilation.Trees.First(t => t.FilePath == part.Name + ".cs");
             var used = CollectUsedLines(baselineCompilation.Compilation, tree, linesByDocKey);
             PartStatus status;
-            if (used.Any(notYetSet.Contains))
-                status = PartStatus.Waiting;
-            else if (used.Any(acceptedSet.Contains))
+            if (used.Any(acceptedSet.Contains))
                 status = part.Kind == PartKind.HandWritten ? PartStatus.AcceptedChange : PartStatus.LeftOut;
+            else if (used.Any(notYetSet.Contains))
+                status = PartStatus.Waiting;
             else
                 status = PartStatus.Active;
             result.Add(new PartAnalysis(part, used.OrderBy(l => l, StringComparer.Ordinal).ToList(), status));

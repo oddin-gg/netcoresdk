@@ -88,6 +88,10 @@ run_case 1 "type class N.B changed" "$work" "$base_sha"
 printf '# other comment\ntype class N.B\ntype class N.A\n' > "$file"
 run_case 0 "" "$work" "$base_sha"
 
+# A strict subset of the base entries is allowed.
+printf '# header\ntype class N.B\n' > "$file"
+run_case 0 "" "$work" "$base_sha"
+
 # No changes against the current commit.
 printf '# header\ntype class N.B\ntype class N.C\ntype class N.D changed\n' > "$file"
 run_case 0 "" "$work" "$work_sha"

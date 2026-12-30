@@ -58,6 +58,21 @@ public class ApiComparisonTests
         yield return [Source("public class C { public int P { get; set; } }"), Source("public class C { public required int P { get; set; } }"), "missing from 2.0"];
         yield return [Source("public class C { public required int P { get; set; } }"), Source("public class C { public int P { get; set; } }"), "missing from 2.0"];
         yield return [Source("public class C { public int F; }"), Source("public class C { public required int F; }"), "missing from 2.0"];
+        yield return [Source("public class C { public int P { get; set; } }"), Source("public class C { public int P { get; [Obsolete(\"x\", true)] set; } }"), "N.C property System.Int32 P set [Obsolete(error)]"];
+        yield return [Source("public class C { public int P { get; set; } }"), Source("public class C { public int P { [Obsolete(\"x\")] get; set; } }"), "N.C property System.Int32 P get [Obsolete]"];
+        yield return [Source("public class C { public int this[int i] { get => 0; set { } } }"), Source("public class C { public int this[int i] { get => 0; [Obsolete(\"x\")] set { } } }"), "N.C indexer System.Int32 this[System.Int32 i] set [Obsolete]"];
+        yield return [Source("public class C { [Obsolete(\"x\")] public int P { get; set; } }"), Source("public class C { [Obsolete(\"x\")] public int P { get; [Obsolete(\"x\", true)] set; } }"), "N.C property System.Int32 P set [Obsolete]"];
+        yield return [Source("public class C { public void M(params int[] a) { } }"), Source("public class C { public void M(int[] a) { } }"), "N.C method System.Void M(params System.Int32[] a)"];
+        yield return [Source("public class C { public void M(ref int a) { } }"), Source("public class C { public void M(int a) { } }"), "N.C method System.Void M(ref System.Int32 a)"];
+        yield return [Source("public class C { public void M(out int a) { a = 0; } }"), Source("public class C { public void M(int a) { } }"), "N.C method System.Void M(out System.Int32 a)"];
+        yield return [Source("public class C { public void M(in int a) { } }"), Source("public class C { public void M(int a) { } }"), "N.C method System.Void M(in System.Int32 a)"];
+        yield return [Source("public class C { public void M(ref int a) { } }"), Source("public class C { public void M(out int a) { a = 0; } }"), "N.C method System.Void M(ref System.Int32 a)"];
+        yield return [Source("public class C { public void M(ref int a) { } }"), Source("public class C { public void M(in int a) { } }"), "N.C method System.Void M(ref System.Int32 a)"];
+        yield return [Source("public class C { public void M(out int a) { a = 0; } }"), Source("public class C { public void M(in int a) { } }"), "N.C method System.Void M(out System.Int32 a)"];
+        yield return [Source("public interface I<out T> { }"), Source("public interface I<T> { }"), "type interface N.I<out T>"];
+        yield return [Source("public interface I<in T> { }"), Source("public interface I<T> { }"), "type interface N.I<in T>"];
+        yield return [Source("public class G<T> where T : notnull { }"), Source("public class G<T> { }"), "type class N.G<T> where T : notnull"];
+        yield return [Source("public class G<T> where T : unmanaged { }"), Source("public class G<T> where T : struct { }"), "type class N.G<T> where T : unmanaged"];
     }
 
     [Theory]
@@ -211,6 +226,51 @@ public class ApiComparisonTests
         line = oldSurface.Lines.Single(l => l.Contains("N.C property", StringComparison.Ordinal) && l.EndsWith(" init", StringComparison.Ordinal));
         problems = ApiComparison.Compare(oldSurface, newSurface, $"# header\n{line}\n", EmptyAccepted);
         Assert.Contains(problems, p => p.Contains("another shape", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ObsoleteOnOneAccessorLeavesTheOtherAccessorLineAlone()
+    {
+        var oldSurface = TestLibraries.Surface(Source("public class C { public int P { get; set; } }"));
+        var newSet = TestLibraries.Surface(Source("public class C { public int P { get; [Obsolete(\"x\", true)] set; } }"));
+        var problems = ApiComparison.Compare(oldSurface, newSet, EmptyNotYet, EmptyAccepted);
+        Assert.Contains(problems, p => p.Contains("N.C property System.Int32 P set [Obsolete(error)]", StringComparison.Ordinal));
+        Assert.DoesNotContain(problems, p => p.Contains("N.C property System.Int32 P get", StringComparison.Ordinal));
+
+        var newGet = TestLibraries.Surface(Source("public class C { public int P { [Obsolete(\"x\")] get; set; } }"));
+        problems = ApiComparison.Compare(oldSurface, newGet, EmptyNotYet, EmptyAccepted);
+        Assert.Contains(problems, p => p.Contains("N.C property System.Int32 P get [Obsolete]", StringComparison.Ordinal));
+        Assert.DoesNotContain(problems, p => p.Contains("N.C property System.Int32 P set", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void MethodThatBecameAnotherKindOfMemberBelongsToAcceptedDifferences()
+    {
+        var oldSurface = TestLibraries.Surface(Source("public class C { public int M() => 1; }"));
+        var newProperty = TestLibraries.Surface(Source("public class C { public int M { get; } }"));
+        var oldLine = oldSurface.Lines.Single(l => l.Contains("N.C method", StringComparison.Ordinal));
+        var newLine = newProperty.Lines.Single(l => l.Contains("N.C property", StringComparison.Ordinal));
+
+        var pending = ApiComparison.Compare(oldSurface, newProperty, $"# header\n{oldLine}\n", EmptyAccepted);
+        Assert.Contains(pending, p => p.Contains("another shape", StringComparison.Ordinal) && p.Contains($"changed | {oldLine} | {newLine} | ", StringComparison.Ordinal));
+
+        var removed = ApiComparison.Compare(oldSurface, newProperty, EmptyNotYet, $"# header\nremoved | {oldLine} | gone\n");
+        Assert.Contains(removed, p => p.Contains("in another shape", StringComparison.Ordinal));
+
+        Assert.Empty(ApiComparison.Compare(oldSurface, newProperty, EmptyNotYet, $"# header\nchanged | {oldLine} | {newLine} | shape changed\n"));
+
+        var newField = TestLibraries.Surface(Source("public class C { public int M; }"));
+        var fieldProblems = ApiComparison.Compare(oldSurface, newField, $"# header\n{oldLine}\n", EmptyAccepted);
+        Assert.Contains(fieldProblems, p => p.Contains("another shape", StringComparison.Ordinal));
+
+        var newEvent = TestLibraries.Surface(Source("public class C { public event System.EventHandler M; }"));
+        var eventProblems = ApiComparison.Compare(oldSurface, newEvent, $"# header\n{oldLine}\n", EmptyAccepted);
+        Assert.Contains(eventProblems, p => p.Contains("another shape", StringComparison.Ordinal));
+
+        var oldOtherKind = TestLibraries.Surface(Source("public class Base { public int M { get; } } public class Derived : Base { public new int M() => 1; }"));
+        var newOtherKind = TestLibraries.Surface(Source("public class Base { public int M { get; } } public class Derived : Base { }"));
+        var derivedLine = oldOtherKind.Lines.Single(l => l.Contains("N.Derived method", StringComparison.Ordinal));
+        Assert.Empty(ApiComparison.Compare(oldOtherKind, newOtherKind, $"# header\n{derivedLine}\n", EmptyAccepted));
     }
 
     [Fact]
