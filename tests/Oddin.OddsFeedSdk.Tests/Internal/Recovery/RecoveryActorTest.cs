@@ -339,8 +339,9 @@ public class RecoveryActorTest
             harness.Actor.Alive(Harness.Pre, baseStamp + i, Stamp.Of(now), i != 50_000);
         }
 
-        Assert.True(harness.Actor.Queued() <= 1);
+        int queued = harness.Actor.Queued();
         wedge.Set();
+        Assert.True(queued <= 1);
 
         RecordedRequest recovery = await harness.Requests.NextForAsync(Harness.Pre).OrHang("the recovery of pre");
         Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(baseStamp + 49_999), recovery.After);
@@ -368,9 +369,10 @@ public class RecoveryActorTest
             harness.Actor.Alive(9 + i % 1_000, now, Stamp.Of(now), i % 2 == 0);
         }
 
-        Assert.Equal(0, harness.Actor.Queued());
-        Assert.Equal(100_000, harness.Actor.Counters().UnknownProducers());
+        int queued = harness.Actor.Queued();
         wedge.Set();
+        Assert.Equal(0, queued);
+        Assert.Equal(100_000, harness.Actor.Counters().UnknownProducers());
     }
 
     [Fact]
@@ -515,6 +517,8 @@ public class RecoveryActorTest
         // channel is lost, and the new one delivers at once
         long newer = harness.Now() + 60_000;
         int once = 0;
+        var order = new List<Fact>();
+        harness.Actor.BeforeHandle = order.Add;
         harness.Actor.BeforeSamplePoll = () =>
         {
             if (Interlocked.Exchange(ref once, 1) == 0)
@@ -529,6 +533,10 @@ public class RecoveryActorTest
 
         RecordedRequest recovery = await harness.Requests.NextForAsync(Harness.Pre).OrHang("the recovery of pre");
         Assert.Equal(1, Volatile.Read(ref once));
+        await harness.Actor.Barrier().OrHang("the facts handled");
+        int lostAt = order.FindIndex(fact => fact is Fact.ChannelLost);
+        int sampleAt = order.FindIndex(fact => fact is Fact.Processed);
+        Assert.True(lostAt >= 0 && sampleAt > lostAt, "the loss handled before the new channel's sample");
         // the session took nothing since its first recoveries completed: what it took before their snapshot
         // completes may not have been handled yet, so the loss may start before them, at a full snapshot
         Assert.True(recovery.After == null || recovery.After.Value.ToUnixTimeMilliseconds() < newer);
@@ -543,7 +551,7 @@ public class RecoveryActorTest
         long now = harness.Now();
         harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
         await harness.Actor.Barrier().OrHang("the alive handled");
-        Assert.Equal(0, harness.Requests.Count);
+        Assert.Equal(0, harness.Actor.Counters().Requested());
 
         harness.Actor.Up();
         RecordedRequest request = await harness.Requests.NextAsync().OrHang("the request");

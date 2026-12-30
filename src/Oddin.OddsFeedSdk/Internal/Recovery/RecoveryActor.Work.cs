@@ -128,28 +128,17 @@ internal sealed partial class RecoveryActor
     }
 
     /// <summary>
-    /// Completes callers' tasks each on a thread of its own, never on the actor's, so what one
-    /// caller chains to its task cannot hold up another's reply, nor the actor. The order in which
-    /// separate callers hear their replies is therefore not defined, whatever order the machine
-    /// handed them over in.
+    /// Completes callers' tasks on the thread pool, each in a work item of its own, never on the
+    /// actor's thread, so what one caller chains to its task cannot hold up another's reply, nor the
+    /// actor. The order in which separate callers hear their replies is therefore not defined,
+    /// whatever order the machine handed them over in.
     /// </summary>
     private static class Replies
     {
         internal static void Complete(TaskCompletionSource<long?> reply, long? requestId)
-            => Start(() => reply.TrySetResult(requestId));
+            => ThreadPool.UnsafeQueueUserWorkItem(_ => reply.TrySetResult(requestId), null);
 
         internal static void Fail(TaskCompletionSource<long?> reply, Exception failure)
-            => Start(() => reply.TrySetException(failure));
-
-        private static void Start(Action complete)
-        {
-            var thread = new Thread(() => complete())
-            {
-                IsBackground = true,
-                Name = "oddsfeed-recovery-reply"
-            };
-            // the caller's context is not this thread's: a continuation brings its own
-            thread.UnsafeStart();
-        }
+            => ThreadPool.UnsafeQueueUserWorkItem(_ => reply.TrySetException(failure), null);
     }
 }
