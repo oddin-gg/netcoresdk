@@ -82,6 +82,9 @@ jobs:
             Directory.Packages.props
             **/*.csproj
 
+      - name: Test Release Rules
+        run: scripts/release-rules-test.sh
+
       - name: Extract version from tag
         if: startsWith(github.ref, 'refs/tags/v')
         run: echo "VERSION_ARG=-p:Version=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
