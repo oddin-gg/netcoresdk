@@ -826,12 +826,13 @@ internal sealed partial class RecoveryMachine
 
     /// <summary>
     /// The session leaves the recovery: it has the gap that asks for the recovery again, and the recovery no
-    /// longer waits for its snapshot complete. A marker of the session that follows is ignored, as it is no
-    /// awaited session; a lost channel gives nothing up for it, as the recovery awaits nothing of it, and
-    /// merges its loss into the gap; its checkpoint does not move; and a reset of its own that asked for the
-    /// recovery is cancelled, as when it has what the recovery sent. The producer is down for the gap, with
-    /// its own cause. When it was the last session awaited the recovery ends as it does when the last one
-    /// closes, and counts no failure: the gap, which no recovery in flight covers, asks again.
+    /// longer waits for its snapshot complete. A marker of the session that follows completes nothing, as it
+    /// is no awaited session, but it still says the API took the request; a lost channel gives nothing up for
+    /// it, as the recovery awaits nothing of it, and merges its loss into the gap; its checkpoint does not
+    /// move; and a reset of its own that asked for the recovery is cancelled, as when it has what the recovery
+    /// sent. The producer is down for the gap, with its own cause. When it was the last session awaited the
+    /// recovery ends as it does when the last one closes, and counts no failure: the gap, which no recovery in
+    /// flight covers, asks again.
     /// </summary>
     private void TakeOutOfRecovery(Track track, Active active, SessionState session)
     {
@@ -855,14 +856,14 @@ internal sealed partial class RecoveryMachine
     /// started, where the producer's gap started when the recovery covered it, and where the lane's own gap
     /// started, which a recovery that was asked for with a window's clamp may have moved on. The gap is merged
     /// with the lane's, so the earlier start is kept, and it has a new number, later than anything the recovery
-    /// covers, so it stays open when the recovery ends. A mark of a reset not made yet is cleared: the gap
-    /// stands for a recovery that is missing now. A recovery that was a full snapshot asks for one again
+    /// covers, so it stays open when the recovery ends. A recovery that was a full snapshot asks for one again
     /// (<see cref="Gap.Asked"/>): the gap keeps the start of what is outstanding, which the resume point
     /// published for it counts from, and the request asks for a full snapshot whatever that start is.
     /// </summary>
     private void RetryWhatWasDropped(Track track, SessionState session, long from, Starts asked)
     {
         Lane lane = session.Lanes[track.Id];
+        // later (recovery-6): the mark of a reset not made yet is cleared
         Gap gap = OpenGap(track, lane.LaneGap, from);
         gap.Dropped = true;
         gap.Asked = gap.Asked.With(asked);
