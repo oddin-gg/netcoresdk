@@ -59,11 +59,13 @@ public class MessageInterest
     {
         ArgumentNullException.ThrowIfNull(eventIds);
 
-        if (!eventIds.Any())
+        // read once: the caller may give a sequence that cannot be read again
+        var distinct = eventIds.Distinct().ToList();
+        if (distinct.Count == 0)
             throw new ArgumentException($"{nameof(eventIds)} argument cannot be empty!");
 
         return new MessageInterest("specific_events", MessageInterestType.SpecificEvents,
-            BuildRoutingKeysFromEvents(eventIds.Distinct()));
+            BuildRoutingKeysFromEvents(distinct));
     }
 
     private static IEnumerable<string> BuildRoutingKeysFromEvents(IEnumerable<URN> eventIds)

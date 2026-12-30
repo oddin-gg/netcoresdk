@@ -31,29 +31,9 @@ public class RecoveryCountersTests
     }
 
     [Fact]
-    public void EveryCounterIncrementsAndSets()
+    public void EveryCounterSets()
     {
         var counters = new RecoveryCounters();
-        Assert.Equal(1, counters.IncrementRequested());
-        Assert.Equal(1, counters.IncrementReissued());
-        Assert.Equal(1, counters.IncrementFailed());
-        Assert.Equal(1, counters.IncrementTimedOut());
-        Assert.Equal(1, counters.IncrementAbandoned());
-        Assert.Equal(1, counters.IncrementCompleted());
-        Assert.Equal(1, counters.IncrementUnknownCompletions());
-        Assert.Equal(1, counters.IncrementUnknownProducers());
-        Assert.Equal(1, counters.IncrementEventRequested());
-        Assert.Equal(1, counters.IncrementEventRefused());
-        Assert.Equal(1, counters.IncrementEventExpired());
-        Assert.Equal(1, counters.IncrementEventAbandoned());
-        Assert.Equal(1, counters.IncrementEventCallerGone());
-        Assert.Equal(1, counters.IncrementEventStatusesDropped());
-        Assert.Equal(1, counters.IncrementResets());
-        Assert.Equal(1, counters.IncrementResetDropped());
-        Assert.Equal(1, counters.IncrementResetRequestsFailed());
-        Assert.Equal(1, counters.IncrementFactsDropped());
-        Assert.Equal(1, counters.IncrementFactsFailed());
-
         counters.SetRequested(2);
         counters.SetReissued(3);
         counters.SetFailed(4);
@@ -93,5 +73,42 @@ public class RecoveryCountersTests
         Assert.Equal(18, counters.ResetRequestsFailed());
         Assert.Equal(19, counters.FactsDropped());
         Assert.Equal(20, counters.FactsFailed());
+    }
+
+    [Fact]
+    public void AnIncrementMovesItsOwnCounterOnly()
+    {
+        var counters = new RecoveryCounters();
+        (Func<long> Increment, Func<long> Read)[] all =
+        {
+            (counters.IncrementRequested, counters.Requested),
+            (counters.IncrementReissued, counters.Reissued),
+            (counters.IncrementFailed, counters.Failed),
+            (counters.IncrementTimedOut, counters.TimedOut),
+            (counters.IncrementAbandoned, counters.Abandoned),
+            (counters.IncrementCompleted, counters.Completed),
+            (counters.IncrementUnknownCompletions, counters.UnknownCompletions),
+            (counters.IncrementUnknownProducers, counters.UnknownProducers),
+            (counters.IncrementEventRequested, counters.EventRequested),
+            (counters.IncrementEventRefused, counters.EventRefused),
+            (counters.IncrementEventExpired, counters.EventExpired),
+            (counters.IncrementEventAbandoned, counters.EventAbandoned),
+            (counters.IncrementEventCallerGone, counters.EventCallerGone),
+            (counters.IncrementEventStatusesDropped, counters.EventStatusesDropped),
+            (counters.IncrementResets, counters.Resets),
+            (counters.IncrementResetDropped, counters.ResetDropped),
+            (counters.IncrementResetRequestsFailed, counters.ResetRequestsFailed),
+            (counters.IncrementFactsDropped, counters.FactsDropped),
+            (counters.IncrementFactsFailed, counters.FactsFailed)
+        };
+
+        for (var i = 0; i < all.Length; i++)
+        {
+            Assert.Equal(1, all[i].Increment());
+            Assert.Equal(2, all[i].Increment());
+
+            var expected = all.Select((_, index) => index <= i ? 2L : 0L);
+            Assert.Equal(expected, all.Select(counter => counter.Read()));
+        }
     }
 }

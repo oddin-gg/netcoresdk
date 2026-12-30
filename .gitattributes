@@ -1,1 +1,3 @@
 *.sh text eol=lf
+# read line by line by the tests and scripts
+java-tests/** text eol=lf

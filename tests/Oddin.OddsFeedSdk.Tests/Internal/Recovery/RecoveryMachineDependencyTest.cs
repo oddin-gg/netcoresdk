@@ -21,7 +21,7 @@ public class RecoveryMachineDependencyTest
 
         Assert.Contains(typeof(RecoveryMachine), result.WalkedTypes);
         Assert.Contains(typeof(RecoveryMachine.Starts), result.WalkedTypes);
-        Assert.Empty(result.Violations);
+        AssertNoViolation(result);
     }
 
     [Fact]
@@ -30,8 +30,12 @@ public class RecoveryMachineDependencyTest
         var result = DependencyWalker.Walk(typeof(RecoveryMachine), Stopped);
 
         Assert.Contains(typeof(FeedClock), result.ReachedStopped);
-        Assert.Empty(result.Violations);
+        AssertNoViolation(result);
     }
+
+    /// <summary>Names every violation: a collection assertion cuts the texts short.</summary>
+    private static void AssertNoViolation(DependencyWalkResult result)
+        => Assert.True(result.Violations.Count == 0, string.Join(" | ", result.Violations.Distinct()));
 
     [Theory]
     [InlineData(typeof(OffendingLock), "System.Threading.Monitor.Enter")]
@@ -80,6 +84,8 @@ public class RecoveryMachineDependencyTest
     [InlineData(typeof(OffendingRandomShared), "System.Random.Shared")]
     [InlineData(typeof(OffendingGuidNewGuid), "System.Guid.NewGuid")]
     [InlineData(typeof(OffendingGuidNewGuid), "System.Guid.CreateVersion7")]
+    [InlineData(typeof(OffendingSynchronizedList), "System.Collections.ArrayList.Synchronized")]
+    [InlineData(typeof(OffendingAwaiter), "System.Runtime.CompilerServices.YieldAwaitable.YieldAwaiter.OnCompleted")]
     [InlineData(typeof(OffendingRest), "takes forbidden type Oddin.OddsFeedSdk.Tests.Internal.Rest.IRestFixture")]
     [InlineData(typeof(OffendingTransport), "takes forbidden type Oddin.OddsFeedSdk.Tests.Internal.Amqp.ITransportFixture")]
     [InlineData(typeof(OffendingParallelLinq), "System.Linq.ParallelEnumerable.Range")]
@@ -110,11 +116,12 @@ public class RecoveryMachineDependencyTest
     [Theory]
     [InlineData(typeof(CleanDependency))]
     [InlineData(typeof(CleanCompilerForms))]
+    [InlineData(typeof(CleanMeasured))]
     public void ACleanClassGivesNoViolation(Type root)
     {
         var result = DependencyWalker.Walk(root);
 
-        Assert.True(result.Violations.Count == 0, string.Join(" | ", result.Violations));
+        AssertNoViolation(result);
     }
 
     [Fact]

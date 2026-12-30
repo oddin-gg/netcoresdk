@@ -13,6 +13,11 @@ namespace Oddin.OddsFeedSdk.Tests.Internal.Recovery;
 /// </summary>
 internal sealed class DependencyWalker
 {
+    /// <summary>
+    /// Where the coverage tool puts the class it adds to a measured assembly; every measured method calls it.
+    /// </summary>
+    private const string CoverageCounters = "Coverlet.Core.Instrumentation.Tracker";
+
     private static readonly Dictionary<short, OpCode> OpCodesByValue = BuildOpCodes();
 
     private static readonly HashSet<string> AllowedTaskStateMembers = new(StringComparer.Ordinal)
@@ -46,6 +51,12 @@ internal sealed class DependencyWalker
     private static readonly HashSet<Type> AllowedLinqTypes = new()
     {
         typeof(Enumerable), typeof(IGrouping<,>), typeof(ILookup<,>), typeof(Lookup<,>), typeof(IOrderedEnumerable<>)
+    };
+
+    /// <summary>What the compiler calls for strings, arrays and spans.</summary>
+    private static readonly HashSet<Type> AllowedCompilerTypes = new()
+    {
+        typeof(RuntimeHelpers), typeof(DefaultInterpolatedStringHandler), typeof(Unsafe), typeof(IsExternalInit)
     };
 
     private readonly Assembly _assembly;
@@ -484,6 +495,11 @@ internal sealed class DependencyWalker
                 return;
             }
 
+            if (type.Namespace == CoverageCounters)
+            {
+                return;
+            }
+
             if (IsTransport(type))
             {
                 _violations.Add($"{origin} {phrase} {FullDisplay(original)}");
@@ -544,11 +560,16 @@ internal sealed class DependencyWalker
                                             || definition == typeof(MemoryMarshal),
         // URN reads typeof(...).Name; nothing else of reflection is allowed.
         "System.Reflection" => definition == typeof(MemberInfo),
-        "System.Collections"
-            or "System.Collections.Generic"
+        // The old collections have wrappers that lock.
+        "System.Collections" => definition.IsInterface,
+        // Awaiters and method builders schedule work elsewhere.
+        "System.Runtime.CompilerServices" => AllowedCompilerTypes.Contains(definition)
+                                             || definition.Name.StartsWith("InlineArray", StringComparison.Ordinal)
+                                             || definition.IsAssignableTo(typeof(Exception))
+                                             || definition.IsAssignableTo(typeof(Attribute)),
+        "System.Collections.Generic"
             or "System.Collections.Immutable"
             or "System.Collections.Frozen"
-            or "System.Runtime.CompilerServices"
             or "System.Globalization"
             or "System.Text" => true,
         _ => false

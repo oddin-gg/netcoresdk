@@ -10,6 +10,14 @@ using System.Text;
 #pragma warning disable CS0649
 #pragma warning disable SYSLIB1054
 
+namespace Coverlet.Core.Instrumentation.Tracker
+{
+    internal static class CounterFixture
+    {
+        internal static void Hit() => Console.WriteLine("hit");
+    }
+}
+
 namespace Oddin.OddsFeedSdk.Tests.Internal.Rest
 {
     internal interface IRestFixture
@@ -432,6 +440,22 @@ namespace Oddin.OddsFeedSdk.Tests.Internal.Recovery
             return math + items.Count + hash + tuple.Item1 + builder.Length + typeName.Length +
                    (ok ? 1 : 0);
         }
+    }
+
+    internal sealed class OffendingSynchronizedList
+    {
+        internal static void Run(object item)
+            => System.Collections.ArrayList.Synchronized(new System.Collections.ArrayList()).Add(item);
+    }
+
+    internal sealed class OffendingAwaiter
+    {
+        internal static void Run(Action next) => default(YieldAwaitable).GetAwaiter().OnCompleted(next);
+    }
+
+    internal sealed class CleanMeasured
+    {
+        internal static void Run() => Coverlet.Core.Instrumentation.Tracker.CounterFixture.Hit();
     }
 
     /// <summary>Forms the compiler turns into calls of its own choice.</summary>
