@@ -1,2 +1,10 @@
 odds-feed:com.oddin.oddsfeedsdk.internal.clock.CacheClockDependencyTest	part	feed-6
-odds-feed:com.oddin.oddsfeedsdk.internal.clock.FeedClockTest	part	recovery-1
+odds-feed:com.oddin.oddsfeedsdk.internal.clock.FeedClockTest#aFollowingClockMovesBothSidesTogetherAndReadsTheSameNumber	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.clock.FeedClockTest#aStampReadsBothSides	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.clock.FeedClockTest#aStepOfTheWallClockLeavesTheMonotonicSideWhereItIs	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.clock.FeedClockTest#theMonotonicReadingInNanosIsTheMillisAndIgnoresTheWallClock	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.clock.FeedClockTest#theMonotonicSideCountsWholeMillisOfTheRawClock	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.clock.FeedClockTest#theMonotonicSideIsNeverZeroAsTheRawClockPassesZeroOrWraps	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.clock.FeedClockTest#theMonotonicSideStartsAtOneWhateverTheRawClockStartsAt	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.clock.FeedClockTest#theRawClockMovingLeavesTheWallSideWhereItIs	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.clock.FeedClockTest#theSystemClockReadsBothSidesAndTheMonotonicOneNeverGoesBack	twin	timing/FeedClockTest.TheSystemClockReadsBothSidesAndTheMonotonicOneNeverGoesBack
