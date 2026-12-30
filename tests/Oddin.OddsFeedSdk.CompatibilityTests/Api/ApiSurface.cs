@@ -432,7 +432,11 @@ public sealed class ApiSurface
                             typeText = "ref " + typeText;
                         else if (property.ReturnsByRefReadonly)
                             typeText = "ref readonly " + typeText;
+                        // The stricter of the two attributes counts; its text is the longer one.
                         var obsolete = ObsoleteSuffix(property);
+                        var accessorObsolete = ObsoleteSuffix(accessor);
+                        if (accessorObsolete.Length > obsolete.Length)
+                            obsolete = accessorObsolete;
                         if (property.IsIndexer)
                         {
                             var parameters = FormatParameters(property.Parameters, includeNullable: true, isExtensionMethod: false);

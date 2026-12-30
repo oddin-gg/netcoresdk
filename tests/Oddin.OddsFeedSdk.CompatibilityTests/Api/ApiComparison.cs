@@ -389,16 +389,18 @@ public static class ApiComparison
                         }
                     }
                 }
-                // A new overload with the same name is the other shape too.
+                // A new overload or a member of another kind with the same name is the other shape too.
                 foreach (var type in CandidateTypes(baseline, current))
                 {
                     foreach (var member in type.MemberLines)
                     {
-                        if (member.Kind != baseline.Kind || member.MemberName != baseline.MemberName)
+                        if (member.MemberName != baseline.MemberName)
                             continue;
                         if (IsInBaseline(baselineSurface, type, member))
                             continue;
-                        note = "same name exists with other parameters: " + member.FullLine;
+                        note = (member.Kind == baseline.Kind
+                            ? "same name exists with other parameters: "
+                            : "same name exists as another member: ") + member.FullLine;
                         newLine = member.FullLine;
                         return true;
                     }

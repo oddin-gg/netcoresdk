@@ -121,10 +121,17 @@ public static class ReadmeMessageInterest
         System.Collections.Generic.IReadOnlyCollection<string> keys = all.RoutingKeys;
         bool equal = all.Equals(live);
         int hash = all.GetHashCode();
-        string region = Oddin.OddsFeedSdk.Configuration.Abstractions.Region.DEFAULT;
         string typeMatch = Oddin.OddsFeedSdk.Common.URN.TypeMatch;
         string typeTournament = Oddin.OddsFeedSdk.Common.URN.TypeTournament;
         string typePlayer = Oddin.OddsFeedSdk.Common.URN.TypePlayer;
+    }
+}
+
+public static class ReadmeConfigurationConstants
+{
+    public static void Run()
+    {
+        string region = Oddin.OddsFeedSdk.Configuration.Abstractions.Region.DEFAULT;
         int defaultPort = Oddin.OddsFeedSdk.SdkDefaults.DefaultPort;
         int unknownProducer = Oddin.OddsFeedSdk.SdkDefaults.UnknownProducerId;
     }
