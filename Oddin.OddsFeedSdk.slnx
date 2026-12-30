@@ -6,5 +6,6 @@
     <Project Path="tests/Oddin.OddsFeedSdk.Tests/Oddin.OddsFeedSdk.Tests.csproj" />
     <Project Path="tests/Oddin.OddsFeedSdk.ScenarioTests/Oddin.OddsFeedSdk.ScenarioTests.csproj" />
     <Project Path="tests/Oddin.OddsFeedSdk.TimingTests/Oddin.OddsFeedSdk.TimingTests.csproj" />
+    <Project Path="tests/Oddin.OddsFeedSdk.CompatibilityTests/Oddin.OddsFeedSdk.CompatibilityTests.csproj" />
   </Folder>
 </Solution>
