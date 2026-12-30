@@ -74,13 +74,13 @@ public class RecoveryMachineTest
         Assert.Equal(ProducerStatusReason.DownOther, down.Reason);
         Assert.Equal(lostAt, down.Timestamp.Created);
 
-        // down for another cause, but for the same public reason: 0.0.x's callback hears nothing
+        // down for another cause, but for the same public reason: the public callback hears nothing
         feed.Clock.Advance(TimeSpan.FromSeconds(1));
         int told = feed.PublicStatuses.Count;
         feed.Machine.ConnectionUp();
         feed.Unsubscribed(Harness.Pre);
         Assert.Equal(StatusCause.Unsubscribed, feed.LastStatus(Harness.Pre)!.Cause);
-        // told to onProducerStatusChange
+        // told to the public callback
         Assert.Equal(told, feed.PublicStatuses.Count);
         // as last told
         Assert.Equal(lostAt, feed.Producers.GetProducerStatus(Harness.Pre)!.Timestamp.Created);
@@ -845,6 +845,9 @@ public class RecoveryMachineTest
         split.Machine.RecoveryDiscarded(2, Harness.Live, completed[8].RequestId);
         // the ninth told again
         Assert.Equal(before, split.Snapshots(Harness.Live).Count);
+        split.Machine.RecoveryDiscarded(2, Harness.Live, completed[1].RequestId);
+        // the second told again, still among the last eight
+        Assert.Equal(before, split.Snapshots(Harness.Live).Count);
         split.Machine.RecoveryDiscarded(2, Harness.Live, completed[0].RequestId);
         // the first told again, no longer among the last eight
         Assert.Equal(before + 1, split.Snapshots(Harness.Live).Count);
@@ -1315,6 +1318,7 @@ public class RecoveryMachineTest
             split.Machine.ChannelReopened(2);
 
             // session 1's message or alive as the sample
+            Assert.NotEqual(first.RequestId, split.LastSnapshot(Harness.Live).RequestId);
             Assert.Equal(first.After, split.LastSnapshot(Harness.Live).After);
         }
     }
@@ -1349,6 +1353,7 @@ public class RecoveryMachineTest
         Assert.Equal(recovery.After, split.TimestampForRecovery(Harness.Live));
         split.Machine.ChannelLost(2);
         split.Machine.ChannelReopened(2);
+        Assert.NotEqual(recovery.RequestId, split.LastSnapshot(Harness.Live).RequestId);
         Assert.Equal(recovery.After, split.LastSnapshot(Harness.Live).After);
     }
 
@@ -1414,6 +1419,7 @@ public class RecoveryMachineTest
                 split.Alive(Harness.Live);
                 split.Machine.ChannelLost(2);
                 split.Machine.ChannelReopened(2);
+                Assert.True(recovery.RequestId != split.LastSnapshot(Harness.Live).RequestId, which);
                 Assert.True(recovery.After == split.LastSnapshot(Harness.Live).After, which);
             }
         }
@@ -1459,6 +1465,7 @@ public class RecoveryMachineTest
             split.Machine.ChannelLost(2);
             split.Machine.ChannelReopened(2);
             // the recovery after session 2's loss
+            Assert.True(recovery.RequestId != split.LastSnapshot(Harness.Live).RequestId, which);
             Assert.True(recovery.After == split.LastSnapshot(Harness.Live).After, which);
         }
     }
@@ -1514,6 +1521,7 @@ public class RecoveryMachineTest
             split.Machine.ChannelLost(2);
             split.Machine.ChannelReopened(2);
             // the recovery after session 2's loss, session 1 having taken the message or alive copy
+            Assert.True(recovery.RequestId != split.LastSnapshot(Harness.Live).RequestId, which);
             Assert.True(recovery.After == split.LastSnapshot(Harness.Live).After, which);
         }
     }
@@ -1537,6 +1545,7 @@ public class RecoveryMachineTest
         split.Machine.ChannelReopened(2);
 
         // nothing session 2 took since was sent after what the recovery sent
+        Assert.NotEqual(recovery.RequestId, split.LastSnapshot(Harness.Live).RequestId);
         Assert.Equal(recovery.After, split.LastSnapshot(Harness.Live).After);
     }
 
@@ -1564,6 +1573,7 @@ public class RecoveryMachineTest
 
         Assert.True(DateTimeOffset.FromUnixTimeMilliseconds(safePoint) > recovery.After!.Value);
         // what session 2 took is before the mark: the recovery's payload may be queued behind it
+        Assert.NotEqual(recovery.RequestId, split.LastSnapshot(Harness.Live).RequestId);
         Assert.Equal(recovery.After, split.LastSnapshot(Harness.Live).After);
     }
 
@@ -1590,6 +1600,7 @@ public class RecoveryMachineTest
         split.Machine.ChannelReopened(2);
 
         // what session 2 took of the first is not in its queue any more
+        Assert.NotEqual(second.RequestId, split.LastSnapshot(Harness.Live).RequestId);
         Assert.Equal(second.After, split.LastSnapshot(Harness.Live).After);
     }
 
@@ -1609,6 +1620,7 @@ public class RecoveryMachineTest
         split.Machine.ChannelLost(3);
         split.Machine.ChannelReopened(3);
         // session 3 took all of it before the alives it took since
+        Assert.NotEqual(recovery.RequestId, split.LastSnapshot(Harness.Live).RequestId);
         Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(checkpoint), split.LastSnapshot(Harness.Live).After);
     }
 
@@ -1625,6 +1637,7 @@ public class RecoveryMachineTest
         split.Machine.ChannelLost(3);
         split.Machine.ChannelReopened(3);
         // it is still being published: session 3 may still get its part
+        Assert.NotEqual(recovery.RequestId, split.LastSnapshot(Harness.Live).RequestId);
         Assert.Equal(recovery.After, split.LastSnapshot(Harness.Live).After);
     }
 
@@ -2526,6 +2539,362 @@ public class RecoveryMachineTest
             line => line.Contains(
                 "failed, " + reason + "; asked for again in 5000 ms",
                 StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ASilentProducerGivesUpAnAcceptedRecoveryAndAsksAgainFromNoLaterAtItsNextAlive()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.Unsubscribed(Harness.Pre);
+        var lost = feed.LastSnapshot(Harness.Pre);
+        feed.Accept(lost);
+        for (int second = 0; second < 21; second++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(1));
+        }
+
+        var down = feed.LastStatus(Harness.Pre)!;
+        Assert.True(down.Down);
+        Assert.Equal(StatusCause.AliveIntervalViolation, down.Cause);
+        Assert.Equal(0, feed.Machine.InFlightRecovery(Harness.Pre));
+        Assert.Contains(lost.RequestId, feed.Cancelled);
+        Assert.Equal(1, feed.Counters.Abandoned());
+        Assert.Equal(0, feed.Counters.Failed());
+        // not without an alive
+        Assert.Equal(2, feed.Snapshots(Harness.Pre).Count);
+
+        feed.Alive(Harness.Pre);
+        var again = feed.LastSnapshot(Harness.Pre);
+        Assert.Equal(3, feed.Snapshots(Harness.Pre).Count);
+        Assert.NotEqual(lost.RequestId, again.RequestId);
+        Assert.True(again.After <= lost.After);
+        feed.Complete(again, 1);
+        Assert.False(feed.Producers.IsProducerDown(Harness.Pre));
+    }
+
+    [Fact]
+    public void AnAcceptedRecoveryWhoseLastAwaitedSessionClosesBeforeAnySnapshotCompleteStillCompletes()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        var recovery = feed.LastSnapshot(Harness.Pre);
+        feed.Accept(recovery);
+        Assert.True(feed.Producers.IsProducerDown(Harness.Pre));
+
+        feed.Close(1);
+
+        Assert.False(feed.Producers.IsProducerDown(Harness.Pre));
+        Assert.Equal(1, feed.Counters.Completed());
+        Assert.Equal(0, feed.Counters.Abandoned());
+    }
+
+    [Fact]
+    public void ASessionThatSawTheSnapshotCompleteAndClosedFirstStillCompletesOnTheOtherSessionsMarker()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Open(2, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        var recovery = feed.LastSnapshot(Harness.Pre);
+        feed.Machine.SnapshotComplete(2, Harness.Pre, recovery.RequestId);
+
+        feed.Close(2);
+
+        // session 1 has not seen its marker yet
+        Assert.True(feed.Producers.IsProducerDown(Harness.Pre));
+        Assert.Equal(0, feed.Counters.Completed());
+        Assert.Equal(recovery.RequestId, feed.Machine.InFlightRecovery(Harness.Pre));
+
+        feed.Machine.SnapshotComplete(1, Harness.Pre, recovery.RequestId);
+
+        Assert.False(feed.Producers.IsProducerDown(Harness.Pre));
+        Assert.Equal(1, feed.Counters.Completed());
+    }
+
+    [Fact]
+    public void ThePublishedResumePointWhileAFullSnapshotIsOwedIsZeroOrTheTimedStartWithAnInitialInterval()
+    {
+        foreach (TimeSpan? interval in new TimeSpan?[] { null, TimeSpan.FromHours(1) })
+        {
+            var feed = new Harness(interval == null ? Harness.Settings() : Harness.WithInitialSnapshotInterval(interval));
+            long from = feed.Now() - (long)TimeSpan.FromHours(1).TotalMilliseconds;
+            feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, from);
+            // too old for the producer's window: its first recovery owes a full snapshot
+            Assert.Throws<ArgumentException>(() => feed.Producers.SetProducerRecoveryFromTimestamp(
+                Harness.Pre, feed.Now() - (long)TimeSpan.FromDays(4).TotalMilliseconds));
+            feed.Open(1, MessageInterest.AllMessages);
+            feed.Start();
+            feed.Alive(Harness.Pre);
+            Assert.Null(feed.LastSnapshot(Harness.Pre).After);
+
+            if (interval == null)
+            {
+                Assert.Null(feed.TimestampForRecovery(Harness.Pre));
+            }
+            else
+            {
+                // 0 would be read as a cold start by a restart
+                Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(from), feed.TimestampForRecovery(Harness.Pre));
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(60_000, 300_000)]
+    [InlineData(300_000, 60_000)]
+    public void ARecoveryWithoutASnapshotCompleteTimesOutJustPastItsDeadlineAndAsksAgainFromNoLater(
+        long maxRecoveryMillis, long snapshotCompleteMillis)
+    {
+        var feed = new Harness(Harness.Settings(
+            TimeSpan.FromMilliseconds(maxRecoveryMillis),
+            TimeSpan.FromMilliseconds(snapshotCompleteMillis)));
+        feed.Open(new SessionInfo(1, MessageInterest.LiveMessagesOnly, false));
+        feed.Open(2, MessageInterest.LiveMessagesOnly);
+        feed.Start();
+        feed.Alive(Harness.Live);
+        feed.Complete(feed.LastSnapshot(Harness.Live), 2);
+        feed.Clock.Advance(TimeSpan.FromSeconds(5));
+        feed.LiveMessage(2, Harness.Live, TimeSpan.Zero);
+        feed.Machine.ChannelLost(1);
+        feed.Machine.ChannelLost(2);
+        feed.Machine.ChannelReopened(1);
+        feed.Machine.ChannelReopened(2);
+        var recovery = feed.LastSnapshot(Harness.Live);
+        Assert.Null(recovery.After);
+        feed.Accept(recovery);
+        Assert.Equal(recovery.RequestId, feed.Machine.InFlightRecovery(Harness.Live));
+        int asked = feed.Snapshots(Harness.Live).Count;
+
+        long deadline = Math.Min(maxRecoveryMillis, snapshotCompleteMillis);
+        int seconds = (int)(deadline / 1_000);
+        for (int second = 1; second <= seconds; second++)
+        {
+            feed.Clock.Advance(TimeSpan.FromSeconds(1));
+            if (second % 10 == 0)
+            {
+                feed.Alive(Harness.Live);
+            }
+
+            feed.Machine.Tick();
+        }
+
+        // not one millisecond earlier
+        Assert.Equal(recovery.RequestId, feed.Machine.InFlightRecovery(Harness.Live));
+        Assert.Equal(0, feed.Counters.TimedOut());
+        Assert.Equal(asked, feed.Snapshots(Harness.Live).Count);
+
+        feed.Clock.Advance(TimeSpan.FromMilliseconds(1));
+        feed.Machine.Tick();
+
+        Assert.Equal(0, feed.Machine.InFlightRecovery(Harness.Live));
+        Assert.Equal(1, feed.Counters.TimedOut());
+        Assert.Contains(recovery.RequestId, feed.Cancelled);
+        Assert.True(feed.Producers.IsProducerDown(Harness.Live));
+        Assert.False(feed.Producers.GetProducer(Harness.Live)!.GetRecoveryInfo()!.Successful);
+        Assert.Equal(asked, feed.Snapshots(Harness.Live).Count);
+        // the low priority session with the gap at 0 closes, leaving only the later gap
+        feed.Close(1);
+
+        for (int second = 1; second <= 4; second++)
+        {
+            feed.Clock.Advance(TimeSpan.FromSeconds(1));
+            feed.Machine.Tick();
+        }
+
+        Assert.Equal(asked, feed.Snapshots(Harness.Live).Count);
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        feed.Machine.Tick();
+
+        Assert.Equal(asked + 1, feed.Snapshots(Harness.Live).Count);
+        var again = feed.LastSnapshot(Harness.Live);
+        Assert.NotEqual(recovery.RequestId, again.RequestId);
+        // from no later than before: a full snapshot again
+        Assert.Null(again.After);
+        Assert.True(feed.Producers.IsProducerDown(Harness.Live));
+    }
+
+    [Fact]
+    public void AnAliveAfterSilenceResetsTheBackoffAndAsksAgainAtOnce()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        feed.Refuse(feed.LastSnapshot(Harness.Pre));
+        feed.RunWithAlives(TimeSpan.FromSeconds(5));
+        feed.Refuse(feed.LastSnapshot(Harness.Pre));
+        feed.RunWithAlives(TimeSpan.FromSeconds(10));
+        feed.Refuse(feed.LastSnapshot(Harness.Pre));
+        feed.RunWithAlives(TimeSpan.FromSeconds(20));
+        feed.Refuse(feed.LastSnapshot(Harness.Pre));
+        Assert.Equal(4, feed.Snapshots(Harness.Pre).Count);
+        // the next reissue is forty seconds off
+        feed.Alive(Harness.Pre);
+        for (int second = 0; second < 21; second++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(1));
+        }
+
+        Assert.Equal(StatusCause.AliveIntervalViolation, feed.LastStatus(Harness.Pre)!.Cause);
+        Assert.Equal(4, feed.Snapshots(Harness.Pre).Count);
+
+        feed.Alive(Harness.Pre);
+
+        Assert.Equal(5, feed.Snapshots(Harness.Pre).Count);
+        Assert.NotEqual(feed.Snapshots(Harness.Pre)[3].RequestId, feed.LastSnapshot(Harness.Pre).RequestId);
+    }
+
+    [Fact]
+    public void TheClientsRecoveryStartIsWhereTheFirstRequestAsksFrom()
+    {
+        long from = feed.Now() - (long)TimeSpan.FromHours(1).TotalMilliseconds;
+        feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, from);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(from), feed.LastSnapshot(Harness.Pre).After);
+        Assert.Equal(from, feed.Machine.Checkpoint(1, Harness.Pre));
+    }
+
+    [Fact]
+    public void TheFirstRecoveryStartsFromTheClientsStartNotTheProducersResumePoint()
+    {
+        long from = feed.Now() - (long)TimeSpan.FromHours(1).TotalMilliseconds;
+        feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, from);
+        // what the producer reports for recovery follows the feed; the seed is the client's own
+        feed.Producers.SetResumePoint(Harness.Pre, feed.Now());
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(from), feed.LastSnapshot(Harness.Pre).After);
+    }
+
+    [Fact]
+    public void TheFirstAliveCapsTheStartAtTheProducersClockAndCountsTheIntervalBackFromIt()
+    {
+        var feed = new Harness(Harness.WithInitialSnapshotInterval(TimeSpan.FromSeconds(30)));
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        long producerNow = feed.Now() - (long)TimeSpan.FromHours(1).TotalMilliseconds;
+        feed.Machine.Alive(Harness.Pre, producerNow, feed.FeedClock.Stamp(), true);
+        long want = producerNow - 30_000;
+
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(want), feed.LastSnapshot(Harness.Pre).After);
+        Assert.Equal(want, feed.Machine.Checkpoint(1, Harness.Pre));
+    }
+
+    [Fact]
+    public void TheFirstAliveCapsTheClientsStartAtTheProducersClock()
+    {
+        var feed = new Harness(Harness.WithInitialSnapshotInterval(TimeSpan.FromSeconds(30)));
+        feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, feed.Now());
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        long producerNow = feed.Now() - (long)TimeSpan.FromHours(1).TotalMilliseconds;
+        feed.Machine.Alive(Harness.Pre, producerNow, feed.FeedClock.Stamp(), true);
+
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(producerNow), feed.LastSnapshot(Harness.Pre).After);
+        Assert.Equal(producerNow, feed.Machine.Checkpoint(1, Harness.Pre));
+    }
+
+    [Fact]
+    public void AProducerDisabledAndEnabledWhileTheMachineHasNotHeardItAsksForNothingAndTellsNoStatus()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        int snapshots = feed.Snapshots(Harness.Pre).Count;
+        int statuses = feed.StatusesOf(Harness.Pre).Count;
+        int publicStatuses = feed.PublicStatuses.Count(change => change.ProducerId == Harness.Pre);
+        feed.HoldChanges();
+
+        feed.Producers.SetProducerState(Harness.Pre, false);
+        feed.Clock.Advance(TimeSpan.FromSeconds(5));
+        feed.Alive(Harness.Pre);
+        feed.Unsubscribed(Harness.Pre);
+        feed.Advance(TimeSpan.FromSeconds(1));
+
+        Assert.Equal(snapshots, feed.Snapshots(Harness.Pre).Count);
+        Assert.Equal(statuses, feed.StatusesOf(Harness.Pre).Count);
+        Assert.Equal(publicStatuses, feed.PublicStatuses.Count(change => change.ProducerId == Harness.Pre));
+
+        // disabled and enabled again, neither heard: the state reads enabled, its epoch does not
+        feed.Producers.SetProducerState(Harness.Pre, true);
+        feed.Alive(Harness.Pre);
+        feed.Unsubscribed(Harness.Pre);
+        feed.Advance(TimeSpan.FromSeconds(1));
+
+        Assert.Equal(snapshots, feed.Snapshots(Harness.Pre).Count);
+        Assert.Equal(statuses, feed.StatusesOf(Harness.Pre).Count);
+        Assert.Equal(publicStatuses, feed.PublicStatuses.Count(change => change.ProducerId == Harness.Pre));
+    }
+
+    [Fact]
+    public void AnAliveWithoutAPositiveStampIsNoLivenessNoRequestAndNoTimestamp()
+    {
+        foreach (long stamp in new[] { 0L, -1L })
+        {
+            var feed = new Harness();
+            long from = feed.Now() - (long)TimeSpan.FromHours(1).TotalMilliseconds;
+            feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, from);
+            feed.Open(1, MessageInterest.AllMessages);
+            feed.Start();
+
+            feed.Machine.Alive(Harness.Pre, stamp, feed.FeedClock.Stamp(), true);
+
+            Assert.Empty(feed.Snapshots(Harness.Pre));
+            Assert.True(feed.Producers.IsProducerDown(Harness.Pre));
+            Assert.Equal(0, feed.Producers.GetProducer(Harness.Pre)!.GetLastMessageTimestamp());
+            // no liveness and no start taken back: the first real alive asks from the client's start
+            feed.Alive(Harness.Pre);
+            Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(from), feed.LastSnapshot(Harness.Pre).After);
+        }
+    }
+
+    [Fact]
+    public void AnOffsetSeenWithoutAPositiveStampIsNotKept()
+    {
+        foreach (long stamp in new[] { 0L, -1L })
+        {
+            var feed = new Harness();
+            feed.Open(1, MessageInterest.AllMessages);
+            feed.Start();
+
+            feed.Machine.OffsetSeen(Harness.Pre, stamp, feed.FeedClock.Stamp());
+
+            Assert.Equal(0, feed.Machine.OffsetsKept(Harness.Pre));
+            Assert.Empty(feed.Snapshots(Harness.Pre));
+            Assert.Equal(0, feed.Producers.GetProducer(Harness.Pre)!.GetLastMessageTimestamp());
+            feed.Machine.OffsetSeen(Harness.Pre, feed.Now(), feed.FeedClock.Stamp());
+            Assert.Equal(1, feed.Machine.OffsetsKept(Harness.Pre));
+        }
+    }
+
+    [Fact]
+    public void ASessionAliveWithoutAPositiveStampMovesNoCheckpointAndNoTimestamp()
+    {
+        foreach (long stamp in new[] { 0L, -1L })
+        {
+            var feed = Harness.UpWith(MessageInterest.AllMessages);
+            feed.Clock.Advance(TimeSpan.FromMinutes(1));
+            long t = feed.Now();
+            feed.Machine.Processed(1, Harness.Pre, t - 10_000, Stamp.Of(t), 0);
+            long checkpoint = feed.Machine.Checkpoint(1, Harness.Pre);
+            long processed = feed.Producers.GetProducer(Harness.Pre)!.GetLastProcessedMessageGenTimestamp();
+            Assert.Equal(t - 10_000, processed);
+            feed.Clock.Advance(TimeSpan.FromSeconds(1));
+
+            feed.Machine.SessionAlive(1, Harness.Pre, stamp, feed.Now(), feed.FeedClock.Stamp(), true);
+
+            Assert.Equal(checkpoint, feed.Machine.Checkpoint(1, Harness.Pre));
+            Assert.Equal(processed, feed.Producers.GetProducer(Harness.Pre)!.GetLastProcessedMessageGenTimestamp());
+        }
     }
 
     // ---- helpers
