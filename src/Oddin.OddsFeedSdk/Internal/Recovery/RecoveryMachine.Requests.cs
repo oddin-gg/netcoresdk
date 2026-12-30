@@ -97,7 +97,8 @@ internal sealed partial class RecoveryMachine
         {
             // later (recovery-3): re-arm after the cool-down of a spent cap
             // later (recovery-5): the delay interval and a late lane hold the request back
-            Request(track, mono);
+            // its deadlines run from now, also when a tick judges by an earlier time
+            Request(track, Mono());
         }
     }
 

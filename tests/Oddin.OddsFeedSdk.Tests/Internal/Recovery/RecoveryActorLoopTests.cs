@@ -181,6 +181,58 @@ public class RecoveryActorLoopTests
         Assert.Equal(told, harness.Told.Causes.Count);
     }
 
+    /// <summary>The tick judges by the time before a stall, but a recovery it sends has its deadlines from the sending.</summary>
+    [Fact]
+    public async Task ARecoverySentByATickAfterAStallHasItsWholeDeadline()
+    {
+        var clock = new HarnessClock(false);
+        RecoverySettings settings = Harness.Settings() with { Tick = TimeSpan.FromSeconds(1) };
+        await using var harness = new ActorHarness(settings, clock: clock);
+        harness.Open(1, MessageInterest.AllMessages);
+        harness.Requests.OnSend = (_, _) => Task.FromResult<RequestOutcome>(new RequestOutcome.Failed(null, "no"));
+        var failed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.Answered)
+            {
+                failed.TrySetResult();
+            }
+        };
+        harness.StartUp();
+        long start = harness.Now();
+        harness.Actor.Alive(Harness.Pre, start, Stamp.Of(start), true);
+        await harness.Requests.NextAsync().OrHang("the first request");
+        await failed.Task.OrHang("the first request failed");
+        await harness.Actor.Barrier().OrHang("the failure handled");
+
+        var ended = new TaskCompletionSource<RequestOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Requests.OnSend = (_, _) => ended.Task;
+        bool stalled = false;
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.Tick && !stalled)
+            {
+                stalled = true;
+                clock.Advance(settings.MaxRecoveryTime + settings.MaxRecoveryTime);
+                long now = harness.Now();
+                harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+            }
+        };
+        // past the backoff, and the producer is not silent yet
+        clock.Advance(TimeSpan.FromSeconds(15));
+        harness.Actor.Wake();
+        await harness.Requests.NextAsync().OrHang("the request after the backoff");
+        await harness.Actor.Barrier().OrHang("the stall over");
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        harness.Actor.Wake();
+        await harness.Actor.Barrier().OrHang("the next tick");
+        Assert.True(stalled);
+        Assert.Equal(0, harness.Actor.Counters().TimedOut());
+
+        ended.SetResult(new RequestOutcome.Accepted(null));
+    }
+
     /// <summary>
     /// A turn that closes the actor ends without its tick: the drain before the tick leaves the alives
     /// of a closed actor, and the tick would tell the listener of a silence there was not.
