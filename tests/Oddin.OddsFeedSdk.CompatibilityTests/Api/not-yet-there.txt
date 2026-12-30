@@ -895,8 +895,6 @@ Oddin.OddsFeedSdk.API.Entities.Abstractions.ITvChannel property abstract System.
 Oddin.OddsFeedSdk.API.Entities.Abstractions.UnderageStatus enum-member No = 0
 Oddin.OddsFeedSdk.API.Entities.Abstractions.UnderageStatus enum-member Unknown = -1
 Oddin.OddsFeedSdk.API.Entities.Abstractions.UnderageStatus enum-member Yes = 1
-Oddin.OddsFeedSdk.API.Entities.ProducerScope enum-member Live = 1
-Oddin.OddsFeedSdk.API.Entities.ProducerScope enum-member Prematch = 0
 Oddin.OddsFeedSdk.API.Entities.SportFormat method System.Boolean IsClassic()
 Oddin.OddsFeedSdk.API.Entities.SportFormat method System.Boolean IsRace()
 Oddin.OddsFeedSdk.API.Entities.SportFormat method System.Boolean IsUnknown()
@@ -1514,20 +1512,6 @@ Oddin.OddsFeedSdk.Common.Timestamp method static System.Int64 FromMinutes(System
 Oddin.OddsFeedSdk.Common.Timestamp method static System.Int64 FromSeconds(System.Int32 seconds)
 Oddin.OddsFeedSdk.Common.Timestamp method static System.Int64 Now()
 Oddin.OddsFeedSdk.Common.Timestamp method static System.Int64 ToEpochTimeMilliseconds(this System.DateTime dateTime)
-Oddin.OddsFeedSdk.Common.URN ctor (System.String prefix, System.String type, System.Int64 id)
-Oddin.OddsFeedSdk.Common.URN ctor (System.String urn)
-Oddin.OddsFeedSdk.Common.URN field const System.String TypeMatch = "match"
-Oddin.OddsFeedSdk.Common.URN field const System.String TypePlayer = "player"
-Oddin.OddsFeedSdk.Common.URN field const System.String TypeTournament = "tournament"
-Oddin.OddsFeedSdk.Common.URN method override System.Boolean Equals(System.Object obj)
-Oddin.OddsFeedSdk.Common.URN method override System.Int32 GetHashCode()
-Oddin.OddsFeedSdk.Common.URN method override System.String ToString()
-Oddin.OddsFeedSdk.Common.URN operator static System.Boolean op_Equality(Oddin.OddsFeedSdk.Common.URN firstUrn, Oddin.OddsFeedSdk.Common.URN secondUrn)
-Oddin.OddsFeedSdk.Common.URN operator static System.Boolean op_Inequality(Oddin.OddsFeedSdk.Common.URN firstUrn, Oddin.OddsFeedSdk.Common.URN secondUrn)
-Oddin.OddsFeedSdk.Common.URN operator static System.String op_Implicit(Oddin.OddsFeedSdk.Common.URN urn)
-Oddin.OddsFeedSdk.Common.URN property System.Int64 Id get
-Oddin.OddsFeedSdk.Common.URN property System.String Prefix get
-Oddin.OddsFeedSdk.Common.URN property System.String Type get
 Oddin.OddsFeedSdk.Configuration.Abstractions.ExceptionHandlingStrategy enum-member CATCH = 1
 Oddin.OddsFeedSdk.Configuration.Abstractions.ExceptionHandlingStrategy enum-member THROW = 0
 Oddin.OddsFeedSdk.Configuration.Abstractions.IConfigurationBuilder : Oddin.OddsFeedSdk.Configuration.Abstractions.IConfigurationBuilderBase<Oddin.OddsFeedSdk.Configuration.Abstractions.IConfigurationBuilder>
@@ -1678,12 +1662,6 @@ Oddin.OddsFeedSdk.Managers.Abstractions.ISportDataProvider method abstract Syste
 Oddin.OddsFeedSdk.Managers.Recovery.ProducerDownReason enum-member AliveIntervalViolation = 0
 Oddin.OddsFeedSdk.Managers.Recovery.ProducerDownReason enum-member Other = 2
 Oddin.OddsFeedSdk.Managers.Recovery.ProducerDownReason enum-member ProcessingQueueDelayViolation = 1
-Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusReason enum-member DownAliveIntervalViolation = 0
-Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusReason enum-member DownOther = 2
-Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusReason enum-member DownProcessingQueueDelayViolation = 1
-Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusReason enum-member UpFirstRecoveryCompleted = 3
-Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusReason enum-member UpProcessingQueueDelayStabilized = 4
-Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusReason enum-member UpReturnedFromInactivity = 5
 Oddin.OddsFeedSdk.Managers.Recovery.ProducerUpReason enum-member FirstRecoveryCompleted = 0
 Oddin.OddsFeedSdk.Managers.Recovery.ProducerUpReason enum-member ProcessingQueueDelayStabilized = 1
 Oddin.OddsFeedSdk.Managers.Recovery.ProducerUpReason enum-member ReturnedFromInactivity = 2
@@ -1728,17 +1706,6 @@ Oddin.OddsFeedSdk.Sessions.Abstractions.IOddsFeedSession property abstract Oddin
 Oddin.OddsFeedSdk.Sessions.Abstractions.IOddsFeedSession property abstract System.String Name get
 Oddin.OddsFeedSdk.Sessions.Abstractions.IOddsFeedSessionBuilder method abstract Oddin.OddsFeedSdk.Sessions.Abstractions.ISessionBuilder SetMessageInterest(Oddin.OddsFeedSdk.Sessions.MessageInterest messageInterest)
 Oddin.OddsFeedSdk.Sessions.Abstractions.ISessionBuilder method abstract Oddin.OddsFeedSdk.Sessions.Abstractions.IOddsFeedSession Build()
-Oddin.OddsFeedSdk.Sessions.MessageInterest field static readonly Oddin.OddsFeedSdk.Sessions.MessageInterest AllMessages
-Oddin.OddsFeedSdk.Sessions.MessageInterest field static readonly Oddin.OddsFeedSdk.Sessions.MessageInterest HighPriorityMessages
-Oddin.OddsFeedSdk.Sessions.MessageInterest field static readonly Oddin.OddsFeedSdk.Sessions.MessageInterest LiveMessagesOnly
-Oddin.OddsFeedSdk.Sessions.MessageInterest field static readonly Oddin.OddsFeedSdk.Sessions.MessageInterest LowPriorityMessages
-Oddin.OddsFeedSdk.Sessions.MessageInterest field static readonly Oddin.OddsFeedSdk.Sessions.MessageInterest PrematchMessagesOnly
-Oddin.OddsFeedSdk.Sessions.MessageInterest field static readonly Oddin.OddsFeedSdk.Sessions.MessageInterest SystemAliveOnlyMessages
-Oddin.OddsFeedSdk.Sessions.MessageInterest method override System.Boolean Equals(System.Object obj)
-Oddin.OddsFeedSdk.Sessions.MessageInterest method override System.Int32 GetHashCode()
-Oddin.OddsFeedSdk.Sessions.MessageInterest method static Oddin.OddsFeedSdk.Sessions.MessageInterest SpecificEventsOnly(System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.Common.URN> eventIds)
-Oddin.OddsFeedSdk.Sessions.MessageInterest property System.Collections.Generic.IReadOnlyCollection<System.String> RoutingKeys get
-Oddin.OddsFeedSdk.Sessions.MessageInterest property System.String Name get
 bet_cancel : Oddin.OddsFeedSdk.AMQP.Messages.FeedMessageModel
 bet_cancel ctor ()
 bet_cancel property System.Boolean end_timeSpecified get
@@ -1903,7 +1870,6 @@ type class Oddin.OddsFeedSdk.API.Models.tournamentLength
 type class Oddin.OddsFeedSdk.API.Models.tvChannel
 type class Oddin.OddsFeedSdk.API.Models.void_reason
 type class Oddin.OddsFeedSdk.API.Models.void_reason_param
-type class Oddin.OddsFeedSdk.Common.URN
 type class Oddin.OddsFeedSdk.Dispatch.EventArguments.ConnectionExceptionEventArgs
 type class Oddin.OddsFeedSdk.Dispatch.EventArguments.EventRecoveryCompletedEventArgs
 type class Oddin.OddsFeedSdk.Dispatch.EventArguments.FeedCloseEventArgs
@@ -1915,7 +1881,6 @@ type class Oddin.OddsFeedSdk.Exceptions.SdkException
 type class Oddin.OddsFeedSdk.Feed
 type class Oddin.OddsFeedSdk.Managers.Recovery.RecoveryInfo
 type class Oddin.OddsFeedSdk.ReplayFeed
-type class Oddin.OddsFeedSdk.Sessions.MessageInterest
 type class abstract Oddin.OddsFeedSdk.AMQP.Messages.FeedMessageModel
 type class abstract Oddin.OddsFeedSdk.Dispatch.DispatcherBase
 type class bet_cancel
@@ -1939,12 +1904,10 @@ type enum Oddin.OddsFeedSdk.AMQP.Enums.VoidFactor : System.Int32
 type enum Oddin.OddsFeedSdk.AMQP.Messages.MessageType : System.Int32
 type enum Oddin.OddsFeedSdk.AMQP.Messages.eventStatus : System.Int32
 type enum Oddin.OddsFeedSdk.API.Entities.Abstractions.UnderageStatus : System.Int32
-type enum Oddin.OddsFeedSdk.API.Entities.ProducerScope : System.Int32
 type enum Oddin.OddsFeedSdk.API.Models.ResponseCode : System.Int32
 type enum Oddin.OddsFeedSdk.API.Models.response_code : System.Int32
 type enum Oddin.OddsFeedSdk.Configuration.Abstractions.ExceptionHandlingStrategy : System.Int32
 type enum Oddin.OddsFeedSdk.Managers.Recovery.ProducerDownReason : System.Int32
-type enum Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusReason : System.Int32
 type enum Oddin.OddsFeedSdk.Managers.Recovery.ProducerUpReason : System.Int32
 type interface Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IAdditionalProbabilities
 type interface Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IBetCancel<out T> where T : Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent
