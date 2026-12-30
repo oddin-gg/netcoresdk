@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Oddin.OddsFeedSdk.Common;
 using Oddin.OddsFeedSdk.Internal.Clock;
 
@@ -24,15 +25,29 @@ internal sealed class EventRecoveryStatuses
     /// <summary>A status and the monotonic reading of when it ended.</summary>
     internal sealed record Kept(EventRecoveryStatus Status, long EndedMono);
 
+    private readonly IDictionary<long, Kept> _statuses;
+
     internal EventRecoveryStatuses(FeedClock clock, RecoveryCounters counters)
-        => throw new NotImplementedException();
+        : this(clock, counters, EndedKept)
+    {
+    }
 
+    /// <summary>With a bound a test sets.</summary>
     internal EventRecoveryStatuses(FeedClock clock, RecoveryCounters counters, int endedKept)
-        => throw new NotImplementedException();
+        : this(clock, counters, endedKept, new ConcurrentDictionary<long, Kept>())
+    {
+    }
 
+    /// <summary>With the map a test reads through, to act between a read of it and the next.</summary>
     internal EventRecoveryStatuses(
         FeedClock clock, RecoveryCounters counters, int endedKept, IDictionary<long, Kept> statuses)
-        => throw new NotImplementedException();
+    {
+        // What the event recoveries need of these they keep once they are written.
+        _ = clock;
+        _ = counters;
+        _ = endedKept;
+        _statuses = statuses;
+    }
 
     /// <summary>The recovery's status, or null for an id never asked for or one that ended more than five minutes ago.</summary>
     internal EventRecoveryStatus? Get(long requestId) => throw new NotImplementedException();
@@ -48,9 +63,18 @@ internal sealed class EventRecoveryStatuses
     internal void Ended(long requestId, EventRecoveryStatus.State state, DateTimeOffset at, string? reason, long mono)
         => throw new NotImplementedException();
 
-    /// <summary>Forgets the statuses that ended more than five minutes ago.</summary>
-    internal void Expire(long mono) => throw new NotImplementedException();
+    /// <summary>
+    /// Forgets the statuses that ended more than five minutes ago. The machine calls it on every tick, so it
+    /// works while there is nothing to forget; with a status kept it throws until the event recoveries are written.
+    /// </summary>
+    internal void Expire(long mono)
+    {
+        if (_statuses.Count > 0)
+        {
+            throw new NotImplementedException();
+        }
+    }
 
     /// <summary>How many statuses are kept, pending and ended.</summary>
-    internal int Size() => throw new NotImplementedException();
+    internal int Size() => _statuses.Count;
 }
