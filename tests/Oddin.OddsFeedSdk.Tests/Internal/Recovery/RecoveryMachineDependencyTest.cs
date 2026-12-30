@@ -80,6 +80,8 @@ public class RecoveryMachineDependencyTest
     [InlineData(typeof(OffendingRandomShared), "System.Random.Shared")]
     [InlineData(typeof(OffendingGuidNewGuid), "System.Guid.NewGuid")]
     [InlineData(typeof(OffendingGuidNewGuid), "System.Guid.CreateVersion7")]
+    [InlineData(typeof(OffendingRest), "takes forbidden type Oddin.OddsFeedSdk.Tests.Internal.Rest.IRestFixture")]
+    [InlineData(typeof(OffendingTransport), "takes forbidden type Oddin.OddsFeedSdk.Tests.Internal.Amqp.ITransportFixture")]
     [InlineData(typeof(OffendingParallelLinq), "System.Linq.ParallelEnumerable.Range")]
     [InlineData(typeof(OffendingDefaultMethod), "IOffendingDefaultMethod.Call calls System.Console.WriteLine")]
     [InlineData(typeof(OffendingStaticInterfaceMethod), "IOffendingStaticMethod.Call calls System.Console.WriteLine")]

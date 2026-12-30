@@ -481,6 +481,12 @@ internal sealed class DependencyWalker
                 return;
             }
 
+            if (IsTransport(type))
+            {
+                _violations.Add($"{origin} {phrase} {FullDisplay(original)}");
+                return;
+            }
+
             if (_walked.Add(type))
             {
                 _pending.Enqueue(type);
@@ -508,6 +514,12 @@ internal sealed class DependencyWalker
             _violations.Add($"{origin} {verb} {FullDisplay(declaring)}.{memberName}");
         }
     }
+
+    /// <summary>The SDK's own REST client and channels: the machine asks for both through its outbox.</summary>
+    private static bool IsTransport(Type type)
+        => type.Namespace is { } name
+           && (name.EndsWith(".Internal.Rest", StringComparison.Ordinal)
+               || name.EndsWith(".Internal.Amqp", StringComparison.Ordinal));
 
     private static bool IsAllowedType(Type definition) => definition.Namespace switch
     {
