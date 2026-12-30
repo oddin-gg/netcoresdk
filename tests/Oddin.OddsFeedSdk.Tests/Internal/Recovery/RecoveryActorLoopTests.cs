@@ -234,6 +234,200 @@ public class RecoveryActorLoopTests
     }
 
     /// <summary>
+    /// The actor stalls between the API's answer and its handling, and an unsubscribed alive received
+    /// meanwhile gives the recovery up: the alive is at or after the moment the answer reached the worker.
+    /// </summary>
+    [Fact]
+    public async Task AnUnsubscribedAliveReceivedAfterTheAnswerGivesTheRecoveryUpHoweverLateItIsHandled()
+    {
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(clock: clock);
+        harness.Open(1, MessageInterest.AllMessages);
+        var response = new TaskCompletionSource<RequestOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Requests.OnSend = (_, _) => response.Task;
+        harness.StartUp();
+        long start = harness.Now();
+        harness.Actor.Alive(Harness.Pre, start, Stamp.Of(start), true);
+        await harness.Requests.NextAsync().OrHang("the first request");
+
+        long answeredAt = harness.Now();
+        var answered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool stalled = false;
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.Answered && !stalled)
+            {
+                stalled = true;
+                answered.TrySetResult();
+                clock.Advance(TimeSpan.FromSeconds(5));
+                long aliveAt = answeredAt + 1_000;
+                harness.Actor.Alive(Harness.Pre, aliveAt, Stamp.Of(aliveAt), false);
+            }
+        };
+        response.SetResult(new RequestOutcome.Accepted(null));
+        await answered.Task.OrHang("the answer held");
+        await harness.Actor.Barrier().OrHang("the answer and the alive handled");
+
+        Assert.Equal(1, harness.Actor.Counters().Abandoned());
+
+        var second = new TaskCompletionSource<RequestOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Requests.OnSend = (_, _) => second.Task;
+        long aliveNow = harness.Now();
+        harness.Actor.Alive(Harness.Pre, aliveNow, Stamp.Of(aliveNow), true);
+        await harness.Requests.NextAsync().OrHang("the request after the alive");
+        second.SetResult(new RequestOutcome.Accepted(null));
+        await harness.Actor.Barrier().OrHang("the second answer handled");
+    }
+
+    /// <summary>
+    /// An unsubscribed alive received during the call, before the API's answer reached the worker, leaves
+    /// the recovery in flight.
+    /// </summary>
+    [Fact]
+    public async Task AnUnsubscribedAliveReceivedBeforeTheAnswerLeavesTheRecoveryInFlight()
+    {
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(clock: clock);
+        harness.Open(1, MessageInterest.AllMessages);
+        var response = new TaskCompletionSource<RequestOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Requests.OnSend = (_, _) => response.Task;
+        harness.StartUp();
+        long start = harness.Now();
+        harness.Actor.Alive(Harness.Pre, start, Stamp.Of(start), true);
+        await harness.Requests.NextAsync().OrHang("the first request");
+
+        clock.Advance(TimeSpan.FromSeconds(2));
+        var answered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.Answered)
+            {
+                answered.TrySetResult();
+                long aliveAt = start + 1_000;
+                harness.Actor.Alive(Harness.Pre, aliveAt, Stamp.Of(aliveAt), false);
+            }
+        };
+        response.SetResult(new RequestOutcome.Accepted(null));
+        await answered.Task.OrHang("the answer handled");
+        await harness.Actor.Barrier().OrHang("the answer and the alive handled");
+
+        Assert.Equal(0, harness.Actor.Counters().Abandoned());
+        Assert.Equal(1, harness.Requests.Count);
+    }
+
+    /// <summary>
+    /// An unsubscribed alive received in the very millisecond the answer reached the worker gives the
+    /// recovery up: the comparison is at or after.
+    /// </summary>
+    [Fact]
+    public async Task AnUnsubscribedAliveReceivedInTheMillisecondOfTheAnswerGivesTheRecoveryUp()
+    {
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(clock: clock);
+        harness.Open(1, MessageInterest.AllMessages);
+        var response = new TaskCompletionSource<RequestOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Requests.OnSend = (_, _) => response.Task;
+        harness.StartUp();
+        long start = harness.Now();
+        harness.Actor.Alive(Harness.Pre, start, Stamp.Of(start), true);
+        await harness.Requests.NextAsync().OrHang("the first request");
+
+        long answeredAt = harness.Now();
+        var answered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool stalled = false;
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.Answered && !stalled)
+            {
+                stalled = true;
+                answered.TrySetResult();
+                clock.Advance(TimeSpan.FromSeconds(5));
+                harness.Actor.Alive(Harness.Pre, answeredAt, Stamp.Of(answeredAt), false);
+            }
+        };
+        response.SetResult(new RequestOutcome.Accepted(null));
+        await answered.Task.OrHang("the answer held");
+        await harness.Actor.Barrier().OrHang("the answer and the alive handled");
+
+        Assert.Equal(1, harness.Actor.Counters().Abandoned());
+    }
+
+    /// <summary>A call that throws carries the time of the throw, not of the sending.</summary>
+    [Fact]
+    public async Task AnAnswerThatThrowsCarriesTheTimeOfTheThrow()
+    {
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(clock: clock);
+        harness.Open(1, MessageInterest.AllMessages);
+        harness.Requests.OnSend = (_, _) =>
+        {
+            clock.Advance(TimeSpan.FromSeconds(3));
+            throw new InvalidOperationException("boom");
+        };
+        var answered = new TaskCompletionSource<Fact.Answered>(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.Answered answer)
+            {
+                answered.TrySetResult(answer);
+            }
+        };
+        harness.StartUp();
+        long start = harness.Now();
+        harness.Actor.Alive(Harness.Pre, start, Stamp.Of(start), true);
+        Fact.Answered seen = await answered.Task.OrHang("the answer handled");
+        await harness.Actor.Barrier().OrHang("the answer handled");
+
+        Assert.IsType<RequestOutcome.Failed>(seen.Outcome);
+        Assert.Equal(start + 3_000, seen.At);
+    }
+
+    /// <summary>A refused answer counts its backoff from the handling, not from the answer.</summary>
+    [Fact]
+    public async Task ARefusedAnswerCountsItsBackoffFromTheHandlingNotTheAnswer()
+    {
+        var clock = new HarnessClock(false);
+        RecoverySettings settings = Harness.Settings() with { Tick = TimeSpan.FromSeconds(1) };
+        await using var harness = new ActorHarness(settings, clock: clock);
+        harness.Open(1, MessageInterest.AllMessages);
+        var response = new TaskCompletionSource<RequestOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Requests.OnSend = (_, _) => response.Task;
+        harness.StartUp();
+        long start = harness.Now();
+        harness.Actor.Alive(Harness.Pre, start, Stamp.Of(start), true);
+        await harness.Requests.NextAsync().OrHang("the first request");
+
+        var answered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool stalled = false;
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.Answered && !stalled)
+            {
+                stalled = true;
+                answered.TrySetResult();
+                clock.Advance(TimeSpan.FromSeconds(5));
+            }
+        };
+        response.SetResult(new RequestOutcome.Failed(null, "503"));
+        await answered.Task.OrHang("the answer held");
+        await harness.Actor.Barrier().OrHang("the refusal handled");
+
+        // the backoff is 5 s from the handling: 4 s later nothing goes out
+        clock.Advance(TimeSpan.FromSeconds(4));
+        harness.Actor.Wake();
+        await harness.Actor.Barrier().OrHang("the tick 4 s later");
+        Assert.Equal(1, harness.Requests.Count);
+
+        var second = new TaskCompletionSource<RequestOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Requests.OnSend = (_, _) => second.Task;
+        clock.Advance(TimeSpan.FromSeconds(1));
+        harness.Actor.Wake();
+        await harness.Requests.NextAsync().OrHang("the request after the backoff");
+        second.SetResult(new RequestOutcome.Accepted(null));
+        await harness.Actor.Barrier().OrHang("the second answer handled");
+    }
+
+    /// <summary>
     /// A turn that closes the actor ends without its tick: the drain before the tick leaves the alives
     /// of a closed actor, and the tick would tell the listener of a silence there was not.
     /// </summary>

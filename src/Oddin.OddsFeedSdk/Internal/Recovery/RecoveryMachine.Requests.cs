@@ -25,9 +25,8 @@ internal sealed partial class RecoveryMachine
     // ---- the REST workers and the client
 
     /// <summary>A request's outcome: accepted when <paramref name="outcome"/> is <see cref="RequestOutcome.Accepted"/>.</summary>
-    internal void Answered(long requestId, RequestOutcome outcome)
+    internal void Answered(long requestId, RequestOutcome outcome, long at)
     {
-        long mono = Mono();
         // later (recovery-7): an event recovery's reply and its answer
         foreach (Track track in _tracks.Values)
         {
@@ -41,13 +40,13 @@ internal sealed partial class RecoveryMachine
                 }
                 else if (outcome is RequestOutcome.Accepted)
                 {
-                    Accepted(track, active, mono);
+                    Accepted(track, active, at);
                 }
                 else
                 {
                     // later (recovery-3): not before the time the server allows, nor after refused credentials
                     // later (recovery-4): the refusal of the start and the rejected starts
-                    Failed(track, active, mono, "the API did not accept it: " + FailureMessage(outcome));
+                    Failed(track, active, Mono(), "the API did not accept it: " + FailureMessage(outcome));
                 }
 
                 return;
@@ -167,10 +166,10 @@ internal sealed partial class RecoveryMachine
             afterStart == 0 ? null : DateTimeOffset.FromUnixTimeMilliseconds(afterStart)));
     }
 
-    private void Accepted(Track track, Active active, long mono)
+    private void Accepted(Track track, Active active, long at)
     {
         active.Accepted = true;
-        active.AcceptedAt = mono;
+        active.AcceptedAt = at;
         _producers.SetRecoveryInfo(
             track.Id,
             new RecoveryInfo(active.After, active.IssuedWall, active.RequestId, _settings.NodeId, true));
@@ -178,7 +177,7 @@ internal sealed partial class RecoveryMachine
         if (track.ActiveRecovery == active && active.Awaited.Count == 0)
         {
             // no session takes snapshot completes: nothing would ever complete it
-            Complete(track, active, mono);
+            Complete(track, active, Mono());
         }
     }
 
