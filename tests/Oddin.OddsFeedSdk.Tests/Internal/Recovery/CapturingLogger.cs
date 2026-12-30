@@ -5,10 +5,36 @@ namespace Oddin.OddsFeedSdk.Tests.Internal.Recovery;
 /// <summary>Captures the recovery machine's log lines, one per harness: no shared state.</summary>
 internal sealed class CapturingLogger : ILogger
 {
+    private readonly Lock _lock = new();
     private readonly List<string> _lines = new();
+    private readonly List<Exception?> _exceptions = new();
+
+    /// <summary>Run after each line is captured, on the thread that logged it, for a test whose logger throws.</summary>
+    internal Action<string> OnLine { get; set; } = _ => { };
 
     /// <summary>Each line as "LEVEL message", oldest first.</summary>
-    internal IReadOnlyList<string> Lines => _lines;
+    internal IReadOnlyList<string> Lines
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _lines.ToArray();
+            }
+        }
+    }
+
+    /// <summary>The exception of each log call, in the same order as <see cref="Lines"/>.</summary>
+    internal IReadOnlyList<Exception?> Exceptions
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _exceptions.ToArray();
+            }
+        }
+    }
 
     public IDisposable? BeginScope<TState>(TState state)
         where TState : notnull
@@ -23,7 +49,14 @@ internal sealed class CapturingLogger : ILogger
         Exception? exception,
         Func<TState, Exception?, string> formatter)
     {
-        _lines.Add(LevelName(logLevel) + " " + formatter(state, exception));
+        string line = LevelName(logLevel) + " " + formatter(state, exception);
+        lock (_lock)
+        {
+            _lines.Add(line);
+            _exceptions.Add(exception);
+        }
+
+        OnLine(line);
     }
 
     private static string LevelName(LogLevel level) => level switch
