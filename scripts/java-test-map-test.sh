@@ -189,6 +189,28 @@ insert_row "$d/java-tests/map/mod.com.example.tsv" $'mod:com.example.DeltaTest#f
 insert_row "$d/java-tests/map/mod.com.example.tsv" $'mod:com.example.DeltaTest#six\tpart\tfeed-1'
 run_case "redundant package row" 1 "redundant" "$d" rules
 
+# The recovery is mapped method by method.
+recovery='odds-feed:com.oddin.oddsfeedsdk.internal.recovery'
+recovery_map=java-tests/map/odds-feed.com.oddin.oddsfeedsdk.internal.recovery.tsv
+recovery_list() {
+  printf 'class\t%s.XTest\taabbccddeeff\ntest\t%s.XTest#one\t1\t-\taabbccddeeff\n' "$recovery" "$recovery" >> "$d/java-tests/list.tsv"
+}
+
+fresh
+recovery_list
+printf '%s.XTest#one\tpart\tfeed-1\n' "$recovery" > "$d/$recovery_map"
+run_case "recovery method row" 0 "part=4" "$d" rules
+
+fresh
+recovery_list
+printf '%s.XTest\tpart\tfeed-1\n' "$recovery" > "$d/$recovery_map"
+run_case "recovery class row" 1 "method by method" "$d" rules
+
+fresh
+recovery_list
+printf '%s\tpart\tfeed-1\n' "$recovery" > "$d/$recovery_map"
+run_case "recovery package row" 1 "method by method" "$d" rules
+
 # Duplicates and file ownership.
 fresh
 insert_row "$d/java-tests/map/mod.com.example.sub.tsv" $'mod:com.example.sub\tpart\tfeed-1'

@@ -110,8 +110,13 @@ jobs:
           dotnet exec --roll-forward LatestMajor
           tests/Oddin.OddsFeedSdk.Tests/bin/Release/net10.0/Oddin.OddsFeedSdk.Tests.dll
           --zero-tests-policy strict
+          --report-xunit-xml --report-xunit-xml-filename unit.xml
+          --results-directory test-results-net11
         env:
           EXPECTED_RUNTIME_MAJOR: 11
+
+      - name: Check Twins of Java Tests on .NET 11
+        run: python3 scripts/java-test-map.py run unit test-results-net11/unit.xml
 
       - name: Create NuGet Package
         run: >

@@ -15,6 +15,7 @@ All files are tab-separated, sorted by the first field; `#` starts a comment.
 ## Rows of the map
 
 The first field is a test (`module:package.Class#method`), a class or a package. The most specific row counts.
+The recovery package is mapped method by method, there a class or package row is an error.
 
 - `part <part>`: the part of the port that will bring it. It must be `open`.
 - `twin <target>`: the .NET test, `Class.Method` in the unit tests, `scenario/Class.Method` or `timing/Class.Method`;
