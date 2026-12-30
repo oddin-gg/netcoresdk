@@ -590,29 +590,25 @@ public static class ClientHarness
             }
             else
             {
-                foreach (var candidate in candidates)
+                foreach (var constraint in constraints)
                 {
-                    if ((attributes & GenericParameterAttributes.ReferenceTypeConstraint) != 0 && candidate.IsValueType)
+                    if (!constraint.IsInterface && !constraint.IsClass)
                         continue;
-                    if ((attributes & GenericParameterAttributes.DefaultConstructorConstraint) != 0
-                        && !candidate.IsValueType
-                        && candidate.GetConstructor(Type.EmptyTypes) is null)
-                        continue;
-                    var ok = true;
-                    foreach (var constraint in constraints)
+                    if (Satisfies(constraint, attributes, constraints))
                     {
-                        if (constraint.IsGenericParameter)
-                            continue;
-                        if (!constraint.IsAssignableFrom(candidate))
+                        chosen = constraint;
+                        break;
+                    }
+                }
+                if (chosen is null)
+                {
+                    foreach (var candidate in candidates)
+                    {
+                        if (Satisfies(candidate, attributes, constraints))
                         {
-                            ok = false;
+                            chosen = candidate;
                             break;
                         }
-                    }
-                    if (ok)
-                    {
-                        chosen = candidate;
-                        break;
                     }
                 }
             }
@@ -621,6 +617,26 @@ public static class ClientHarness
             result[i] = chosen;
         }
         return result;
+    }
+
+    private static bool Satisfies(Type candidate, GenericParameterAttributes attributes, Type[] constraints)
+    {
+        if (candidate.ContainsGenericParameters)
+            return false;
+        if ((attributes & GenericParameterAttributes.ReferenceTypeConstraint) != 0 && candidate.IsValueType)
+            return false;
+        if ((attributes & GenericParameterAttributes.DefaultConstructorConstraint) != 0
+            && !candidate.IsValueType
+            && candidate.GetConstructor(Type.EmptyTypes) is null)
+            return false;
+        foreach (var constraint in constraints)
+        {
+            if (constraint.IsGenericParameter)
+                continue;
+            if (!constraint.IsAssignableFrom(candidate))
+                return false;
+        }
+        return true;
     }
 
     private static List<Type> GetCandidateTypes(Assembly assembly)
@@ -655,7 +671,7 @@ public static class ClientHarness
                         return inner;
                 }
             }
-            if (current is TypeLoadException or MemberAccessException or FileNotFoundException or BadImageFormatException
+            if (current is TypeLoadException or MemberAccessException or FileNotFoundException or FileLoadException or BadImageFormatException
                 or InvalidProgramException or EntryPointNotFoundException)
                 return current;
         }

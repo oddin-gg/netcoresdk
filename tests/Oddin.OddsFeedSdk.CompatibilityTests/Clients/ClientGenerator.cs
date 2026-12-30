@@ -350,6 +350,7 @@ public static class ClientGenerator
                     foreach (var impl in candidateMethod.ExplicitInterfaceImplementations)
                     {
                         if (impl.Name == member.Name && member is IMethodSymbol method
+                            && method.TypeParameters.Length == impl.TypeParameters.Length
                             && ParamKey(method.Parameters) == ParamKey(impl.Parameters))
                             return true;
                     }
@@ -374,7 +375,8 @@ public static class ClientGenerator
                     continue;
                 if (member is IMethodSymbol methodSymbol && candidate is IMethodSymbol candidateMethodSymbol)
                 {
-                    if (ParamKey(methodSymbol.Parameters) == ParamKey(candidateMethodSymbol.Parameters))
+                    if (methodSymbol.TypeParameters.Length == candidateMethodSymbol.TypeParameters.Length
+                        && ParamKey(methodSymbol.Parameters) == ParamKey(candidateMethodSymbol.Parameters))
                         return true;
                 }
                 else if (member is not IMethodSymbol && candidate is not IMethodSymbol)
@@ -391,7 +393,7 @@ public static class ClientGenerator
         switch (member)
         {
             case IMethodSymbol method:
-                return "method:" + method.Name + "(" + ParamKey(method.Parameters) + ")";
+                return "method:" + method.Name + "`" + method.TypeParameters.Length + "(" + ParamKey(method.Parameters) + ")";
             case IPropertySymbol property:
                 return "property:" + property.Name + "(" + ParamKey(property.Parameters) + ")";
             case IEventSymbol ev:

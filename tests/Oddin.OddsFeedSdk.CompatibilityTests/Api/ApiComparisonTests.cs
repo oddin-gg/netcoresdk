@@ -47,6 +47,17 @@ public class ApiComparisonTests
         yield return [Source("public class C { public C() { } }"), Source("public class C { public C(int a) { } }"), "missing from 2.0"];
         yield return [Source("public class DefCtor { }"), Source("public class DefCtor { internal DefCtor() { } }"), "missing from 2.0"];
         yield return [Source("public class C { protected int Prot() => 1; }"), Source("public class C { private protected int Prot() => 1; }"), "missing from 2.0"];
+        yield return [Source("public interface IA { int P { get; } }"), Source("public interface IA { int P { get; set; } }"), "new member on interface"];
+        yield return [Source("public interface IA { int this[int i] { get; } }"), Source("public interface IA { int this[int i] { get; } int this[string s] { get; } }"), "new member on interface"];
+        yield return [Source("public abstract class A { public abstract int P { get; } }"), Source("public abstract class A { public abstract int P { get; set; } }"), "new abstract member of class"];
+        yield return [Source("public class C { public int this[int i] => 0; }"), Source("public class C { }"), "missing from 2.0"];
+        yield return [Source("public class C { public int this[int i] => 0; }"), Source("public class C { public long this[int i] => 0; }"), "changed | "];
+        yield return [Source("public interface IA { void M(int a); }"), Source("public interface IA { void M(int a); void M<T>(int a); }"), "new member on interface"];
+        yield return [Source("public class C { public int F; }"), Source("public class C { public volatile int F; }"), "missing from 2.0"];
+        yield return [Source("public class C { public volatile int F; }"), Source("public class C { public int F; }"), "missing from 2.0"];
+        yield return [Source("public class C { public int P { get; set; } }"), Source("public class C { public required int P { get; set; } }"), "missing from 2.0"];
+        yield return [Source("public class C { public required int P { get; set; } }"), Source("public class C { public int P { get; set; } }"), "missing from 2.0"];
+        yield return [Source("public class C { public int F; }"), Source("public class C { public required int F; }"), "missing from 2.0"];
     }
 
     [Theory]
@@ -385,12 +396,12 @@ public class ApiComparisonTests
     public void SealedOverrideIsADifferenceWhenTypeIsDerivable()
     {
         var oldSurface = TestLibraries.Surface(Source(
-            "public class B { public virtual int M() => 1; public virtual int P => 1; public virtual event EventHandler E; } " +
+            "public abstract class B { public abstract int M(); public abstract int P { get; } public abstract event EventHandler E; } " +
             "public class C : B { public override int M() => 1; public override int P => 1; public override event EventHandler E { add { } remove { } } }"));
         var newSurface = TestLibraries.Surface(Source(
-            "public class B { public virtual int M() => 1; public virtual int P => 1; public virtual event EventHandler E; } " +
+            "public abstract class B { public abstract int M(); public abstract int P { get; } public abstract event EventHandler E; } " +
             "public class C : B { public sealed override int M() => 1; public sealed override int P => 1; public sealed override event EventHandler E { add { } remove { } } }"));
-        Assert.Contains(oldSurface.Lines, l => l.Contains("N.C method System.Int32 M()", StringComparison.Ordinal));
+        Assert.Contains(oldSurface.Lines, l => l.Contains("N.C method virtual System.Int32 M()", StringComparison.Ordinal));
         Assert.Contains(newSurface.Lines, l => l.Contains("N.C method sealed System.Int32 M()", StringComparison.Ordinal));
         var problems = ApiComparison.Compare(oldSurface, newSurface, EmptyNotYet, EmptyAccepted);
         Assert.Contains(problems, p => p.Contains("missing from 2.0", StringComparison.Ordinal) && p.Contains("N.C method", StringComparison.Ordinal));
@@ -520,5 +531,134 @@ public class ApiComparisonTests
 
         var newMoved = TestLibraries.Surface(Source("public class C { public string? M(string s) => s; }"));
         Assert.NotEmpty(ApiComparison.Compare(oldWith, newMoved, EmptyNotYet, EmptyAccepted));
+    }
+
+    [Fact]
+    public void DerivedMemberHidesTheBaseMember()
+    {
+        var oldSurface = TestLibraries.Surface(Source(
+            "public class S { public int[] X => []; } public class F : S { public int[] X => []; }"));
+        var newSurface = TestLibraries.Surface(Source(
+            "public class S { public int[] X => []; } public class F : S { public string[] X => []; }"));
+        var problems = ApiComparison.Compare(oldSurface, newSurface, EmptyNotYet, EmptyAccepted);
+        Assert.Contains(problems, p => p.Contains("missing from 2.0", StringComparison.Ordinal) && p.Contains("N.F property", StringComparison.Ordinal));
+
+        var oldMethod = TestLibraries.Surface(Source(
+            "public class S { public int M() => 1; } public class F : S { public int M => 2; }"));
+        var newMethod = TestLibraries.Surface(Source(
+            "public class S { public int M() => 1; } public class F : S { public long M => 2; }"));
+        problems = ApiComparison.Compare(oldMethod, newMethod, EmptyNotYet, EmptyAccepted);
+        Assert.Contains(problems, p => p.Contains("missing from 2.0", StringComparison.Ordinal) && p.Contains("N.F property", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    // The class in the middle hides the member of the class above it.
+    [InlineData(
+        "public class A { public int X => 1; } public class B : A { } public class C : B { public int X => 1; }",
+        "public class A { public int X => 1; } public class B : A { public long X => 1; } public class C : B { }",
+        "N.C property System.Int32 X get")]
+    // A property hides a method of the same name.
+    [InlineData(
+        "public class A { public int M() => 1; } public class C : A { public int M() => 1; }",
+        "public class A { public int M() => 1; } public class C : A { public int M => 1; }",
+        "N.C method System.Int32 M()")]
+    [InlineData(
+        "public class A { public int this[int i] => 1; } public class C : A { public int this[int i] => 1; }",
+        "public class A { public int this[int i] => 1; } public class C : A { public long this[int i] => 1; }",
+        "N.C indexer System.Int32 this[System.Int32 i] get")]
+    // A class of a client may no longer override it, although the base class still allows it.
+    [InlineData(
+        "public class A { public override string ToString() => null; } public class C : A { public override string ToString() => null; }",
+        "public class A { public override string ToString() => null; } public class C : A { public sealed override string ToString() => null; }",
+        "N.C method override System.String ToString()")]
+    [InlineData(
+        "public class A { public virtual int P => 1; } public class B : A { } public class C : B { public override int P => 1; }",
+        "public class A { public virtual int P => 1; } public class B : A { public sealed override int P => 1; } public class C : B { }",
+        "N.C property virtual System.Int32 P get")]
+    public void HiddenBaseMemberIsMissing(string oldTypes, string newTypes, string line)
+    {
+        var oldSurface = TestLibraries.Surface(Source(oldTypes));
+        Assert.Contains(line, oldSurface.Lines);
+        var problems = ApiComparison.Compare(oldSurface, TestLibraries.Surface(Source(newTypes)), EmptyNotYet, EmptyAccepted);
+        Assert.Contains(problems, p => p.Contains("missing from 2.0", StringComparison.Ordinal) && p.Contains(line, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void DerivedIndexerOverloadDoesNotHideTheBaseIndexer()
+    {
+        var oldSurface = TestLibraries.Surface(Source(
+            "public class A { public int this[int i] => 1; } public class C : A { public int this[int i] => 1; }"));
+        var newSurface = TestLibraries.Surface(Source(
+            "public class A { public int this[int i] => 1; } public class C : A { public int this[string s] => 1; }"));
+        Assert.Empty(ApiComparison.Compare(oldSurface, newSurface, EmptyNotYet, EmptyAccepted));
+    }
+
+    [Fact]
+    public void DerivedOverloadDoesNotHideTheBaseMethod()
+    {
+        var oldSurface = TestLibraries.Surface(Source(
+            "public class S { public int M(int a) => 1; } public class F : S { public int M(int a) => 2; }"));
+        var newSurface = TestLibraries.Surface(Source(
+            "public class S { public int M(int a) => 1; } public class F : S { public int M(string s) => 2; }"));
+        Assert.Empty(ApiComparison.Compare(oldSurface, newSurface, EmptyNotYet, EmptyAccepted));
+    }
+
+    [Fact]
+    public void OverrideOfOneAccessorLeavesTheOtherOneInherited()
+    {
+        var oldSurface = TestLibraries.Surface(Source(
+            "public class S { public virtual int P { get; set; } } public class F : S { public override int P { get; set; } }"));
+        var newSurface = TestLibraries.Surface(Source(
+            "public class S { public virtual int P { get; set; } } public class F : S { public override int P { get => 1; } }"));
+        Assert.Empty(ApiComparison.Compare(oldSurface, newSurface, EmptyNotYet, EmptyAccepted));
+    }
+
+    [Fact]
+    public void OverrideAndNonVirtualDifferOnDerivableClassOnly()
+    {
+        var oldDerivable = TestLibraries.Surface(Source(
+            "public class B { public virtual int M() => 1; } public class C : B { public override int M() => 1; }"));
+        var newDerivable = TestLibraries.Surface(Source(
+            "public class B { public virtual int M() => 1; } public class C : B { public new int M() => 1; }"));
+        Assert.Contains(ApiComparison.Compare(oldDerivable, newDerivable, EmptyNotYet, EmptyAccepted),
+            p => p.Contains("missing from 2.0", StringComparison.Ordinal) && p.Contains("N.C method", StringComparison.Ordinal));
+
+        var oldSealed = TestLibraries.Surface(Source(
+            "public class B { public virtual int M() => 1; } public sealed class C : B { public override int M() => 1; }"));
+        var newSealed = TestLibraries.Surface(Source(
+            "public class B { public virtual int M() => 1; } public sealed class C : B { public new int M() => 1; }"));
+        Assert.Empty(ApiComparison.Compare(oldSealed, newSealed, EmptyNotYet, EmptyAccepted));
+    }
+
+    [Fact]
+    public void ChangedIndexerSuggestsAChangedLine()
+    {
+        var oldSurface = TestLibraries.Surface(Source("public class C { public int this[int i] => 0; }"));
+        var newSurface = TestLibraries.Surface(Source("public class C { public long this[int i] => 0; }"));
+        var oldLine = oldSurface.Lines.Single(l => l.Contains("N.C indexer", StringComparison.Ordinal));
+        var newLine = newSurface.Lines.Single(l => l.Contains("N.C indexer", StringComparison.Ordinal));
+        var problems = ApiComparison.Compare(oldSurface, newSurface, EmptyNotYet, EmptyAccepted);
+        Assert.Contains(problems, p => p.Contains($"changed | {oldLine} | {newLine} | ", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AcceptedRenameOnInterfaceDoesNotAllowTheOldNameToo()
+    {
+        var oldSurface = TestLibraries.Surface(Source("public interface I { int Id { get; } }"));
+        var newSurface = TestLibraries.Surface(Source("public interface I { int HeroId { get; } long Id { get; } }"));
+        var oldLine = oldSurface.Lines.Single(l => l.Contains("I property", StringComparison.Ordinal));
+        var newLine = newSurface.Lines.Single(l => l.Contains(" HeroId ", StringComparison.Ordinal));
+        var problems = ApiComparison.Compare(oldSurface, newSurface, EmptyNotYet, $"# header\nchanged | {oldLine} | {newLine} | renamed\n");
+        Assert.Contains(problems, p => p.Contains("new member on interface", StringComparison.Ordinal) && p.Contains("System.Int64 Id get", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ChangedInterfaceMemberWithoutAcceptedLineIsAlsoANewMember()
+    {
+        var oldSurface = TestLibraries.Surface(Source("public interface I { int A(int x); }"));
+        var newSurface = TestLibraries.Surface(Source("public interface I { int A(long x); }"));
+        var problems = ApiComparison.Compare(oldSurface, newSurface, EmptyNotYet, EmptyAccepted);
+        Assert.Contains(problems, p => p.Contains("missing from 2.0", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.Contains("new member on interface", StringComparison.Ordinal));
     }
 }

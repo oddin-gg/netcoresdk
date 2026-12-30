@@ -184,14 +184,14 @@ Oddin.OddsFeedSdk.AMQP.Messages.MessageType enum-member SNAPSHOT_COMPLETE = 2
 Oddin.OddsFeedSdk.AMQP.Messages.MessageType enum-member UNKNOWN = 0
 Oddin.OddsFeedSdk.AMQP.Messages.alive : Oddin.OddsFeedSdk.AMQP.Messages.FeedMessageModel
 Oddin.OddsFeedSdk.AMQP.Messages.alive ctor ()
-Oddin.OddsFeedSdk.AMQP.Messages.alive property System.Int32 ProducerId get
 Oddin.OddsFeedSdk.AMQP.Messages.alive property System.Int32 product get
 Oddin.OddsFeedSdk.AMQP.Messages.alive property System.Int32 product set
 Oddin.OddsFeedSdk.AMQP.Messages.alive property System.Int32 subscribed get
 Oddin.OddsFeedSdk.AMQP.Messages.alive property System.Int32 subscribed set
-Oddin.OddsFeedSdk.AMQP.Messages.alive property System.Int64 GeneratedAt get
 Oddin.OddsFeedSdk.AMQP.Messages.alive property System.Int64 timestamp get
 Oddin.OddsFeedSdk.AMQP.Messages.alive property System.Int64 timestamp set
+Oddin.OddsFeedSdk.AMQP.Messages.alive property virtual System.Int32 ProducerId get
+Oddin.OddsFeedSdk.AMQP.Messages.alive property virtual System.Int64 GeneratedAt get
 Oddin.OddsFeedSdk.AMQP.Messages.betSettlementMarket ctor ()
 Oddin.OddsFeedSdk.AMQP.Messages.betSettlementMarket property Oddin.OddsFeedSdk.AMQP.Messages.betSettlementMarketOutcome[] Items get
 Oddin.OddsFeedSdk.AMQP.Messages.betSettlementMarket property Oddin.OddsFeedSdk.AMQP.Messages.betSettlementMarketOutcome[] Items set
@@ -240,12 +240,10 @@ Oddin.OddsFeedSdk.AMQP.Messages.bet_settlement property Oddin.OddsFeedSdk.AMQP.M
 Oddin.OddsFeedSdk.AMQP.Messages.bet_settlement property Oddin.OddsFeedSdk.AMQP.Messages.betSettlementMarket[] outcomes set
 Oddin.OddsFeedSdk.AMQP.Messages.bet_settlement property System.Boolean request_idSpecified get
 Oddin.OddsFeedSdk.AMQP.Messages.bet_settlement property System.Boolean request_idSpecified set
-Oddin.OddsFeedSdk.AMQP.Messages.bet_settlement property System.Int32 ProducerId get
 Oddin.OddsFeedSdk.AMQP.Messages.bet_settlement property System.Int32 certainty get [Obsolete]
 Oddin.OddsFeedSdk.AMQP.Messages.bet_settlement property System.Int32 certainty set [Obsolete]
 Oddin.OddsFeedSdk.AMQP.Messages.bet_settlement property System.Int32 product get
 Oddin.OddsFeedSdk.AMQP.Messages.bet_settlement property System.Int32 product set
-Oddin.OddsFeedSdk.AMQP.Messages.bet_settlement property System.Int64 GeneratedAt get
 Oddin.OddsFeedSdk.AMQP.Messages.bet_settlement property System.Int64 request_id get
 Oddin.OddsFeedSdk.AMQP.Messages.bet_settlement property System.Int64 request_id set
 Oddin.OddsFeedSdk.AMQP.Messages.bet_settlement property System.Int64 timestamp get
@@ -254,18 +252,18 @@ Oddin.OddsFeedSdk.AMQP.Messages.bet_settlement property System.String event_id g
 Oddin.OddsFeedSdk.AMQP.Messages.bet_settlement property System.String event_id set
 Oddin.OddsFeedSdk.AMQP.Messages.bet_settlement property System.String event_refid get
 Oddin.OddsFeedSdk.AMQP.Messages.bet_settlement property System.String event_refid set
+Oddin.OddsFeedSdk.AMQP.Messages.bet_settlement property virtual System.Int32 ProducerId get
+Oddin.OddsFeedSdk.AMQP.Messages.bet_settlement property virtual System.Int64 GeneratedAt get
 Oddin.OddsFeedSdk.AMQP.Messages.bet_stop : Oddin.OddsFeedSdk.AMQP.Messages.FeedMessageModel
 Oddin.OddsFeedSdk.AMQP.Messages.bet_stop ctor ()
 Oddin.OddsFeedSdk.AMQP.Messages.bet_stop property System.Boolean market_statusSpecified get
 Oddin.OddsFeedSdk.AMQP.Messages.bet_stop property System.Boolean market_statusSpecified set
 Oddin.OddsFeedSdk.AMQP.Messages.bet_stop property System.Boolean request_idSpecified get
 Oddin.OddsFeedSdk.AMQP.Messages.bet_stop property System.Boolean request_idSpecified set
-Oddin.OddsFeedSdk.AMQP.Messages.bet_stop property System.Int32 ProducerId get
 Oddin.OddsFeedSdk.AMQP.Messages.bet_stop property System.Int32 market_status get
 Oddin.OddsFeedSdk.AMQP.Messages.bet_stop property System.Int32 market_status set
 Oddin.OddsFeedSdk.AMQP.Messages.bet_stop property System.Int32 product get
 Oddin.OddsFeedSdk.AMQP.Messages.bet_stop property System.Int32 product set
-Oddin.OddsFeedSdk.AMQP.Messages.bet_stop property System.Int64 GeneratedAt get
 Oddin.OddsFeedSdk.AMQP.Messages.bet_stop property System.Int64 request_id get
 Oddin.OddsFeedSdk.AMQP.Messages.bet_stop property System.Int64 request_id set
 Oddin.OddsFeedSdk.AMQP.Messages.bet_stop property System.Int64 timestamp get
@@ -276,6 +274,8 @@ Oddin.OddsFeedSdk.AMQP.Messages.bet_stop property System.String event_refid get
 Oddin.OddsFeedSdk.AMQP.Messages.bet_stop property System.String event_refid set
 Oddin.OddsFeedSdk.AMQP.Messages.bet_stop property System.String groups get
 Oddin.OddsFeedSdk.AMQP.Messages.bet_stop property System.String groups set
+Oddin.OddsFeedSdk.AMQP.Messages.bet_stop property virtual System.Int32 ProducerId get
+Oddin.OddsFeedSdk.AMQP.Messages.bet_stop property virtual System.Int64 GeneratedAt get
 Oddin.OddsFeedSdk.AMQP.Messages.clockType ctor ()
 Oddin.OddsFeedSdk.AMQP.Messages.clockType property System.Boolean stopped get
 Oddin.OddsFeedSdk.AMQP.Messages.clockType property System.Boolean stopped set
@@ -395,12 +395,10 @@ Oddin.OddsFeedSdk.AMQP.Messages.odds_change property System.Boolean odds_change_
 Oddin.OddsFeedSdk.AMQP.Messages.odds_change property System.Boolean odds_change_reasonSpecified set
 Oddin.OddsFeedSdk.AMQP.Messages.odds_change property System.Boolean request_idSpecified get
 Oddin.OddsFeedSdk.AMQP.Messages.odds_change property System.Boolean request_idSpecified set
-Oddin.OddsFeedSdk.AMQP.Messages.odds_change property System.Int32 ProducerId get
 Oddin.OddsFeedSdk.AMQP.Messages.odds_change property System.Int32 odds_change_reason get
 Oddin.OddsFeedSdk.AMQP.Messages.odds_change property System.Int32 odds_change_reason set
 Oddin.OddsFeedSdk.AMQP.Messages.odds_change property System.Int32 product get
 Oddin.OddsFeedSdk.AMQP.Messages.odds_change property System.Int32 product set
-Oddin.OddsFeedSdk.AMQP.Messages.odds_change property System.Int64 GeneratedAt get
 Oddin.OddsFeedSdk.AMQP.Messages.odds_change property System.Int64 request_id get
 Oddin.OddsFeedSdk.AMQP.Messages.odds_change property System.Int64 request_id set
 Oddin.OddsFeedSdk.AMQP.Messages.odds_change property System.Int64 timestamp get
@@ -409,6 +407,8 @@ Oddin.OddsFeedSdk.AMQP.Messages.odds_change property System.String event_id get
 Oddin.OddsFeedSdk.AMQP.Messages.odds_change property System.String event_id set
 Oddin.OddsFeedSdk.AMQP.Messages.odds_change property System.String event_refid get
 Oddin.OddsFeedSdk.AMQP.Messages.odds_change property System.String event_refid set
+Oddin.OddsFeedSdk.AMQP.Messages.odds_change property virtual System.Int32 ProducerId get
+Oddin.OddsFeedSdk.AMQP.Messages.odds_change property virtual System.Int64 GeneratedAt get
 Oddin.OddsFeedSdk.AMQP.Messages.odds_changeOdds ctor ()
 Oddin.OddsFeedSdk.AMQP.Messages.odds_changeOdds property Oddin.OddsFeedSdk.AMQP.Messages.oddsChangeMarket[] market get
 Oddin.OddsFeedSdk.AMQP.Messages.odds_changeOdds property Oddin.OddsFeedSdk.AMQP.Messages.oddsChangeMarket[] market set
@@ -485,10 +485,8 @@ Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_cancel property System.Boolean requ
 Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_cancel property System.Boolean request_idSpecified set
 Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_cancel property System.Boolean start_timeSpecified get
 Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_cancel property System.Boolean start_timeSpecified set
-Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_cancel property System.Int32 ProducerId get
 Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_cancel property System.Int32 product get
 Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_cancel property System.Int32 product set
-Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_cancel property System.Int64 GeneratedAt get
 Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_cancel property System.Int64 end_time get
 Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_cancel property System.Int64 end_time set
 Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_cancel property System.Int64 request_id get
@@ -499,6 +497,8 @@ Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_cancel property System.Int64 timest
 Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_cancel property System.Int64 timestamp set
 Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_cancel property System.String event_id get
 Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_cancel property System.String event_id set
+Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_cancel property virtual System.Int32 ProducerId get
+Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_cancel property virtual System.Int64 GeneratedAt get
 Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_cancelMarket ctor ()
 Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_cancelMarket property System.Int32 id get
 Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_cancelMarket property System.Int32 id set
@@ -512,16 +512,16 @@ Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_settlement property Oddin.OddsFeedS
 Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_settlement property Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_settlementMarket[] market set
 Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_settlement property System.Boolean request_idSpecified get
 Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_settlement property System.Boolean request_idSpecified set
-Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_settlement property System.Int32 ProducerId get
 Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_settlement property System.Int32 product get
 Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_settlement property System.Int32 product set
-Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_settlement property System.Int64 GeneratedAt get
 Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_settlement property System.Int64 request_id get
 Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_settlement property System.Int64 request_id set
 Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_settlement property System.Int64 timestamp get
 Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_settlement property System.Int64 timestamp set
 Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_settlement property System.String event_id get
 Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_settlement property System.String event_id set
+Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_settlement property virtual System.Int32 ProducerId get
+Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_settlement property virtual System.Int64 GeneratedAt get
 Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_settlementMarket ctor ()
 Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_settlementMarket property System.Int32 id get
 Oddin.OddsFeedSdk.AMQP.Messages.rollback_bet_settlementMarket property System.Int32 id set
@@ -606,14 +606,14 @@ Oddin.OddsFeedSdk.AMQP.Messages.scoreboard property System.Int32 time get
 Oddin.OddsFeedSdk.AMQP.Messages.scoreboard property System.Int32 time set
 Oddin.OddsFeedSdk.AMQP.Messages.snapshot_complete : Oddin.OddsFeedSdk.AMQP.Messages.FeedMessageModel
 Oddin.OddsFeedSdk.AMQP.Messages.snapshot_complete ctor ()
-Oddin.OddsFeedSdk.AMQP.Messages.snapshot_complete property System.Int32 ProducerId get
 Oddin.OddsFeedSdk.AMQP.Messages.snapshot_complete property System.Int32 product get
 Oddin.OddsFeedSdk.AMQP.Messages.snapshot_complete property System.Int32 product set
-Oddin.OddsFeedSdk.AMQP.Messages.snapshot_complete property System.Int64 GeneratedAt get
 Oddin.OddsFeedSdk.AMQP.Messages.snapshot_complete property System.Int64 request_id get
 Oddin.OddsFeedSdk.AMQP.Messages.snapshot_complete property System.Int64 request_id set
 Oddin.OddsFeedSdk.AMQP.Messages.snapshot_complete property System.Int64 timestamp get
 Oddin.OddsFeedSdk.AMQP.Messages.snapshot_complete property System.Int64 timestamp set
+Oddin.OddsFeedSdk.AMQP.Messages.snapshot_complete property virtual System.Int32 ProducerId get
+Oddin.OddsFeedSdk.AMQP.Messages.snapshot_complete property virtual System.Int64 GeneratedAt get
 Oddin.OddsFeedSdk.AMQP.Messages.sportEventStatus ctor ()
 Oddin.OddsFeedSdk.AMQP.Messages.sportEventStatus property Oddin.OddsFeedSdk.AMQP.Messages.eventStatus status get
 Oddin.OddsFeedSdk.AMQP.Messages.sportEventStatus property Oddin.OddsFeedSdk.AMQP.Messages.eventStatus status set
@@ -900,7 +900,7 @@ Oddin.OddsFeedSdk.API.Entities.ProducerScope enum-member Prematch = 0
 Oddin.OddsFeedSdk.API.Entities.SportFormat method System.Boolean IsClassic()
 Oddin.OddsFeedSdk.API.Entities.SportFormat method System.Boolean IsRace()
 Oddin.OddsFeedSdk.API.Entities.SportFormat method System.Boolean IsUnknown()
-Oddin.OddsFeedSdk.API.Entities.SportFormat method System.String ToString()
+Oddin.OddsFeedSdk.API.Entities.SportFormat method override System.String ToString()
 Oddin.OddsFeedSdk.API.Entities.SportFormat property System.String Value get
 Oddin.OddsFeedSdk.API.Entities.SportFormat property static Oddin.OddsFeedSdk.API.Entities.SportFormat Classic get
 Oddin.OddsFeedSdk.API.Entities.SportFormat property static Oddin.OddsFeedSdk.API.Entities.SportFormat Race get
@@ -1519,9 +1519,9 @@ Oddin.OddsFeedSdk.Common.URN ctor (System.String urn)
 Oddin.OddsFeedSdk.Common.URN field const System.String TypeMatch = "match"
 Oddin.OddsFeedSdk.Common.URN field const System.String TypePlayer = "player"
 Oddin.OddsFeedSdk.Common.URN field const System.String TypeTournament = "tournament"
-Oddin.OddsFeedSdk.Common.URN method System.Boolean Equals(System.Object obj)
-Oddin.OddsFeedSdk.Common.URN method System.Int32 GetHashCode()
-Oddin.OddsFeedSdk.Common.URN method System.String ToString()
+Oddin.OddsFeedSdk.Common.URN method override System.Boolean Equals(System.Object obj)
+Oddin.OddsFeedSdk.Common.URN method override System.Int32 GetHashCode()
+Oddin.OddsFeedSdk.Common.URN method override System.String ToString()
 Oddin.OddsFeedSdk.Common.URN operator static System.Boolean op_Equality(Oddin.OddsFeedSdk.Common.URN firstUrn, Oddin.OddsFeedSdk.Common.URN secondUrn)
 Oddin.OddsFeedSdk.Common.URN operator static System.Boolean op_Inequality(Oddin.OddsFeedSdk.Common.URN firstUrn, Oddin.OddsFeedSdk.Common.URN secondUrn)
 Oddin.OddsFeedSdk.Common.URN operator static System.String op_Implicit(Oddin.OddsFeedSdk.Common.URN urn)
@@ -1596,7 +1596,7 @@ Oddin.OddsFeedSdk.Exceptions.CommunicationException ctor (System.String message,
 Oddin.OddsFeedSdk.Exceptions.CommunicationException ctor (System.String message, System.String url, System.Net.HttpStatusCode responseCode, System.String response, System.Exception innerException)
 Oddin.OddsFeedSdk.Exceptions.CommunicationException field readonly System.Net.HttpStatusCode ResponseCode
 Oddin.OddsFeedSdk.Exceptions.CommunicationException field readonly System.String Response
-Oddin.OddsFeedSdk.Exceptions.CommunicationException method System.String ToString()
+Oddin.OddsFeedSdk.Exceptions.CommunicationException method override System.String ToString()
 Oddin.OddsFeedSdk.Exceptions.CommunicationException property System.String Url get
 Oddin.OddsFeedSdk.Exceptions.ItemNotFoundException : Oddin.OddsFeedSdk.Exceptions.SdkException
 Oddin.OddsFeedSdk.Exceptions.ItemNotFoundException : System.Exception
@@ -1734,8 +1734,8 @@ Oddin.OddsFeedSdk.Sessions.MessageInterest field static readonly Oddin.OddsFeedS
 Oddin.OddsFeedSdk.Sessions.MessageInterest field static readonly Oddin.OddsFeedSdk.Sessions.MessageInterest LowPriorityMessages
 Oddin.OddsFeedSdk.Sessions.MessageInterest field static readonly Oddin.OddsFeedSdk.Sessions.MessageInterest PrematchMessagesOnly
 Oddin.OddsFeedSdk.Sessions.MessageInterest field static readonly Oddin.OddsFeedSdk.Sessions.MessageInterest SystemAliveOnlyMessages
-Oddin.OddsFeedSdk.Sessions.MessageInterest method System.Boolean Equals(System.Object obj)
-Oddin.OddsFeedSdk.Sessions.MessageInterest method System.Int32 GetHashCode()
+Oddin.OddsFeedSdk.Sessions.MessageInterest method override System.Boolean Equals(System.Object obj)
+Oddin.OddsFeedSdk.Sessions.MessageInterest method override System.Int32 GetHashCode()
 Oddin.OddsFeedSdk.Sessions.MessageInterest method static Oddin.OddsFeedSdk.Sessions.MessageInterest SpecificEventsOnly(System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.Common.URN> eventIds)
 Oddin.OddsFeedSdk.Sessions.MessageInterest property System.Collections.Generic.IReadOnlyCollection<System.String> RoutingKeys get
 Oddin.OddsFeedSdk.Sessions.MessageInterest property System.String Name get
@@ -1747,10 +1747,8 @@ bet_cancel property System.Boolean request_idSpecified get
 bet_cancel property System.Boolean request_idSpecified set
 bet_cancel property System.Boolean start_timeSpecified get
 bet_cancel property System.Boolean start_timeSpecified set
-bet_cancel property System.Int32 ProducerId get
 bet_cancel property System.Int32 product get
 bet_cancel property System.Int32 product set
-bet_cancel property System.Int64 GeneratedAt get
 bet_cancel property System.Int64 end_time get
 bet_cancel property System.Int64 end_time set
 bet_cancel property System.Int64 request_id get
@@ -1767,6 +1765,8 @@ bet_cancel property System.String superceded_by get
 bet_cancel property System.String superceded_by set
 bet_cancel property bet_cancel_market[] market get
 bet_cancel property bet_cancel_market[] market set
+bet_cancel property virtual System.Int32 ProducerId get
+bet_cancel property virtual System.Int64 GeneratedAt get
 bet_cancel_market ctor ()
 bet_cancel_market property System.Boolean void_reasonSpecified get
 bet_cancel_market property System.Boolean void_reasonSpecified set
@@ -1799,12 +1799,10 @@ fixture_change property System.Boolean next_live_timeSpecified get
 fixture_change property System.Boolean next_live_timeSpecified set
 fixture_change property System.Boolean request_idSpecified get
 fixture_change property System.Boolean request_idSpecified set
-fixture_change property System.Int32 ProducerId get
 fixture_change property System.Int32 change_type get
 fixture_change property System.Int32 change_type set
 fixture_change property System.Int32 product get
 fixture_change property System.Int32 product set
-fixture_change property System.Int64 GeneratedAt get
 fixture_change property System.Int64 next_live_time get
 fixture_change property System.Int64 next_live_time set
 fixture_change property System.Int64 request_id get
@@ -1817,6 +1815,8 @@ fixture_change property System.String event_id get
 fixture_change property System.String event_id set
 fixture_change property System.String event_refid get
 fixture_change property System.String event_refid set
+fixture_change property virtual System.Int32 ProducerId get
+fixture_change property virtual System.Int64 GeneratedAt get
 type class Oddin.OddsFeedSdk.AMQP.EventArguments.AliveEventArgs
 type class Oddin.OddsFeedSdk.AMQP.EventArguments.BetCancelEventArgs<T> where T : Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent
 type class Oddin.OddsFeedSdk.AMQP.EventArguments.BetSettlementEventArgs<T> where T : Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent
