@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<heroes response_code="OK">
+    <hero id="1" name="Anti-Mage" key="npc_dota_hero_antimage" icon_path="https://cdn.example.com/heroes/antimage.png"/>
+    <hero id="2" name="Axe" key="npc_dota_hero_axe" icon_path="https://cdn.example.com/heroes/axe.png"/>
+    <hero id="3" name="Unknown Hero" key="npc_dota_hero_unknown"/>
+</heroes>
