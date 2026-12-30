@@ -63,4 +63,18 @@ public class FakeFeedStampTest
         var message = "<bet_stop product=\"1\" event_id=\"od:match:7\"/>";
         Assert.Equal(message, FeedMessages.Stamped(message, Now, TimeSpan.FromSeconds(30)));
     }
+
+    [Fact]
+    public void ACommentBeforeTheRootDoesNotSwallowTheRoot()
+    {
+        const string message = "<!--a--><alive><!--b--><x timestamp=\"6\"/></alive>";
+        Assert.Equal(message, FeedMessages.Stamped(message, Now, TimeSpan.Zero));
+    }
+
+    [Fact]
+    public void AProcessingInstructionBeforeTheRootDoesNotSwallowTheRoot()
+    {
+        const string message = "<?a?><alive><?b?><x timestamp=\"6\"/></alive>";
+        Assert.Equal(message, FeedMessages.Stamped(message, Now, TimeSpan.Zero));
+    }
 }

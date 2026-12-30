@@ -44,6 +44,8 @@ public class ScenarioIsolationTest
 
     private sealed class Signals
     {
+        public TaskCompletionSource FirstReady { get; } = New();
+
         public TaskCompletionSource SecondReady { get; } = New();
 
         public TaskCompletionSource FaultsStarted { get; } = New();
@@ -55,7 +57,7 @@ public class ScenarioIsolationTest
         /// <summary>The other scenario ends at once with this error, not with a wait that ran out.</summary>
         public void Fail(Exception error)
         {
-            foreach (var signal in new[] { SecondReady, FaultsStarted, SecondGotAnother, FirstDone })
+            foreach (var signal in new[] { FirstReady, SecondReady, FaultsStarted, SecondGotAnother, FirstDone })
                 signal.TrySetException(error);
         }
 
@@ -115,13 +117,17 @@ public class ScenarioIsolationTest
         {
             var prefix = Broker.BookmakerId.ToString(CultureInfo.InvariantCulture);
             var firstEvent = "od:match:" + prefix + "1";
-            var sentinel = "od:match:" + prefix + "2";
+            var duringSecond = "od:match:" + prefix + "2";
+            var sentinel = "od:match:" + prefix + "3";
             var received = new List<string>();
 
             await using var session1 = await Session.OpenAsync(Broker, virtualHost).OrHang("the first session");
             await PublishAndReceiveAsync(session1, firstEvent, received);
+            signals.FirstReady.TrySetResult();
 
             await signals.SecondReady.Task.OrHang("the second scenario to be ready");
+            // Published after the second scenario's first message: one of it that went astray would come before this one.
+            await PublishAndReceiveAsync(session1, duringSecond, received);
             signals.FaultsStarted.TrySetResult();
 
             await Broker.CloseChannelAsync(session1.Consumer.Queue).OrHang("closing the first channel");
@@ -148,7 +154,7 @@ public class ScenarioIsolationTest
             await PublishAndReceiveAsync(session3, sentinel, received);
             signals.FirstDone.TrySetResult();
 
-            Assert.Equal(new[] { firstEvent, sentinel }, received);
+            Assert.Equal(new[] { firstEvent, duringSecond, sentinel }, received);
         }
 
         private async Task RunSecondAsync(Signals signals, string virtualHost)
@@ -160,6 +166,7 @@ public class ScenarioIsolationTest
             var received = new List<string>();
 
             await using var session = await Session.OpenAsync(Broker, virtualHost).OrHang("the session");
+            await signals.FirstReady.Task.OrHang("the first scenario to receive its first message");
             await PublishAndReceiveAsync(session, firstEvent, received);
             signals.SecondReady.TrySetResult();
 

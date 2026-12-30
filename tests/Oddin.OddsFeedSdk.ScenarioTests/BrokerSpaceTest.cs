@@ -6,6 +6,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Xml.Linq;
 using Oddin.OddsFeedSdk.TestFakes;
 using RabbitMQ.Client;
+using RabbitMQ.Client.Events;
 using Xunit;
 
 namespace Oddin.OddsFeedSdk.ScenarioTests;
@@ -116,10 +117,17 @@ public class BrokerSpaceTest : ScenarioTest
     [Fact]
     public async Task ClosingTheChannelOfAnUnknownQueueIsAnError()
     {
+        await using var connection = await BrokerClient.ConnectAsync(Broker).OrHang("the connection");
+        await using var consumer = await BrokerClient.ConsumeAsync(connection).OrHang("the consumer");
+
         var error = await Assert.ThrowsAsync<InvalidOperationException>(
             () => Broker.CloseChannelAsync("amq.gen-unknown").OrHang("closing the unknown channel"));
 
-        Assert.Contains("amq.gen-unknown", error.Message, StringComparison.Ordinal);
+        Assert.StartsWith("no channel consumes from amq.gen-unknown", error.Message, StringComparison.Ordinal);
+
+        await Broker.PublishAsync(BrokerClient.EventMessage("od:match:12")).OrHang("publishing");
+        var received = await consumer.NextAsync("the message of the other consumer");
+        Assert.Equal("od:match:12", BrokerClient.EventIdOf(received.Body));
     }
 
     [Fact]
@@ -136,6 +144,33 @@ public class BrokerSpaceTest : ScenarioTest
         using var foreign = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256)
             .CreateSelfSigned(DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch.AddYears(100));
         Assert.False(BrokerClient.Validate(this, foreign, null, SslPolicyErrors.RemoteCertificateChainErrors));
+    }
+
+    [Fact]
+    public async Task DisposingASpaceEndsTheConnectionOfItsClient()
+    {
+        var other = await _broker.OpenAsync(Clock).OrHang("the other broker space");
+        try
+        {
+            await using var connection = await BrokerClient.ConnectAsync(other).OrHang("the connection");
+            var down = new TaskCompletionSource<ShutdownEventArgs>(TaskCreationOptions.RunContinuationsAsynchronously);
+            connection.ConnectionShutdownAsync += (_, e) =>
+            {
+                down.TrySetResult(e);
+                return Task.CompletedTask;
+            };
+            await using var consumer = await BrokerClient.ConsumeAsync(connection).OrHang("the consumer");
+
+            await other.DisposeAsync().AsTask().OrHang("the dispose");
+            var shutdown = await down.Task.OrHang("the closed connection");
+
+            Assert.NotEqual(ShutdownInitiator.Peer, shutdown.Initiator);
+            Assert.False(connection.IsOpen);
+        }
+        finally
+        {
+            await other.DisposeAsync().AsTask().OrHang("the dispose");
+        }
     }
 
     [Fact]

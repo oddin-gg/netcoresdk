@@ -48,6 +48,13 @@ public class FakeFeedRoutingKeyTest
     }
 
     [Fact]
+    public void ADoctypeIsRefused()
+    {
+        Assert.Throws<ArgumentException>(
+            () => FeedMessages.RoutingKey("<!DOCTYPE alive><alive product=\"1\" timestamp=\"1\"/>"));
+    }
+
+    [Fact]
     public void ANodeReplacesTheAnyNodeOfTheKey()
     {
         Assert.Equal(
