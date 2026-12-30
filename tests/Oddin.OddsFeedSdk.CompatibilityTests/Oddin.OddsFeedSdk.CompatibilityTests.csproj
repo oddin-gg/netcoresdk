@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <BaselinePackageVersion>1.1.39</BaselinePackageVersion>
+    <BaselineDll>$(NuGetPackageRoot)/oddin.oddsfeedsdk/$(BaselinePackageVersion)/lib/net6.0/Oddin.OddsFeedSdk.dll</BaselineDll>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+    <!-- Not a PackageReference: the package has the name of our own project. -->
+    <PackageDownload Include="Oddin.OddsFeedSdk" Version="[$(BaselinePackageVersion)]" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Client sources are test data compiled with Roslyn, not part of this project. -->
+    <Compile Remove="Clients/ReadmeClient.cs" />
+    <None Include="Clients/ReadmeClient.cs" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Api/not-yet-there.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Api/accepted-differences.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <Target Name="CopyBaselineDll" AfterTargets="Build">
+    <Error Condition="!Exists('$(BaselineDll)')" Text="The baseline dll is missing: $(BaselineDll)" />
+    <Copy SourceFiles="$(BaselineDll)" DestinationFolder="$(OutDir)baseline" />
+  </Target>
+
+</Project>

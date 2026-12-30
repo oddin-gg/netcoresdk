@@ -21,6 +21,9 @@
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
     <!-- The 1.1 project lived one directory deeper; its bin and obj stay there after a switch of the branch. -->
     <DefaultItemExcludes>$(DefaultItemExcludes);**/bin/**;**/obj/**</DefaultItemExcludes>
+    <!-- Package validation compares no type with 1.1.39 because the target framework differs; the compatibility tests do that. The baseline moves to 2.0.0 after that release. -->
+    <EnablePackageValidation>true</EnablePackageValidation>
+    <PackageValidationBaselineVersion>1.1.39</PackageValidationBaselineVersion>
   </PropertyGroup>
 
   <ItemGroup>
@@ -28,7 +31,13 @@
   </ItemGroup>
 
   <ItemGroup>
+    <AdditionalFiles Include="PublicAPI.Shipped.txt" />
+    <AdditionalFiles Include="PublicAPI.Unshipped.txt" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="RabbitMQ.Client" />
+    <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
   </ItemGroup>
 
   <ItemGroup>

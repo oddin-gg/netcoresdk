@@ -20,6 +20,10 @@ indent_size = 2
 
 [src/**/*.cs]
 dotnet_diagnostic.CA2007.severity = warning
+dotnet_public_api_analyzer.require_api_files = true
+# The overloads are given by 1.1.x.
+dotnet_diagnostic.RS0026.severity = none
+dotnet_diagnostic.RS0027.severity = none
 
 [tests/**/*.cs]
 # Tests do not need ConfigureAwait.

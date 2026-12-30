@@ -1,0 +1,6 @@
+# Public API lines of 1.1.39 that 2.0 changes or removes on purpose.
+# Format: removed | <line of 1.1.39> | <reason>
+#         changed | <line of 1.1.39> | <line of 2.0> | <reason>
+# removed: the member or type is not in 2.0 in any shape. A removed type line covers all lines of that type.
+# changed: the member has a new shape in 2.0. A changed type line does not cover its members.
+# When you add a public type or member, keep its lines out of not-yet-there.txt or add the removed or changed ones here.

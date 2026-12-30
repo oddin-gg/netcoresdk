@@ -29,10 +29,24 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Test Release Tag Check
         run: scripts/release-tag-check-test.sh
+
+      - name: Test Not Yet There Check
+        run: scripts/api-not-yet-check-test.sh
+
+      - name: Check Not Yet There Only Shrinks
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+        run: scripts/api-not-yet-check.sh "$BASE"
+
+      - name: Check Not Yet There Is Empty
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: scripts/api-not-yet-check.sh --empty
 
       - name: Test Java Test List Scripts
         run: |
@@ -117,6 +131,27 @@ jobs:
 
       - name: Check Twins of Java Tests on .NET 11
         run: python3 scripts/java-test-map.py run unit test-results-net11/unit.xml
+
+      - name: Run Compatibility Tests on .NET 10
+        run: >
+          dotnet test --project tests/Oddin.OddsFeedSdk.CompatibilityTests/Oddin.OddsFeedSdk.CompatibilityTests.csproj
+          --configuration Release --no-build --zero-tests-policy strict
+          --report-xunit-xml --report-xunit-xml-filename compat.xml
+          --results-directory test-results
+
+      - name: Check Twins of Java Tests of the Public API
+        run: python3 scripts/java-test-map.py run compat test-results/compat.xml
+
+      - name: Run Compatibility Tests on .NET 11
+        run: >
+          dotnet exec --roll-forward LatestMajor
+          tests/Oddin.OddsFeedSdk.CompatibilityTests/bin/Release/net10.0/Oddin.OddsFeedSdk.CompatibilityTests.dll
+          --zero-tests-policy strict
+          --report-xunit-xml --report-xunit-xml-filename compat.xml
+          --results-directory test-results-net11
+
+      - name: Check Twins of Java Tests of the Public API on .NET 11
+        run: python3 scripts/java-test-map.py run compat test-results-net11/compat.xml
 
       - name: Create NuGet Package
         run: >
