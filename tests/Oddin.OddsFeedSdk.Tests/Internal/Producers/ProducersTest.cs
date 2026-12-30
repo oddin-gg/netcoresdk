@@ -71,6 +71,29 @@ public class ProducersTest
     }
 
     [Fact]
+    public void EnabledStillInIsTrueOnlyForTheCurrentEpochOfAnEnabledProducer()
+    {
+        var producers = Producers();
+        var enabled = producers.EnableEpoch(1);
+        Assert.True(producers.IsProducerEnabled(1));
+        Assert.True(producers.EnabledStillIn(1, enabled));
+
+        producers.SetProducerState(1, false);
+        var disabled = producers.EnableEpoch(1);
+        Assert.NotEqual(enabled, disabled);
+        Assert.False(producers.EnabledStillIn(1, enabled));
+        Assert.False(producers.EnabledStillIn(1, disabled));
+
+        producers.SetProducerState(1, true);
+        var enabledAgain = producers.EnableEpoch(1);
+        Assert.NotEqual(disabled, enabledAgain);
+        Assert.False(producers.EnabledStillIn(1, enabled));
+        Assert.False(producers.EnabledStillIn(1, disabled));
+        Assert.True(producers.EnabledStillIn(1, enabledAgain));
+        Assert.False(producers.EnabledStillIn(99, enabledAgain));
+    }
+
+    [Fact]
     public void AProducersEnableEpochAsOfAnEarlierReadingIsTheOneItHadThen()
     {
         var producers = Producers();
@@ -383,19 +406,34 @@ public class ProducersTest
         var producers = Producers();
         Assert.Null(producers.GetProducerStatus(1));
 
-        producers.StatusTold(1, false, false, ProducerStatusReason.UpFirstRecoveryCompleted, 1_000);
-        producers.StatusTold(1, true, true, ProducerStatusReason.DownProcessingQueueDelayViolation, 2_000);
-        producers.StatusTold(7, false, false, ProducerStatusReason.UpFirstRecoveryCompleted, 2_000);
+        producers.StatusTold(1, false, true, ProducerStatusReason.UpFirstRecoveryCompleted, 1_000);
+        producers.StatusTold(1, true, false, ProducerStatusReason.DownProcessingQueueDelayViolation, 2_000);
+        producers.StatusTold(7, false, true, ProducerStatusReason.UpFirstRecoveryCompleted, 2_000);
         var status = producers.GetProducerStatus(1);
         Assert.NotNull(status);
         Assert.True(status.Down);
-        Assert.True(status.Delayed);
+        Assert.False(status.Delayed);
         Assert.Equal(ProducerStatusReason.DownProcessingQueueDelayViolation, status.Reason);
         Assert.Equal(2_000, status.Timestamp.Created);
         Assert.Equal(2_000, status.Timestamp.Sent);
         Assert.Equal(2_000, status.Timestamp.Received);
         Assert.Equal(2_000, status.Timestamp.Published);
         Assert.Equal(1, status.Producer.GetId());
+        Assert.True(status.Producer.IsEnabled());
+
+        producers.SetProducerState(1, false);
+        var afterChange = producers.GetProducerStatus(1);
+        Assert.NotNull(afterChange);
+        Assert.NotSame(status, afterChange);
+        Assert.NotSame(status.Timestamp, afterChange.Timestamp);
+        Assert.True(afterChange.Down);
+        Assert.False(afterChange.Delayed);
+        Assert.Equal(status.Reason, afterChange.Reason);
+        Assert.Equal(status.Timestamp, afterChange.Timestamp);
+        // each view got earlier keeps its enabled value
+        Assert.True(status.Producer.IsEnabled());
+        Assert.False(afterChange.Producer.IsEnabled());
+
         Assert.Null(producers.GetProducerStatus(2));
         Assert.Null(producers.GetProducerStatus(7));
     }
@@ -613,7 +651,13 @@ public class ProducersTest
         var setter = new Thread(() => producers.SetProducerRecoveryFromTimestamp(1, saved)) { IsBackground = true };
         setter.Start();
         inTheSet.Wait(TestContext.Current.CancellationToken);
-        var opener = new Thread(producers.Opened) { IsBackground = true };
+        long readByOpener = -1;
+        var opener = new Thread(() =>
+        {
+            producers.Opened();
+            readByOpener = producers.RecoveryFrom(1);
+        })
+        { IsBackground = true };
         opener.Start();
         try
         {
@@ -627,6 +671,7 @@ public class ProducersTest
 
         setter.Join();
         opener.Join();
+        Assert.Equal(saved, readByOpener);
         Assert.Equal(saved, producers.RecoveryFrom(1));
     }
 
@@ -720,6 +765,8 @@ public class ProducersTest
         var stop = 0;
         long toggles = 0;
         long writes = 0;
+        using var wrote = new ManualResetEventSlim();
+        var held = Producer(producers, 1);
         // the writers go on until the reader has seen enough changes, so it always reads while they write
         var start = new Barrier(3);
         var toggler = new Thread(() =>
@@ -739,7 +786,6 @@ public class ProducersTest
         var writer = new Thread(() =>
         {
             start.SignalAndWait();
-            var held = Producer(producers, 1);
             while (Volatile.Read(ref stop) == 0)
             {
                 writes++;
@@ -750,6 +796,8 @@ public class ProducersTest
                 {
                     violations.Enqueue(string.Create(CultureInfo.InvariantCulture, $"write {writes} is lost"));
                 }
+
+                wrote.Set();
             }
         })
         { IsBackground = true };
@@ -777,12 +825,58 @@ public class ProducersTest
             }
         }
 
+        // the reader has seen changes of the one writer, the other may not have come to its first write yet
+        wrote.Wait(cancellation);
         Volatile.Write(ref stop, 1);
         toggler.Join();
         writer.Join();
 
         Assert.Empty(violations.Take(5));
         Assert.Equal(toggles, producers.StateChanges());
+        var finalWrites = Volatile.Read(ref writes);
+        Assert.True(finalWrites > 0);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(finalWrites), held.GetTimestampForRecovery());
+        Assert.Equal(finalWrites % 2 == 0, held.IsFlaggedDown());
+    }
+
+    [Fact]
+    public void AnUpdateFromAStaleRecordTriesAgainAndBothChangesSurvive()
+    {
+        var state = new ProducerState(
+            Description(1, "pre", "prematch", true),
+            ProducersType.Scopes("prematch"),
+            true,
+            0,
+            0,
+            0,
+            true,
+            0,
+            0,
+            ProducerState.NoResumePoint,
+            0,
+            false,
+            null);
+        var holder = new ProducerStateHolder(state);
+        var staleRead = new ManualResetEventSlim(false);
+        var releaseStale = new ManualResetEventSlim(false);
+        var cancellation = TestContext.Current.CancellationToken;
+        var first = new Thread(() => holder.Update(current =>
+        {
+            staleRead.Set();
+            releaseStale.Wait(cancellation);
+            return current with { ResumePoint = 10 };
+        }))
+        { IsBackground = true };
+        first.Start();
+        staleRead.Wait(cancellation);
+        // while the first update holds its stale record, a second update lands
+        holder.Update(current => current with { Down = false });
+        releaseStale.Set();
+        first.Join();
+
+        var now = holder.Read();
+        Assert.Equal(10, now.ResumePoint);
+        Assert.False(now.Down);
     }
 
     [Fact]
