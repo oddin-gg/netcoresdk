@@ -312,24 +312,15 @@ def load_map(root: Path, errors: Errors) -> tuple[list[dict], dict[str, dict]] |
                 else:
                     row["part"] = fields[2]
             elif kind == "difference":
-                if is_test_key:
-                    if len(fields) != 3:
-                        errors.add(key, f"{rel}:{lineno}: difference row for a test has {len(fields)} fields, expected 3", "write key<TAB>difference<TAB>reason")
-                        ok = False
-                    else:
-                        row["reason"] = fields[2]
-                        row["count"] = None
+                if not is_test_key:
+                    # Under a class or a package a new Java test would disappear without a word.
+                    errors.add(key, f"{rel}:{lineno}: difference row must use a test key", "give each test its own row")
+                    ok = False
+                if len(fields) != 3:
+                    errors.add(key, f"{rel}:{lineno}: difference row has {len(fields)} fields, expected 3", "write key<TAB>difference<TAB>reason")
+                    ok = False
                 else:
-                    if len(fields) != 4:
-                        errors.add(key, f"{rel}:{lineno}: difference row for a class or package has {len(fields)} fields, expected 4", "write key<TAB>difference<TAB>reason<TAB>number of tests")
-                        ok = False
-                    else:
-                        row["reason"] = fields[2]
-                        if not DIGITS_RE.match(fields[3]) or int(fields[3]) < 1:
-                            errors.add(key, f"{rel}:{lineno}: number of tests '{fields[3]}' is not a positive integer", "write the number of tests the row covers")
-                            ok = False
-                        else:
-                            row["count"] = int(fields[3])
+                    row["reason"] = fields[2]
             elif kind == "twin":
                 if not is_test_key:
                     errors.add(key, f"{rel}:{lineno}: twin row must use a test key", "use <class key>#<method>")
@@ -499,10 +490,6 @@ def cmd_rules(root: Path, errors: Errors) -> dict[str, int]:
             reason = row.get("reason", "")
             if len(reason) < 10:
                 errors.add(row["key"], f"{row['file']}:{row['line']}: reason must be at least 10 characters", "explain the difference in at least 10 characters")
-            if row.get("key_type") in ("class", "package") and "count" in row:
-                count = covered_count(row)
-                if row["count"] != count:
-                    errors.add(row["key"], f"{row['file']}:{row['line']}: row says {row['count']} test(s) but covers {count}", "fix the number of tests or the more specific rows")
 
     resolved_targets: dict[tuple[str, str, str], list[str]] = {}
     for row in rows:
@@ -643,12 +630,6 @@ def cmd_run(root: Path, project: str, report_path: Path, errors: Errors) -> None
             "result": result,
             "reason": reason,
         })
-
-    seen_names: set[str] = set()
-    for test in report_tests:
-        if test["name"] in seen_names:
-            errors.add(test["name"], "two results have the same name", "make each result name unique")
-        seen_names.add(test["name"])
 
     for test in report_tests:
         result = test["result"]

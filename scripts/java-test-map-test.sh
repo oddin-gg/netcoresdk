@@ -42,7 +42,7 @@ cat > "$base/java-tests/map/mod.com.example.tsv" <<'EOF'
 mod:com.example	part	feed-1
 mod:com.example.AlphaTest#one	twin	=
 mod:com.example.AlphaTest#two	twin	AlphaTest.Two	1	one case left out
-mod:com.example.BetaTest	difference	Beta differs from the .NET test	1
+mod:com.example.BetaTest#three	difference	Beta differs from the .NET test
 EOF
 
 cat > "$base/java-tests/map/mod.com.example.sub.tsv" <<'EOF'
@@ -217,7 +217,7 @@ insert_row "$d/java-tests/map/mod.com.example.sub.tsv" $'mod:com.example.sub\tpa
 run_case "same key twice in one file" 1 "appears twice" "$d" rules
 
 fresh
-printf 'mod:com.example.BetaTest\tdifference\tDuplicate across files\t1\n' > "$d/java-tests/map/mod.com.example.extra.tsv"
+printf 'mod:com.example.BetaTest#three\tdifference\tDuplicate across files\n' > "$d/java-tests/map/mod.com.example.extra.tsv"
 run_case "same key twice in two files" 1 "appears twice" "$d" rules
 
 fresh
@@ -239,7 +239,7 @@ run_case "empty value" 1 "empty value" "$d" rules
 
 fresh
 insert_row "$d/java-tests/map/mod.com.example.tsv" $'mod:com.example.DeltaTest#five\tdifference\tlong enough reason\textra'
-run_case "malformed test difference field count" 1 "difference row for a test has 4 fields, expected 3" "$d" rules
+run_case "malformed test difference field count" 1 "difference row has 4 fields, expected 3" "$d" rules
 
 fresh
 insert_row "$d/java-tests/map/mod.com.example.tsv" $'mod:com.example.DeltaTest#five\ttwin\tDeltaTest.Five\t1'
@@ -284,12 +284,12 @@ edit_file "$d/java-tests/map/mod.com.example.tsv" 'Beta differs from the .NET te
 run_case "difference reason too short" 1 "at least 10" "$d" rules
 
 fresh
-edit_file "$d/java-tests/map/mod.com.example.tsv" $'mod:com.example.BetaTest\tdifference\tBeta differs from the .NET test\t1' $'mod:com.example.BetaTest\tdifference\tBeta differs from the .NET test\t2'
-run_case "class difference count mismatch" 1 "says 2 test(s) but covers 1" "$d" rules
+edit_file "$d/java-tests/map/mod.com.example.tsv" $'mod:com.example.BetaTest#three\tdifference' $'mod:com.example.BetaTest\tdifference'
+run_case "difference on a class" 1 "difference row must use a test key" "$d" rules
 
 fresh
-edit_file "$d/java-tests/map/mod.com.example.tsv" $'mod:com.example\tpart\tfeed-1' $'mod:com.example\tdifference\tPackage differs from the .NET test\t1'
-run_case "package difference count mismatch" 1 "says 1 test(s) but covers 2" "$d" rules
+edit_file "$d/java-tests/map/mod.com.example.tsv" $'mod:com.example\tpart\tfeed-1' $'mod:com.example\tdifference\tPackage differs from the .NET test'
+run_case "difference on a package" 1 "difference row must use a test key" "$d" rules
 
 # Twins.
 fresh
@@ -419,9 +419,11 @@ fresh
 edit_file "$d/java-tests/map/mod.com.example.tsv" $'mod:com.example.AlphaTest#two\ttwin\tAlphaTest.Two\t1\tone case left out' $'mod:com.example.AlphaTest#two\ttwin\tAlphaTest.Two'
 run_case "run twin count without left out" 1 "expected 2 result(s)" "$d" run unit "$d/unit.xml"
 
+# xUnit shortens a long text argument in the name, so two cases may share it. Both count.
 fresh
-edit_file "$d/unit.xml" $'    </collection>' $'      <test id="9" name="Oddin.OddsFeedSdk.Tests.AlphaTest.One" type="Oddin.OddsFeedSdk.Tests.AlphaTest" method="One" result="Pass" />\n    </collection>'
-run_case "run duplicate result name" 1 "same name" "$d" run unit "$d/unit.xml"
+edit_file "$d/java-tests/map/mod.com.example.tsv" $'mod:com.example.AlphaTest#two\ttwin\tAlphaTest.Two\t1\tone case left out' $'mod:com.example.AlphaTest#two\ttwin\tAlphaTest.Two'
+edit_file "$d/unit.xml" $'    </collection>' $'      <test id="9" name="Oddin.OddsFeedSdk.Tests.AlphaTest.Two" type="Oddin.OddsFeedSdk.Tests.AlphaTest" method="Two" result="Pass" />\n    </collection>'
+run_case "run two cases with one shortened name" 0 "" "$d" run unit "$d/unit.xml"
 
 fresh
 edit_file "$d/unit.xml" 'method="One" result="Pass"' 'method="one" result="Pass"'

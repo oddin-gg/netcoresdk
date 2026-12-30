@@ -21,8 +21,8 @@ The recovery package is mapped method by method, there a class or package row is
 - `twin <target>`: the .NET test, `Class.Method` in the unit tests, `scenario/Class.Method` or `timing/Class.Method`;
   `=` is the same class and the same method with a capital letter. The twin must have passed with exactly as many cases as
   the Java test. Cases left out are written as two more fields, their number and the reason.
-- `difference <reason>`: there will be no twin. On a class or a package a fourth field holds the number of tests it
-  covers, so that a new Java test does not disappear under it.
+- `difference <reason>`: there will be no twin. Only on a test, so that a new Java test does not disappear under its
+  class or package.
 
 A .NET test may be skipped only with the reason `waits for <part>`, and only while that part is `open`.
 
@@ -33,7 +33,9 @@ The PR that finishes a part turns its `part` rows into twins or differences and 
 1. Keep the old list: `cp java-tests/list.tsv /tmp/old.tsv`.
 2. Set the commit in `java-reference.json` and check that commit out in a clone of the Java SDK.
 3. `scripts/java-tests.py list <clone> --out java-tests/list.tsv`. It stops at a test whose cases have to be counted
-   again; count them and update `counted.tsv`.
+   again; count them and update `counted.tsv`. It compares the text of the test file only: when cases come from another
+   file (an enum, a resource), count them again by hand.
 4. `scripts/java-tests.py diff /tmp/old.tsv java-tests/list.tsv` shows the new, removed and changed tests. Go through
-   each: the twin of a changed test may need the same change, and a changed class may mean a changed helper.
+   each: the twin of a changed test may need the same change, and a changed class may mean a changed helper. Files
+   without a test (shared helpers, resources) are not in the list: see `git diff --stat <old> <new> -- '*/src/test/*'`.
 5. `scripts/java-test-map.py rules` names what the map still lacks.

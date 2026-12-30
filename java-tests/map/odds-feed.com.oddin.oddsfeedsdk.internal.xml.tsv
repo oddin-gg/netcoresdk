@@ -1,4 +1,8 @@
 odds-feed:com.oddin.oddsfeedsdk.internal.xml	part	feed-3
 odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestDecoderTest	part	feed-2
 odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestGoldenTest	part	feed-2
-odds-feed:com.oddin.oddsfeedsdk.internal.xml.ShadedJarIT	difference	Checks the shaded Java jar and its module name; the .NET package shades nothing.	5
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.ShadedJarIT#theDecoderInTheJarReadsWithItAndKeepsItsLimits	difference	Checks the shaded Java jar and its module name; the .NET package shades nothing.
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.ShadedJarIT#theJarIsTheAutomaticModuleGgOddinOddsfeed	difference	Checks the shaded Java jar and its module name; the .NET package shades nothing.
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.ShadedJarIT#theParserInTheJarStillTellsJaxbItInternsNames	difference	Checks the shaded Java jar and its module name; the .NET package shades nothing.
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.ShadedJarIT#thePublishedPomGivesClientsNoCopyOfTheirOwn	difference	Checks the shaded Java jar and its module name; the .NET package shades nothing.
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.ShadedJarIT#woodstoxIsInsideRelocatedAndRegistersNothing	difference	Checks the shaded Java jar and its module name; the .NET package shades nothing.
