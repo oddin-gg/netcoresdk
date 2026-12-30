@@ -1,5 +1,5 @@
-using Oddin.OddsFeedSdk.Common;
 using Oddin.OddsFeedSdk.Internal.Clock;
+using Oddin.OddsFeedSdk.Sessions;
 using ProducersType = Oddin.OddsFeedSdk.Internal.Producers.Producers;
 
 namespace Oddin.OddsFeedSdk.Internal.Recovery;
@@ -9,24 +9,40 @@ namespace Oddin.OddsFeedSdk.Internal.Recovery;
 /// actor runs. Each method is one fact, handled to the end before the next; nothing here blocks or
 /// calls the client.
 /// </summary>
-internal sealed class RecoveryMachine
+internal sealed partial class RecoveryMachine
 {
     /// <summary>How much of the stateful recovery window's start the safety net keeps clear of before a reset.</summary>
     private static readonly TimeSpan WindowMargin = TimeSpan.FromMinutes(10);
 
-    /// <summary>How far past the stateful recovery window's start a clamped recovery asks from.</summary>
+    /// <summary>
+    /// How far past the stateful recovery window's start a recovery asks from: an alive delayed in transit
+    /// makes the earliest clock of the minute read early by its delay, so a start at the window's very edge
+    /// by that clock would lie before the API's window, and be refused.
+    /// </summary>
     internal static readonly TimeSpan WindowEdgeMargin = TimeSpan.FromMinutes(1);
 
-    /// <summary>Rejections in a row after which a producer with a stateful window asks for a full snapshot.</summary>
+    /// <summary>
+    /// Rejections in a row after which a producer with a stateful window asks for a full snapshot: a start
+    /// further on would be rejected again as often as not, as the API's range is not known.
+    /// </summary>
     private const int RejectionsBeforeFullSnapshot = 2;
 
-    /// <summary>Rejections in a row after which a producer with no stateful window asks for a full snapshot.</summary>
+    /// <summary>
+    /// Rejections in a row after which a producer with no stateful window asks for a full snapshot: the
+    /// first, as it has no window to count back from and the API's range is not known.
+    /// </summary>
     private const int RejectionsBeforeFullSnapshotWithoutWindow = 1;
 
-    /// <summary>How long an alive's offset counts for the stateful recovery window's start, by the monotonic clock.</summary>
+    /// <summary>
+    /// How long an alive's offset counts for the stateful recovery window's start, by the monotonic clock:
+    /// the minute the alive dispatcher keeps the offsets for its marks.
+    /// </summary>
     private const long OffsetMinute = 60_000;
 
-    /// <summary>The most offsets a producer keeps for the window's start.</summary>
+    /// <summary>
+    /// The most offsets a producer keeps for the window's start, as the alive dispatcher keeps at most; the
+    /// actor tells no more of one slot's alives.
+    /// </summary>
     internal const int MaxOffsetsKept = 64;
 
     /// <summary>A sample's age when the producer's clock offset is not known.</summary>
@@ -38,25 +54,38 @@ internal sealed class RecoveryMachine
     /// <summary>No disabled start: the lane's producer is not disabled, as far as the machine was told.</summary>
     private const long NotDisabled = long.MaxValue;
 
-    /// <summary>How far past the SDK's clock a stamp may lie and still count as a sample of the producer's clock.</summary>
+    /// <summary>
+    /// How far past the SDK's clock a stamp may lie and still count as a sample of the producer's clock, or
+    /// pass the mark of a completed recovery: a day. Beyond, it is a bad value, not a clock: as a sample it
+    /// would lengthen every hold from then on, and passing marks it would release every hold.
+    /// </summary>
     private const long FarAhead = 86_400_000;
 
-    /// <summary>No sample of the producer's clock yet.</summary>
+    /// <summary>No sample of the producer's clock yet: see <see cref="Track.Projection"/>.</summary>
     private const long NoProjection = long.MinValue;
 
     /// <summary>The most event recoveries a client may have outstanding at once.</summary>
     internal const int MaxPendingCompletions = 1024;
 
-    /// <summary>The queue epoch of a session's fact told without one.</summary>
+    /// <summary>
+    /// The queue epoch of a session's fact told without one: later than any queue, so the fact is always of
+    /// the session's current queue, as every fact was before facts carried their queue's epoch.
+    /// </summary>
     internal const long NewestQueue = long.MaxValue;
 
-    /// <summary>How many maximum inactivities apart a producer's delay recoveries go out at the most.</summary>
+    /// <summary>
+    /// How many maximum inactivities apart a producer's recoveries of what lateness may have dropped go out
+    /// at the most: one per interval, whatever became of the last.
+    /// </summary>
     internal const long DelayRecoveryEvery = 3;
 
     /// <summary>The most completions' jumps a lane keeps while its session settles nothing.</summary>
     internal const int MaxJumps = 8;
 
-    /// <summary>How many of a producer's recoveries that ended without completing are remembered.</summary>
+    /// <summary>
+    /// How many of a producer's recoveries that ended without completing are remembered: each sends a
+    /// snapshot of its own at most, so the traffic that puts off a deadline stays bounded.
+    /// </summary>
     private const int EndedRemembered = 8;
 
     internal readonly ProducersType _producers;
@@ -67,6 +96,32 @@ internal sealed class RecoveryMachine
     internal readonly RecoveryCounters _counters;
     internal readonly EventRecoveryStatuses _statuses;
     internal readonly Random _random;
+    private readonly RecoveryLog _log;
+    private readonly RequestIds _ids;
+
+    /// <summary>
+    /// Whether a producer is enabled, as the client's producer manager says: a client's thread can change it
+    /// between two readings. A test's hook, to change it between two.
+    /// </summary>
+    private Func<long, bool> _enabledView;
+
+    /// <summary>Every producer of the producer list, in its order.</summary>
+    private readonly OrderedDictionary<long, Track> _tracks = new();
+
+    private readonly OrderedDictionary<int, SessionState> _sessions = new();
+
+    private bool _started;
+
+    private long _startedAt;
+
+    /// <summary>Whether the transport has reported its connection up, with every session's channel bound.</summary>
+    private bool _connected;
+
+    /// <summary>The number of the last gap opened; a recovery covers the gaps up to the number at its start.</summary>
+    private long _gapSeq;
+
+    /// <summary>The number of the last request sent: the order requests were sent in.</summary>
+    private long _sentSeq;
 
     internal RecoveryMachine(
         ProducersType producers,
@@ -76,9 +131,11 @@ internal sealed class RecoveryMachine
         FeedClock clock,
         RecoveryCounters counters,
         EventRecoveryStatuses statuses,
-        Random random)
+        Random random,
+        RecoveryLog log)
     {
         _producers = producers;
+        _enabledView = producers.IsProducerEnabled;
         _settings = settings;
         _outbox = outbox;
         _events = events;
@@ -86,6 +143,15 @@ internal sealed class RecoveryMachine
         _counters = counters;
         _statuses = statuses;
         _random = random;
+        _log = log;
+        _ids = new RequestIds(random);
+        foreach (var producer in producers.Descriptions)
+        {
+            var track = new Track(producer, ProducersType.Scopes(producer.Scopes), Millis(settings.AliveInterval));
+            // the changes made before are in it; the actor posts each one made from now on
+            track.StateEpoch = producers.EnableEpoch(producer.Id);
+            _tracks.Add(producer.Id, track);
+        }
     }
 
     internal int CompletionCapacity
@@ -96,19 +162,132 @@ internal sealed class RecoveryMachine
 
     internal Func<long, bool> EnabledView
     {
-        get => throw new NotImplementedException();
-        set => throw new NotImplementedException();
+        get => _enabledView;
+        set => _enabledView = value;
     }
 
     // ---- the lifecycle
 
-    internal void SessionOpened(SessionInfo info) => throw new NotImplementedException();
+    /// <summary>
+    /// A session, before or after <see cref="Start()"/>. One that opens later has nothing from before
+    /// it opened: it starts from the producer's recovery point now, and asks for a recovery.
+    /// </summary>
+    internal void SessionOpened(SessionInfo info)
+    {
+        if (_sessions.ContainsKey(info.Id()))
+        {
+            _log.SessionOpenedTwice(info.Id());
+            return;
+        }
 
-    internal void SessionClosed(int id) => throw new NotImplementedException();
+        var session = new SessionState(info);
+        long mono = Mono();
+        // a client's alive-only session receives no producer's messages: no lane, so its channel's
+        // loss and its pace take no producer down, and no recovery waits for its snapshot complete
+        bool receives = info.Interest().MessageInterestType != MessageInterestType.SystemAlive;
+        foreach (Track track in _tracks.Values)
+        {
+            if (receives && info.Interest().IsProducerInScope(track.Scopes))
+            {
+                var lane = new Lane();
+                if (_started)
+                {
+                    Gap gap = OpenGap(null, RecoveryPoint(track));
+                    lane.LaneGap = gap;
+                    lane.Checkpoint = gap.From;
+                }
 
-    internal void Start(Stamp at) => throw new NotImplementedException();
+                session.Lanes.Add(track.Id, lane);
+            }
+        }
 
-    internal void Start() => throw new NotImplementedException();
+        _sessions.Add(info.Id(), session);
+        if (_started)
+        {
+            foreach (long producerId in session.Lanes.Keys)
+            {
+                Track track = TrackOf(producerId);
+                MarkDown(track, StatusCause.SessionOpened);
+                MaybeRequest(track, mono);
+            }
+        }
+    }
+
+    /// <summary>
+    /// A session closed: it leaves the checkpoints and the completions at once, so a recovery that
+    /// waited only for it completes.
+    /// </summary>
+    internal void SessionClosed(int id)
+    {
+        if (!_sessions.Remove(id, out var session))
+        {
+            return;
+        }
+
+        // later (recovery-8): once the feed is closing, a session leaves the checkpoints only
+        long mono = Mono();
+        foreach (long producerId in session.Lanes.Keys)
+        {
+            Track track = TrackOf(producerId);
+            Active? active = track.ActiveRecovery;
+            if (active != null && active.Awaited.Remove(id))
+            {
+                bool seenAny = active.Seen.Count > 0;
+                active.Seen.Remove(id);
+                // a snapshot complete stands for the API's acceptance; with none seen, and none left
+                // to wait for, the API's answer decides
+                if (active.Seen.IsSupersetOf(active.Awaited) && (active.Accepted || seenAny))
+                {
+                    Complete(track, active, mono);
+                }
+            }
+            else if (active == null)
+            {
+                UpIfNothingMissing(track);
+            }
+        }
+
+        // later (recovery-7): release deferred event recoveries and the event recoveries that awaited it
+    }
+
+    /// <summary>
+    /// The feed is open: every session misses everything before now, from the recovery point the
+    /// client set, or from nothing - a full snapshot. Each producer asks at its first alive, as in
+    /// the Java SDK 0.0.x, once the transport has reported its first <see cref="ConnectionUp"/>.
+    ///
+    /// <para>
+    /// A gap a session's lane got before - from a loss told before the start - is replaced, not joined:
+    /// nothing was received before the start, so there is nothing more to miss than the seed says, and
+    /// joining it at the checkpoint 0 it started from would ask for a full snapshot.
+    /// </para>
+    /// </summary>
+    internal void Start(Stamp at)
+    {
+        if (_started)
+        {
+            return;
+        }
+
+        _started = true;
+        _startedAt = Mono();
+        foreach (SessionState session in _sessions.Values)
+        {
+            foreach (var entry in session.Lanes)
+            {
+                Lane lane = entry.Value;
+                Gap gap = OpenGap(null, Seed(TrackOf(entry.Key)));
+                lane.LaneGap = gap;
+                // the start it got - an initial interval counted back from now, say - is where a
+                // later loss starts too, while the session has processed nothing to move it
+                lane.Checkpoint = gap.From;
+            }
+        }
+
+        // later (recovery-5): the cold start a restart reads, and the disable before the first alive
+    }
+
+    /// <summary>The feed is open now: see <see cref="Start(Stamp)"/>.</summary>
+    internal void Start() => Start(_clock.Stamp());
 
     internal void Closing() => throw new NotImplementedException();
 
@@ -135,7 +314,20 @@ internal sealed class RecoveryMachine
 
     internal void ConnectionDown() => throw new NotImplementedException();
 
-    internal void ConnectionUp() => throw new NotImplementedException();
+    /// <summary>
+    /// The connection is up with every channel open, the first time or back after a loss: recoveries
+    /// go out now to producers whose last alive is recent, else at their next alives.
+    /// </summary>
+    internal void ConnectionUp()
+    {
+        _connected = true;
+        long mono = Mono();
+        foreach (Track track in _tracks.Values)
+        {
+            MaybeRequest(track, mono);
+            UpIfNothingMissing(track);
+        }
+    }
 
     internal void ChannelLost(int id, long queueEpoch) => throw new NotImplementedException();
 
@@ -150,107 +342,142 @@ internal sealed class RecoveryMachine
 
     internal void ResetDone(int id, long number, bool replaced) => throw new NotImplementedException();
 
-    // ---- alives and the clock
+    // ---- the time
 
-    internal void Alive(long producerId, long generatedAt, long markAt, Stamp received, bool subscribed, long epoch)
-        => throw new NotImplementedException();
+    /// <summary>
+    /// The clock moved on: recoveries time out, producers without alives go down, recoveries waiting
+    /// for their backoff go out, and event recoveries expire.
+    /// </summary>
+    internal void Tick()
+    {
+        long mono = Mono();
+        // later (recovery-6): cancelResetsWaitingForDisabledProducers(mono)
+        // later (recovery-6): stopLaggingIfCaughtUp for every session
+        foreach (Track track in _tracks.Values)
+        {
+            // disabled, or changed by the client with the machine not told so yet, which it is next
+            if (!EnabledAsHeard(track))
+            {
+                // later (recovery-6): forgetStaleWindows(track)
+                continue;
+            }
 
-    internal void Alive(long producerId, long generatedAt, long markAt, Stamp received, bool subscribed)
-        => throw new NotImplementedException();
+            // later (recovery-6): track.disabledNoticed = false
+            if (track.ActiveRecovery == null)
+            {
+                // later (recovery-4): clearRejectionsIfNothingMissing(track)
+            }
 
-    internal void OffsetSeen(long producerId, long generatedAt, Stamp received)
-        => throw new NotImplementedException();
+            // later (recovery-6): downWhileResetting(track)
+            // later (recovery-2): downWhileDropped(track)
+            Active? active = track.ActiveRecovery;
+            if (active != null)
+            {
+                if (mono - active.IssuedMono > Millis(_settings.MaxRecoveryTime))
+                {
+                    // later (recovery-6): a reset under way gives it up once done
+                    _counters.IncrementTimedOut();
+                    // a recovery clamped to the window would never ask for what lies between its start and the edge
+                    AskedAgainFrom(track, active);
+                    Failed(track, active, mono, "no snapshot complete within " + JavaDuration(_settings.MaxRecoveryTime));
+                }
+                else if (mono - active.HeardAt > Millis(_settings.SnapshotCompleteTimeout))
+                {
+                    // later (recovery-6): && !underway(track), a reset underway gives it up once done
+                    _counters.IncrementTimedOut();
+                    AskedAgainFrom(track, active);
+                    Failed(
+                        track,
+                        active,
+                        mono,
+                        "no snapshot complete, nor anything on its way, within "
+                        + JavaDuration(_settings.SnapshotCompleteTimeout));
+                }
+            }
 
-    internal void Alive(long producerId, long generatedAt, Stamp received, bool subscribed)
-        => throw new NotImplementedException();
+            if (_started)
+            {
+                // later (recovery-5): the alives ignored while the client had the producer disabled, and its last enable
+                long last = track.LastAliveAt != 0 ? track.LastAliveAt : _startedAt;
+                if (!track.Inactive && mono - last > Millis(_settings.MaxInactivity))
+                {
+                    track.Inactive = true;
+                    Active? silent = track.ActiveRecovery;
+                    if (silent != null)
+                    {
+                        // before the gap is opened, which numbers the producer's own gap anew, past what the
+                        // recovery covers
+                        AskedAgainFrom(track, silent);
+                    }
 
-    internal void ClockSeen(long producerId, long generatedAt, long markAt, Stamp received, long epoch)
-        => throw new NotImplementedException();
+                    OpenProducerGap(track, track.LastAliveMark);
+                    // a producer that went silent while a recovery was in flight may have lost it
+                    GiveUp(track, mono, "the producer sent no alive for " + JavaDuration(_settings.MaxInactivity));
+                    MarkDown(track, StatusCause.AliveIntervalViolation);
+                }
 
-    // ---- session facts
+                // later (recovery-5): checkDelay(track, mono)
+                UpIfNothingKeepsItDown(track);
+            }
 
-    internal void Processed(
-        int id, long producerId, long generatedAt, long markAt, Stamp taken, long queueEpoch, long requestId,
-        long done)
-        => throw new NotImplementedException();
+            MaybeRequest(track, mono);
+        }
 
-    internal void Processed(
-        int id, long producerId, long generatedAt, long markAt, Stamp taken, long queueEpoch, long requestId)
-        => throw new NotImplementedException();
-
-    internal void Processed(
-        int id, long producerId, long generatedAt, long markAt, Stamp taken, long requestId)
-        => throw new NotImplementedException();
-
-    internal void Processed(int id, long producerId, long generatedAt, Stamp taken, long requestId)
-        => throw new NotImplementedException();
-
-    internal void SessionAlive(
-        int id, long producerId, long generatedAt, long markAt, Stamp taken, long queueEpoch, bool subscribed)
-        => throw new NotImplementedException();
-
-    internal void SessionAlive(
-        int id, long producerId, long generatedAt, long markAt, Stamp taken, bool subscribed)
-        => throw new NotImplementedException();
-
-    internal void SessionAlive(int id, long producerId, long generatedAt, Stamp taken, bool subscribed)
-        => throw new NotImplementedException();
-
-    internal void SnapshotComplete(int id, long producerId, long requestId, long queueEpoch)
-        => throw new NotImplementedException();
-
-    internal void SnapshotComplete(int id, long producerId, long requestId) => throw new NotImplementedException();
-
-    internal void RecoveryDiscarded(int id, long producerId, long requestId, bool eventRecovery)
-        => throw new NotImplementedException();
-
-    internal void RecoveryDiscarded(int id, long producerId, long requestId)
-        => throw new NotImplementedException();
-
-    internal void DiscardedAtClose(long producerId, long requestId) => throw new NotImplementedException();
-
-    // ---- producer state and answers
-
-    internal void ProducerDisabled(long producerId, long epoch, Stamp at) => throw new NotImplementedException();
-
-    internal void ProducerEnabled(long producerId, long epoch, Stamp at) => throw new NotImplementedException();
-
-    internal long StateEpoch(long producerId) => throw new NotImplementedException();
-
-    internal void ProducerDisabled(long producerId) => throw new NotImplementedException();
-
-    internal void ProducerEnabled(long producerId) => throw new NotImplementedException();
-
-    internal void Answered(long requestId, RequestOutcome outcome) => throw new NotImplementedException();
-
-    internal void RecoverEvent(long producerId, URN eventId, bool stateful, TaskCompletionSource<long?> reply)
-        => throw new NotImplementedException();
-
-    internal int PendingCompletions() => throw new NotImplementedException();
-
-    internal void Tick() => throw new NotImplementedException();
-
-    internal static long Edge(long window) => throw new NotImplementedException();
-
-    internal void PublishResumePoints() => throw new NotImplementedException();
+        // later (recovery-7): event recoveries expire
+        // later (recovery-7): deferred event recoveries expire
+        _statuses.Expire(mono);
+    }
 
     // ---- what is read for tests and for health
 
-    internal bool InFlight(long requestId) => throw new NotImplementedException();
+    internal bool InFlight(long requestId)
+    {
+        foreach (Track track in _tracks.Values)
+        {
+            Active? active = track.ActiveRecovery;
+            if (active != null && active.RequestId == requestId)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     internal bool Lagging(int id) => throw new NotImplementedException();
 
     internal long ResetBackoffLeft(int id) => throw new NotImplementedException();
 
-    internal long InFlightRecovery(long producerId) => throw new NotImplementedException();
+    /// <summary>The request id of the producer's recovery in flight, or 0 for none.</summary>
+    internal long InFlightRecovery(long producerId)
+    {
+        Active? active = TrackOf(producerId).ActiveRecovery;
+        return active == null ? 0 : active.RequestId;
+    }
 
-    internal long Checkpoint(int id, long producerId) => throw new NotImplementedException();
+    /// <summary>The session's checkpoint for the producer, epoch millis, or -1 when it does not receive it.</summary>
+    internal long Checkpoint(int id, long producerId)
+    {
+        SessionState? session = _sessions.GetValueOrDefault(id);
+        Lane? lane = session?.Lanes.GetValueOrDefault(producerId);
+        return lane == null ? -1 : lane.Checkpoint;
+    }
 
     internal bool Refused(long producerId) => throw new NotImplementedException();
 
-    internal int OffsetsKept(long producerId) => throw new NotImplementedException();
+    /// <summary>How many offsets the producer keeps for the stateful recovery window's start, for a test.</summary>
+    internal long OffsetsKept(long producerId) => TrackOf(producerId).Offsets.Count;
 
-    internal long GapFrom(int id, long producerId) => throw new NotImplementedException();
+    /// <summary>
+    /// Where the session's gap of the producer starts itself, its start to repeat left out, epoch
+    /// millis, or -1 when it has none or does not receive it.
+    /// </summary>
+    internal long GapFrom(int id, long producerId)
+    {
+        SessionState? session = _sessions.GetValueOrDefault(id);
+        Lane? lane = session?.Lanes.GetValueOrDefault(producerId);
+        return lane == null || lane.LaneGap == null ? -1 : lane.LaneGap.From;
+    }
 
     internal long GapRepeat(int id, long producerId) => throw new NotImplementedException();
 
@@ -272,28 +499,76 @@ internal sealed class RecoveryMachine
 
     internal int ReplayEpisodes(int id) => throw new NotImplementedException();
 
-    /// <summary>What recoveries asked from, each on its own, ascending.</summary>
+    /// <summary>
+    /// What recoveries asked from (<see cref="Active.After"/>), each on its own, ascending: a recovery
+    /// that asks for their messages again asks from no later than the earliest. At most
+    /// <see cref="Kept"/>: past them the earliest goes, but for a full snapshot, 0, which no start
+    /// outlasts. Never changed.
+    /// </summary>
     internal sealed class Starts
     {
-        /// <summary>More than a lane's queue holds the recoveries of, but for a flood.</summary>
+        /// <summary>More than a lane's queue holds the recoveries of, or a gap asks again for, but for a flood.</summary>
         private const int Kept = 8;
 
-        internal static readonly Starts None = new();
+        internal static readonly Starts None = new(Array.Empty<long>());
 
-        private Starts()
+        private readonly long[] _values;
+
+        private Starts(long[] values) => _values = values;
+
+        internal static Starts Of(long start) => None.With(start);
+
+        internal Starts With(long start)
         {
+            int at = Array.BinarySearch(_values, start);
+            if (at >= 0)
+            {
+                return this;
+            }
+
+            int insert = -at - 1;
+            var all = new long[_values.Length + 1];
+            Array.Copy(_values, 0, all, 0, insert);
+            all[insert] = start;
+            Array.Copy(_values, insert, all, insert + 1, _values.Length - insert);
+            if (all.Length <= Kept)
+            {
+                return new Starts(all);
+            }
+
+            var kept = new long[Kept];
+            Array.Copy(all, all.Length - Kept, kept, 0, Kept);
+            // a full snapshot is never forgotten: whatever asks for those recoveries again asks for one
+            kept[0] = all[0] == 0 ? 0 : kept[0];
+            return new Starts(kept);
         }
 
-        internal static Starts Of(long start) => throw new NotImplementedException();
+        internal Starts With(Starts more)
+        {
+            Starts all = this;
+            foreach (long start in more._values)
+            {
+                all = all.With(start);
+            }
 
-        internal Starts With(long start) => throw new NotImplementedException();
+            return all;
+        }
 
-        internal Starts With(Starts more) => throw new NotImplementedException();
-
-        /// <summary>Whether one of them is a full snapshot, 0.</summary>
-        internal bool FullSnapshot() => throw new NotImplementedException();
+        /// <summary>Whether one of them is a full snapshot, 0: values are ascending, and none is before 0.</summary>
+        internal bool FullSnapshot() => _values.Length > 0 && _values[0] == 0;
 
         /// <summary>The earliest at or after <paramref name="floor"/>; <see cref="long.MaxValue"/> for none.</summary>
-        internal long EarliestFrom(long floor) => throw new NotImplementedException();
+        internal long EarliestFrom(long floor)
+        {
+            foreach (long start in _values)
+            {
+                if (start >= floor)
+                {
+                    return start;
+                }
+            }
+
+            return long.MaxValue;
+        }
     }
 }

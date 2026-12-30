@@ -53,7 +53,7 @@ public class RecoveryTraceTests
         "+0 cancel #2"
     };
 
-    [Fact(Skip = "waits for recovery-2")]
+    [Fact]
     public void OpenAndFirstRecoveryMatchesTheJavaTrace()
     {
         var actual = RecoveryTrace.OpenAndFirstRecovery(JavaCommit());

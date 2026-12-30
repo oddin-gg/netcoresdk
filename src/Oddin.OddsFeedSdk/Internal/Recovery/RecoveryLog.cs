@@ -1,0 +1,112 @@
+using System.Text;
+using Microsoft.Extensions.Logging;
+
+namespace Oddin.OddsFeedSdk.Internal.Recovery;
+
+/// <summary>The recovery machine's log lines, with the Java SDK's text and level.</summary>
+internal sealed partial class RecoveryLog
+{
+    private readonly ILogger _logger;
+
+    internal RecoveryLog(ILogger logger) => _logger = logger;
+
+    [LoggerMessage(EventId = 1, Level = LogLevel.Warning, Message = "Session {Session} opened twice; the second is ignored")]
+    internal partial void SessionOpenedTwice(int session);
+
+    [LoggerMessage(EventId = 2, Level = LogLevel.Debug, Message = "Snapshot complete of producer {ProducerId} for request {RequestId}, which is not in flight")]
+    internal partial void UnknownSnapshotComplete(long producerId, long requestId);
+
+    [LoggerMessage(EventId = 3, Level = LogLevel.Debug, Message = "Request {RequestId} answered after a snapshot complete of it")]
+    internal partial void AnsweredAfterSnapshotComplete(long requestId);
+
+    [LoggerMessage(EventId = 4, Level = LogLevel.Debug, Message = "Request {RequestId} answered after it was given up")]
+    internal partial void AnsweredAfterGivenUp(long requestId);
+
+    [LoggerMessage(EventId = 5, Level = LogLevel.Information, Message = "Recovery {RequestId} of producer {ProducerId} {Start}")]
+    internal partial void Requested(long requestId, long producerId, string start);
+
+    [LoggerMessage(EventId = 7, Level = LogLevel.Warning, Message = "Recovery {RequestId} of producer {ProducerId} failed, {Reason}; asked for again in {Millis} ms")]
+    internal partial void FailedWarn(long requestId, long producerId, string reason, long millis);
+
+    [LoggerMessage(EventId = 8, Level = LogLevel.Debug, Message = "Recovery {RequestId} of producer {ProducerId} failed, {Reason}; asked for again in {Millis} ms")]
+    internal partial void FailedDebug(long requestId, long producerId, string reason, long millis);
+
+    [LoggerMessage(EventId = 9, Level = LogLevel.Information, Message = "Recovery {RequestId} of producer {ProducerId} given up: {Reason}")]
+    internal partial void GivenUp(long requestId, long producerId, string reason);
+
+    [LoggerMessage(EventId = 12, Level = LogLevel.Warning, Message = "A fact about producer {ProducerId}, which the producer list does not have, is ignored, {Unknown} so far")]
+    internal partial void UnknownProducer(long producerId, long unknown);
+
+    internal void Completed(long requestId, long producerId, long millis, SortedSet<StatusCause> causes)
+    {
+        if (_logger.IsEnabled(LogLevel.Information))
+        {
+            string text = CausesText(causes);
+            LogCompleted(_logger, requestId, producerId, millis, text);
+        }
+    }
+
+    internal void ProducerDown(long producerId, StatusCause cause)
+    {
+        if (_logger.IsEnabled(LogLevel.Information))
+        {
+            string description = cause.Description();
+            LogProducerDown(_logger, producerId, description);
+        }
+    }
+
+    internal void ProducerUp(long producerId, StatusCause cause)
+    {
+        if (_logger.IsEnabled(LogLevel.Information))
+        {
+            string description = cause.Description();
+            LogProducerUp(_logger, producerId, description);
+        }
+    }
+
+    [LoggerMessage(EventId = 6, Level = LogLevel.Information, Message = "Recovery {RequestId} of producer {ProducerId} completed in {Millis} ms, for {Causes}")]
+    private static partial void LogCompleted(ILogger logger, long requestId, long producerId, long millis, string causes);
+
+    [LoggerMessage(EventId = 10, Level = LogLevel.Information, Message = "Producer {ProducerId} down: {Description}")]
+    private static partial void LogProducerDown(ILogger logger, long producerId, string description);
+
+    [LoggerMessage(EventId = 11, Level = LogLevel.Information, Message = "Producer {ProducerId} up: {Description}")]
+    private static partial void LogProducerUp(ILogger logger, long producerId, string description);
+
+    /// <summary>The causes as Java's <c>EnumSet.toString</c> writes them.</summary>
+    private static string CausesText(SortedSet<StatusCause> causes)
+    {
+        var text = new StringBuilder("[");
+        bool first = true;
+        foreach (StatusCause cause in causes)
+        {
+            if (!first)
+            {
+                text.Append(", ");
+            }
+
+            text.Append(JavaName(cause));
+            first = false;
+        }
+
+        return text.Append(']').ToString();
+    }
+
+    private static string JavaName(StatusCause cause)
+    {
+        string name = cause.ToString();
+        var text = new StringBuilder(name.Length + 4);
+        for (int i = 0; i < name.Length; i++)
+        {
+            char c = name[i];
+            if (char.IsUpper(c) && i > 0)
+            {
+                text.Append('_');
+            }
+
+            text.Append(char.ToUpperInvariant(c));
+        }
+
+        return text.ToString();
+    }
+}

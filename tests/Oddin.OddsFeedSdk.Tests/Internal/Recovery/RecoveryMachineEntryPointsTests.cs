@@ -79,7 +79,50 @@ public class RecoveryMachineEntryPointsTests
         ("ReplayEpisodes", new[] { typeof(int) })
     };
 
-    private static readonly (string Name, Type[] Parameters)[] NotYet = All;
+    private static readonly (string Name, Type[] Parameters)[] NotYet =
+    {
+        ("Closing", Type.EmptyTypes),
+        ("ClosingBegun", Type.EmptyTypes),
+        ("QuietLanesAtClose", Type.EmptyTypes),
+        ("SampleAtClose", new[] { typeof(int), typeof(long), typeof(long), typeof(Stamp), typeof(long), typeof(long) }),
+        ("QuietStartsWithAlive", new[] { typeof(long), typeof(long), typeof(IDictionary<long, long>) }),
+        ("LostAtClose", new[] { typeof(int), typeof(IDictionary<long, long>) }),
+        ("ConnectionLostAtClose", new[] { typeof(IDictionary<long, long>) }),
+        ("UnhandledAtClose", new[] { typeof(IDictionary<long, long>) }),
+        ("Close", Type.EmptyTypes),
+        ("ConnectionDown", Type.EmptyTypes),
+        ("ChannelLost", new[] { typeof(int), typeof(long) }),
+        ("ChannelLost", new[] { typeof(int) }),
+        ("ChannelReopened", new[] { typeof(int), typeof(long) }),
+        ("ChannelReopened", new[] { typeof(int) }),
+        ("ResetDone", new[] { typeof(int), typeof(long), typeof(bool), typeof(long), typeof(long) }),
+        ("ResetDone", new[] { typeof(int), typeof(long), typeof(bool) }),
+        ("ClockSeen", new[] { typeof(long), typeof(long), typeof(long), typeof(Stamp), typeof(long) }),
+        ("RecoveryDiscarded", new[] { typeof(int), typeof(long), typeof(long), typeof(bool) }),
+        ("RecoveryDiscarded", new[] { typeof(int), typeof(long), typeof(long) }),
+        ("DiscardedAtClose", new[] { typeof(long), typeof(long) }),
+        ("ProducerDisabled", new[] { typeof(long), typeof(long), typeof(Stamp) }),
+        ("ProducerEnabled", new[] { typeof(long), typeof(long), typeof(Stamp) }),
+        ("StateEpoch", new[] { typeof(long) }),
+        ("ProducerDisabled", new[] { typeof(long) }),
+        ("ProducerEnabled", new[] { typeof(long) }),
+        ("RecoverEvent", new[] { typeof(long), typeof(URN), typeof(bool), typeof(TaskCompletionSource<long?>) }),
+        ("PendingCompletions", Type.EmptyTypes),
+        ("Edge", new[] { typeof(long) }),
+        ("Lagging", new[] { typeof(int) }),
+        ("ResetBackoffLeft", new[] { typeof(int) }),
+        ("Refused", new[] { typeof(long) }),
+        ("GapRepeat", new[] { typeof(int), typeof(long) }),
+        ("GapDropped", new[] { typeof(int), typeof(long) }),
+        ("LateFrom", new[] { typeof(int), typeof(long) }),
+        ("LateRepeat", new[] { typeof(int), typeof(long) }),
+        ("GenuinelyLate", new[] { typeof(int), typeof(long) }),
+        ("DelayGapOnly", new[] { typeof(int), typeof(long) }),
+        ("DelayGap", new[] { typeof(int), typeof(long) }),
+        ("Delayed", new[] { typeof(long) }),
+        ("DelayNotBefore", new[] { typeof(long) }),
+        ("ReplayEpisodes", new[] { typeof(int) })
+    };
 
     [Fact]
     public void DeclaredNonPrivateMethodsEqualTheListInBothDirections()
@@ -101,7 +144,7 @@ public class RecoveryMachineEntryPointsTests
     [Fact]
     public void EveryMethodNotWrittenYetThrowsNotImplemented()
     {
-        var machine = new RecoveryMachine(null!, null!, null!, null!, null!, null!, null!, null!);
+        var machine = new Harness().Machine;
         var actual = DeclaredNonPrivateMethods();
 
         foreach (var expected in NotYet)
@@ -122,24 +165,62 @@ public class RecoveryMachineEntryPointsTests
     [Fact]
     public void PropertiesNotWrittenYetThrowNotImplemented()
     {
-        var machine = new RecoveryMachine(null!, null!, null!, null!, null!, null!, null!, null!);
+        var machine = new Harness().Machine;
 
         Assert.Throws<NotImplementedException>(() => _ = machine.CompletionCapacity);
         Assert.Throws<NotImplementedException>(() => machine.CompletionCapacity = 1);
-        Assert.Throws<NotImplementedException>(() => _ = machine.EnabledView);
-        Assert.Throws<NotImplementedException>(() => machine.EnabledView = _ => true);
     }
 
     [Fact]
-    public void StartsNotWrittenYetThrowNotImplemented()
+    public void EnabledViewReadsTheProducersStateUntilASetOneReplacesIt()
+    {
+        var machine = new Harness().Machine;
+
+        Assert.True(machine.EnabledView(1));
+        machine.EnabledView = _ => false;
+        Assert.False(machine.EnabledView(1));
+        machine.EnabledView = _ => true;
+        Assert.True(machine.EnabledView(1));
+    }
+
+    [Fact]
+    public void StartsKeepTheirValuesAscendingAndDeduplicated()
     {
         var none = RecoveryMachine.Starts.None;
 
-        Assert.Throws<NotImplementedException>(() => RecoveryMachine.Starts.Of(1));
-        Assert.Throws<NotImplementedException>(() => none.With(1));
-        Assert.Throws<NotImplementedException>(() => none.With(none));
-        Assert.Throws<NotImplementedException>(() => none.FullSnapshot());
-        Assert.Throws<NotImplementedException>(() => none.EarliestFrom(1));
+        Assert.False(none.FullSnapshot());
+        Assert.Equal(long.MaxValue, none.EarliestFrom(1));
+        var starts = none.With(5).With(1).With(5).With(3);
+        Assert.Equal(1, starts.EarliestFrom(0));
+        Assert.Equal(3, starts.EarliestFrom(2));
+        Assert.Equal(5, starts.EarliestFrom(4));
+        Assert.Equal(long.MaxValue, starts.EarliestFrom(6));
+        Assert.False(starts.FullSnapshot());
+        Assert.True(starts.With(0).FullSnapshot());
+        Assert.Equal(1, starts.With(RecoveryMachine.Starts.Of(2)).EarliestFrom(0));
+    }
+
+    [Fact]
+    public void StartsKeepTheLatestEightButNeverForgetAFullSnapshot()
+    {
+        var starts = RecoveryMachine.Starts.None;
+        for (long value = 1; value <= 10; value++)
+        {
+            starts = starts.With(value);
+        }
+
+        Assert.Equal(3, starts.EarliestFrom(0));
+        Assert.Equal(long.MaxValue, starts.EarliestFrom(11));
+
+        var withFull = RecoveryMachine.Starts.None.With(0);
+        for (long value = 1; value <= 10; value++)
+        {
+            withFull = withFull.With(value);
+        }
+
+        Assert.True(withFull.FullSnapshot());
+        Assert.Equal(0, withFull.EarliestFrom(0));
+        Assert.Equal(4, withFull.EarliestFrom(1));
     }
 
     [Fact]

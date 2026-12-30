@@ -31,6 +31,7 @@ internal sealed class Harness
     internal readonly RecoverySettings ConfiguredSettings;
     internal readonly ProducersType Producers;
     internal readonly RecoveryCounters Counters = new();
+    internal readonly CapturingLogger Log = new();
     internal readonly EventRecoveryStatuses RecoveryStatuses;
     internal readonly List<IOutbox.Call> Calls = new();
 
@@ -110,7 +111,15 @@ internal sealed class Harness
         var outbox = new HarnessOutbox(this);
         var recorded = new HarnessEvents(this);
         Machine = new RecoveryMachine(
-            Producers, settings, outbox, recorded, FeedClock, Counters, RecoveryStatuses, new Random(42));
+            Producers,
+            settings,
+            outbox,
+            recorded,
+            FeedClock,
+            Counters,
+            RecoveryStatuses,
+            new Random(42),
+            new RecoveryLog(Log));
         // As the actor hands the changes over, but at once: the client's call is the fact.
         Producers.Listen((id, enabled) => Heard(id, enabled, Changed));
     }

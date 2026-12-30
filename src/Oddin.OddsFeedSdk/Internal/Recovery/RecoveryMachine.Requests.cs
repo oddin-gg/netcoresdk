@@ -1,0 +1,378 @@
+using Oddin.OddsFeedSdk.Common;
+using Oddin.OddsFeedSdk.Internal.Clock;
+using RecoveryInfo = Oddin.OddsFeedSdk.Internal.Producers.Recovery;
+
+namespace Oddin.OddsFeedSdk.Internal.Recovery;
+
+internal sealed partial class RecoveryMachine
+{
+    // ---- the client's producer manager
+
+    internal void ProducerDisabled(long producerId, long epoch, Stamp at) => throw new NotImplementedException();
+
+    internal void ProducerEnabled(long producerId, long epoch, Stamp at) => throw new NotImplementedException();
+
+    /// <summary>
+    /// The producer's enable epoch as of the last change of its state the machine has handled, or as it
+    /// found it when it was built; 0 for a producer the list does not have.
+    /// </summary>
+    internal long StateEpoch(long producerId) => throw new NotImplementedException();
+
+    internal void ProducerDisabled(long producerId) => throw new NotImplementedException();
+
+    internal void ProducerEnabled(long producerId) => throw new NotImplementedException();
+
+    // ---- the REST workers and the client
+
+    /// <summary>A request's outcome: accepted when <paramref name="outcome"/> is <see cref="RequestOutcome.Accepted"/>.</summary>
+    internal void Answered(long requestId, RequestOutcome outcome)
+    {
+        long mono = Mono();
+        // later (recovery-7): an event recovery's reply and its answer
+        foreach (Track track in _tracks.Values)
+        {
+            Active? active = track.ActiveRecovery;
+            if (active != null && active.RequestId == requestId)
+            {
+                if (active.Accepted)
+                {
+                    // a snapshot complete came first and said the API took it: the answer changes nothing
+                    _log.AnsweredAfterSnapshotComplete(requestId);
+                }
+                else if (outcome is RequestOutcome.Accepted)
+                {
+                    Accepted(track, active, mono);
+                }
+                else
+                {
+                    // later (recovery-3): not before the time the server allows, nor after refused credentials
+                    // later (recovery-4): the refusal of the start and the rejected starts
+                    Failed(track, active, mono, "the API did not accept it: " + FailureMessage(outcome));
+                }
+
+                return;
+            }
+        }
+
+        _log.AnsweredAfterGivenUp(requestId);
+    }
+
+    internal void RecoverEvent(long producerId, URN eventId, bool stateful, TaskCompletionSource<long?> reply)
+        => throw new NotImplementedException();
+
+    internal int PendingCompletions() => throw new NotImplementedException();
+
+    internal static long Edge(long window) => throw new NotImplementedException();
+
+    /// <summary>
+    /// Publishes each producer's resume point that moved, for the producer's timestamp for recovery:
+    /// the actor calls it after every fact.
+    /// </summary>
+    internal void PublishResumePoints()
+    {
+        if (!_started)
+        {
+            return;
+        }
+
+        foreach (Track track in _tracks.Values)
+        {
+            long point = PublishedPoint(track);
+            // later (recovery-8): once the feed is closing, a producer's own gap takes the point back
+            point = Capped(track, point);
+            if (point != NoPoint && point != track.Published)
+            {
+                track.Published = point;
+                _producers.SetResumePoint(track.Id, point);
+            }
+        }
+    }
+
+    // ---- recoveries
+
+    /// <summary>Asks for a recovery when the producer misses something and nothing holds the request back.</summary>
+    private void MaybeRequest(Track track, long mono)
+    {
+        if (HasGaps(track) && CanRequest(track, mono))
+        {
+            // later (recovery-3): re-arm after the cool-down of a spent cap
+            // later (recovery-5): the delay interval and a late lane hold the request back
+            Request(track, mono);
+        }
+    }
+
+    /// <summary>Whether a recovery may go out now: none in flight, and nothing else holds it back.</summary>
+    private bool CanRequest(Track track, long mono) => track.ActiveRecovery == null && Askable(track, mono);
+
+    /// <summary>Whether nothing else holds a request of the producer back, as it will not once the recovery it has ends.</summary>
+    private bool Askable(Track track, long mono)
+    {
+        // later (recovery-3): the cool-down of a spent cap
+        return _started
+               && _connected
+               && EnabledAsHeard(track)
+               && Receivers(track) > 0
+               && AliveRecent(track, mono)
+               && !track.AwaitsAlive
+               // later (recovery-2): a session whose channel is lost holds the request back
+               && mono >= track.RetryAt;
+    }
+
+    private void Request(Track track, long mono)
+    {
+        // later (recovery-6): downWhileResetting(track)
+        // later (recovery-2): downWhileDropped(track)
+        // later (recovery-5): a lane on time again hands its late start to the recovery
+        long wall = Wall();
+        long gapStart = OldestGap(track);
+        long afterStart = After(track, gapStart);
+        // where the machine counts its messages from: the start without the window edge's margin.
+        // A full snapshot has no start, but what is outstanding began at the gap's: that is where its
+        // messages are counted from, so that the resume point and a retry of it keep the start of the
+        // gap, not 0, a cold start
+        long netAfter = afterStart == 0 ? Capped(track, gapStart) : afterStart;
+        // later (recovery-4): the window edge's margin in the start the machine counts from
+        long requestId = _ids.Next(InFlight);
+        var active = new Active(
+            requestId,
+            ++_sentSeq,
+            afterStart,
+            netAfter,
+            wall,
+            mono,
+            ProducerNow(track),
+            PointNow(track),
+            _gapSeq,
+            Awaited(track));
+        // later (recovery-5): the late lane's repeat and the delay interval
+        active.Causes.Add(track.Cause);
+        track.ActiveRecovery = active;
+        track.LastRequestId = requestId;
+        _counters.IncrementRequested();
+        if (track.Failures > 0)
+        {
+            _counters.IncrementReissued();
+        }
+
+        _log.Requested(
+            requestId,
+            track.Id,
+            afterStart == 0 ? "as a full snapshot" : "from " + InstantText(afterStart));
+        // later (recovery-4): the warning of a start clamped to the stateful recovery window
+        _outbox.Request(new IOutbox.Call.Snapshot(
+            track.Id,
+            track.Producer.Name,
+            requestId,
+            afterStart == 0 ? null : DateTimeOffset.FromUnixTimeMilliseconds(afterStart)));
+    }
+
+    private void Accepted(Track track, Active active, long mono)
+    {
+        active.Accepted = true;
+        active.AcceptedAt = mono;
+        _producers.SetRecoveryInfo(
+            track.Id,
+            new RecoveryInfo(active.After, active.IssuedWall, active.RequestId, _settings.NodeId, true));
+        // later (recovery-6): a reset the safety net waits for hears of the acceptance
+        if (track.ActiveRecovery == active && active.Awaited.Count == 0)
+        {
+            // no session takes snapshot completes: nothing would ever complete it
+            Complete(track, active, mono);
+        }
+    }
+
+    /// <summary>
+    /// Every session that is awaited has seen the snapshot complete: the gaps it covers are closed.
+    /// With gaps left that opened since, one more recovery; with none, the producer is up.
+    /// </summary>
+    private void Complete(Track track, Active active, long mono)
+    {
+        // later (recovery-6): cancel a reset the safety net waits for
+        track.ActiveRecovery = null;
+        _outbox.Cancel(active.RequestId);
+        track.PausedUntil = mono;
+        if (!active.Accepted)
+        {
+            // the snapshot complete was quicker than the API's answer
+            _producers.SetRecoveryInfo(
+                track.Id,
+                new RecoveryInfo(active.After, active.IssuedWall, active.RequestId, _settings.NodeId, true));
+        }
+
+        // a snapshot complete a session saw says all the recovery sent is published: see Lane.owed
+        long start = RecoveryStart(track, active);
+        bool marked = active.Seen.Count > 0;
+        Remember(track.FinishedList, new Finished(active.RequestId, active.Seq, start, active.After, marked));
+        // later (recovery-2): forget the discards of the forgotten recovery
+        // later (recovery-5): where the producer's own gap this completion closes began, for a late lane
+        if (track.ProducerGap != null && track.ProducerGap.Seq <= active.Covers)
+        {
+            track.ProducerGap = null;
+        }
+
+        foreach (SessionState session in _sessions.Values)
+        {
+            Lane? lane = session.Lanes.GetValueOrDefault(track.Id);
+            Gap? gap = lane?.LaneGap;
+            // later (recovery-5): the repeat of a late lane, and settleRepeats
+            // later (recovery-6): a session the transport is resetting keeps its gap
+            if (lane != null && gap != null && gap.Seq <= active.Covers)
+            {
+                lane.LaneGap = null;
+            }
+
+            if (lane != null && active.Seen.Contains(session.Info.Id()))
+            {
+                // later (recovery-5): jump(lane, mono)
+                // the snapshot is as of the request, and what came after was in the queue before it
+                lane.Checkpoint = Math.Max(lane.Checkpoint, active.PointAt);
+                // and so was everything an earlier recovery sent
+                lane.OwedMessages = null;
+                lane.MarkedSeq = Math.Max(lane.MarkedSeq, active.Seq);
+            }
+            else if (lane != null)
+            {
+                Owe(lane, start, active.After, OwedUntil(track, marked));
+            }
+        }
+
+        // the API took the request, and a snapshot complete came: that says nothing against the next one
+        track.Failures = 0;
+        // later (recovery-4): track.refused = false; track.rejections = 0
+        track.RetryAt = 0;
+        // later (recovery-3): track.capSpentAt = 0
+        // later (recovery-2): a recovery every awaited session discarded delivered nothing
+        _counters.IncrementCompleted();
+        track.EverRecovered = true;
+        if (active.After == 0 && _producers.FullSnapshotAtStart(track.Id))
+        {
+            // only a full snapshot pays what a refused start owed
+            _producers.ClearFullSnapshotAtStart(track.Id);
+        }
+
+        _log.Completed(active.RequestId, track.Id, mono - active.IssuedMono, active.Causes);
+        if (HasDownGaps(track))
+        {
+            MaybeRequest(track, mono);
+        }
+        else
+        {
+            BringUp(track, StatusCause.RecoveryCompleted);
+        }
+    }
+
+    /// <summary>
+    /// The API did not accept the recovery, or it timed out: asked for again after the backoff.
+    /// </summary>
+    private void Failed(Track track, Active active, long mono, string reason)
+    {
+        End(track, active, mono);
+        _producers.SetRecoveryInfo(
+            track.Id,
+            new RecoveryInfo(active.After, active.IssuedWall, active.RequestId, _settings.NodeId, false));
+        _counters.IncrementFailed();
+        // later (recovery-6): cancel a reset the safety net waits for, with the reason
+        if (!HasGaps(track))
+        {
+            // nothing is missing, so nothing is asked for again, and nothing failed in a row
+            track.Failures = 0;
+            // later (recovery-4): track.refused = false; clear the rejections
+            UpIfNothingMissing(track);
+            return;
+        }
+
+        track.Failures++;
+        // later (recovery-3): the cap on failures and the cool-down
+        track.RetryAt = mono + Backoff(_settings.FirstReissueBackoff, track.Failures);
+        // the first failure of a streak is a warning; the rest, until a recovery ends it, are debug
+        if (track.Failures == 1)
+        {
+            _log.FailedWarn(active.RequestId, track.Id, reason, track.RetryAt - mono);
+        }
+        else
+        {
+            _log.FailedDebug(active.RequestId, track.Id, reason, track.RetryAt - mono);
+        }
+    }
+
+    /// <summary>
+    /// The recovery's snapshot will not come, through no fault of the request: lost with a queue, or
+    /// by the producer. It is no longer waited for, its gaps stay open, and no failure is counted.
+    /// </summary>
+    private void GiveUp(Track track, long mono, string reason)
+    {
+        Active? active = track.ActiveRecovery;
+        if (active == null)
+        {
+            return;
+        }
+
+        AskedAgainFrom(track, active);
+        End(track, active, mono);
+        _counters.IncrementAbandoned();
+        _log.GivenUp(active.RequestId, track.Id, reason);
+        // later (recovery-6): cancel a reset the safety net waits for, with the net's backoff unless it was a loss
+    }
+
+    /// <summary>
+    /// The recovery is no longer waited for, without completing: what it sent may still be on its
+    /// way, ahead of the snapshot of the next one asked for.
+    /// </summary>
+    private void End(Track track, Active active, long mono)
+    {
+        track.ActiveRecovery = null;
+        _outbox.Cancel(active.RequestId);
+        track.PausedUntil = mono;
+        Remember(track.EndedList, new Ended(active.RequestId, active.Seq));
+    }
+
+    /// <summary>Gives the producer's recovery a new run of reissues.</summary>
+    private static void Rearm(Track track)
+    {
+        track.Failures = 0;
+        // later (recovery-4): track.refused = false
+        // later (recovery-3): track.capSpentAt = 0
+        track.RetryAt = 0;
+    }
+
+    /// <summary>Remembers <paramref name="one"/> first, and forgets the oldest beyond <see cref="EndedRemembered"/>: that one, or null.</summary>
+    private static T? Remember<T>(LinkedList<T> remembered, T one)
+        where T : class
+    {
+        remembered.AddFirst(one);
+        if (remembered.Count <= EndedRemembered)
+        {
+            return null;
+        }
+
+        T last = remembered.Last!.Value;
+        remembered.RemoveLast();
+        return last;
+    }
+
+    /// <summary>The recovery of the producer that completed with this request id, if it is among the latest.</summary>
+    private static Finished? FinishedOf(Track track, long requestId)
+    {
+        foreach (Finished one in track.FinishedList)
+        {
+            if (one.RequestId == requestId)
+            {
+                return one;
+            }
+        }
+
+        return null;
+    }
+
+    private static long Backoff(TimeSpan first, int attempt)
+        => Millis(first) << Math.Clamp(attempt - 1, 0, 20);
+
+    private static string FailureMessage(RequestOutcome outcome) => outcome switch
+    {
+        RequestOutcome.StartRejected rejected => rejected.Message,
+        RequestOutcome.CredentialsRejected rejected => rejected.Message,
+        RequestOutcome.RateLimited limited => limited.Message,
+        RequestOutcome.Failed failed => failed.Message,
+        _ => string.Empty
+    };
+}

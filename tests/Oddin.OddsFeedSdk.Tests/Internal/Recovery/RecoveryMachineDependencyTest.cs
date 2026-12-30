@@ -11,7 +11,8 @@ public class RecoveryMachineDependencyTest
     {
         [typeof(ProducersType)] = "the producer list keeps its own state and reads its clock",
         [typeof(EventRecoveryStatuses)] = "the statuses store keeps its own clock and map",
-        [typeof(FeedClock)] = "the clock wraps the time provider"
+        [typeof(FeedClock)] = "the clock wraps the time provider",
+        [typeof(RecoveryLog)] = "it only writes; the logger it is given neither blocks nor throws"
     };
 
     [Fact]

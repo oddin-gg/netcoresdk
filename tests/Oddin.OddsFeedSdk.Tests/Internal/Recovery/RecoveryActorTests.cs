@@ -1,5 +1,6 @@
 using System.Reflection;
 using Oddin.OddsFeedSdk.Internal.Recovery;
+using Oddin.OddsFeedSdk.Sessions;
 using Xunit;
 
 namespace Oddin.OddsFeedSdk.Tests.Internal.Recovery;
@@ -12,7 +13,7 @@ public class RecoveryActorTests
         var types = FactTypes(typeof(Fact).Assembly);
         Assert.Equal(17, types.Length);
 
-        var machine = new RecoveryMachine(null!, null!, null!, null!, null!, null!, null!, null!);
+        var machine = new Harness().Machine;
         var actor = new RecoveryActor(machine);
         CheckEveryFactHandled(types, actor.Handle);
     }
@@ -21,7 +22,7 @@ public class RecoveryActorTests
     public void TheCheckSeesAMissingCase()
     {
         var types = FactTypes(typeof(Fact).Assembly);
-        var machine = new RecoveryMachine(null!, null!, null!, null!, null!, null!, null!, null!);
+        var machine = new Harness().Machine;
         var actor = new RecoveryActor(machine);
 
         var thrown = Assert.Throws<InvalidOperationException>(() => CheckEveryFactHandled(types, fact =>
@@ -44,30 +45,110 @@ public class RecoveryActorTests
     [Theory]
     [InlineData(typeof(Fact.Opened), null)]
     [InlineData(typeof(Fact.Closed), null)]
-    [InlineData(typeof(Fact.Start), "Start")]
     [InlineData(typeof(Fact.Alives), null)]
-    [InlineData(typeof(Fact.Processed), "Processed")]
-    [InlineData(typeof(Fact.SessionAlive), "SessionAlive")]
     [InlineData(typeof(Fact.SnapshotComplete), null)]
     [InlineData(typeof(Fact.RecoveryDiscarded), null)]
     [InlineData(typeof(Fact.ChannelLost), "ChannelLost")]
     [InlineData(typeof(Fact.ChannelReopened), "ChannelReopened")]
     [InlineData(typeof(Fact.Connection), "ConnectionDown")]
-    [InlineData(typeof(Fact.Answered), "Answered")]
     [InlineData(typeof(Fact.ResetDone), "ResetDone")]
     [InlineData(typeof(Fact.RecoverEvent), "RecoverEvent")]
     [InlineData(typeof(Fact.StateChanged), null)]
-    [InlineData(typeof(Fact.Tick), "Tick")]
     [InlineData(typeof(Fact.Closing), "Closing")]
     public void AFactGoesToItsMethodOfTheMachine(Type fact, string? method)
         => CheckRoute(Create(fact), method);
 
     [Fact]
-    public void AConnectionThatIsUpGoesToConnectionUp() => CheckRoute(new Fact.Connection(true), "ConnectionUp");
+    public void AStartFactStartsTheMachine()
+    {
+        var harness = new Harness();
+        harness.Open(1, MessageInterest.AllMessages);
+        var actor = new RecoveryActor(harness.Machine);
+
+        actor.Handle(new Fact.Start(harness.FeedClock.Stamp()));
+        harness.Machine.ConnectionUp();
+        harness.Alive(Harness.Pre);
+
+        Assert.Single(harness.Snapshots(Harness.Pre));
+    }
+
+    [Fact]
+    public void AProcessedFactMovesTheCheckpoint()
+    {
+        var harness = new Harness();
+        harness.Open(1, MessageInterest.AllMessages);
+        harness.Start();
+        var actor = new RecoveryActor(harness.Machine);
+        var taken = harness.FeedClock.Stamp();
+
+        actor.Handle(new Fact.Processed(
+            1, Harness.Pre, taken.Wall, taken.Wall, taken, RecoveryMachine.NewestQueue, 0, taken.Mono));
+
+        Assert.Equal(taken.Wall, harness.Machine.Checkpoint(1, Harness.Pre));
+    }
+
+    [Fact]
+    public void ASessionAliveFactMovesTheCheckpoint()
+    {
+        var harness = new Harness();
+        harness.Open(1, MessageInterest.AllMessages);
+        harness.Start();
+        var actor = new RecoveryActor(harness.Machine);
+        var taken = harness.FeedClock.Stamp();
+
+        actor.Handle(new Fact.SessionAlive(
+            1, Harness.Pre, taken.Wall, taken.Wall, taken, RecoveryMachine.NewestQueue, true));
+
+        Assert.Equal(taken.Wall, harness.Machine.Checkpoint(1, Harness.Pre));
+    }
+
+    [Fact]
+    public void AnAnsweredFactAcceptsTheRecovery()
+    {
+        var harness = new Harness();
+        harness.Open(1, MessageInterest.AllMessages);
+        harness.Start();
+        harness.Alive(Harness.Pre);
+        var call = harness.LastSnapshot(Harness.Pre);
+        var actor = new RecoveryActor(harness.Machine);
+
+        actor.Handle(new Fact.Answered(call.RequestId, new RequestOutcome.Accepted(null)));
+
+        Assert.True(harness.Producers.GetProducer(Harness.Pre)!.GetRecoveryInfo()!.Successful);
+    }
+
+    [Fact]
+    public void AConnectionThatIsUpGoesToConnectionUp()
+    {
+        var harness = new Harness();
+        harness.Open(1, MessageInterest.AllMessages);
+        harness.Machine.Start();
+        harness.Alive(Harness.Pre);
+        var actor = new RecoveryActor(harness.Machine);
+
+        actor.Handle(new Fact.Connection(true));
+
+        Assert.Single(harness.Snapshots(Harness.Pre));
+    }
+
+    [Fact]
+    public void ATickFactReportsASilentProducerDown()
+    {
+        var harness = new Harness();
+        harness.Open(1, MessageInterest.AllMessages);
+        harness.Start();
+        harness.Alive(Harness.Pre);
+        harness.Clock.Advance(TimeSpan.FromSeconds(21));
+        var actor = new RecoveryActor(harness.Machine);
+
+        actor.Handle(new Fact.Tick());
+
+        Assert.Equal(StatusCause.AliveIntervalViolation, harness.LastStatus(Harness.Pre)!.Cause);
+    }
 
     private static void CheckRoute(Fact fact, string? method)
     {
-        var actor = new RecoveryActor(new RecoveryMachine(null!, null!, null!, null!, null!, null!, null!, null!));
+        var actor = new RecoveryActor(new Harness().Machine);
 
         var thrown = Assert.Throws<NotImplementedException>(() => actor.Handle(fact));
 
