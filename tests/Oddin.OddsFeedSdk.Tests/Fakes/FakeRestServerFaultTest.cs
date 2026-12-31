@@ -99,4 +99,33 @@ public class FakeRestServerFaultTest
         Assert.NotNull(error);
         Assert.Equal(HttpRequestError.ResponseEnded, error.HttpRequestError);
     }
+
+    [Fact]
+    public async Task AReplyThatNeverComesKeepsTheRequestOpenUntilCancelled()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        using var client = TestCertificates.CreateClient();
+        api.Respond(Whoami, new Reply(200, "<ok/>").NeverComes());
+        using var cancel = new CancellationTokenSource();
+
+        var pending = client.GetAsync($"https://{api.ApiHost}{Whoami}", cancel.Token);
+        await api.AwaitRequestAsync("GET", Whoami);
+        Assert.False(pending.IsCompleted);
+
+        await cancel.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending.OrHang("the cancelled request"));
+    }
+
+    [Fact]
+    public async Task AConnectionClosedBeforeTheStatusLineFailsTheRequest()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var api = await FakeRestServer.StartAsync();
+        using var client = TestCertificates.CreateClient();
+        api.Respond(Whoami, new Reply(200, "<ok/>").ClosesBeforeStatus());
+
+        await Assert.ThrowsAsync<HttpRequestException>(
+            () => client.GetAsync($"https://{api.ApiHost}{Whoami}", cancellation).OrHang("the closed connection"));
+        Assert.Single(api.Requests());
+    }
 }
