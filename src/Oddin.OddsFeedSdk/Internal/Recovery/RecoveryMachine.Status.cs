@@ -97,9 +97,10 @@ internal sealed partial class RecoveryMachine
     /// <summary>
     /// A producer that is down comes up at the tick once nothing is missing, however it got there.
     /// <see cref="UpIfNothingMissing"/> decides: connected, the first recovery done, no recovery in
-    /// flight and no gap. This holds for every cause but a processing delay, and for two the condition
+    /// flight and no gap. This holds for every cause but a processing delay, and for three the condition
     /// that put the producer down must have ended as well: an unsubscribed producer is not waiting for an
-    /// alive after it lost the request, and a silent one has sent an alive since. A producer the client
+    /// alive after it lost the request, a silent one has sent an alive since, and a failed one has no streak
+    /// of failures left, with its cap spent and its cool-down running. A producer the client
     /// has disabled and enabled since the last alive the machine read waits for the first alive it reads
     /// after that, whether or not anything saw it disabled: the alives it ignored meanwhile may have said
     /// it unsubscribed, and a producer told up on nothing known would be put down by its next alive. A
