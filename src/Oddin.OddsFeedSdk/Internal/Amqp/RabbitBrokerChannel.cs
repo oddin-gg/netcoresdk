@@ -222,14 +222,14 @@ internal sealed class RabbitBrokerChannel : IBrokerChannel
         bool closed = false;
         lock (_gate)
         {
-            if (_abandoned)
+            if (_lost)
+            {
+                failure = _lossFailure;
+            }
+            else if (_abandoned)
             {
                 failure = _abandonFailure;
                 timedOut = _abandonTimedOut;
-            }
-            else if (_lost)
-            {
-                failure = _lossFailure;
             }
             else if (_closeRequested)
             {

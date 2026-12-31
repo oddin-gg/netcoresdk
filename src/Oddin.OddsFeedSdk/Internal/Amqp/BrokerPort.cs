@@ -51,6 +51,10 @@ internal interface IBrokerChannel
 
     Task AckAsync(ulong deliveryTag, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Deletes a queue this channel does not consume. The broker would cancel the consumer of its own queue, and
+    /// that is a loss of the channel.
+    /// </summary>
     Task DeleteQueueAsync(string queue, CancellationToken cancellationToken);
 
     /// <summary>
