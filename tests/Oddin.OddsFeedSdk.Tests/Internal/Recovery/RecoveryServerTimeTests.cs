@@ -211,12 +211,20 @@ public class RecoveryServerTimeTests
         feed.Open(1, MessageInterest.AllMessages);
         feed.Start();
         feed.Alive(Harness.Pre);
-        feed.RateLimit(feed.LastSnapshot(Harness.Pre), 60_000);
-        feed.RunWithAlives(TimeSpan.FromSeconds(60));
-        Assert.Equal(2, feed.Snapshots(Harness.Pre).Count);
+        var first = feed.LastSnapshot(Harness.Pre);
+        feed.Machine.ConnectionDown();
+        feed.Machine.ConnectionUp();
+        var second = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(first.RequestId, second.RequestId);
 
-        feed.RateLimit(feed.LastSnapshot(Harness.Pre), 120_000);
-        feed.RunWithAlives(TimeSpan.FromSeconds(119));
+        feed.RateLimit(second, 60_000);
+        feed.RunWithAlives(TimeSpan.FromSeconds(10));
+        // a late answer of the request given up, with a later time while the first still stands
+        feed.RateLimit(first, 120_000);
+        Assert.Equal(2, feed.Snapshots(Harness.Pre).Count);
+        feed.RunWithAlives(TimeSpan.FromSeconds(50));
+        Assert.Equal(2, feed.Snapshots(Harness.Pre).Count);
+        feed.RunWithAlives(TimeSpan.FromSeconds(69));
         Assert.Equal(2, feed.Snapshots(Harness.Pre).Count);
         feed.RunWithAlives(TimeSpan.FromSeconds(1));
         Assert.Equal(3, feed.Snapshots(Harness.Pre).Count);
@@ -277,6 +285,21 @@ public class RecoveryServerTimeTests
         Assert.Contains(
             limited.Log.Lines,
             line => line.Contains("the producer stays down for PT15M", StringComparison.Ordinal));
+
+        var shorter = new Harness();
+        shorter.Open(1, MessageInterest.AllMessages);
+        shorter.Start();
+        shorter.Alive(Harness.Pre);
+        foreach (long pause in pauses)
+        {
+            shorter.Refuse(shorter.LastSnapshot(Harness.Pre));
+            shorter.RunWithAlives(TimeSpan.FromSeconds(pause));
+        }
+
+        shorter.RateLimit(shorter.LastSnapshot(Harness.Pre), 60_000);
+        Assert.Contains(
+            shorter.Log.Lines,
+            line => line.Contains("the producer stays down for PT10M", StringComparison.Ordinal));
     }
 
     [Fact]

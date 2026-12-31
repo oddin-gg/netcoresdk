@@ -46,6 +46,9 @@ internal sealed partial class RecoveryLog
     [LoggerMessage(EventId = 18, Level = LogLevel.Debug, Message = "Recovery {RequestId} of producer {ProducerId} failed, {Reason}")]
     internal partial void FailedRefusedDebug(long requestId, long producerId, string reason);
 
+    [LoggerMessage(EventId = 19, Level = LogLevel.Debug, Message = "The credentials were refused for recovery {RequestId} of producer {ProducerId}: no other request until a call to the API succeeds")]
+    internal partial void CredentialsRefusedHolds(long requestId, long producerId);
+
     [LoggerMessage(EventId = 12, Level = LogLevel.Warning, Message = "A fact about producer {ProducerId}, which the producer list does not have, is ignored, {Unknown} so far")]
     internal partial void UnknownProducer(long producerId, long unknown);
 

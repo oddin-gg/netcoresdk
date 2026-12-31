@@ -110,15 +110,26 @@ internal sealed class Harness
     {
     }
 
+    /// <summary>The default harness, with the outbox the machine gets wrapped by <paramref name="wrapOutbox"/>.</summary>
+    internal Harness(Func<IOutbox, IOutbox> wrapOutbox)
+        : this(Settings(), false, 4320, wrapOutbox)
+    {
+    }
+
     /// <summary>As above, with producers whose stateful recovery window is this many minutes; 0 for none.</summary>
-    internal Harness(RecoverySettings settings, bool split, int statefulWindowMinutes)
+    internal Harness(
+        RecoverySettings settings,
+        bool split,
+        int statefulWindowMinutes,
+        Func<IOutbox, IOutbox>? wrapOutbox = null)
     {
         ConfiguredSettings = settings;
         Clock = new HarnessClock(split);
         FeedClock = split ? ClockType.Of(Clock) : ClockType.Following(Clock);
         Producers = new ProducersType(List(statefulWindowMinutes), Clock);
         RecoveryStatuses = new EventRecoveryStatuses(FeedClock, Counters);
-        Outbox = new HarnessOutbox(this);
+        IOutbox outbox = new HarnessOutbox(this);
+        Outbox = wrapOutbox == null ? outbox : wrapOutbox(outbox);
         var recorded = new HarnessEvents(this);
         Machine = new RecoveryMachine(
             Producers,
