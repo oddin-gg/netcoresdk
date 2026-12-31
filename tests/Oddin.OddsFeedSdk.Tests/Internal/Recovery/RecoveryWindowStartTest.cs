@@ -1,7 +1,9 @@
 using Oddin.OddsFeedSdk.Internal.Clock;
 using Oddin.OddsFeedSdk.Internal.Recovery;
 using Oddin.OddsFeedSdk.Sessions;
+using Oddin.OddsFeedSdk.TestFakes;
 using Xunit;
+using ProducersType = Oddin.OddsFeedSdk.Internal.Producers.Producers;
 
 namespace Oddin.OddsFeedSdk.Tests.Internal.Recovery;
 
@@ -1922,6 +1924,243 @@ public class RecoveryWindowStartTest
     }
 
     /// <summary>
+    /// A window of a minute, producers on time, and the SDK's wall clock steps back by fifty seconds after the session
+    /// took a message: the cap at the SDK's clock lies fifty seconds before the producer's clock, five seconds before
+    /// the edge (the window's start and fifteen seconds), and the checkpoint lies after the edge, inside the window by
+    /// the producer's clock. The cap moves the start back, and it is raised again as far as the edge, no further.
+    /// </summary>
+    [Fact]
+    public void AStartTheCapMovesBackIsRaisedAsFarAsTheEdge()
+    {
+        var stepped = new Harness(Harness.Settings(), true, 1);
+        long producerClock = LostQueueAfterAStepBack(stepped, TimeSpan.Zero, TimeSpan.FromSeconds(-50));
+        long windowStart = producerClock - (long)TimeSpan.FromMinutes(1).TotalMilliseconds;
+        long checkpoint = stepped.Machine.Checkpoint(1, Harness.Pre);
+        long edge = windowStart + 15_000;
+        Assert.True(checkpoint > edge, "the checkpoint, after the edge");
+        Assert.True(stepped.Now() < edge, "the cap, before the edge");
+
+        Assert.True(
+            stepped.LastSnapshot(Harness.Pre).After == DateTimeOffset.FromUnixTimeMilliseconds(edge),
+            "the cap's start raised as far as the edge");
+    }
+
+    /// <summary>
+    /// As above, with a message forty-seven seconds before the step: the checkpoint lies between the cap, three seconds
+    /// before it, and the edge, two seconds after it. The cap moves the start back, and the raise brings it to where it
+    /// was, not to the edge.
+    /// </summary>
+    [Fact]
+    public void AStartTheCapMovesBackIsRaisedNoFurtherThanWhereItWas()
+    {
+        var stepped = new Harness(Harness.Settings(), true, 1);
+        long producerClock = LostQueueAfterAStepBack(stepped, TimeSpan.FromSeconds(47), TimeSpan.FromSeconds(-50));
+        long windowStart = producerClock - (long)TimeSpan.FromMinutes(1).TotalMilliseconds;
+        long checkpoint = stepped.Machine.Checkpoint(1, Harness.Pre);
+        Assert.True(checkpoint > stepped.Now(), "the checkpoint, after the cap");
+        Assert.True(checkpoint < windowStart + 15_000, "the checkpoint, before the edge");
+        Assert.True(checkpoint >= windowStart, "the checkpoint, inside the window");
+
+        Assert.True(
+            stepped.LastSnapshot(Harness.Pre).After == DateTimeOffset.FromUnixTimeMilliseconds(checkpoint),
+            "where the start was");
+    }
+
+    /// <summary>
+    /// A queue of session 1 lost after a message and then <paramref name="quiet"/> more of alives alone, with the SDK's
+    /// wall clock stepped by <paramref name="step"/> while it is: the recovery asked for once it is back. Returns the
+    /// producer's clock then.
+    /// </summary>
+    private static long LostQueueAfterAStepBack(Harness stepped, TimeSpan quiet, TimeSpan step)
+    {
+        stepped.Open(1, MessageInterest.AllMessages);
+        stepped.Start();
+        stepped.BothUp(1);
+        for (int i = 0; i < 3; i++)
+        {
+            TenSeconds(stepped);
+        }
+
+        stepped.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        long remaining = (long)quiet.TotalMilliseconds;
+        while (remaining > 0)
+        {
+            long by = Math.Min(remaining, 10_000);
+            stepped.Advance(TimeSpan.FromMilliseconds(by));
+            stepped.Alive(Harness.Pre);
+            stepped.Alive(Harness.Live);
+            remaining -= by;
+        }
+
+        long producerClock = stepped.Now();
+        stepped.StepWall(step);
+        stepped.Machine.ChannelLost(1);
+        stepped.Machine.ChannelReopened(1);
+        return producerClock;
+    }
+
+    /// <summary>
+    /// The producer's clock goes two hours ahead of the SDK's and stays there, its alives every ten seconds: once the
+    /// alives on time are more than a minute old, the window counts back from the new clock alone, and the recovery
+    /// after a lost queue asks from the window's start and its edge's minute, an hour less that minute past the SDK's
+    /// clock, as for any gap older than the window.
+    /// </summary>
+    [Fact]
+    public void AnOffsetOlderThanTheMinuteNoLongerHoldsTheWindowsStart()
+    {
+        long ahead = (long)TimeSpan.FromHours(2).TotalMilliseconds;
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        channel.Alive(feed.Now());
+        feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+        feed.Advance(TimeSpan.FromSeconds(10));
+        channel.Alive(feed.Now());
+        for (int i = 0; i < 9; i++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(10));
+            channel.Alive(feed.Now() + ahead);
+        }
+
+        int before = feed.Snapshots(Harness.Pre).Count;
+        // session 1 has handled an alive it took just now, which moves no checkpoint: nothing it took before its
+        // snapshot complete is still on its way to the machine, so the loss starts where the completion moved it
+        feed.Machine.SessionAlive(1, Harness.Pre, feed.Now() + ahead, Stamp.Of(feed.Now()), false);
+        feed.Machine.ChannelLost(1);
+        feed.Machine.ChannelReopened(1);
+
+        Assert.True(feed.Snapshots(Harness.Pre).Count == before + 1, "a recovery after the loss");
+        Assert.True(
+            feed.LastSnapshot(Harness.Pre).After
+            == DateTimeOffset.FromUnixTimeMilliseconds(
+                feed.Now() + ahead - (long)TimeSpan.FromHours(1).TotalMilliseconds + Edge),
+            "the window's start by the producer's clock now, and the edge's minute");
+    }
+
+    /// <summary>
+    /// Seventy alives within the minute, two hours ahead but for one on time among the last sixty-four: the producer
+    /// keeps sixty-four offsets, and the window counts back from the one on time, so the recovery after a lost queue
+    /// asks from where the session's gap began, not from an hour past the SDK's clock.
+    /// </summary>
+    [Fact]
+    public void TheOffsetsOfTheMinuteAreSixtyFourAtMostAndTheEarliestClockAmongThemHoldsTheWindowsStart()
+    {
+        long ahead = (long)TimeSpan.FromHours(2).TotalMilliseconds;
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        channel.Alive(feed.Now());
+        feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+        long checkpoint = feed.Machine.Checkpoint(1, Harness.Pre);
+        for (int i = 1; i <= 70; i++)
+        {
+            feed.Advance(TimeSpan.FromMilliseconds(500));
+            channel.Alive(i == 20 ? feed.Now() : feed.Now() + ahead);
+        }
+
+        Assert.True(feed.Machine.OffsetsKept(Harness.Pre) == 64, "the offsets kept");
+        // session 1 has handled an alive it took just now, which moves no checkpoint: nothing it took before its
+        // snapshot complete is still on its way to the machine, so the loss starts where the completion moved it
+        feed.Machine.SessionAlive(1, Harness.Pre, feed.Now() + ahead, Stamp.Of(feed.Now()), false);
+
+        feed.Machine.ChannelLost(1);
+        feed.Machine.ChannelReopened(1);
+
+        Assert.True(
+            feed.LastSnapshot(Harness.Pre).After == DateTimeOffset.FromUnixTimeMilliseconds(checkpoint),
+            "the recovery's start, where the gap began");
+    }
+
+    /// <summary>
+    /// The client's start half an hour back, and the producer's first two alives joined in one slot while the actor
+    /// is busy with the slot's fact: the first on time, the second stamped two hours ahead. The actor hands the
+    /// machine the latest only, but the machine counts the window back from the first's clock as well: the first
+    /// recovery starts at the client's start, not an hour past the producer's clock. Through the
+    /// actor; the marks are the helper's (<see cref="AliveChannel"/>).
+    /// </summary>
+    [Fact]
+    public async Task AnAliveStampedAheadJoinedWithOneOnTimeMovesTheFirstRecoveryPastNothing()
+    {
+        var clock = new HarnessClock(false);
+        var producers = new ProducersType(Harness.List(60), clock);
+        long start = clock.GetUtcNow().ToUnixTimeMilliseconds() - (long)TimeSpan.FromMinutes(30).TotalMilliseconds;
+        producers.SetProducerRecoveryFromTimestamp(Harness.Pre, start);
+        await using var harness = new ActorHarness(Harness.Settings(), clock: clock, producers: producers);
+        var alives = new AliveChannel(
+            harness.FeedClock,
+            (stamp, mark, received) => harness.Actor.Alive(Harness.Pre, stamp, mark, received, true));
+        var taken = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim(false);
+        var cancellation = TestContext.Current.CancellationToken;
+        int holds = 1;
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.Alives && Interlocked.CompareExchange(ref holds, 0, 1) == 1)
+            {
+                taken.TrySetResult();
+                release.Wait(cancellation);
+            }
+        };
+        harness.Open(1, MessageInterest.AllMessages, true);
+        harness.StartUp();
+        long onTime = harness.Now();
+        try
+        {
+            alives.Alive(onTime);
+            // the actor has taken the slot's fact and holds it, the slot still open to join
+            await taken.Task.OrHang("the slot's fact taken");
+            clock.Advance(TimeSpan.FromSeconds(10));
+            alives.Alive(clock.GetUtcNow().ToUnixTimeMilliseconds() + (long)TimeSpan.FromHours(2).TotalMilliseconds);
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        RecordedRequest after = await harness.Requests.NextForAsync(Harness.Pre).OrHang("the first recovery");
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(start), after.After);
+        Assert.True(start <= onTime);
+    }
+
+    /// <summary>
+    /// The client's start half an hour back, and prematch disabled: its first alive comes on time while it is
+    /// disabled, and tells the producer's clock alone. The client enables it, and the next alive, ten seconds later,
+    /// is stamped two hours ahead. The offset of the alive of the disabled producer is kept, as it is of the
+    /// producer's clock, which runs while the client has it disabled: the first recovery starts at the client's start,
+    /// not an hour past the producer's clock, where the latest alive's offset alone would put the window's start.
+    /// Through the actor; the marks are the helper's (<see cref="AliveChannel"/>).
+    /// </summary>
+    [Fact]
+    public async Task TheOffsetOfAnAliveOfADisabledProducerHoldsTheWindowsStartOnceItIsEnabled()
+    {
+        var clock = new HarnessClock(false);
+        var producers = new ProducersType(Harness.List(60), clock);
+        long start = clock.GetUtcNow().ToUnixTimeMilliseconds() - (long)TimeSpan.FromMinutes(30).TotalMilliseconds;
+        producers.SetProducerRecoveryFromTimestamp(Harness.Pre, start);
+        producers.SetProducerState(Harness.Pre, false);
+        await using var harness = new ActorHarness(Harness.Settings(), clock: clock, producers: producers);
+        var handed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var alives = new AliveChannel(
+            harness.FeedClock,
+            (stamp, mark, received) =>
+            {
+                harness.Actor.Alive(Harness.Pre, stamp, mark, received, true);
+                handed.TrySetResult();
+            });
+        harness.Open(1, MessageInterest.AllMessages, true);
+        harness.StartUp();
+        long onTime = harness.Now();
+        alives.Alive(onTime);
+        // in the actor's queue before the enable's fact
+        await handed.Task.OrHang("the alive of the disabled producer handed to the actor");
+        producers.SetProducerState(Harness.Pre, true);
+        clock.Advance(TimeSpan.FromSeconds(10));
+        alives.Alive(clock.GetUtcNow().ToUnixTimeMilliseconds() + (long)TimeSpan.FromHours(2).TotalMilliseconds);
+
+        RecordedRequest after = await harness.Requests.NextForAsync(Harness.Pre).OrHang("the first recovery");
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(start), after.After);
+        Assert.True(start <= onTime);
+    }
+
+    /// <summary>
     /// Prematch starts disabled, its window an hour and the initial snapshot interval half an hour. Its alives while it
     /// is disabled are on time; the first after the client enables it is stamped forty-five minutes ahead. The offsets
     /// of the alives of the disabled producer are kept, as they are of its clock: the first recovery asks from the
@@ -2005,7 +2244,8 @@ public class RecoveryWindowStartTest
 
     /// <summary>
     /// The alive channel: each alive is marked as the alive dispatcher marks it, keeping its offset, and is handed to
-    /// the machine on the test's thread, as the actor hands it over.
+    /// the machine on the test's thread, as the actor hands it over. The marks are the helper's until the alive
+    /// dispatcher exists.
     /// </summary>
     private sealed class AliveChannel
     {
@@ -2013,18 +2253,30 @@ public class RecoveryWindowStartTest
         private const long Window = 60_000;
         private const int Kept = 64;
 
-        private readonly Harness _feed;
+        private readonly FeedClock _clock;
+        private readonly Action<long, long, Stamp> _receive;
         private readonly List<Measured> _offsets = new();
 
-        internal AliveChannel(Harness feed) => _feed = feed;
+        internal AliveChannel(Harness feed)
+            : this(
+                feed.FeedClock,
+                (stamp, mark, received) => feed.Machine.Alive(Harness.Pre, stamp, mark, received, true))
+        {
+        }
+
+        internal AliveChannel(FeedClock clock, Action<long, long, Stamp> receive)
+        {
+            _clock = clock;
+            _receive = receive;
+        }
 
         /// <summary>A subscribed alive of the prematch producer stamped <paramref name="stamp"/>, received now.</summary>
         internal void Alive(long stamp)
         {
-            Stamp received = _feed.FeedClock.Stamp();
+            Stamp received = _clock.Stamp();
             long mark = Mark(stamp, received);
             Keep(ClockOffset.Measured(stamp, received), received.Mono);
-            _feed.Machine.Alive(Harness.Pre, stamp, mark, received, true);
+            _receive(stamp, mark, received);
         }
 
         /// <summary>The stamp, or the producer's now when the stamp is more than a second ahead of it.</summary>

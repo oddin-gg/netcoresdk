@@ -6,6 +6,7 @@ using Oddin.OddsFeedSdk.Internal.Recovery;
 using Oddin.OddsFeedSdk.Sessions;
 using Oddin.OddsFeedSdk.TestFakes;
 using Xunit;
+using AliveSlot = Oddin.OddsFeedSdk.Internal.Recovery.RecoveryActor.AliveSlot;
 using ProducersType = Oddin.OddsFeedSdk.Internal.Producers.Producers;
 
 namespace Oddin.OddsFeedSdk.Tests.Internal.Recovery;
@@ -2163,6 +2164,183 @@ public class RecoveryActorTest
         Assert.Equal(
             DateTimeOffset.FromUnixTimeMilliseconds(lastSubscribed),
             held.GetTimestampForRecovery());
+    }
+
+    [Fact]
+    public async Task AWallClockSetBackStopsNeitherTheTicksNorTheTurns()
+    {
+        var clock = new HarnessClock(true);
+        await using var harness = new ActorHarness(Settings(), clock: clock, split: true);
+        Channel<long> ticks = Channel.CreateUnbounded<long>();
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.Tick)
+            {
+                ticks.Writer.TryWrite(harness.Actor.Turns());
+            }
+        };
+        harness.Actor.Start();
+        await ticks.Reader.ReadAsync(TestContext.Current.CancellationToken).AsTask().OrHang("the first tick");
+
+        // an hour back, with nothing posted to wake the actor: its ticks of 10 ms go on
+        clock.StepWall(TimeSpan.FromHours(-1));
+        long stepped = harness.FeedClock.MonoNanos();
+        for (int i = 0; i < 5; i++)
+        {
+            clock.AdvanceMono(TimeSpan.FromMilliseconds(10));
+            await ticks.Reader.ReadAsync(TestContext.Current.CancellationToken).AsTask().OrHang("a tick");
+        }
+
+        Assert.InRange(harness.Actor.TurnedAt(), stepped + 1, harness.FeedClock.MonoNanos());
+    }
+
+    [Fact]
+    public async Task ASessionsFactsAreHandledWithTheStampsTheyWerePostedWithNotOnesReadWhenHandled()
+    {
+        var clock = new HarnessClock(true);
+        await using var harness = new ActorHarness(Settings(), clock: clock, split: true);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages, true);
+        var processedAt = new Stamp(2_000_000, 17);
+        var aliveAt = new Stamp(3_000_000, 23);
+        session.Processed(Harness.Pre, 1_900_000, processedAt, 0);
+        session.Alive(Harness.Pre, 2_900_000, aliveAt, true);
+        var handled = new ConcurrentBag<Stamp>();
+        var posted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int count = 0;
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.Processed processed)
+            {
+                handled.Add(processed.Taken);
+                if (Interlocked.Increment(ref count) == 2)
+                {
+                    posted.TrySetResult();
+                }
+            }
+            else if (fact is Fact.SessionAlive alive)
+            {
+                handled.Add(alive.Taken);
+                if (Interlocked.Increment(ref count) == 2)
+                {
+                    posted.TrySetResult();
+                }
+            }
+        };
+
+        // both clocks an hour on by the time the actor handles them
+        clock.Advance(TimeSpan.FromHours(1));
+        harness.Actor.Start();
+        await posted.Task.OrHang("both handled");
+
+        Assert.Equal(2, handled.Count);
+        Assert.Contains(processedAt, handled);
+        Assert.Contains(aliveAt, handled);
+    }
+
+    [Fact]
+    public async Task AnAliveIsHandledWithTheStampItWasPostedWithNotOneReadWhenHandled()
+    {
+        var clock = new HarnessClock(true);
+        await using var harness = new ActorHarness(Settings(), clock: clock, split: true);
+        var posted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.Alives)
+            {
+                posted.TrySetResult();
+            }
+        };
+        harness.Actor.Start();
+        harness.Actor.Up();
+        harness.Actor.Alive(Harness.Pre, 1_900_000, new Stamp(2_000_000, 17), true);
+        clock.Advance(TimeSpan.FromHours(1));
+        await posted.Task.OrHang("the alive handled");
+        // closing waits for the actor's thread, which has taken the alive: it is done with it
+        await harness.Actor.Close().OrHang("the close");
+
+        Assert.True(
+            harness.Producers.GetProducer(Harness.Pre)!.GetLastMessageTimestamp() == 2_000_000,
+            "the posted stamp's wall reading, not the clock's now");
+    }
+
+    /// <summary>
+    /// Seventy alives of a producer joined in one slot while the actor is busy: the slot keeps the newest sixty-four
+    /// for their offsets, as the machine keeps no more, and the first apart. The machine's own cap hides the slot's
+    /// from anything the machine does, so the slot is looked at directly: it bounds what a flood holds.
+    /// </summary>
+    [Fact]
+    public void AnAliveSlotKeepsTheNewestSixtyFourAlivesOfAFlood()
+    {
+        var first = new AliveSlot.Seen(1, 1, Stamp.Of(1), true, 0);
+        var slot = new AliveSlot(1);
+        slot.Add(first, true);
+        for (long stamp = 2; stamp <= 70; stamp++)
+        {
+            slot.Add(new AliveSlot.Seen(stamp, stamp, Stamp.Of(stamp), true, 0), true);
+        }
+
+        Assert.Equal(
+            Enumerable.Range(7, 64).Select(stamp => (long)stamp),
+            slot.All().Select(alive => alive.GeneratedAt));
+        Assert.Equal(first, slot.First());
+    }
+
+    /// <summary>
+    /// An alive delivered while the client had the producer disabled joins its slot for its offset alone: the offsets
+    /// have it, but it is not among what the slot hands the machine as alives, nor what the closing actor reads to
+    /// find a lane that turned quiet, so it is no evidence that a session is late; nor does it place the producer's
+    /// clock before the first alive.
+    /// </summary>
+    [Fact]
+    public void AnAliveOfADisabledEpochIsInTheSlotForItsOffsetAlone()
+    {
+        var disabled = new AliveSlot.Seen(1, 1, Stamp.Of(1), true, 1);
+        var enabled = new AliveSlot.Seen(2, 2, Stamp.Of(2), false, 2);
+        var slot = new AliveSlot(1);
+
+        slot.Add(disabled, false);
+        Assert.Equal(new[] { disabled }, slot.All());
+        Assert.Empty(slot.InOrder());
+        Assert.Null(slot.First());
+        Assert.Null(slot.Lowest());
+
+        slot.Add(enabled, true);
+        Assert.Equal(new[] { disabled, enabled }, slot.All());
+        Assert.Equal(new[] { enabled }, slot.InOrder());
+        Assert.Equal(enabled, slot.First());
+        Assert.Equal(enabled, slot.Lowest());
+    }
+
+    /// <summary>
+    /// The enable's fact fails on its first read of the clock. The disabled time's gaps are open all the same, and the
+    /// producer is no longer disabled for the machine: the next alive asks for the recovery. Before, the change was
+    /// half made: the producer stayed disabled for the machine, and nothing was asked for again.
+    /// </summary>
+    [Fact]
+    public async Task AFailedReadOfTheClockAtTheEnableLeavesTheGapsToTheNextAlive()
+    {
+        var clock = new HarnessClock(false);
+        var failing = new FailingTimeProvider(clock);
+        await using var harness = new ActorHarness(Settings(), clock: failing);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages, true);
+        harness.StartUp();
+        long lastSubscribed = harness.Now();
+        await DisabledAfterAMessageAsync(harness, clock, session, lastSubscribed);
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.StateChanged { Enabled: true })
+            {
+                failing.FailNextOnCurrentThread();
+            }
+        };
+        harness.Producers.SetProducerState(Harness.Pre, true);
+        await harness.Actor.Barrier().OrHang("the enable handled");
+        Assert.True(harness.Actor.Counters().FactsFailed() == 1, "the enable's fact failed");
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, now, Stamp.Of(now), true);
+
+        RecordedRequest asked = await harness.Requests.NextForAsync(Harness.Pre).OrHang("the recovery");
+        Assert.True(asked.Producer == "pre", "the disabled time recovered at the next alive");
     }
 
     private static RecoverySettings Settings()

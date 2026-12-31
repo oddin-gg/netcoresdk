@@ -1696,6 +1696,150 @@ public class DelayGapTest
         feed.Machine.Processed(1, Harness.Pre, generated, generated, feed.FeedClock.Stamp(), epoch, 0);
     }
 
+    // ---- what counts as on time again
+
+    /// <summary>With the offset lapsed there is no age: no evidence the lane is on time. The start is kept.</summary>
+    [Fact]
+    public void ALapsedOffsetIsNotOnTimeAgain()
+    {
+        long from = LateLane();
+        // no alive: the offset lapses
+        feed.Advance(TimeSpan.FromSeconds(25));
+        Assert.Equal(-1, feed.Machine.GapFrom(1, Harness.Pre));
+        Assert.Equal(from, LateFrom(1));
+        feed.Alive(Harness.Pre);
+        feed.Alive(Harness.Live);
+        feed.LiveMessage(1, Harness.Pre, LateBy);
+        feed.Advance(TimeSpan.FromSeconds(1));
+        Assert.True(feed.Machine.GapFrom(1, Harness.Pre) == -1, "still none, the lane is late");
+    }
+
+    /// <summary>
+    /// A sample taken with the offset lapsed has no age. The offset fresh again by the next look says nothing of it:
+    /// the lane is not on time again for a sample that has no age.
+    /// </summary>
+    [Fact]
+    public void ASampleTakenWithTheOffsetLapsedIsNoEvidenceOnceTheOffsetIsFreshAgain()
+    {
+        long from = LateLane();
+        // no alive: the offset lapses
+        feed.Advance(TimeSpan.FromSeconds(25));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+        feed.Alive(Harness.Pre);
+        feed.Alive(Harness.Live);
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        Assert.True(feed.Machine.GapFrom(1, Harness.Pre) == -1, "no gap");
+        Assert.True(LateFrom(1) == from, "the late start is kept");
+    }
+
+    /// <summary>An on-time sample with the offset lapsed before the tick is no evidence either.</summary>
+    [Fact]
+    public void AnOnTimeSampleWithTheOffsetLapsedBeforeTheTickIsNoEvidence()
+    {
+        long from = LateLane();
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+        feed.Clock.Advance(TimeSpan.FromSeconds(25));
+        feed.Machine.Tick();
+        Assert.Equal(-1, feed.Machine.GapFrom(1, Harness.Pre));
+        Assert.Equal(from, LateFrom(1));
+    }
+
+    /// <summary>No age is recorded with the offset lapsed: a late message or alive keeps no start.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NoStartIsKeptWithTheOffsetLapsed(bool alive)
+    {
+        feed = new Harness(Harness.Settings(TimeSpan.FromSeconds(40)));
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.RunWithAlives(TimeSpan.FromSeconds(60));
+        // no alive: the offset lapses
+        feed.Clock.Advance(TimeSpan.FromSeconds(25));
+        long generated = feed.Now() - (long)TimeSpan.FromSeconds(45).TotalMilliseconds;
+        if (alive)
+        {
+            feed.Machine.SessionAlive(1, Harness.Pre, generated, feed.FeedClock.Stamp(), true);
+        }
+        else
+        {
+            TakenAt(feed.FeedClock.Stamp(), generated);
+        }
+
+        Assert.False(KeepsLateStart(1));
+    }
+
+    /// <summary>
+    /// A clock offset that lapsed while the producer is still alive: the producer stays down for the delay and nothing
+    /// is asked, as the delay recovery would land in the backlog.
+    /// </summary>
+    [Fact]
+    public void ALapsedOffsetKeepsTheProducerDownAndAsksNothing()
+    {
+        feed = new Harness(Harness.Settings(TimeSpan.FromSeconds(40)));
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.RunWithAlives(TimeSpan.FromSeconds(60));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(45));
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        long from = LateFrom(1);
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        // on time; no tick yet
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+        int before = Snapshots();
+        // no alive for 25 s: the offset has lapsed, the producer is not silent
+        feed.Advance(TimeSpan.FromSeconds(25));
+        Assert.Equal(before, Snapshots());
+        Assert.True(Down());
+        Assert.Equal(StatusCause.ProcessingDelay, Cause());
+        Assert.Equal(from, LateFrom(1));
+    }
+
+    /// <summary>The same with the offset lapsed: no age is judged, and the late start is still there at a completion.</summary>
+    [Fact]
+    public void ACompletionWithALapsedOffsetKeepsTheProducerDownForALateStart()
+    {
+        LateLane();
+        // no alive: the offset lapses and the producer goes silent
+        feed.Advance(TimeSpan.FromSeconds(45));
+        Assert.False(feed.Machine.Delayed(Harness.Pre));
+        Assert.True(KeepsLateStart(1));
+        feed.Alive(Harness.Pre);
+        feed.Complete(Last(), 1);
+        Assert.True(KeepsLateStart(1), "the lane has given no evidence since");
+        Assert.True(Down());
+        Assert.Equal(StatusCause.ProcessingDelay, Cause());
+    }
+
+    /// <summary>
+    /// A late start older than a producer's short stateful recovery window is asked from the window edge's margin past
+    /// the window's start, as any gap: a quarter of a two-minute window, not a minute, which would leave half of it.
+    /// </summary>
+    [Fact]
+    public void ALateStartBeforeAShortWindowIsAskedFromAQuarterOfTheWindowPastItsStart()
+    {
+        var up = new Harness(Harness.Settings(), false, 2);
+        up.Open(1, MessageInterest.AllMessages);
+        up.Start();
+        up.BothUp(1);
+        long from = LateLane(up);
+        LateFor(TimeSpan.FromMinutes(3));
+        int before = Snapshots();
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+
+        Assert.True(Snapshots() == before + 1, "one recovery once on time");
+        long window = (long)TimeSpan.FromMinutes(2).TotalMilliseconds;
+        Assert.True(feed.Now() - window > from, "the late start lies before the window");
+        Assert.Equal(30_000, RecoveryMachine.Edge(window));
+        Assert.True(
+            Last().After == At(feed.Now() - window + RecoveryMachine.Edge(window)),
+            "clamped to the window, the edge's margin past its start");
+    }
+
     // ---- the lines whose Java tests are in later parts
 
     [Fact]

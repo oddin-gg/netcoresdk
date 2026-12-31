@@ -540,6 +540,45 @@ public class RecoveryRefusedCredentialsTests
 
     // ---- the check of the credentials
 
+    [Theory]
+    [InlineData(3_600_000L)]
+    [InlineData(-3_600_000L)]
+    public void TheCheckCountsOnTheMonotonicClockWhateverTheWallClockStepped(long step)
+    {
+        var split = new Harness(Harness.Settings(), true);
+        split.Open(1, MessageInterest.AllMessages);
+        split.Start();
+        split.Alive(Harness.Pre);
+        long refusedAt = split.FeedClock.MonoMillis();
+        split.Refuse(split.LastSnapshot(Harness.Pre), 401);
+
+        split.StepWall(TimeSpan.FromMilliseconds(step));
+        Assert.Equal(0, split.Checks);
+        for (int i = 0; i < 59; i++)
+        {
+            split.AdvanceMono(TimeSpan.FromSeconds(10));
+            split.Alive(Harness.Pre);
+        }
+
+        split.AdvanceMono(TimeSpan.FromMilliseconds(9_999));
+        Assert.Equal(0, split.Checks);
+        split.AdvanceMono(TimeSpan.FromMilliseconds(1));
+        Assert.Equal(1, split.Checks);
+        Assert.Equal(new[] { refusedAt + 600_000 }, split.CheckTimes);
+
+        for (int i = 0; i < 59; i++)
+        {
+            split.AdvanceMono(TimeSpan.FromSeconds(10));
+            split.Alive(Harness.Pre);
+        }
+
+        split.AdvanceMono(TimeSpan.FromMilliseconds(9_999));
+        Assert.Equal(1, split.Checks);
+        split.AdvanceMono(TimeSpan.FromMilliseconds(1));
+        Assert.Equal(2, split.Checks);
+        Assert.Equal(new[] { refusedAt + 600_000, refusedAt + 1_200_000 }, split.CheckTimes);
+    }
+
     [Fact]
     public void TheCheckRunsOneCoolDownAfterTheRefusalAndThenOncePerCoolDown()
     {
