@@ -69,12 +69,16 @@ public class RestTransportCancellationTests
 
             await cancellation1.CancelAsync();
             await cancellation2.CancelAsync();
-            release.TrySetResult();
 
             Assert.Equal(RestEnd.Cancelled, (await waiting1.OrHang("the first waiting call")).End);
             Assert.Equal(RestEnd.Cancelled, (await waiting2.OrHang("the second waiting call")).End);
+            Assert.Equal(2, api.Requests().Count);
+            Assert.Equal(0, transport.FreePermits(Pool.Producer));
+
+            release.TrySetResult();
             Assert.True((await pre.OrHang("the pre recovery")).Succeeded);
             Assert.True((await live.OrHang("the live recovery")).Succeeded);
+            Assert.Equal(2, transport.FreePermits(Pool.Producer));
             Assert.Equal(2, api.Requests().Count);
 
             var next = await transport

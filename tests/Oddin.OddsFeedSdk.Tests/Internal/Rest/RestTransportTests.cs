@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Authentication;
 using Microsoft.Extensions.Time.Testing;
 using Oddin.OddsFeedSdk.Internal.Rest;
 using Oddin.OddsFeedSdk.TestFakes;
@@ -180,7 +181,7 @@ public class RestTransportTests
     [InlineData(401)]
     [InlineData(429)]
     [InlineData(202)]
-    public async Task TheStatusSurvivesWhenTheCancellationFallsWithTheEndOfTheExchange(int status)
+    public async Task TheStatusSurvivesWhenTheCancellationComesFirstAndTheStreamEndsAfter(int status)
     {
         var readStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -199,7 +200,8 @@ public class RestTransportTests
         Assert.Equal(status, result.Status);
         Assert.NotNull(result.Headers);
         Assert.Equal("yes", Assert.Single(result.Headers!.GetValues("X-Test")));
-        Assert.True(result.End is RestEnd.Answered or RestEnd.Cancelled, $"ended as {result.End}");
+        Assert.Equal(RestEnd.Cancelled, result.End);
+        Assert.False(result.Succeeded);
     }
 
     [Fact]
@@ -271,6 +273,170 @@ public class RestTransportTests
     }
 
     [Fact]
+    public Task AnAwaiterThatBlocksOnAQueuedCallDoesNotStopDispose() =>
+        AQueuedCallsBlockingAwaiterDoesNotStop(QueuedTrigger.Dispose);
+
+    [Fact]
+    public Task AnAwaiterThatBlocksOnAQueuedCallDoesNotStopItsCancellation() =>
+        AQueuedCallsBlockingAwaiterDoesNotStop(QueuedTrigger.Cancel);
+
+    [Fact]
+    public Task AnAwaiterThatBlocksOnAQueuedCallDoesNotStopTheDeadline() =>
+        AQueuedCallsBlockingAwaiterDoesNotStop(QueuedTrigger.Deadline);
+
+    [Fact]
+    public Task ACancelledCallEndsWhileItsHandlerBlocksSynchronously() =>
+        ACallEndsWhileItsHandlerBlocksSynchronously(deadline: false);
+
+    [Fact]
+    public Task ATimedOutCallEndsWhileItsHandlerBlocksSynchronously() =>
+        ACallEndsWhileItsHandlerBlocksSynchronously(deadline: true);
+
+    private enum QueuedTrigger
+    {
+        Dispose,
+        Cancel,
+        Deadline,
+    }
+
+    private static async Task AQueuedCallsBlockingAwaiterDoesNotStop(QueuedTrigger trigger)
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        var handler = new StubHandler(async (_, _) =>
+        {
+            if (Interlocked.Increment(ref calls) == 2)
+                entered.TrySetResult();
+            await release.Task;
+            return EmptyResponse(200);
+        });
+        var clock = new FakeTimeProvider(Start);
+        var transport = RestTestSupport.TransportWith(
+            RestTestSupport.Settings("api.invalid", TimeSpan.FromSeconds(10)),
+            handler,
+            clock);
+        using var cancellation = new CancellationTokenSource();
+        using var blocked = new ManualResetEventSlim(false);
+        try
+        {
+            var first = transport.CallAsync(HttpMethod.Get, Pool.Producer, "/users/whoami", true, CancellationToken.None);
+            var second = transport.CallAsync(HttpMethod.Get, Pool.Producer, "/users/whoami", true, CancellationToken.None);
+            await entered.Task.OrHang("both calls in the handler");
+
+            var queued = transport.CallAsync(
+                HttpMethod.Get,
+                Pool.Producer,
+                "/users/whoami",
+                true,
+                trigger == QueuedTrigger.Cancel ? cancellation.Token : CancellationToken.None);
+            Assert.False(queued.IsCompleted);
+            Assert.Equal(0, transport.FreePermits(Pool.Producer));
+            var awaiter = queued.ContinueWith(
+                _ => blocked.Wait(),
+                TestContext.Current.CancellationToken,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+
+            switch (trigger)
+            {
+                case QueuedTrigger.Dispose:
+                    await Task.Run(() => transport.Dispose(), TestContext.Current.CancellationToken)
+                        .OrHang("the dispose");
+                    break;
+                case QueuedTrigger.Cancel:
+                    await Task.Run(() => cancellation.Cancel(), TestContext.Current.CancellationToken)
+                        .OrHang("the cancel");
+                    break;
+                default:
+                    await Task.Run(
+                            () => clock.Advance(TimeSpan.FromSeconds(10)),
+                            TestContext.Current.CancellationToken)
+                        .OrHang("the deadline");
+                    break;
+            }
+
+            var end = trigger switch
+            {
+                QueuedTrigger.Dispose => RestEnd.Closed,
+                QueuedTrigger.Cancel => RestEnd.Cancelled,
+                _ => RestEnd.TimedOut,
+            };
+            if (trigger == QueuedTrigger.Cancel)
+            {
+                // The holders are not cancelled by the queued call's token; let them end while the awaiter blocks.
+                release.TrySetResult();
+                Assert.True((await first.OrHang("the first holder")).Succeeded);
+                Assert.True((await second.OrHang("the second holder")).Succeeded);
+            }
+            else
+            {
+                Assert.Equal(end, (await first.OrHang("the first holder")).End);
+                Assert.Equal(end, (await second.OrHang("the second holder")).End);
+            }
+
+            Assert.False(awaiter.IsCompleted, "the awaiter is still blocked");
+            blocked.Set();
+            await awaiter.OrHang("the awaiter");
+            Assert.Equal(end, (await queued.OrHang("the queued call")).End);
+            Assert.Equal(2, transport.FreePermits(Pool.Producer));
+        }
+        finally
+        {
+            blocked.Set();
+            release.TrySetResult();
+            transport.Dispose();
+        }
+    }
+
+    private static async Task ACallEndsWhileItsHandlerBlocksSynchronously(bool deadline)
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var blocked = new ManualResetEventSlim(false);
+        var handler = new StubHandler((_, _) =>
+        {
+            entered.TrySetResult();
+            blocked.Wait(CancellationToken.None);
+            return Task.FromResult(EmptyResponse(200));
+        });
+        var clock = new FakeTimeProvider(Start);
+        using var transport = RestTestSupport.TransportWith(
+            RestTestSupport.Settings("api.invalid", TimeSpan.FromSeconds(10), restConcurrencyLimit: 1),
+            handler,
+            clock);
+        using var cancellation = new CancellationTokenSource();
+        try
+        {
+            var call = Task.Run(
+                () => transport.CallAsync(
+                    HttpMethod.Get,
+                    Pool.Data,
+                    "/users/whoami",
+                    true,
+                    deadline ? CancellationToken.None : cancellation.Token),
+                TestContext.Current.CancellationToken);
+            await entered.Task.OrHang("the handler to be entered");
+            Assert.Equal(0, transport.FreePermits(Pool.Data));
+
+            if (deadline)
+                clock.Advance(TimeSpan.FromSeconds(10));
+            else
+                await cancellation.CancelAsync();
+
+            var result = await call.OrHang("the call", TimeSpan.FromSeconds(5));
+            Assert.Equal(deadline ? RestEnd.TimedOut : RestEnd.Cancelled, result.End);
+            Assert.Equal(0, result.Status);
+            Assert.Null(result.Headers);
+            Assert.False(result.Succeeded);
+            Assert.Equal(1, transport.FreePermits(Pool.Data));
+        }
+        finally
+        {
+            blocked.Set();
+        }
+    }
+
+    [Fact]
     public async Task TheDeadlineReadFromTheClockAfterThePermitStopsTheCall()
     {
         await using var api = await FakeRestServer.StartAsync();
@@ -324,6 +490,33 @@ public class RestTransportTests
         {
             release.TrySetResult();
         }
+    }
+
+    [Fact]
+    public async Task TheDeadlinePassesBetweenThePermitAndTheSend()
+    {
+        var clock = new SilentTimeProvider(Start);
+        clock.OnTimestamp = read =>
+        {
+            if (read == 3)
+                clock.Advance(TimeSpan.FromSeconds(10));
+        };
+        var handler = new StubHandler((_, _) => Task.FromResult(EmptyResponse(200)));
+        using var transport = RestTestSupport.TransportWith(
+            RestTestSupport.Settings("api.invalid", TimeSpan.FromSeconds(10), restConcurrencyLimit: 1),
+            handler,
+            clock);
+
+        var result = await transport
+            .CallAsync(HttpMethod.Get, Pool.Data, "/users/whoami", true, CancellationToken.None)
+            .OrHang("the call");
+
+        Assert.Equal(RestEnd.TimedOut, result.End);
+        Assert.Equal(0, result.Status);
+        Assert.Null(result.Headers);
+        Assert.False(result.Succeeded);
+        Assert.Equal(0, handler.Calls);
+        Assert.Equal(1, transport.FreePermits(Pool.Data));
     }
 
     [Theory]
@@ -488,6 +681,27 @@ public class RestTransportTests
     }
 
     [Fact]
+    public async Task ANeededSuccessBodyCutOffByTheServerIsNoSuccess()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        api.Respond(
+            RestTestSupport.Route("/descriptions/producers"),
+            new Reply(200, "<ok>...</ok>").CutOffMidBody());
+        using var transport = RestTestSupport.Transport(
+            RestTestSupport.Settings(api.ApiHost, restConcurrencyLimit: 1));
+
+        var result = await transport
+            .CallAsync(HttpMethod.Get, Pool.Data, "/descriptions/producers", true, CancellationToken.None)
+            .OrHang("the call");
+
+        Assert.Equal(200, result.Status);
+        Assert.Equal(RestEnd.Answered, result.End);
+        Assert.False(result.Succeeded);
+        Assert.NotNull(result.Failure);
+        Assert.Equal(1, transport.FreePermits(Pool.Data));
+    }
+
+    [Fact]
     public async Task PathEncodingArrivesOnTheWireExactlyAsGiven()
     {
         await using var api = await FakeRestServer.StartAsync();
@@ -541,6 +755,25 @@ public class RestTransportTests
         Assert.Equal(8080, seen.Port);
         Assert.Equal("/v1/users/whoami", seen.AbsolutePath);
         Assert.Equal("http", result.Uri.Scheme);
+    }
+
+    [Fact]
+    public async Task AnUntrustedServerCertificateEndsTheCallWithoutARequest()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        using var transport = RestTestSupport.TransportWithProductionTls(
+            RestTestSupport.Settings(api.ApiHost));
+
+        var result = await transport
+            .CallAsync(HttpMethod.Get, Pool.Catalog, "/users/whoami", true, CancellationToken.None)
+            .OrHang("the call");
+
+        Assert.Equal(0, result.Status);
+        Assert.Equal(RestEnd.NoAnswer, result.End);
+        Assert.False(result.Succeeded);
+        Assert.NotNull(result.Failure);
+        Assert.True(HasInChain<AuthenticationException>(result.Failure), "the failure holds an AuthenticationException");
+        Assert.Empty(api.Requests());
     }
 
     [Fact]
@@ -715,6 +948,7 @@ public class RestTransportTests
         var handler = new StubHandler((request, _) =>
         {
             Assert.Equal(HttpVersion.Version11, request.Version);
+            Assert.Equal(HttpVersionPolicy.RequestVersionExact, request.VersionPolicy);
             return Task.FromResult(EmptyResponse(200));
         });
         using var transport = RestTestSupport.TransportWith(RestTestSupport.Settings("api.invalid"), handler);
@@ -754,6 +988,18 @@ public class RestTransportTests
 
         Assert.True(result.Succeeded);
         await disposed.Task.OrHang("the response to be disposed");
+    }
+
+    private static bool HasInChain<T>(Exception? error)
+        where T : Exception
+    {
+        for (var current = error; current is not null; current = current.InnerException)
+        {
+            if (current is T)
+                return true;
+        }
+
+        return false;
     }
 
     private static HttpResponseMessage EmptyResponse(int status) =>
