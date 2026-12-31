@@ -333,11 +333,11 @@ internal sealed class Harness
     internal void ResetRefused() => Machine.ResetDone(Resets[^1], ResetNumbers[^1], false);
 
     internal void Accept(IOutbox.Call call)
-        => Machine.Answered(call.RequestId, new RequestOutcome.Accepted(null), FeedClock.MonoMillis());
+        => Machine.Answered(call.ProducerId, call.RequestId, new RequestOutcome.Accepted(null), FeedClock.MonoMillis());
 
     /// <summary>The request failed with no answer the API gave a status with.</summary>
     internal void Refuse(IOutbox.Call call)
-        => Machine.Answered(call.RequestId, new RequestOutcome.Failed(null, "503"), FeedClock.MonoMillis());
+        => Machine.Answered(call.ProducerId, call.RequestId, new RequestOutcome.Failed(null, "503"), FeedClock.MonoMillis());
 
     /// <summary>The API answered the request with <paramref name="status"/>, as the transport reports it: a 404 with its range answer.</summary>
     internal void Refuse(IOutbox.Call call, int status) => Refuse(call, status, status == 404);
@@ -350,12 +350,12 @@ internal sealed class Harness
     {
         long now = FeedClock.MonoMillis();
         long notBefore = fromNow > long.MaxValue - now ? long.MaxValue : now + fromNow;
-        Machine.Answered(call.RequestId, new RequestOutcome.RateLimited(429, "answered 429", notBefore), now);
+        Machine.Answered(call.ProducerId, call.RequestId, new RequestOutcome.RateLimited(429, "answered 429", notBefore), now);
     }
 
     /// <summary>The API answered the request with <paramref name="status"/>, and a body that is its range answer when <paramref name="range"/>.</summary>
     internal void Refuse(IOutbox.Call call, int status, bool range)
-        => Machine.Answered(call.RequestId, Refusal(status, range), FeedClock.MonoMillis());
+        => Machine.Answered(call.ProducerId, call.RequestId, Refusal(status, range), FeedClock.MonoMillis());
 
     /// <summary>The outcome a failed request with this status and range answer reaches.</summary>
     internal static RequestOutcome Refusal(int status, bool range)
