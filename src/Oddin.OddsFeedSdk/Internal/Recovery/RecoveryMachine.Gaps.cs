@@ -8,30 +8,29 @@ internal sealed partial class RecoveryMachine
     /// A gap from <paramref name="from"/>, joined with the one open: the earlier start, and a new
     /// number, since what is missing now is missing after any recovery already asked for.
     /// </summary>
-    private Gap OpenGap(Gap? open, long from)
+    private Gap OpenGap(Gap? open, long from, bool pendingReset)
     {
         from = GapStart(from);
         if (open == null)
         {
-            // later (recovery-6): pendingReset
-            return new Gap(from, ++_gapSeq);
+            return new Gap(from, ++_gapSeq, pendingReset);
         }
 
         open.From = Math.Min(open.From, from);
         open.Seq = ++_gapSeq;
-        // later (recovery-6): pendingReset
+        open.PendingReset &= pendingReset;
         // joined with another, it is no longer only a late lane's
         open.OnlyLate = false;
         return open;
     }
 
     /// <summary>
-    /// <see cref="OpenGap(Gap?, long)"/> for a gap of the producer's, which its recovery in flight may
+    /// <see cref="OpenGap(Gap?, long, bool)"/> for a gap of the producer's, which its recovery in flight may
     /// cover: a gap numbered anew is no longer covered, and should the recovery be given up it would not
     /// ask for it again from where it asked, as <see cref="AskedAgainFrom"/> has the gaps it covers do.
     /// The gap takes where the recovery asked first.
     /// </summary>
-    private Gap OpenGap(Track track, Gap? open, long from)
+    private Gap OpenGap(Track track, Gap? open, long from, bool pendingReset)
     {
         Active? active = track.ActiveRecovery;
         if (open != null && active != null && open.Seq <= active.Covers)
@@ -39,7 +38,7 @@ internal sealed partial class RecoveryMachine
             open.Asked = open.Asked.With(active.After);
         }
 
-        return OpenGap(open, from);
+        return OpenGap(open, from, pendingReset);
     }
 
     /// <summary>A gap's start for <paramref name="from"/>: 0, a full snapshot, is the initial snapshot interval counted back from now.</summary>
@@ -63,7 +62,7 @@ internal sealed partial class RecoveryMachine
         long from = track.SafePoint > 0 ? track.SafePoint : unseen;
         if (from > 0)
         {
-            track.ProducerGap = OpenGap(track, track.ProducerGap, from);
+            track.ProducerGap = OpenGap(track, track.ProducerGap, from, false);
         }
     }
 
@@ -270,8 +269,7 @@ internal sealed partial class RecoveryMachine
         {
             Lane? lane = session.Lanes.GetValueOrDefault(track.Id);
             Gap? gap = lane?.LaneGap;
-            // later (recovery-6): a gap of a reset not made yet
-            if (gap != null || (lane != null && lane.DisabledFrom != NotDisabled))
+            if ((gap != null && !gap.PendingReset) || (lane != null && lane.DisabledFrom != NotDisabled))
             {
                 return true;
             }
@@ -1117,7 +1115,7 @@ internal sealed partial class RecoveryMachine
     {
         int id = session.Info.Id();
         Active? active = track.ActiveRecovery;
-        Gap gap = OpenGap(track, lane.LaneGap, LostFrom(track, session, lane));
+        Gap gap = OpenGap(track, lane.LaneGap, LostFrom(track, session, lane), false);
         RepeatInto(gap, lane);
         gap.Asked = gap.Asked.With(LostAsked(track, session, lane));
         if (active != null && active.Awaited.Contains(id) && !active.Seen.Contains(id))
@@ -1129,7 +1127,7 @@ internal sealed partial class RecoveryMachine
         }
 
         lane.LaneGap = gap;
-        // later (recovery-6): lane.Above = false
+        lane.Above = false;
         if (ended == 0 || lane.EvidenceEpoch <= ended)
         {
             ForgetLateness(lane);
@@ -1173,10 +1171,12 @@ internal sealed partial class RecoveryMachine
             {
                 if (active.Awaited.Contains(id) && !active.Seen.Contains(id))
                 {
-                    GiveUp(track, mono, "its snapshot went with session " + id + "'s queue");
+                    GiveUp(track, mono, "its snapshot went with session " + id + "'s queue", true);
                 }
-
-                // later (recovery-6): else if (active.Seq <= askedUpTo) give up what went with the reset's queue
+                else if (active.Seq <= askedUpTo)
+                {
+                    GiveUp(track, mono, "what it sent went with session " + id + "'s queue, in the reset", true);
+                }
             }
 
             MaybeRequest(track, mono);
@@ -1226,14 +1226,19 @@ internal sealed partial class RecoveryMachine
         RetryWhatWasDropped(track, session, RecoveryStart(track, active), Starts.Of(active.After));
         active.Awaited.Remove(session.Info.Id());
         active.TookOut = true;
-        // later (recovery-6): cancel the session's reset that asked for this recovery
+        PendingReset? pending = session.Pending;
+        if (pending != null && Asks(pending, track, active))
+        {
+            CancelResetQuietly(session, mono);
+        }
+
         DownWhileDropped(track);
         _log.TakenOutOfRecovery(active.RequestId, track.Id, session.Info.Id());
         if (track.ActiveRecovery == active
             && active.Seen.IsSupersetOf(active.Awaited)
             && (active.Accepted || active.Seen.Count > 0))
         {
-            Complete(track, active, mono);
+            Complete(track, active, mono, true);
         }
     }
 
@@ -1249,8 +1254,7 @@ internal sealed partial class RecoveryMachine
     private void RetryWhatWasDropped(Track track, SessionState session, long from, Starts asked)
     {
         Lane lane = session.Lanes[track.Id];
-        // later (recovery-6): the mark of a reset not made yet is cleared
-        Gap gap = OpenGap(track, lane.LaneGap, from);
+        Gap gap = OpenGap(track, lane.LaneGap, from, false);
         gap.Dropped = true;
         gap.Asked = gap.Asked.With(asked);
         lane.LaneGap = gap;

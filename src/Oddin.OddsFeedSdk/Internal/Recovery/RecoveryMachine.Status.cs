@@ -166,8 +166,7 @@ internal sealed partial class RecoveryMachine
     {
         foreach (SessionState session in _sessions.Values)
         {
-            // later (recovery-6): || session.Underway != 0
-            if (session.Lost && session.Lanes.ContainsKey(track.Id))
+            if ((session.Underway != 0 || session.Lost) && session.Lanes.ContainsKey(track.Id))
             {
                 return true;
             }

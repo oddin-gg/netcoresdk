@@ -111,7 +111,7 @@ internal sealed partial class RecoveryMachine
                 Lane? lane = session.Lanes.GetValueOrDefault(track.Id);
                 if (lane != null && lane.DisabledFrom != NotDisabled)
                 {
-                    Gap gap = OpenGap(track, lane.LaneGap, lane.DisabledFrom);
+                    Gap gap = OpenGap(track, lane.LaneGap, lane.DisabledFrom, false);
                     gap.Asked = gap.Asked.With(lane.DisabledAsked);
                     lane.LaneGap = gap;
                     lane.DisabledFrom = NotDisabled;
@@ -132,8 +132,11 @@ internal sealed partial class RecoveryMachine
             return;
         }
 
-        // later (recovery-6): a gap of a reset the safety net has not made yet keeps its cause
-        if (track.ProducerGap != null && track.Down)
+        if (HasAfterResetGap(track))
+        {
+            MarkDown(track, StatusCause.SafetyNetReset);
+        }
+        else if (track.ProducerGap != null && track.Down)
         {
             // an unsubscribed alive or a silence opened it, before the disable, and the producer is down for it
             _log.EnabledAgainWithOwnGap(track.Id, track.Cause);
@@ -345,7 +348,7 @@ internal sealed partial class RecoveryMachine
 
     private void Request(Track track, long mono)
     {
-        // later (recovery-6): downWhileResetting(track)
+        DownWhileResetting(track);
         DownWhileDropped(track);
         foreach (SessionState session in _sessions.Values)
         {
@@ -460,18 +463,54 @@ internal sealed partial class RecoveryMachine
         }
     }
 
+    /// <param name="track">the producer.</param>
+    /// <param name="active">its recovery the API took.</param>
+    /// <param name="at">
+    /// when the answer reached the worker: it orders the answer and the alives received around it. What is decided
+    /// here, the reset included, is decided by the clock now, however long the answer waited.
+    /// </param>
     private void Accepted(Track track, Active active, long at)
     {
+        long mono = Mono();
         active.Accepted = true;
         active.AcceptedAt = at;
         _producers.SetRecoveryInfo(
             track.Id,
             new RecoveryInfo(active.After, active.IssuedWall, active.RequestId, _settings.NodeId, true));
-        // later (recovery-6): a reset the safety net waits for hears of the acceptance
+        foreach (SessionState session in _sessions.Values)
+        {
+            PendingReset? pending = session.Pending;
+            if (pending == null || !Asks(pending, track, active) || !pending.Unaccepted.ContainsKey(track.Id))
+            {
+                continue;
+            }
+
+            long? disabled = DisabledAmongAsked(pending);
+            if (disabled != null)
+            {
+                // the tick would cancel it too, but the answer came first: a reset made now is not the one asked for
+                ResetNotMadeForDisabledProducer(session, disabled.Value, mono);
+                continue;
+            }
+
+            pending.Unaccepted.Remove(track.Id);
+            if (active.Awaited.Count == 0)
+            {
+                // nothing waits for its snapshot complete, so it ends with its acceptance: that is no
+                // reason to cancel the reset
+                pending.EndedOnAcceptance.Add(track.Id);
+            }
+
+            if (pending.Unaccepted.Count == 0)
+            {
+                ResetOrCancel(session, pending, mono);
+            }
+        }
+
         if (track.ActiveRecovery == active && active.Awaited.Count == 0)
         {
             // no session takes snapshot completes: nothing would ever complete it
-            Complete(track, active, Mono());
+            Complete(track, active, mono, false);
         }
     }
 
@@ -479,9 +518,13 @@ internal sealed partial class RecoveryMachine
     /// Every session that is awaited has seen the snapshot complete: the gaps it covers are closed.
     /// With gaps left that opened since, one more recovery; with none, the producer is up.
     /// </summary>
-    private void Complete(Track track, Active active, long mono)
+    private void Complete(Track track, Active active, long mono, bool cancelsResets)
     {
-        // later (recovery-6): cancel a reset the safety net waits for
+        if (cancelsResets)
+        {
+            CancelResetsAskedFor(track, active, mono, true, null);
+        }
+
         track.ActiveRecovery = null;
         _outbox.Cancel(active.RequestId);
         track.PausedUntil = mono;
@@ -534,8 +577,8 @@ internal sealed partial class RecoveryMachine
                 lane.Repeat = Math.Min(lane.Repeat, repeat);
             }
 
-            // later (recovery-6): a session the transport is resetting keeps its gap
-            if (lane != null && gap != null && gap.Seq <= active.Covers)
+            // a session the transport is resetting keeps its gap: the reset drops what came since
+            if (lane != null && gap != null && gap.Seq <= active.Covers && session.Underway == 0)
             {
                 lane.LaneGap = null;
             }
@@ -629,7 +672,7 @@ internal sealed partial class RecoveryMachine
             reason += ", no other request until a call to the API succeeds";
         }
 
-        // later (recovery-6): cancel a reset the safety net waits for, with the reason
+        CancelResetsAskedFor(track, active, mono, true, reason);
         if (!HasGaps(track))
         {
             // nothing is missing, so nothing is asked for again, and nothing failed in a row
@@ -687,7 +730,11 @@ internal sealed partial class RecoveryMachine
     /// The recovery's snapshot will not come, through no fault of the request: lost with a queue, or
     /// by the producer. It is no longer waited for, its gaps stay open, and no failure is counted.
     /// </summary>
-    private void GiveUp(Track track, long mono, string reason)
+    /// <param name="track">the producer of the recovery.</param>
+    /// <param name="mono">the monotonic clock now.</param>
+    /// <param name="reason">why it is given up.</param>
+    /// <param name="loss">whether a lost connection, channel or queue is the reason: a reset it cancels is not held back by the net's backoff, as the loss says nothing against the net.</param>
+    private void GiveUp(Track track, long mono, string reason, bool loss)
     {
         Active? active = track.ActiveRecovery;
         if (active == null)
@@ -699,7 +746,7 @@ internal sealed partial class RecoveryMachine
         End(track, active, mono);
         _counters.IncrementAbandoned();
         _log.GivenUp(active.RequestId, track.Id, reason);
-        // later (recovery-6): cancel a reset the safety net waits for, with the net's backoff unless it was a loss
+        CancelResetsAskedFor(track, active, mono, !loss, null);
     }
 
     /// <summary>

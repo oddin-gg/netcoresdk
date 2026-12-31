@@ -39,7 +39,10 @@ internal interface IRecoveryEvents
     {
     }
 
-    /// <summary>A session has fallen behind with the safety net's resets spent, or has caught up again.</summary>
+    /// <summary>
+    /// A session has fallen behind and no reset helps - they are spent, or its messages reach back beyond a
+    /// producer's recovery window - or it has caught up again.
+    /// </summary>
     void Lagging(int session, bool lagging)
     {
     }

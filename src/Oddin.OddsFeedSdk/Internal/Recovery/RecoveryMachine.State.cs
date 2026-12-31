@@ -66,6 +66,8 @@ internal sealed partial class RecoveryMachine
         internal long AliveInterval;
         /// <summary>Whether the producer went too long without an alive, and no alive has come since.</summary>
         internal bool Inactive;
+        /// <summary>Whether the tick has already forgotten the stale windows of a disable it saw.</summary>
+        internal bool DisabledNoticed;
         /// <summary>Whether an unsubscribed alive gave the last recovery up, and no alive has come since.</summary>
         internal bool AwaitsAlive;
         /// <summary>What every session misses because the producer stopped sending; null for nothing.</summary>
@@ -197,8 +199,22 @@ internal sealed partial class RecoveryMachine
         internal readonly SessionInfo Info;
         /// <summary>The producers it receives, by id.</summary>
         internal readonly OrderedDictionary<long, Lane> Lanes = new();
+        /// <summary>When the safety net reset it, within the cool-down, oldest first.</summary>
+        internal readonly LinkedList<long> Resets = new();
+        internal long NextResetAt;
+        internal bool Lagging;
+        internal PendingReset? Pending;
+        /// <summary>The number of the reset the transport is making, 0 for none.</summary>
+        internal long Underway;
         /// <summary>Whether its channel was lost and no new one is bound yet.</summary>
         internal bool Lost;
+        /// <summary>The producer whose messages were too old, and how old, for the reset underway.</summary>
+        internal long UnderwayProducer;
+        internal long UnderwayAge;
+        /// <summary>The last request sent before the reset underway was made: what it dropped was asked for up to it.</summary>
+        internal long UnderwaySeq;
+        /// <summary>The gaps the reset underway marked as its own, which a reset not made unmarks again.</summary>
+        internal readonly List<Gap> ResetMarked = new();
         /// <summary>
         /// The epoch of the newest queue the machine was told bound, 0 for none; <see cref="DeadQueueEpoch"/>
         /// that of the newest it was told gone. A delivery is evidence of the current queue by its epoch
@@ -344,6 +360,9 @@ internal sealed partial class RecoveryMachine
         internal long JudgedAt;
         /// <summary>When the lane's stale state was last forgotten, because its producer was disabled; 0 for never.</summary>
         internal long ForgottenAt;
+        /// <summary>Whether the samples have been over the stale limit since <see cref="AboveSince"/>.</summary>
+        internal bool Above;
+        internal long AboveSince;
     }
 
     /// <summary>What a session misses of a producer, from <see cref="From"/>, 0 for everything.</summary>
@@ -358,6 +377,10 @@ internal sealed partial class RecoveryMachine
         internal long Repeat = long.MaxValue;
         /// <summary>The gap's number; a recovery covers the gaps numbered up to the last at its start.</summary>
         internal long Seq;
+        /// <summary>Whether it is the safety net's, for a reset not made yet.</summary>
+        internal bool PendingReset;
+        /// <summary>Whether it is the gap of a reset handed to the transport, which the queue's replacement left open.</summary>
+        internal bool AfterReset;
         /// <summary>Whether it stands for a recovery whose messages the session discarded, with the producer disabled.</summary>
         internal bool Dropped;
         /// <summary>
@@ -384,10 +407,37 @@ internal sealed partial class RecoveryMachine
         /// </summary>
         internal bool OnlyLate;
 
-        internal Gap(long from, long seq)
+        internal Gap(long from, long seq, bool pendingReset)
         {
             From = from;
             Seq = seq;
+            PendingReset = pendingReset;
+        }
+    }
+
+    /// <summary>A reset the safety net waits for the API to make; once made, the session's <see cref="SessionState.Underway"/>.</summary>
+    private sealed class PendingReset
+    {
+        /// <summary>The producers whose recoveries the API has not accepted yet.</summary>
+        internal readonly OrderedDictionary<long, bool> Unaccepted;
+        /// <summary>Every producer the net asked a recovery of for it.</summary>
+        internal readonly HashSet<long> All;
+        /// <summary>The recovery it asked for of each enabled producer of the session, by producer, as a request id.</summary>
+        internal readonly OrderedDictionary<long, long> Asked = new();
+        /// <summary>The producers whose recovery ended with its acceptance, with no session to wait for.</summary>
+        internal readonly HashSet<long> EndedOnAcceptance = new();
+        /// <summary>The producer whose messages were too old.</summary>
+        internal readonly long ProducerId;
+        internal readonly long Age;
+        internal readonly long Number;
+
+        internal PendingReset(OrderedDictionary<long, bool> unaccepted, long producerId, long age, long number)
+        {
+            Unaccepted = unaccepted;
+            All = new HashSet<long>(unaccepted.Keys);
+            ProducerId = producerId;
+            Age = age;
+            Number = number;
         }
     }
 

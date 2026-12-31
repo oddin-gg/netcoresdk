@@ -193,12 +193,12 @@ internal sealed partial class RecoveryMachine
     {
         Track? track = Known(producerId);
         SessionState? session = _sessions.GetValueOrDefault(id);
-        if (track == null)
+        if (track == null || (session != null && session.Underway != 0))
         {
+            // from the queue the reset replaces: what it completes is asked for again once it is done
             return;
         }
 
-        // later (recovery-6): a snapshot complete of a queue a reset replaces is ignored
         // later (recovery-8): once the feed is closing, a snapshot complete completes nothing
         Active? active = track.ActiveRecovery;
         if (active != null && active.RequestId == requestId)
@@ -212,7 +212,13 @@ internal sealed partial class RecoveryMachine
                     active.HeardAt = Mono();
                 }
 
-                // later (recovery-6): a pending reset the session has what the recovery sent for is cancelled
+                PendingReset? pending = session == null ? null : session.Pending;
+                if (session != null && pending != null && pending.Asked.ContainsKey(producerId))
+                {
+                    // the session has what the recovery sent: a reset now would drop it
+                    CancelResetQuietly(session, Mono());
+                }
+
                 if (!active.Accepted)
                 {
                     // a snapshot complete says the API took the request, whatever it answers later
@@ -221,7 +227,7 @@ internal sealed partial class RecoveryMachine
 
                 if (track.ActiveRecovery == active && active.Seen.IsSupersetOf(active.Awaited))
                 {
-                    Complete(track, active, Mono());
+                    Complete(track, active, Mono(), true);
                 }
             }
             else if (!active.Accepted && session != null)
@@ -330,8 +336,7 @@ internal sealed partial class RecoveryMachine
     /// </summary>
     private static bool Current(SessionState session, long queueEpoch)
     {
-        // later (recovery-6): a reset under way ignores a delivery of the queue it replaces
-        return queueEpoch > session.DeadQueueEpoch;
+        return queueEpoch > session.DeadQueueEpoch && (session.Underway == 0 || queueEpoch > session.QueueEpoch);
     }
 
     /// <summary>
