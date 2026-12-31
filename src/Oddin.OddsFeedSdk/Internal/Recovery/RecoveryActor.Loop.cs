@@ -35,6 +35,8 @@ internal sealed partial class RecoveryActor
                     worked = true;
                 }
 
+                worked |= LookWaitingResets();
+
                 if (!worked && Pending() == 0 && !_closed)
                 {
                     WaitForSignal(now, nextTick);
@@ -144,10 +146,20 @@ internal sealed partial class RecoveryActor
             return;
         }
 
-        long millis = Math.Max(1, remaining / 1_000_000);
-#pragma warning disable RS0030 // The one blocking wait: the time to the next tick; whether the tick is due is read from the TimeProvider, and a test moves its clock and calls Wake().
+        long millis = WaitMillis(remaining, _waitingResets.Count > 0);
+#pragma warning disable RS0030 // The one blocking wait: the time to the next tick, or to the next look at a waiting reset; whether the tick is due is read from the TimeProvider, and a test moves its clock and calls Wake().
         _signal.Wait(TimeSpan.FromMilliseconds(millis));
 #pragma warning restore RS0030
+    }
+
+    /// <summary>
+    /// How long the loop sleeps: to the next tick, or at most <see cref="ReopenPollMillis"/> while a
+    /// reset waits for its channel to open again. Ticks are not moved by it.
+    /// </summary>
+    internal static long WaitMillis(long remainingNanos, bool resetWaiting)
+    {
+        long millis = Math.Max(1, remainingNanos / 1_000_000);
+        return resetWaiting ? Math.Min(millis, ReopenPollMillis) : millis;
     }
 
     /// <summary>
@@ -164,11 +176,11 @@ internal sealed partial class RecoveryActor
             switch (fact)
             {
                 case Fact.Opened opened:
-                    // later (recovery-6): keep the session's transport for the safety net's resets
+                    _transports[opened.Info.Id()] = opened.Transport;
                     _machine.SessionOpened(opened.Info);
                     break;
                 case Fact.Closed closed:
-                    // later (recovery-6): forget the session's transport
+                    ForgetSession(closed.Session);
                     // later (recovery-8): read the session's samples before its closure once the feed is closing
                     _machine.SessionClosed(closed.Session);
                     break;

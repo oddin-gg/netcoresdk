@@ -131,6 +131,8 @@ internal sealed class RecoveryCounters
 
     internal long IncrementResetDropped() => Interlocked.Increment(ref _resetDropped);
 
+    internal long AddResetDropped(long value) => Interlocked.Add(ref _resetDropped, value);
+
     internal void SetResetDropped(long value) => Interlocked.Exchange(ref _resetDropped, value);
 
     /// <summary>Resets the net did not make after it asked for recoveries.</summary>

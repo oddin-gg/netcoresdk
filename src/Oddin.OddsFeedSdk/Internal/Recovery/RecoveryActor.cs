@@ -39,6 +39,12 @@ namespace Oddin.OddsFeedSdk.Internal.Recovery;
 /// task for an event recovery is completed on a thread of the pool, so nothing the caller chains to it
 /// runs on the actor.
 /// </para>
+/// <para>
+/// The safety net's reset runs on this thread: the transport's <see cref="ISessionTransport.Reset"/>
+/// returns at once, and the actor keeps the session in a small list until its channel is open again,
+/// looking at the list on every turn and sleeping at most <see cref="ReopenPollMillis"/> meanwhile. The
+/// report goes through the essential queue. No task, timer or worker is left behind.
+/// </para>
 /// <para>Safe for concurrent use.</para>
 /// </remarks>
 [SuppressMessage(
@@ -58,6 +64,9 @@ internal sealed partial class RecoveryActor
 
     /// <summary>How many event recovery requests it takes in a turn, so a stream of them holds up no tick.</summary>
     internal const int RequestsPerTurn = 1_000;
+
+    /// <summary>How long the loop sleeps at most while a reset waits for its channel to open again.</summary>
+    internal const int ReopenPollMillis = 100;
 
     /// <summary>
     /// How many request ids it asked for the actor remembers at most, in flight and ended together
