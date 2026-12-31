@@ -1,4 +1,3 @@
-using System.Xml;
 using System.Xml.Serialization;
 
 namespace Oddin.OddsFeedSdk.Internal.Xml;
@@ -15,46 +14,12 @@ internal static class RestDecoder
     {
         ArgumentNullException.ThrowIfNull(body);
         var serializer = Serializer<T>.Instance;
-        try
+        return (T)XmlDecoder.Decode(body, "response", "API response", (reader, root) =>
         {
-            using var stream = new MemoryStream(body, writable: false);
-            var settings = new XmlReaderSettings
-            {
-                DtdProcessing = DtdProcessing.Prohibit,
-                XmlResolver = null,
-            };
-            using var reader = XmlReader.Create(stream, settings);
-            reader.MoveToContent();
-            var root = reader.LocalName;
             if (!serializer.CanDeserialize(reader))
                 throw new DecodeException($"response is not {typeof(T).Name} but {root}");
-            var decoded = serializer.Deserialize(reader);
-            // The serializer stops at the root's end; whatever follows must be well-formed too.
-            while (reader.Read())
-            {
-            }
-
-            if (decoded is null)
-                throw new DecodeException($"nil root element {root}");
-            return (T)decoded;
-        }
-        catch (DecodeException)
-        {
-            throw;
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            throw new DecodeException("response is not a well-formed API response: " + Describe(exception), exception);
-        }
-    }
-
-    private static string Describe(Exception exception)
-    {
-        var cause = exception;
-        while (cause.InnerException is not null)
-            cause = cause.InnerException;
-        var message = cause.Message;
-        return string.IsNullOrEmpty(message) ? cause.GetType().FullName ?? cause.GetType().Name : message;
+            return serializer;
+        });
     }
 
     /// <summary>One serializer per type, created once for the process.</summary>

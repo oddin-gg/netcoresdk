@@ -842,6 +842,26 @@ public class ApiReaderTests
     }
 
     [Fact]
+    public async Task TheTokenIsMaskedInALongReasonWhereverItStands()
+    {
+        // the mask knows only a whole token, so nothing may cut the reason before it
+        await using var api = await FakeRestServer.StartAsync();
+        var settings = RestTestSupport.Settings(api.ApiHost, accessToken: Token);
+        using var transport = RestTestSupport.Transport(settings);
+        var reader = new ApiReader(transport, settings, new LastSuccess());
+        var id = string.Concat(Enumerable.Repeat(Token + "-", 100));
+        api.Respond(
+            RestTestSupport.Route(Producers),
+            new Reply(200, "<producers response_code=\"OK\"><producer id=\"" + id + "\"/></producers>"));
+
+        var failure = await Assert.ThrowsAsync<CommunicationException>(
+            () => reader.GetAsync<producers>(Pool.Catalog, Producers, CancellationToken.None).OrHang("the call"));
+
+        Assert.DoesNotContain(Token[..^1], failure.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(Token[..(Token.Length / 2)], failure.InnerException!.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ATokenThatXmlEscapesIsMaskedInTheResponse()
     {
         const string token = "s3cr3t&tok<en";

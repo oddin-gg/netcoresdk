@@ -1,6 +1,7 @@
 using System.Xml.Schema;
 using System.Xml.Serialization;
 using Oddin.OddsFeedSdk.AMQP.Messages;
+using Oddin.OddsFeedSdk.Internal.Xml;
 using Xunit;
 
 namespace Oddin.OddsFeedSdk.Tests.Xml;
@@ -66,5 +67,56 @@ public class FeedGoldenTest
             .Order(StringComparer.Ordinal)
             .ToList();
         Assert.Equal(Classes.Keys.Order(StringComparer.Ordinal), directories);
+    }
+
+    [Fact]
+    public void EveryFixtureDecodesStrictlyToItsClass()
+    {
+        var decoded = new List<string>();
+        foreach (var (directory, type) in Classes)
+        {
+            var files = XmlFixtures.XmlFiles(Path.Combine(Fixtures, directory));
+            Assert.NotEmpty(files);
+            var serializer = new XmlSerializer(type);
+            foreach (var fixture in files)
+            {
+                var name = directory + "/" + Path.GetFileName(fixture);
+                var body = File.ReadAllBytes(fixture);
+                var unknown = new List<string>();
+                var invalid = new List<string>();
+                using (var stream = new MemoryStream(body))
+                {
+                    var strict = XmlFixtures.Deserialize(stream, serializer, Schema.Value, unknown, invalid);
+                    Assert.True(unknown.Count == 0, name + ": unknown " + string.Join("; ", unknown));
+                    Assert.True(invalid.Count == 0, name + ": invalid " + string.Join("; ", invalid));
+                    Assert.True(type.IsInstanceOfType(strict), name + ": strict decoded to " + strict?.GetType().Name);
+                }
+
+                var lenient = FeedDecoder.Decode(body);
+                Assert.True(type.IsInstanceOfType(lenient), name + ": lenient decoded to " + lenient?.GetType().Name);
+                decoded.Add(name);
+            }
+        }
+
+        Assert.True(decoded.Count > Classes.Count);
+    }
+
+    [Fact]
+    public void AnAliveCarriesItsProducerTimeAndSubscription()
+    {
+        var alive = (alive)FeedDecoder.Decode(File.ReadAllBytes(Path.Combine(Fixtures, "alive/alive.xml")));
+        Assert.Equal(1, alive.product);
+        Assert.Equal(1777832981632L, alive.timestamp);
+        Assert.Equal(1, alive.subscribed);
+    }
+
+    [Fact]
+    public void ASnapshotCompleteCarriesItsRequest()
+    {
+        var complete = (snapshot_complete)FeedDecoder.Decode(
+            File.ReadAllBytes(Path.Combine(Fixtures, "snapshot_complete/snapshot_complete.xml")));
+        Assert.Equal(1, complete.product);
+        Assert.Equal(712L, complete.request_id);
+        Assert.Equal(1777832981632L, complete.timestamp);
     }
 }

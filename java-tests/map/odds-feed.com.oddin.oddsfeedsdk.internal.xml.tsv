@@ -1,4 +1,37 @@
-odds-feed:com.oddin.oddsfeedsdk.internal.xml	part	feed-3
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest#aBodyOverTheLimitIsRefusedBeforeItIsParsed	difference	the size limit is in MessageBody, which refuses a body over the limit before decoding; MessageBodyTests tests both limits
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest#aBodyThatIsNotWellFormedIsRefused	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest#aDocumentMayUseExactlyTheMostDistinctNames	difference	Woodstox's limit on distinct names; .NET's reader seeds its name table
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest#aDocumentMayUseExactlyTheMostNamesWithOneHash	difference	Woodstox's limit on names sharing a hash; .NET's reader seeds its name table
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest#aDocumentThatIsNotAFeedMessageIsRefused	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest#aRequiredEnumAMessageLacksReadsAsAbsentNotAsAValue	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest#aScoreboardFarWiderThanTheSchemasStillDecodes	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest#anAttributeTheClassesDoNotKnowIsSkippedAndOnlyStrictDecodingFailsOnIt	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest#anElementMayCarryTwoHundredFiftySixAttributesAndNoMore	difference	Woodstox's attribute limit; .NET's reader has no limit on attributes and skips unknown ones
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest#anElementTheClassesDoNotKnowIsSkippedAndOnlyStrictDecodingFailsOnIt	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest#anEnumValueThisSdkDoesNotKnowReadsAsUnknownAndKeepsItsNumber	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest#anInternalEntityIsNotExpanded	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest#attributeNamesAndPrefixesAreHeldToTheLengthToo	difference	Woodstox's limit on name length; .NET's reader has no limit on names
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest#attributesAndDeclarationsTogetherAreHeldToTheMostAnElementMayCarry	difference	Woodstox's limit on attributes and namespace declarations; .NET's reader has no such limit
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest#collidingAttributeNamesPrefixesNamespacesAndInstructionsAreRefusedToo	difference	Woodstox's name and attribute limits; .NET's reader skips unknown content and seeds its name table
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest#eachJvmDrawsItsOwnSeedForTheDecodersParser	difference	checks Woodstox's per-JVM hash seed; .NET's reader uses its own name table
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest#everyEnumAccessorReadsWhatTheFixtureCarries	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest#longNamesLongValuesAndNamesSharingAHashAreRefused	difference	Woodstox's limits on name length, value length and names sharing a hash; .NET's reader has none
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest#malformedContentAfterTheMessageIsRefused	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest#manyNamesBuiltToShareAHashAreRefusedQuickly	difference	Woodstox's name table and its limit on names sharing a hash; .NET's reader seeds its name table
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest#movingByTagAndReadingTextThroughTheLimitWorkAsTheInterfaceSays	difference	tests Woodstox's NameLimit wrapper; .NET's reader skips unknown content without recursion
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest#movingByTagOrReadingTextGoesThroughTheLimitToo	difference	tests Woodstox's NameLimit wrapper; .NET's reader skips unknown content without recursion
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest#namesStayWithTheirDocument	difference	checks Woodstox's symbol table per document; .NET's reader seeds its name table
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest#namespaceDeclarationsCountTowardsAnElementsAttributes	difference	Woodstox's attribute limit counts namespace declarations; .NET's reader has no such limit
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest#neitherAnExternalEntityNorAnExternalDtdIsFetched	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest#nestingDeeperThanTheLimitIsRefused	difference	the size limit bounds the work; .NET's reader skips unknown content without recursion and has no depth limit
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest#theDecodersParserSeedsItsTableAndSpreadsNamesSharingOnlyLowBits	difference	checks Woodstox's symbol table seeding; .NET's reader uses its own name table
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest#theEnumAccessorsReadAndWriteTheNumber	difference	the generated classes hold enums as numbers with Specified flags, not as Java enum accessors
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest#theEnumsKeepTheirZeroZeroXContract	difference	the generated classes hold enums as numbers with Specified flags, not as Java enum classes
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest#theParserItselfHoldsAStartTagToItsLimits	difference	Woodstox's own limits on a start tag; .NET's reader has no such limits
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedDecoderTest#woodstoxSeedsItsHashButNamesSharingAStringHashCollideInItWhateverTheSeed	difference	checks Woodstox's symbol table hash and seed; .NET's reader uses its own name table
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedGoldenTest#aSnapshotCompleteCarriesItsRequest	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedGoldenTest#anAliveCarriesItsProducerTimeAndSubscription	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedGoldenTest#everyFixtureDecodesStrictlyToItsClass	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedGoldenTest#everyFixtureDecodesToWhatItSays	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedGoldenTest#everyFixtureDirectoryIsCovered	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestDecoderTest#aBodyOverTheLimitIsRefusedBeforeItIsParsed	difference	the transport refuses a body over its limit before the decoder sees it; ApiClientTests.ASuccessOverTheSizeLimitFailsAtOnceAndAnErrorIsCutShort tests it
@@ -24,3 +57,4 @@ odds-feed:com.oddin.oddsfeedsdk.internal.xml.ShadedJarIT#theJarIsTheAutomaticMod
 odds-feed:com.oddin.oddsfeedsdk.internal.xml.ShadedJarIT#theParserInTheJarStillTellsJaxbItInternsNames	difference	Checks the shaded Java jar and its module name; the .NET package shades nothing.
 odds-feed:com.oddin.oddsfeedsdk.internal.xml.ShadedJarIT#thePublishedPomGivesClientsNoCopyOfTheirOwn	difference	Checks the shaded Java jar and its module name; the .NET package shades nothing.
 odds-feed:com.oddin.oddsfeedsdk.internal.xml.ShadedJarIT#woodstoxIsInsideRelocatedAndRegistersNothing	difference	Checks the shaded Java jar and its module name; the .NET package shades nothing.
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.XmlReaderTest#readsWithWoodstoxWhateverStaxProviderTheApplicationBrings	difference	checks that the Java decoder picks Woodstox; .NET reads with its own XmlReader, which has no provider to choose
