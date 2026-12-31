@@ -440,13 +440,16 @@ public partial class ApiClientTests
             await client.GetReplaySetContent(null);
             await client.GetReplaySetContent(9);
             await client.PostReplayClear(9);
+            await client.PostReplayClear(null);
             await client.PostReplayStop(null);
             await client.PostReplayStart(9);
             await client.PutReplayEvent(Match, 9);
+            await client.PutReplayEvent(Match, null);
             await client.DeleteReplayEvent(Match, null);
             await client.PostEventRecoveryRequest("pre", Match, 1, 9);
             await client.PostEventRecoveryRequest("pre", Match, 2, null);
             await client.PostEventStatefulRecoveryRequest("live", Match, 3, 9);
+            await client.PostEventStatefulRecoveryRequest("live", Match, 7, null);
             await client.PostRecoveryRequest("pre", 4, 9, 0);
             await client.PostRecoveryRequest("pre", 5, 9, 1000);
             await client.PostRecoveryRequest("pre", 6, null, 0);
@@ -458,13 +461,16 @@ public partial class ApiClientTests
                 "/v1/replay",
                 "/v1/replay?node_id=9",
                 "/v1/replay/clear?node_id=9",
+                "/v1/replay/clear",
                 "/v1/replay/stop",
                 "/v1/replay/play?node_id=9",
                 "/v1/replay/events/od:match:1?node_id=9",
                 "/v1/replay/events/od:match:1",
+                "/v1/replay/events/od:match:1",
                 "/v1/pre/odds/events/od:match:1/initiate_request?request_id=1&node_id=9",
                 "/v1/pre/odds/events/od:match:1/initiate_request?request_id=2",
                 "/v1/live/stateful_messages/events/od:match:1/initiate_request?request_id=3&node_id=9",
+                "/v1/live/stateful_messages/events/od:match:1/initiate_request?request_id=7",
                 "/v1/pre/recovery/initiate_request?request_id=4&node_id=9",
                 "/v1/pre/recovery/initiate_request?request_id=5&node_id=9&after=1000",
                 "/v1/pre/recovery/initiate_request?request_id=6",
@@ -481,7 +487,7 @@ public partial class ApiClientTests
 
         Assert.Equal(
             ["/v1/replay/status", "/v1/replay"],
-            api.Requests().Skip(14).Select(request => request.RawTarget));
+            api.Requests().Skip(17).Select(request => request.RawTarget));
     }
 
     [Fact]
@@ -548,8 +554,13 @@ public partial class ApiClientTests
         api.Respond(
             "/v1/sports/en/competitors/od:competitor:3/profile",
             new Reply(200, Fixtures.Read("rest/competitor/competitor_profile.xml")));
-        Assert.NotNull(client.GetCompetitorProfile(new URN("od:competitor:3"), En));
-        Assert.True(last.AtMono > 0);
+        var ofThePart = new LastSuccess();
+        var fresh = new ApiClient(
+            new ApiReader(transport, settings, ofThePart),
+            settings,
+            new ApiResults(NullLoggerFactory.Instance));
+        Assert.NotNull(fresh.GetCompetitorProfile(new URN("od:competitor:3"), En));
+        Assert.True(ofThePart.AtMono > 0);
     }
 
     [Fact]
@@ -618,7 +629,8 @@ public partial class ApiClientTests
                 var failed = call(Client(failureTransport, unreachable));
                 await AdvancePauseAsync(failureClock, 1);
                 await AdvancePauseAsync(failureClock, 2);
-                var failure = await Assert.ThrowsAsync<CommunicationException>(() => failed);
+                var failure = await Assert.ThrowsAsync<CommunicationException>(
+                    () => failed.OrHang("the recovery without an answer"));
                 Assert.Equal((HttpStatusCode)0, failure.ResponseCode);
                 Assert.Contains("Failed to post data", failure.Message, StringComparison.Ordinal);
             }

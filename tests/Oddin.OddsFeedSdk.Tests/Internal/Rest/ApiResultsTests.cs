@@ -337,6 +337,33 @@ public class ApiResultsTests
     }
 
     [Fact]
+    public async Task TheCloseLetsTheWaitingResultsGoWhileAnObserverStillHoldsTheThread()
+    {
+        using var results = new ApiResults(NullLoggerFactory.Instance);
+        var observer = new HeldObserver();
+        var subscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(observer);
+        results.Publish(Result("delivered"));
+        await observer.Entered.OrHang("the held observer");
+
+        var waiting = PublishOne(results);
+        results.Dispose();
+        AssertCollected(waiting, "the result that waited at the close");
+        Assert.False(results.Ended.IsCompleted);
+
+        observer.Release();
+        await results.Ended.OrHang("the stream end");
+        subscription.Dispose();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference PublishOne(ApiResults results)
+    {
+        var result = Result("waiting");
+        Assert.NotEqual(0, results.Publish(result));
+        return new WeakReference(result);
+    }
+
+    [Fact]
     public async Task ASubscriptionDisposedWhileAResultIsDeliveredToAnotherGetsNoOnNext()
     {
         var logs = new RecordingLoggerFactory();
