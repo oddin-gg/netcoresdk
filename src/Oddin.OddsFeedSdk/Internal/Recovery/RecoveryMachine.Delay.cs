@@ -61,13 +61,13 @@ internal sealed partial class RecoveryMachine
     {
         Gap gap = lane.LaneGap!;
         gap.From = Math.Min(gap.From, GapStart(lane.LateFrom));
-        // later (recovery-5): RepeatInto(gap, lane)
+        RepeatInto(gap, lane);
         gap.LateFrom = gap.FromLate ? Math.Min(gap.LateFrom, lane.LateFrom) : lane.LateFrom;
         gap.FromLate = true;
         gap.Asked = gap.Asked.With(lane.LateAsked);
         lane.LateSet = false;
         lane.LateFrom = 0;
-        // later (recovery-5): lane.Repeat = long.MaxValue
+        lane.Repeat = long.MaxValue;
         lane.LateAsked = Starts.None;
         lane.Genuine = false;
     }
@@ -272,14 +272,15 @@ internal sealed partial class RecoveryMachine
         long limit = Millis(_settings.MaxInactivity);
         long silent = SilentFrom(track, lane);
         bool genuine = mono - silent - session.Replayed.Within(silent, mono) > limit;
-        LateFound(track, lane, StartAt(lane, lane.LastAt), HeldAsked(lane), mono, genuine);
+        LateFound(track, lane, StartAt(lane, lane.LastAt), RepeatAt(lane, lane.LastAt), HeldAsked(lane), mono, genuine);
     }
 
     /// <summary>
     /// A live delivery or an alive the session took on its current queue, older than the maximum inactivity when it
     /// was taken, by the producer's clock with its offset fresh, is late (<see cref="Judge"/>). Its start, <paramref name="from"/>, is
     /// where the lane's queue held from before the delivery moved the checkpoint (<see cref="StartAt"/>): what the session
-    /// had finished before it. <paramref name="asked"/> is what the recoveries it may still hold asked from (<see cref="HeldAsked"/>), read at
+    /// had finished before it. <paramref name="repeat"/> is where a gap a recovery completed since the take closed began (<see
+    /// cref="RepeatAt"/>). <paramref name="asked"/> is what the recoveries it may still hold asked from (<see cref="HeldAsked"/>), read at
     /// the same time: the delivery itself may be the one that passes what they owe.
     /// </summary>
     private void ObserveLate(
@@ -289,6 +290,7 @@ internal sealed partial class RecoveryMachine
         long generatedAt,
         Stamp taken,
         long from,
+        long repeat,
         Starts asked)
     {
         if (!OffsetFresh(track, Mono()))
@@ -303,19 +305,21 @@ internal sealed partial class RecoveryMachine
             taken.Wall - generatedAt - OffsetAt(track, taken),
             taken.Mono,
             from,
+            repeat,
             asked);
     }
 
     /// <summary>
     /// What a delivery the session took at <paramref name="at"/>, on the monotonic clock, <paramref name="age"/> old, tells of the lane's
     /// queue. Late, it is a possible start of what the queue may have dropped, <paramref name="from"/>: where the lane's queue
-    /// held from when it was taken. It is genuine when the wait, less the time the session spent on replayed messages in it, is still longer than
+    /// held from when it was taken; and <paramref name="repeat"/>, where a gap a recovery completed since the take closed began.
+    /// It is genuine when the wait, less the time the session spent on replayed messages in it, is still longer than
     /// the limit: the queue was behind on its own. Every replayed message counts, of whichever producer; nothing it is
-    /// judged by is taken back later. <paramref name="from"/> and <paramref name="asked"/> are what the lane held before the
+    /// judged by is taken back later. <paramref name="from"/>, <paramref name="repeat"/> and <paramref name="asked"/> are what the lane held before the
     /// delivery.
     /// </summary>
     private void Judge(
-        SessionState session, Lane lane, Track track, long age, long at, long from, Starts asked)
+        SessionState session, Lane lane, Track track, long age, long at, long from, long repeat, Starts asked)
     {
         long limit = Millis(_settings.MaxInactivity);
         if (age <= limit)
@@ -324,12 +328,13 @@ internal sealed partial class RecoveryMachine
         }
 
         bool genuine = age - session.Replayed.Within(at - age, at) > limit;
-        LateFound(track, lane, from, asked, at, genuine);
+        LateFound(track, lane, from, repeat, asked, at, genuine);
     }
 
     /// <summary>
     /// The lane is late where its queue may have lost messages to a queue length limit: it keeps <paramref name="from"/>, the
-    /// earliest own start while it stays late, or turns late again before it was used; at <paramref name="at"/>, on the monotonic clock; <paramref name="genuine"/>
+    /// earliest own start while it stays late, or turns late again before it was used, and <paramref name="repeat"/>, where a gap
+    /// a completed recovery closed began, to ask from once more; at <paramref name="at"/>, on the monotonic clock; <paramref name="genuine"/>
     /// says the queue was behind on its own (<see cref="Lane.Genuine"/>), and is never taken back. Neither start is
     /// merged into the other. A lane with a gap that only its lateness opened, and that no recovery in flight covers,
     /// takes it back into the late start: a recovery sent into the renewed backlog could be cut from the queue with
@@ -338,26 +343,31 @@ internal sealed partial class RecoveryMachine
     /// to them asks for them again from no later than the earliest still inside the window, as a lost queue's. The
     /// caller reads it with <paramref name="from"/>, before a delivery moves the lane's stamp, which ends what the lane may hold.
     ///
-    /// <para>later (recovery-5): late while a recovery of the producer's own gap is in flight, it repeats from no later than that gap: what
+    /// <para>Late while a recovery of the producer's own gap is in flight, it repeats from no later than that gap: what
     /// the recovery sent may have been dropped, whether the lane is on time again or loses its queue before the
     /// completion. Not a lane whose queue was lost since the request: the recovery sent nothing to the new one.</para>
     /// </summary>
     private static void LateFound(
-        Track track, Lane lane, long from, Starts asked, long at, bool genuine)
+        Track track, Lane lane, long from, long repeat, Starts asked, long at, bool genuine)
     {
         Gap? gap = lane.LaneGap;
         if (gap != null && gap.OnlyLate && !Covered(track, gap))
         {
             from = Math.Min(from, gap.From);
-            // later (recovery-5): repeat = Math.Min(repeat, gap.Repeat)
+            repeat = Math.Min(repeat, gap.Repeat);
             lane.LaneGap = null;
             genuine = true;
             lane.LateAsked = lane.LateAsked.With(gap.Asked);
         }
 
-        // later (recovery-5): repeat from the producer's gap in flight (active != null && ...)
+        Active? active = track.ActiveRecovery;
+        if (active != null && (lane.LaneGap == null || Covered(track, lane.LaneGap)))
+        {
+            repeat = Math.Min(repeat, RepeatStart(track.ProducerGap, active));
+        }
+
         lane.LateFrom = lane.LateSet ? Math.Min(lane.LateFrom, from) : from;
-        // later (recovery-5): lane.Repeat = lane.LateSet ? Math.Min(lane.Repeat, repeat) : repeat
+        lane.Repeat = lane.LateSet ? Math.Min(lane.Repeat, repeat) : repeat;
         lane.LateAsked = lane.LateAsked.With(asked);
         lane.LateSet = true;
         lane.Genuine |= genuine;
@@ -381,7 +391,7 @@ internal sealed partial class RecoveryMachine
         if (gap != null && gap.OnlyLate && !Covered(track, gap))
         {
             // taken back, genuine as it was
-            LateFound(track, lane, gap.From, HeldAsked(lane), at, false);
+            LateFound(track, lane, gap.From, gap.Repeat, HeldAsked(lane), at, false);
         }
     }
 
@@ -423,7 +433,7 @@ internal sealed partial class RecoveryMachine
         long lateFrom = open != null && open.FromLate ? Math.Min(lane.LateFrom, open.LateFrom) : lane.LateFrom;
         // later (recovery-6): netsOwn = open != null && open.PendingReset && open.From <= lane.LateFrom
         Gap gap = OpenGap(track, open, lane.LateFrom);
-        // later (recovery-5): RepeatInto(gap, lane)
+        RepeatInto(gap, lane);
         gap.FromLate = true;
         gap.LateFrom = lateFrom;
         gap.OnlyLate = alone;
@@ -431,7 +441,7 @@ internal sealed partial class RecoveryMachine
         lane.LaneGap = gap;
         lane.LateSet = false;
         lane.LateFrom = 0;
-        // later (recovery-5): lane.Repeat = long.MaxValue
+        lane.Repeat = long.MaxValue;
         lane.LateAsked = Starts.None;
         lane.Genuine = false;
         _log.OnTimeAgain(track.Id);
@@ -446,7 +456,7 @@ internal sealed partial class RecoveryMachine
     {
         lane.LateSet = false;
         lane.LateFrom = 0;
-        // later (recovery-5): lane.Repeat = long.MaxValue
+        lane.Repeat = long.MaxValue;
         lane.LateAsked = Starts.None;
     }
 

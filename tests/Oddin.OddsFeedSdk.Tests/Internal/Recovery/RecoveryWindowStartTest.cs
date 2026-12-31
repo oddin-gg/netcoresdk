@@ -1956,6 +1956,54 @@ public class RecoveryWindowStartTest
     }
 
     /// <summary>
+    /// The producer's own gap is older than the window and the recovery for it is clamped; the API takes the request.
+    /// The client then disables and enables prematch, which opens the session's gap from its disabled start, as old, and
+    /// after the request: the recovery does not cover it. Disabled and enabled once more, the gap is numbered anew. The
+    /// session, silent for so long, was late meanwhile, and what the clamped recovery sent may have been dropped from its
+    /// queue: the recovery completes, and the next one starts where it did, once.
+    /// </summary>
+    [Fact]
+    public void AGapAnEnableNumbersAnewDuringAClampedRecoveryRepeatsWhereThatOneAskedOnceForALateSession()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.Advance(TimeSpan.FromSeconds(10));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        feed.Advance(TimeSpan.FromMinutes(70));
+        feed.Alive(Harness.Pre);
+        var clamped = feed.LastSnapshot(Harness.Pre);
+        // the window's start and the edge's minute
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(feed.Now() - (long)TimeSpan.FromHours(1).TotalMilliseconds + Edge),
+            clamped.After);
+        feed.Accept(clamped);
+        for (int i = 0; i < 2; i++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(1));
+            feed.Producers.SetProducerState(Harness.Pre, false);
+            feed.Advance(TimeSpan.FromSeconds(1));
+            feed.Producers.SetProducerState(Harness.Pre, true);
+        }
+
+        // still in flight
+        Assert.Equal(clamped.RequestId, feed.Machine.InFlightRecovery(Harness.Pre));
+
+        feed.Machine.SnapshotComplete(1, Harness.Pre, clamped.RequestId);
+
+        var again = feed.LastSnapshot(Harness.Pre);
+        // asked for the session's gap
+        Assert.NotEqual(clamped.RequestId, again.RequestId);
+        // where the clamped one asked
+        Assert.Equal(clamped.After, again.After);
+        feed.Complete(again, 1);
+        // settled
+        var point = feed.TimestampForRecovery(Harness.Pre);
+        Assert.NotNull(point);
+        Assert.True(point.Value > clamped.After);
+    }
+
+    /// <summary>
     /// The alive channel: each alive is marked as the alive dispatcher marks it, keeping its offset, and is handed to
     /// the machine on the test's thread, as the actor hands it over.
     /// </summary>

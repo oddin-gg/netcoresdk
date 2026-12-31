@@ -79,12 +79,12 @@ internal sealed partial class RecoveryMachine
             // before the checkpoint moves: what the queue may have lost lies after where it held from before this
             // delivery
             long from = StartAt(lane, taken.Mono);
-            // later (recovery-5): the start to repeat, repeatAt
+            long repeat = RepeatAt(lane, taken.Mono);
             Starts asked = HeldAsked(lane);
             Took(lane, generatedAt, markAt, taken);
             if (current)
             {
-                ObserveLate(session, lane, track, generatedAt, taken, from, asked);
+                ObserveLate(session, lane, track, generatedAt, taken, from, repeat, asked);
                 Sample(session, lane, track, generatedAt, taken);
             }
         }
@@ -139,7 +139,7 @@ internal sealed partial class RecoveryMachine
         Heard(track, id, generatedAt, 0);
         // before the checkpoint moves, as for a message
         long from = StartAt(lane, taken.Mono);
-        // later (recovery-5): the start to repeat, repeatAt
+        long repeat = RepeatAt(lane, taken.Mono);
         Starts asked = HeldAsked(lane);
         if (subscribed)
         {
@@ -148,7 +148,7 @@ internal sealed partial class RecoveryMachine
 
         if (current)
         {
-            ObserveLate(session, lane, track, generatedAt, taken, from, asked);
+            ObserveLate(session, lane, track, generatedAt, taken, from, repeat, asked);
             Sample(session, lane, track, generatedAt, taken);
         }
     }

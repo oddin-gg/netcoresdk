@@ -320,10 +320,16 @@ internal sealed partial class RecoveryMachine
 
     internal void SampleAtClose(
         int id, long producerId, long generatedAt, Stamp taken, long queueEpoch, long requestId)
-        => throw new NotImplementedException();
+    {
+        // later (recovery-8): sampleAtClose, with repeatAt
+        throw new NotImplementedException();
+    }
 
     internal void QuietStartsWithAlive(long producerId, long received, IDictionary<long, long> backTo)
-        => throw new NotImplementedException();
+    {
+        // later (recovery-8): quietStartsWithAlive, with repeatAt
+        throw new NotImplementedException();
+    }
 
     internal void LostAtClose(int id, IDictionary<long, long> backTo) => throw new NotImplementedException();
 
@@ -636,8 +642,12 @@ internal sealed partial class RecoveryMachine
         return lane == null || lane.LaneGap == null ? -1 : lane.LaneGap.From;
     }
 
-    // later (recovery-5)
-    internal long GapRepeat(int id, long producerId) => throw new NotImplementedException();
+    /// <summary>The start the session's gap of the producer asks from once more, epoch millis, or -1 for none.</summary>
+    internal long GapRepeat(int id, long producerId)
+    {
+        Lane? lane = LaneOf(id, producerId);
+        return lane == null || lane.LaneGap == null || lane.LaneGap.Repeat == long.MaxValue ? -1 : lane.LaneGap.Repeat;
+    }
 
     /// <summary>Whether the session's gap of the producer stands for a recovery it discarded; false for no gap.</summary>
     internal bool GapDropped(int id, long producerId)
@@ -657,8 +667,12 @@ internal sealed partial class RecoveryMachine
         return lane == null || !lane.LateSet ? null : lane.LateFrom;
     }
 
-    // later (recovery-5)
-    internal long? LateRepeat(int id, long producerId) => throw new NotImplementedException();
+    /// <summary>The start the session's late lane of the producer asks from once more, epoch millis; null for none.</summary>
+    internal long? LateRepeat(int id, long producerId)
+    {
+        Lane? lane = LaneOf(id, producerId);
+        return lane == null || !lane.LateSet || lane.Repeat == long.MaxValue ? null : lane.Repeat;
+    }
 
     /// <summary>Whether the session's lane of the producer keeps a late start that is genuine: see <see cref="Lane.Genuine"/>.</summary>
     internal bool GenuinelyLate(int id, long producerId)
