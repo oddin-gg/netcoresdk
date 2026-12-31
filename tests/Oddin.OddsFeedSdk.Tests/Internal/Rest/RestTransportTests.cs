@@ -498,31 +498,90 @@ public class RestTransportTests
         }
     }
 
-    [Fact]
-    public async Task TheDeadlinePassesBetweenThePermitAndTheSend()
+    [Theory]
+    [InlineData((int)RestEnd.TimedOut)]
+    [InlineData((int)RestEnd.Cancelled)]
+    [InlineData((int)RestEnd.Closed)]
+    public async Task NothingIsSentWhenTheCallHasToEndBetweenThePermitAndTheSend(int end)
     {
+        var expected = (RestEnd)end;
         var clock = new SilentTimeProvider(Start);
-        clock.OnTimestamp = read =>
-        {
-            if (read == 3)
-                clock.Advance(TimeSpan.FromSeconds(10));
-        };
+        using var cancellation = new CancellationTokenSource();
         var handler = new StubHandler((_, _) => Task.FromResult(EmptyResponse(200)));
         using var transport = RestTestSupport.TransportWith(
             RestTestSupport.Settings("api.invalid", TimeSpan.FromSeconds(10), restConcurrencyLimit: 1),
             handler,
             clock);
+        int? afterThePermit = null;
+        int? lastLook = null;
+        clock.OnTimestamp = read =>
+        {
+            if (read == 4)
+                lastLook = Task.CurrentId;
+            if (read != 3)
+                return;
+            afterThePermit = Task.CurrentId;
+            if (expected == RestEnd.TimedOut)
+                clock.Advance(TimeSpan.FromSeconds(10));
+            else if (expected == RestEnd.Cancelled)
+                cancellation.Cancel();
+            else
+                transport.Dispose();
+        };
 
         var result = await transport
-            .CallAsync(HttpMethod.Get, Pool.Data, "/users/whoami", true, true, CancellationToken.None)
+            .CallAsync(HttpMethod.Get, Pool.Data, "/users/whoami", true, true, cancellation.Token)
             .OrHang("the call");
 
-        Assert.Equal(RestEnd.TimedOut, result.End);
+        Assert.Equal(expected, result.End);
         Assert.Equal(0, result.Status);
         Assert.Null(result.Headers);
         Assert.False(result.Succeeded);
         Assert.Equal(0, handler.Calls);
         Assert.Equal(1, transport.FreePermits(Pool.Data));
+        if (expected != RestEnd.TimedOut)
+            return;
+        // The last look is part of the attempt's own task: a look before that task has a thread would
+        // not see what happens while it waits for one.
+        Assert.NotNull(lastLook);
+        Assert.NotEqual(afterThePermit, lastLook);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACallThatIsCancelledOrTimedOutLeavesNoConnectionBehind(bool cancel)
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        api.Respond(RestTestSupport.Route("/users/whoami"), new Reply(200, string.Empty).NeverComes());
+        api.Respond(RestTestSupport.Route("/descriptions/producers"), new Reply(200, "<producers/>"));
+        var clock = new FakeTimeProvider(Start);
+        using var cancellation = new CancellationTokenSource();
+        using var transport = RestTestSupport.Transport(RestTestSupport.Settings(api.ApiHost, TimeSpan.FromSeconds(10)), clock);
+        try
+        {
+            var silent = transport.CallAsync(HttpMethod.Get, Pool.Producer, "/users/whoami", true, true, cancellation.Token);
+            await api.AwaitRequestAsync("GET", RestTestSupport.Route("/users/whoami"));
+            Assert.Equal(1, api.OpenConnections);
+
+            if (cancel)
+                await cancellation.CancelAsync();
+            else
+                clock.Advance(TimeSpan.FromSeconds(10));
+
+            var result = await silent.OrHang("the silent call");
+            Assert.Equal(cancel ? RestEnd.Cancelled : RestEnd.TimedOut, result.End);
+            // The transport is still open, so only the cancelled request can have closed it.
+            await api.WaitForNoConnectionsAsync().OrHang("the connection to close");
+            var next = await transport
+                .CallAsync(HttpMethod.Get, Pool.Producer, "/descriptions/producers", true, true, CancellationToken.None)
+                .OrHang("the next call");
+            Assert.True(next.Succeeded);
+        }
+        finally
+        {
+            api.ReleaseStalls();
+        }
     }
 
     [Theory]
@@ -614,6 +673,7 @@ public class RestTransportTests
         Assert.Null(result.Headers);
         Assert.False(result.Succeeded);
         Assert.Equal(1, api.Posts);
+        Assert.Equal(1, api.PostsOnAReusedConnection);
     }
 
     [Fact]
@@ -661,6 +721,35 @@ public class RestTransportTests
                 Assert.Null(result.Failure);
             }
         }
+    }
+
+    [Theory]
+    [InlineData(200, 3 * 16384, 3 * 16384)]
+    [InlineData(200, (3 * 16384) + 1, 3 * 16384)]
+    [InlineData(200, 50000, 1000000)]
+    [InlineData(500, 50000, 3 * 16384)]
+    [InlineData(500, 50000, 40000)]
+    public async Task ABodyOfManyReadsComesInOrder(int status, int size, int limit)
+    {
+        // 251 is prime, so no read of a round size begins at the same place of the pattern twice.
+        var bytes = Enumerable.Range(0, size).Select(i => (byte)(i % 251)).ToArray();
+        var handler = new StubHandler((_, _) => Task.FromResult(new HttpResponseMessage((HttpStatusCode)status)
+        {
+            Content = new BytesContent(bytes, contentLength: false),
+        }));
+        using var transport = RestTestSupport.TransportWith(
+            RestTestSupport.Settings("api.invalid"),
+            handler,
+            maxBytes: limit,
+            maxErrorBytes: limit);
+
+        var result = await transport
+            .CallAsync(HttpMethod.Get, Pool.Data, "/users/whoami", false, true, CancellationToken.None)
+            .OrHang("the call");
+
+        Assert.Equal(status, result.Status);
+        Assert.Equal(status == 200 && size <= limit, result.Succeeded);
+        Assert.Equal(bytes.Take(limit), result.Body);
     }
 
     [Fact]
@@ -998,6 +1087,31 @@ public class RestTransportTests
         var result = await transport.CallAsync(HttpMethod.Get, Pool.Catalog, "/users/whoami", true, true, CancellationToken.None);
         Assert.True(result.Succeeded);
         Assert.Equal(TimeSpan.FromMilliseconds(int.MaxValue), clock.DueTime);
+    }
+
+    [Fact]
+    public async Task TheLateResponseOfAnAbandonedAttemptIsDisposed()
+    {
+        var disposed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answer = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handler = new StubHandler((_, _) =>
+        {
+            sent.TrySetResult();
+            return answer.Task;
+        });
+        using var transport = RestTestSupport.TransportWith(RestTestSupport.Settings("api.invalid"), handler);
+        using var cancellation = new CancellationTokenSource();
+
+        var call = transport.CallAsync(HttpMethod.Get, Pool.Catalog, "/users/whoami", true, true, cancellation.Token);
+        await sent.Task.OrHang("the request");
+        await cancellation.CancelAsync();
+        Assert.Equal(RestEnd.Cancelled, (await call.OrHang("the call")).End);
+        Assert.Equal(RestTransport.CatalogPermits, transport.FreePermits(Pool.Catalog));
+
+        answer.SetResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new DisposingContent(disposed) });
+
+        await disposed.Task.OrHang("the late response to be disposed");
     }
 
     [Fact]

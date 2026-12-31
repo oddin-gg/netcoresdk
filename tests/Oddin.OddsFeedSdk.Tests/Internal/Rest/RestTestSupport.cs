@@ -549,6 +549,7 @@ internal sealed class RawRestServer : IAsyncDisposable
     private readonly Task _accepting;
     private readonly List<Task> _handlers = new();
     private int _posts;
+    private int _postsOnAReusedConnection;
 
     internal RawRestServer()
     {
@@ -561,6 +562,8 @@ internal sealed class RawRestServer : IAsyncDisposable
     internal string ApiHost { get; }
 
     internal int Posts => Volatile.Read(ref _posts);
+
+    internal int PostsOnAReusedConnection => Volatile.Read(ref _postsOnAReusedConnection);
 
     public async ValueTask DisposeAsync()
     {
@@ -631,7 +634,11 @@ internal sealed class RawRestServer : IAsyncDisposable
                 await ssl.FlushAsync().ConfigureAwait(false);
                 var second = await ReadHeadersAsync(ssl, buffer).ConfigureAwait(false);
                 if (second is not null && second.StartsWith("POST ", StringComparison.Ordinal))
+                {
                     Interlocked.Increment(ref _posts);
+                    Interlocked.Increment(ref _postsOnAReusedConnection);
+                }
+
                 return;
             }
 
