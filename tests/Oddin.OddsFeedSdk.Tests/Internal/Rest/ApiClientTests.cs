@@ -1,13 +1,17 @@
+using System.Globalization;
 using System.Reflection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using Oddin.OddsFeedSdk.Internal;
+using Oddin.OddsFeedSdk.Internal.Clock;
+using Oddin.OddsFeedSdk.Internal.Recovery;
 using Oddin.OddsFeedSdk.Internal.Rest;
 using Oddin.OddsFeedSdk.TestFakes;
 using Xunit;
 
 namespace Oddin.OddsFeedSdk.Tests.Internal.Rest;
 
-/// <summary>The REST transport against the fake API: the rules one attempt can show.</summary>
+/// <summary>The REST transport against the fake API: what a call sends, repeats and answers.</summary>
 public class ApiClientTests
 {
     private static readonly DateTimeOffset Start = new(2026, 10, 14, 12, 0, 0, TimeSpan.Zero);
@@ -22,6 +26,10 @@ public class ApiClientTests
     private const string MarketDescriptions = "/descriptions/en/markets";
     private const string ReplayStop = "/replay/stop";
     private const string ReplayClear = "/replay/clear";
+    private const string ReplayPlay = "/replay/play";
+    private const string VoidReasons = "/descriptions/void_reasons";
+    private const string NoVoidReasons = "<void_reasons response_code=\"OK\"/>";
+    private const string Refused = "<response response_code=\"FORBIDDEN\"><action>whoami</action><message>token refused</message></response>";
 
     [Fact]
     public async Task EveryCallSaysWhoIsAskingAndWhichSdk()
@@ -29,7 +37,7 @@ public class ApiClientTests
         await using var api = await FakeRestServer.StartAsync();
         using var transport = RestTestSupport.Transport(RestTestSupport.Settings(api.ApiHost));
 
-        var result = await transport.CallAsync(HttpMethod.Get, Pool.Catalog, Whoami, true, CancellationToken.None);
+        var result = await transport.CallAsync(HttpMethod.Get, Pool.Catalog, Whoami, true, true, CancellationToken.None);
         var request = await api.AwaitRequestAsync("GET", RestTestSupport.Route(Whoami));
 
         Assert.True(result.Succeeded);
@@ -62,15 +70,15 @@ public class ApiClientTests
         try
         {
             var summaries = Enumerable.Range(0, 5)
-                .Select(_ => transport.CallAsync(HttpMethod.Get, Pool.Data, Summary, true, CancellationToken.None))
+                .Select(_ => transport.CallAsync(HttpMethod.Get, Pool.Data, Summary, true, true, CancellationToken.None))
                 .ToArray();
             await api.AwaitRequestsAsync("GET", RestTestSupport.Route(Summary), 2);
 
             var recovery = await transport
-                .CallAsync(HttpMethod.Post, Pool.Producer, ProducerRecovery, false, CancellationToken.None)
+                .CallAsync(HttpMethod.Post, Pool.Producer, ProducerRecovery, true, false, CancellationToken.None)
                 .OrHang("the recovery request");
             var catalog = await transport
-                .CallAsync(HttpMethod.Get, Pool.Catalog, MarketDescriptions, true, CancellationToken.None)
+                .CallAsync(HttpMethod.Get, Pool.Catalog, MarketDescriptions, true, true, CancellationToken.None)
                 .OrHang("the catalog request");
 
             Assert.True(recovery.Succeeded);
@@ -102,11 +110,11 @@ public class ApiClientTests
             clock);
         try
         {
-            var first = transport.CallAsync(HttpMethod.Get, Pool.Producer, Whoami, true, CancellationToken.None);
-            var second = transport.CallAsync(HttpMethod.Get, Pool.Producer, Whoami, true, CancellationToken.None);
+            var first = transport.CallAsync(HttpMethod.Get, Pool.Producer, Whoami, true, true, CancellationToken.None);
+            var second = transport.CallAsync(HttpMethod.Get, Pool.Producer, Whoami, true, true, CancellationToken.None);
             await api.AwaitRequestsAsync("GET", RestTestSupport.Route(Whoami), 2);
 
-            var third = transport.CallAsync(HttpMethod.Get, Pool.Producer, Producers, true, CancellationToken.None);
+            var third = transport.CallAsync(HttpMethod.Get, Pool.Producer, Producers, true, true, CancellationToken.None);
             clock.Advance(TimeSpan.FromSeconds(10));
 
             var result = await third.OrHang("the third call");
@@ -144,10 +152,10 @@ public class ApiClientTests
             clock);
         try
         {
-            var first = transport.CallAsync(HttpMethod.Get, Pool.Data, Whoami, true, CancellationToken.None);
+            var first = transport.CallAsync(HttpMethod.Get, Pool.Data, Whoami, true, true, CancellationToken.None);
             await api.AwaitRequestAsync("GET", RestTestSupport.Route(Whoami));
 
-            var second = transport.CallAsync(HttpMethod.Get, Pool.Data, Summary, true, CancellationToken.None);
+            var second = transport.CallAsync(HttpMethod.Get, Pool.Data, Summary, true, true, CancellationToken.None);
             Assert.Equal(0, transport.FreePermits(Pool.Data));
             clock.Advance(TimeSpan.FromSeconds(4));
             Assert.False(second.IsCompleted);
@@ -190,16 +198,16 @@ public class ApiClientTests
         try
         {
             var events = Enumerable.Range(0, 6)
-                .Select(_ => transport.CallAsync(HttpMethod.Post, Pool.Recovery, EventRecovery, false, CancellationToken.None))
+                .Select(_ => transport.CallAsync(HttpMethod.Post, Pool.Recovery, EventRecovery, true, false, CancellationToken.None))
                 .ToArray();
             await api.AwaitRequestsAsync("POST", RestTestSupport.Route(EventRecovery), 2);
 
             var producerCalls = new[]
             {
-                transport.CallAsync(HttpMethod.Post, Pool.Producer, ProducerRecovery, false, CancellationToken.None),
-                transport.CallAsync(HttpMethod.Post, Pool.Producer, LiveRecovery, false, CancellationToken.None),
-                transport.CallAsync(HttpMethod.Get, Pool.Producer, Whoami, true, CancellationToken.None),
-                transport.CallAsync(HttpMethod.Get, Pool.Producer, Producers, true, CancellationToken.None),
+                transport.CallAsync(HttpMethod.Post, Pool.Producer, ProducerRecovery, true, false, CancellationToken.None),
+                transport.CallAsync(HttpMethod.Post, Pool.Producer, LiveRecovery, true, false, CancellationToken.None),
+                transport.CallAsync(HttpMethod.Get, Pool.Producer, Whoami, true, true, CancellationToken.None),
+                transport.CallAsync(HttpMethod.Get, Pool.Producer, Producers, true, true, CancellationToken.None),
             };
             foreach (var call in producerCalls)
                 Assert.True((await call.OrHang("a producer call")).Succeeded);
@@ -229,19 +237,19 @@ public class ApiClientTests
             RestTestSupport.Settings(api.ApiHost, TimeSpan.FromSeconds(20)));
         try
         {
-            var pre = transport.CallAsync(HttpMethod.Post, Pool.Producer, ProducerRecovery, false, CancellationToken.None);
-            var live = transport.CallAsync(HttpMethod.Post, Pool.Producer, LiveRecovery, false, CancellationToken.None);
+            var pre = transport.CallAsync(HttpMethod.Post, Pool.Producer, ProducerRecovery, true, false, CancellationToken.None);
+            var live = transport.CallAsync(HttpMethod.Post, Pool.Producer, LiveRecovery, true, false, CancellationToken.None);
             await api.AwaitRequestAsync("POST", RestTestSupport.Route(ProducerRecovery));
             await api.AwaitRequestAsync("POST", RestTestSupport.Route(LiveRecovery));
 
-            var whoami = transport.CallAsync(HttpMethod.Get, Pool.Producer, Whoami, true, CancellationToken.None);
-            var producers = transport.CallAsync(HttpMethod.Get, Pool.Producer, Producers, true, CancellationToken.None);
+            var whoami = transport.CallAsync(HttpMethod.Get, Pool.Producer, Whoami, true, true, CancellationToken.None);
+            var producers = transport.CallAsync(HttpMethod.Get, Pool.Producer, Producers, true, true, CancellationToken.None);
 
             var eventOdds = await transport
-                .CallAsync(HttpMethod.Post, Pool.Recovery, EventRecovery, false, CancellationToken.None)
+                .CallAsync(HttpMethod.Post, Pool.Recovery, EventRecovery, true, false, CancellationToken.None)
                 .OrHang("the event odds recovery");
             var eventStateful = await transport
-                .CallAsync(HttpMethod.Post, Pool.Recovery, StatefulRecovery, false, CancellationToken.None)
+                .CallAsync(HttpMethod.Post, Pool.Recovery, StatefulRecovery, true, false, CancellationToken.None)
                 .OrHang("the event stateful recovery");
             Assert.True(eventOdds.Succeeded);
             Assert.True(eventStateful.Succeeded);
@@ -256,10 +264,10 @@ public class ApiClientTests
             Assert.True((await producers.OrHang("the producer list")).Succeeded);
 
             Assert.True((await transport
-                .CallAsync(HttpMethod.Get, Pool.Producer, Whoami, true, CancellationToken.None)
+                .CallAsync(HttpMethod.Get, Pool.Producer, Whoami, true, true, CancellationToken.None)
                 .OrHang("whoami again")).Succeeded);
             Assert.True((await transport
-                .CallAsync(HttpMethod.Post, Pool.Producer, ProducerRecovery, false, CancellationToken.None)
+                .CallAsync(HttpMethod.Post, Pool.Producer, ProducerRecovery, true, false, CancellationToken.None)
                 .OrHang("a recovery again")).Succeeded);
         }
         finally
@@ -282,12 +290,12 @@ public class ApiClientTests
         try
         {
             var events = Enumerable.Range(0, 4)
-                .Select(_ => transport.CallAsync(HttpMethod.Post, Pool.Recovery, EventRecovery, false, CancellationToken.None))
+                .Select(_ => transport.CallAsync(HttpMethod.Post, Pool.Recovery, EventRecovery, true, false, CancellationToken.None))
                 .ToArray();
             await api.AwaitRequestsAsync("POST", RestTestSupport.Route(EventRecovery), 2);
 
-            var pre = transport.CallAsync(HttpMethod.Post, Pool.Producer, ProducerRecovery, false, CancellationToken.None);
-            var live = transport.CallAsync(HttpMethod.Post, Pool.Producer, LiveRecovery, false, CancellationToken.None);
+            var pre = transport.CallAsync(HttpMethod.Post, Pool.Producer, ProducerRecovery, true, false, CancellationToken.None);
+            var live = transport.CallAsync(HttpMethod.Post, Pool.Producer, LiveRecovery, true, false, CancellationToken.None);
             await api.AwaitRequestAsync("POST", RestTestSupport.Route(ProducerRecovery));
             await api.AwaitRequestAsync("POST", RestTestSupport.Route(LiveRecovery));
             Assert.Equal(2, api.Requests().Count(r => r.Method == "POST" && r.Path == RestTestSupport.Route(EventRecovery)));
@@ -319,7 +327,7 @@ public class ApiClientTests
             clock);
         try
         {
-            var call = transport.CallAsync(HttpMethod.Get, Pool.Data, Summary, true, CancellationToken.None);
+            var call = transport.CallAsync(HttpMethod.Get, Pool.Data, Summary, true, true, CancellationToken.None);
             await api.AwaitRequestAsync("GET", RestTestSupport.Route(Summary));
             await handler.WaitForBodyReadsAsync(1).OrHang("the body read");
 
@@ -348,7 +356,7 @@ public class ApiClientTests
             RestTestSupport.Route(Whoami),
             new Reply(302, string.Empty).WithHeader("Location", $"https://{elsewhere.ApiHost}{RestTestSupport.Route(Whoami)}"));
 
-        var result = await transport.CallAsync(HttpMethod.Get, Pool.Catalog, Whoami, true, CancellationToken.None);
+        var result = await transport.CallAsync(HttpMethod.Get, Pool.Catalog, Whoami, true, true, CancellationToken.None);
 
         Assert.Equal(302, result.Status);
         Assert.Equal(RestEnd.Answered, result.End);
@@ -371,7 +379,7 @@ public class ApiClientTests
         {
             api.Respond(RestTestSupport.Route(ProducerRecovery), new Reply(202, "<accepted/>").CutOffMidBody());
             var cut = await transport
-                .CallAsync(HttpMethod.Post, Pool.Producer, ProducerRecovery, false, CancellationToken.None)
+                .CallAsync(HttpMethod.Post, Pool.Producer, ProducerRecovery, true, false, CancellationToken.None)
                 .OrHang("the cut-off answer");
             Assert.Equal(RestEnd.Answered, cut.End);
             Assert.Equal(202, cut.Status);
@@ -380,7 +388,7 @@ public class ApiClientTests
             Assert.NotEmpty(cut.Body);
 
             api.Respond(RestTestSupport.Route(ProducerRecovery), new Reply(202, "<accepted/>").StallingMidBody());
-            var stalled = transport.CallAsync(HttpMethod.Post, Pool.Producer, ProducerRecovery, false, CancellationToken.None);
+            var stalled = transport.CallAsync(HttpMethod.Post, Pool.Producer, ProducerRecovery, true, false, CancellationToken.None);
             await api.AwaitRequestsAsync("POST", RestTestSupport.Route(ProducerRecovery), 2);
             await handler.WaitForBodyReadsAsync(2).OrHang("the second body read");
             clock.Advance(TimeSpan.FromSeconds(10));
@@ -409,7 +417,7 @@ public class ApiClientTests
         var big = "<accepted>" + new string(' ', 5000) + "</accepted>";
 
         api.Respond(RestTestSupport.Route(ReplayStop), new Reply(202, big));
-        var stop = await transport.CallAsync(HttpMethod.Post, Pool.Data, ReplayStop, false, CancellationToken.None);
+        var stop = await transport.CallAsync(HttpMethod.Post, Pool.Data, ReplayStop, false, false, CancellationToken.None);
         Assert.True(stop.Succeeded);
         Assert.Equal(202, stop.Status);
         Assert.Equal(1, api.Requests().Count(r => r.Method == "POST" && r.Path == RestTestSupport.Route(ReplayStop)));
@@ -419,6 +427,7 @@ public class ApiClientTests
             HttpMethod.Put,
             Pool.Data,
             "/replay/events/od:match:1",
+            false,
             false,
             CancellationToken.None);
         Assert.True(put.Succeeded);
@@ -430,6 +439,7 @@ public class ApiClientTests
             HttpMethod.Post,
             Pool.Producer,
             ProducerRecovery,
+            true,
             false,
             CancellationToken.None);
         Assert.True(recovery.Succeeded);
@@ -437,16 +447,16 @@ public class ApiClientTests
         Assert.Equal(1, api.Requests().Count(r => r.Method == "POST" && r.Path == RestTestSupport.Route(ProducerRecovery)));
 
         api.Respond(RestTestSupport.Route(Whoami), new Reply(200, big));
-        var whoami = await transport.CallAsync(HttpMethod.Get, Pool.Catalog, Whoami, true, CancellationToken.None);
+        var whoami = await transport.CallAsync(HttpMethod.Get, Pool.Catalog, Whoami, true, true, CancellationToken.None);
         Assert.False(whoami.Succeeded);
         Assert.Equal(200, whoami.Status);
         Assert.Equal(RestEnd.Answered, whoami.End);
-        var tooLarge = Assert.IsType<IOException>(whoami.Failure);
+        var tooLarge = Assert.IsAssignableFrom<IOException>(whoami.Failure);
         Assert.Contains("the answer is over 50 bytes", tooLarge.Message, StringComparison.Ordinal);
         Assert.Equal(1, api.Requests().Count(r => r.Method == "GET" && r.Path == RestTestSupport.Route(Whoami)));
 
         api.Respond(RestTestSupport.Route(ReplayClear), new Reply(500, big));
-        var clear = await transport.CallAsync(HttpMethod.Post, Pool.Data, ReplayClear, false, CancellationToken.None);
+        var clear = await transport.CallAsync(HttpMethod.Post, Pool.Data, ReplayClear, false, false, CancellationToken.None);
         Assert.Equal(500, clear.Status);
         Assert.Equal(RestEnd.Answered, clear.End);
         Assert.False(clear.Succeeded);
@@ -464,7 +474,7 @@ public class ApiClientTests
             RestTestSupport.Settings(api.ApiHost, TimeSpan.Zero),
             clock);
 
-        var result = await transport.CallAsync(HttpMethod.Get, Pool.Producer, Producers, true, CancellationToken.None);
+        var result = await transport.CallAsync(HttpMethod.Get, Pool.Producer, Producers, true, true, CancellationToken.None);
 
         Assert.Equal(RestEnd.TimedOut, result.End);
         Assert.Equal(0, result.Status);
@@ -500,13 +510,13 @@ public class ApiClientTests
         try
         {
             var started = clock.GetUtcNow();
-            var first = transport.CallAsync(HttpMethod.Get, Pool.Data, Summary, true, CancellationToken.None);
+            var first = transport.CallAsync(HttpMethod.Get, Pool.Data, Summary, true, true, CancellationToken.None);
             await api.AwaitRequestAsync("GET", RestTestSupport.Route(Summary));
             await handler.WaitForBodyReadsAsync(1).OrHang("the body read");
             Assert.Equal(0, transport.FreePermits(Pool.Data));
 
             clock.Advance(TimeSpan.FromSeconds(1));
-            var second = transport.CallAsync(HttpMethod.Get, Pool.Data, other, true, CancellationToken.None);
+            var second = transport.CallAsync(HttpMethod.Get, Pool.Data, other, true, true, CancellationToken.None);
             clock.Advance(TimeSpan.FromSeconds(1));
 
             var firstResult = await first.OrHang("the stalled call");
@@ -554,13 +564,13 @@ public class ApiClientTests
         try
         {
             var started = clock.GetUtcNow();
-            var first = transport.CallAsync(HttpMethod.Post, Pool.Data, ReplayStop, false, CancellationToken.None);
+            var first = transport.CallAsync(HttpMethod.Post, Pool.Data, ReplayStop, false, false, CancellationToken.None);
             await api.AwaitRequestAsync("POST", RestTestSupport.Route(ReplayStop));
             await handler.WaitForBodyReadsAsync(1).OrHang("the body read");
             Assert.Equal(0, transport.FreePermits(Pool.Data));
 
             clock.Advance(TimeSpan.FromSeconds(1));
-            var second = transport.CallAsync(HttpMethod.Get, Pool.Data, other, true, CancellationToken.None);
+            var second = transport.CallAsync(HttpMethod.Get, Pool.Data, other, true, true, CancellationToken.None);
             clock.Advance(TimeSpan.FromSeconds(1));
 
             var firstResult = await first.OrHang("the stalled control");
@@ -590,12 +600,15 @@ public class ApiClientTests
         var transport = RestTestSupport.Transport(RestTestSupport.Settings(api.ApiHost), clock);
         transport.Dispose();
 
-        var result = await transport.CallAsync(HttpMethod.Get, Pool.Catalog, Whoami, true, CancellationToken.None);
+        var result = await transport.CallAsync(HttpMethod.Get, Pool.Catalog, Whoami, true, true, CancellationToken.None);
 
         Assert.Equal(RestEnd.Closed, result.End);
         Assert.Equal(0, result.Status);
         Assert.Null(result.Headers);
         Assert.False(result.Succeeded);
+        Assert.Equal(0, result.AtMono);
+        Assert.Equal(0, result.Attempts);
+        Assert.Null(result.RetryAfter);
         Assert.Null(clock.DueTime);
         Assert.Empty(api.Requests());
     }
@@ -607,8 +620,8 @@ public class ApiClientTests
         await CloseWithRequestsOnTheWire(
             api,
             [RestTestSupport.Route(ReplayStop)],
-            [transport => transport.CallAsync(HttpMethod.Post, Pool.Data, ReplayStop, false, CancellationToken.None)],
-            transport => transport.CallAsync(HttpMethod.Post, Pool.Data, ReplayClear, false, CancellationToken.None));
+            [transport => transport.CallAsync(HttpMethod.Post, Pool.Data, ReplayStop, false, false, CancellationToken.None)],
+            transport => transport.CallAsync(HttpMethod.Post, Pool.Data, ReplayClear, false, false, CancellationToken.None));
     }
 
     [Fact]
@@ -619,10 +632,794 @@ public class ApiClientTests
             api,
             [RestTestSupport.Route(ProducerRecovery), RestTestSupport.Route(LiveRecovery)],
             [
-                transport => transport.CallAsync(HttpMethod.Post, Pool.Producer, ProducerRecovery, false, CancellationToken.None),
-                transport => transport.CallAsync(HttpMethod.Post, Pool.Producer, LiveRecovery, false, CancellationToken.None),
+                transport => transport.CallAsync(HttpMethod.Post, Pool.Producer, ProducerRecovery, true, false, CancellationToken.None),
+                transport => transport.CallAsync(HttpMethod.Post, Pool.Producer, LiveRecovery, true, false, CancellationToken.None),
             ],
-            transport => transport.CallAsync(HttpMethod.Post, Pool.Producer, ProducerRecovery, false, CancellationToken.None));
+            transport => transport.CallAsync(HttpMethod.Post, Pool.Producer, ProducerRecovery, true, false, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task ADateInThePastLeavesTheBackoffAlone()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        api.Respond(
+            RestTestSupport.Route(Whoami),
+            new Reply(429, string.Empty).WithHeader("Retry-After", "Sun, 06 Nov 1994 08:49:37 GMT"),
+            new Reply(200, Fixtures.Read("rest/whoami/bookmaker_details.xml")));
+        var clock = new TimerCountingClock(Start);
+        using var transport = RestTestSupport.Transport(
+            RestTestSupport.Settings(api.ApiHost, TimeSpan.FromSeconds(5)),
+            clock);
+
+        var call = transport.CallAsync(HttpMethod.Get, Pool.Producer, Whoami, true, true, CancellationToken.None);
+        await api.AwaitRequestAsync("GET", RestTestSupport.Route(Whoami));
+        var pause = await clock.WaitForTimerAsync(1).OrHang("the pause");
+        Assert.InRange(pause.TotalMilliseconds, 350, 650);
+        clock.Advance(pause);
+        var result = await call.OrHang("the call");
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(2, api.Requests().Count);
+    }
+
+    [Fact]
+    public async Task AFailedConnectionIsRetriedForReadsAndRecoveryButNotForReplayControl()
+    {
+        var handler = new StubHandler((_, _) =>
+            Task.FromException<HttpResponseMessage>(new HttpRequestException("connection refused")));
+        var clock = new TimerCountingClock(Start);
+        var settings = RestTestSupport.Settings("api.invalid", TimeSpan.FromSeconds(5));
+        using var transport = RestTestSupport.TransportWith(settings, handler, clock);
+
+        var read = transport.CallAsync(HttpMethod.Get, Pool.Producer, Whoami, true, true, CancellationToken.None);
+        await AdvancePauseAsync(clock, 1);
+        await AdvancePauseAsync(clock, 2);
+        var readResult = await read.OrHang("the read");
+        Assert.Equal(RestEnd.NoAnswer, readResult.End);
+        Assert.Equal(3, readResult.Attempts);
+        Assert.Equal(3, handler.Calls);
+
+        var recovery = transport
+            .CallAsync(HttpMethod.Post, Pool.Producer, ProducerRecovery, true, false, CancellationToken.None);
+        await AdvancePauseAsync(clock, 4);
+        await AdvancePauseAsync(clock, 5);
+        Assert.Equal(RestEnd.NoAnswer, (await recovery.OrHang("the recovery")).End);
+        Assert.Equal(6, handler.Calls);
+
+        var replay = await transport
+            .CallAsync(HttpMethod.Post, Pool.Data, ReplayPlay, false, false, CancellationToken.None)
+            .OrHang("the replay control");
+        Assert.Equal(RestEnd.NoAnswer, replay.End);
+        Assert.NotNull(replay.Failure);
+        Assert.Equal(1, replay.Attempts);
+        Assert.Equal(7, handler.Calls);
+    }
+
+    [Fact]
+    public async Task APermitIsFreeWhileAFailedCallWaitsToTryAgain()
+    {
+        var handler = new StubHandler((_, _) =>
+            Task.FromException<HttpResponseMessage>(new HttpRequestException("connection refused")));
+        var clock = new TimerCountingClock(Start);
+        var settings = RestTestSupport.Settings("api.invalid", TimeSpan.FromSeconds(5), restConcurrencyLimit: 1);
+        using var transport = RestTestSupport.TransportWith(settings, handler, clock);
+
+        var retrying = transport.CallAsync(HttpMethod.Get, Pool.Data, Summary, true, true, CancellationToken.None);
+        var firstPause = await clock.WaitForTimerAsync(1).OrHang("the pause");
+        Assert.Equal(1, transport.FreePermits(Pool.Data));
+
+        var replay = await transport
+            .CallAsync(HttpMethod.Post, Pool.Data, ReplayStop, false, false, CancellationToken.None)
+            .OrHang("the replay control");
+        Assert.Equal(RestEnd.NoAnswer, replay.End);
+        Assert.Equal(1, replay.Attempts);
+
+        clock.Advance(firstPause);
+        await AdvancePauseAsync(clock, 3);
+        var result = await retrying.OrHang("the retrying call");
+        Assert.Equal(3, result.Attempts);
+        Assert.False(result.Succeeded);
+        Assert.Equal(4, handler.Calls);
+    }
+
+    [Fact]
+    public async Task AReadGivesUpAfterThreeAttempts()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        api.Respond(RestTestSupport.Route(Whoami), new Reply(500, string.Empty));
+        var clock = new TimerCountingClock(Start);
+        using var transport = RestTestSupport.Transport(
+            RestTestSupport.Settings(api.ApiHost, TimeSpan.FromSeconds(5)),
+            clock);
+
+        var call = transport.CallAsync(HttpMethod.Get, Pool.Producer, Whoami, true, true, CancellationToken.None);
+        await AdvancePauseAsync(clock, 1);
+        await AdvancePauseAsync(clock, 2);
+        var result = await call.OrHang("the call");
+
+        Assert.Equal(RestEnd.Answered, result.End);
+        Assert.Equal(500, result.Status);
+        Assert.Null(result.Failure);
+        Assert.Equal(3, result.Attempts);
+        Assert.Contains("gave up after 3 attempts", result.Why, StringComparison.Ordinal);
+        Assert.Equal(3, api.Requests().Count);
+    }
+
+    [Fact]
+    public async Task AReadIsRetriedAfterAServerErrorAndControlIsNot()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        api.Respond(
+            RestTestSupport.Route(Whoami),
+            new Reply(503, string.Empty),
+            new Reply(502, string.Empty),
+            new Reply(200, Fixtures.Read("rest/whoami/bookmaker_details.xml")));
+        var clock = new TimerCountingClock(Start);
+        var settings = RestTestSupport.Settings(api.ApiHost, TimeSpan.FromSeconds(5));
+        using var transport = RestTestSupport.Transport(settings, clock);
+
+        var read = transport.CallAsync(HttpMethod.Get, Pool.Producer, Whoami, true, true, CancellationToken.None);
+        await AdvancePauseAsync(clock, 1);
+        await AdvancePauseAsync(clock, 2);
+        Assert.True((await read.OrHang("the read")).Succeeded);
+        Assert.Equal(3, api.Requests().Count(r => r.Path == RestTestSupport.Route(Whoami)));
+
+        api.Respond(RestTestSupport.Route(ReplayPlay), new Reply(503, string.Empty), new Reply(202, string.Empty));
+        var replay = await transport
+            .CallAsync(HttpMethod.Post, Pool.Data, ReplayPlay, false, false, CancellationToken.None)
+            .OrHang("the replay control");
+        Assert.Equal(RestEnd.Answered, replay.End);
+        Assert.Equal(503, replay.Status);
+        Assert.Equal(1, replay.Attempts);
+        Assert.Single(api.Requests(), r => r.Path == RestTestSupport.Route(ReplayPlay));
+
+        api.Respond(RestTestSupport.Route(ProducerRecovery), new Reply(500, string.Empty), new Reply(202, string.Empty));
+        var recovery = transport
+            .CallAsync(HttpMethod.Post, Pool.Producer, ProducerRecovery, true, false, CancellationToken.None);
+        await AdvancePauseAsync(clock, 5);
+        Assert.True((await recovery.OrHang("the recovery")).Succeeded);
+        Assert.Equal(2, api.Requests().Count(r => r.Path == RestTestSupport.Route(ProducerRecovery)));
+    }
+
+    [Fact]
+    public async Task ASuccessOverTheSizeLimitFailsAtOnceAndAnErrorIsCutShort()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        var padded = Fixtures.Read("rest/whoami/bookmaker_details.xml") + new string(' ', 100_000);
+        var size = System.Text.Encoding.UTF8.GetByteCount(padded);
+        api.Respond(RestTestSupport.Route(Whoami), new Reply(200, padded));
+        var settings = RestTestSupport.Settings(api.ApiHost);
+        using (var exact = RestTestSupport.Transport(settings, maxBytes: size, maxErrorBytes: 50))
+        {
+            var ok = await exact.CallAsync(HttpMethod.Get, Pool.Producer, Whoami, true, true, CancellationToken.None);
+            Assert.True(ok.Succeeded);
+        }
+
+        using (var tight = RestTestSupport.Transport(settings, maxBytes: size - 1, maxErrorBytes: 50))
+        {
+            var over = await tight.CallAsync(HttpMethod.Get, Pool.Producer, Whoami, true, true, CancellationToken.None);
+            Assert.False(over.Succeeded);
+            Assert.Equal(200, over.Status);
+            Assert.Equal(1, over.Attempts);
+            var tooLarge = Assert.IsAssignableFrom<IOException>(over.Failure);
+            Assert.Contains($"the answer is over {size - 1} bytes", tooLarge.Message, StringComparison.Ordinal);
+            Assert.Equal(2, api.Requests().Count(r => r.Path == RestTestSupport.Route(Whoami)));
+
+            api.Respond(RestTestSupport.Route(Producers), new Reply(200, Fixtures.Read("rest/producers/producers.xml")));
+            var producers = await tight
+                .CallAsync(HttpMethod.Get, Pool.Producer, Producers, true, true, CancellationToken.None)
+                .OrHang("the producer list");
+            Assert.True(producers.Succeeded);
+
+            api.Respond(
+                RestTestSupport.Route(Whoami),
+                new Reply(403, Refused + new string(' ', 1_000)).StallingMidBody());
+            try
+            {
+                var refused = await tight
+                    .CallAsync(HttpMethod.Get, Pool.Producer, Whoami, true, true, CancellationToken.None)
+                    .OrHang("the refused call");
+                Assert.Equal(403, refused.Status);
+                Assert.Equal(RestEnd.Answered, refused.End);
+                Assert.False(refused.Succeeded);
+                Assert.Null(refused.Failure);
+                Assert.Equal(50, refused.Body.Length);
+                Assert.Equal(1, refused.Attempts);
+                Assert.Contains("answered 403", refused.Why, StringComparison.Ordinal);
+            }
+            finally
+            {
+                api.ReleaseStalls();
+            }
+        }
+    }
+
+    [Fact]
+    public async Task ASuccessWhoseBodyBreaksOffIsReadAgainUnlessItWasControl()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        var summary = Fixtures.Read("rest/match_summary/match_summary.xml");
+        api.Respond(
+            RestTestSupport.Route(Summary),
+            new Reply(200, summary).CutOffMidBody(),
+            new Reply(200, summary));
+        var clock = new TimerCountingClock(Start);
+        using var transport = RestTestSupport.Transport(
+            RestTestSupport.Settings(api.ApiHost, TimeSpan.FromSeconds(5)),
+            clock);
+
+        var read = transport.CallAsync(HttpMethod.Get, Pool.Data, Summary, true, true, CancellationToken.None);
+        await AdvancePauseAsync(clock, 1);
+        Assert.True((await read.OrHang("the summary")).Succeeded);
+        Assert.Equal(2, api.Requests().Count(r => r.Path == RestTestSupport.Route(Summary)));
+
+        api.Respond(RestTestSupport.Route(ReplayClear), new Reply(202, "<accepted/>").CutOffMidBody());
+        var clear = await transport
+            .CallAsync(HttpMethod.Post, Pool.Data, ReplayClear, false, false, CancellationToken.None)
+            .OrHang("the replay clear");
+        Assert.True(clear.Succeeded);
+        Assert.Equal(202, clear.Status);
+        Assert.Null(clear.Failure);
+        Assert.Single(api.Requests(), r => r.Path == RestTestSupport.Route(ReplayClear));
+
+        var always = "/sports/en/sport_events/od:match:2/summary";
+        api.Respond(RestTestSupport.Route(always), new Reply(200, summary).CutOffMidBody());
+        var broken = transport.CallAsync(HttpMethod.Get, Pool.Data, always, true, true, CancellationToken.None);
+        await AdvancePauseAsync(clock, 4);
+        await AdvancePauseAsync(clock, 5);
+        var result = await broken.OrHang("the broken summary");
+        Assert.False(result.Succeeded);
+        Assert.Equal(200, result.Status);
+        Assert.Equal(RestEnd.Answered, result.End);
+        Assert.IsAssignableFrom<IOException>(result.Failure);
+        Assert.Equal(3, result.Attempts);
+        Assert.Equal(3, api.Requests().Count(r => r.Path == RestTestSupport.Route(always)));
+    }
+
+    [Fact]
+    public async Task ABodyThatStallsIsStillJudgedByItsStatus()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        api.Respond(RestTestSupport.Route(Whoami), new Reply(403, Refused).StallingMidBody());
+        api.Respond(RestTestSupport.Route(ReplayStop), new Reply(202, "<accepted/>").StallingMidBody());
+        var clock = new FakeTimeProvider(Start);
+        var handler = new SignalingHandler(RestTestSupport.FakeHandler());
+        using var transport = RestTestSupport.TransportWith(
+            RestTestSupport.Settings(api.ApiHost, TimeSpan.FromMilliseconds(800)),
+            handler,
+            clock);
+        try
+        {
+            var call = transport.CallAsync(HttpMethod.Get, Pool.Producer, Whoami, true, true, CancellationToken.None);
+            await api.AwaitRequestAsync("GET", RestTestSupport.Route(Whoami));
+            await handler.WaitForBodyReadsAsync(1).OrHang("the body read");
+            clock.Advance(TimeSpan.FromMilliseconds(800));
+            var refused = await call.OrHang("the refused call");
+            Assert.Equal(403, refused.Status);
+            Assert.Equal(RestEnd.TimedOut, refused.End);
+            Assert.False(refused.Succeeded);
+            Assert.Equal(1, refused.Attempts);
+            Assert.Single(api.Requests(), r => r.Path == RestTestSupport.Route(Whoami));
+
+            var stop = transport.CallAsync(HttpMethod.Post, Pool.Data, ReplayStop, false, false, CancellationToken.None);
+            await api.AwaitRequestAsync("POST", RestTestSupport.Route(ReplayStop));
+            await handler.WaitForBodyReadsAsync(2).OrHang("the second body read");
+            clock.Advance(TimeSpan.FromMilliseconds(800));
+            var stopped = await stop.OrHang("the replay stop");
+            Assert.Equal(202, stopped.Status);
+            Assert.True(stopped.Succeeded);
+            Assert.Null(stopped.Failure);
+            Assert.Equal(RestEnd.TimedOut, stopped.End);
+            Assert.Equal(1, stopped.Attempts);
+            Assert.Single(api.Requests(), r => r.Path == RestTestSupport.Route(ReplayStop));
+        }
+        finally
+        {
+            api.ReleaseStalls();
+        }
+    }
+
+    [Fact]
+    public async Task AnAnswerThatBreaksOffIsJudgedByItsStatus()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        api.Respond(RestTestSupport.Route(Whoami), new Reply(403, Refused).CutOffMidBody());
+        var clock = new TimerCountingClock(Start);
+        using var transport = RestTestSupport.Transport(
+            RestTestSupport.Settings(api.ApiHost, TimeSpan.FromSeconds(5)),
+            clock);
+
+        var refused = await transport
+            .CallAsync(HttpMethod.Get, Pool.Producer, Whoami, true, true, CancellationToken.None)
+            .OrHang("the refused call");
+        Assert.Equal(403, refused.Status);
+        Assert.Equal(RestEnd.Answered, refused.End);
+        Assert.False(refused.Succeeded);
+        Assert.IsAssignableFrom<IOException>(refused.Failure);
+        Assert.Equal(1, refused.Attempts);
+        Assert.Contains("answered 403", refused.Why, StringComparison.Ordinal);
+        Assert.Single(api.Requests(), r => r.Path == RestTestSupport.Route(Whoami));
+
+        api.Respond(
+            RestTestSupport.Route(ReplayPlay),
+            new Reply(429, Refused).CutOffMidBody(),
+            new Reply(202, string.Empty));
+        var play = transport.CallAsync(HttpMethod.Post, Pool.Data, ReplayPlay, false, false, CancellationToken.None);
+        await AdvancePauseAsync(clock, 2);
+        var result = await play.OrHang("the replay play");
+        Assert.True(result.Succeeded);
+        Assert.Equal(202, result.Status);
+        Assert.Equal(2, result.Attempts);
+        Assert.Equal(2, api.Requests().Count(r => r.Path == RestTestSupport.Route(ReplayPlay)));
+    }
+
+    [Fact]
+    public async Task AUnixTimeInThePastOrZeroLeavesTheBackoffAlone()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        var allowed = new[] { "0", UnixTime(-60) };
+        for (var i = 0; i < allowed.Length; i++)
+        {
+            api.Respond(
+                RestTestSupport.Route(Whoami),
+                new Reply(429, string.Empty).WithHeader("Retry-After", allowed[i]),
+                new Reply(200, Fixtures.Read("rest/whoami/bookmaker_details.xml")));
+            var clock = new TimerCountingClock(Start);
+            using var transport = RestTestSupport.Transport(
+                RestTestSupport.Settings(api.ApiHost, TimeSpan.FromSeconds(5)),
+                clock);
+            var call = transport.CallAsync(HttpMethod.Get, Pool.Producer, Whoami, true, true, CancellationToken.None);
+            await api.AwaitRequestsAsync("GET", RestTestSupport.Route(Whoami), (2 * i) + 1);
+            var pause = await clock.WaitForTimerAsync(1).OrHang("the pause");
+            Assert.InRange(pause.TotalMilliseconds, 350, 650);
+            clock.Advance(pause);
+            Assert.True((await call.OrHang("the call")).Succeeded);
+            Assert.Equal(2 * (i + 1), api.Requests().Count(r => r.Path == RestTestSupport.Route(Whoami)));
+        }
+    }
+
+    [Fact]
+    public async Task ClosingWakesACallWaitingToTryAgain()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        api.Respond(RestTestSupport.Route(Whoami), new Reply(429, string.Empty).WithHeader("Retry-After", "5"));
+        var clock = new TimerCountingClock(Start);
+        var settings = RestTestSupport.Settings(api.ApiHost, TimeSpan.FromSeconds(10));
+        var transport = RestTestSupport.Transport(settings, clock);
+        try
+        {
+            var call = transport.CallAsync(HttpMethod.Get, Pool.Producer, Whoami, true, true, CancellationToken.None);
+            await api.AwaitRequestAsync("GET", RestTestSupport.Route(Whoami));
+            await clock.WaitForTimerAsync(1).OrHang("the pause");
+
+            transport.Dispose();
+            var result = await call.OrHang("the closed call");
+
+            Assert.Equal(RestEnd.Closed, result.End);
+            Assert.Equal(429, result.Status);
+            Assert.Equal(1, result.Attempts);
+            Assert.Single(api.Requests());
+        }
+        finally
+        {
+            transport.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task EveryAttemptIsLoggedWhenTheConfigurationAsksAndNoneOtherwise()
+    {
+        Assert.Equal("Oddin.OddsFeedSdk.ApiCalls", ApiCallLog.Category);
+        await using var api = await FakeRestServer.StartAsync();
+        api.Respond(
+            RestTestSupport.Route(VoidReasons),
+            new Reply(503, string.Empty),
+            new Reply(200, NoVoidReasons));
+        var clock = new TimerCountingClock(Start);
+        var logs = new RecordingLoggerFactory();
+        using (var transport = RestTestSupport.Transport(
+                   RestTestSupport.Settings(api.ApiHost, TimeSpan.FromSeconds(5)),
+                   clock,
+                   loggerFactory: logs))
+        {
+            var call = transport.CallAsync(HttpMethod.Get, Pool.Catalog, VoidReasons, true, true, CancellationToken.None);
+            await AdvancePauseAsync(clock, 1);
+            Assert.True((await call.OrHang("the call")).Succeeded);
+        }
+
+        Assert.Empty(logs.Lines);
+
+        api.Respond(
+            RestTestSupport.Route(VoidReasons),
+            new Reply(503, string.Empty),
+            new Reply(200, NoVoidReasons));
+        var loggedClock = new TimerCountingClock(Start);
+        var logged = new RecordingLoggerFactory();
+        using (var transport = RestTestSupport.Transport(
+                   RestTestSupport.Settings(api.ApiHost, TimeSpan.FromSeconds(5), apiCallLogging: true),
+                   loggedClock,
+                   loggerFactory: logged))
+        {
+            var call = transport.CallAsync(HttpMethod.Get, Pool.Catalog, VoidReasons, true, true, CancellationToken.None);
+            await AdvancePauseAsync(loggedClock, 1);
+            Assert.True((await call.OrHang("the logged call")).Succeeded);
+        }
+
+        var uri = "https://" + api.ApiHost + RestTestSupport.Route(VoidReasons);
+        Assert.Equal(2, logged.Lines.Count);
+        Assert.All(logged.Lines, line =>
+        {
+            Assert.Equal("Oddin.OddsFeedSdk.ApiCalls", line.Category);
+            Assert.Equal(LogLevel.Information, line.Level);
+        });
+        Assert.StartsWith("API call GET " + uri + ": 503 in ", logged.Lines[0].Text, StringComparison.Ordinal);
+        Assert.Contains(" ms, attempt 1, failed: answered 503", logged.Lines[0].Text, StringComparison.Ordinal);
+        Assert.StartsWith("API call GET " + uri + ": 200 in ", logged.Lines[1].Text, StringComparison.Ordinal);
+        Assert.EndsWith(" ms, attempt 2", logged.Lines[1].Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ACallThatNeedsNoBodyLogsNoFailure()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        var big = "<accepted>" + new string(' ', 5000) + "</accepted>";
+        api.Respond(RestTestSupport.Route(ReplayStop), new Reply(202, big));
+        var logs = new RecordingLoggerFactory();
+        using var transport = RestTestSupport.Transport(
+            RestTestSupport.Settings(api.ApiHost, apiCallLogging: true),
+            maxBytes: 50,
+            loggerFactory: logs);
+
+        var result = await transport
+            .CallAsync(HttpMethod.Post, Pool.Data, ReplayStop, false, false, CancellationToken.None)
+            .OrHang("the call");
+
+        Assert.True(result.Succeeded);
+        var line = Assert.Single(logs.Lines);
+        Assert.StartsWith("API call POST ", line.Text, StringComparison.Ordinal);
+        Assert.Contains(": 202 in ", line.Text, StringComparison.Ordinal);
+        Assert.EndsWith(" ms, attempt 1", line.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("failed", line.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnAttemptCutOffByACancellationIsLoggedAndToldToo()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        api.Respond(RestTestSupport.Route(Summary), new Reply(200, string.Empty).NeverComes());
+        var logs = new RecordingLoggerFactory();
+        using var transport = RestTestSupport.Transport(
+            RestTestSupport.Settings(api.ApiHost, apiCallLogging: true),
+            loggerFactory: logs);
+        using var cancellation = new CancellationTokenSource();
+        var call = transport.CallAsync(HttpMethod.Get, Pool.Data, Summary, true, true, cancellation.Token);
+        await api.AwaitRequestAsync("GET", RestTestSupport.Route(Summary));
+
+        // A thread that is alive until the call has ended, so that no other thread can have its number.
+        using var ended = new ManualResetEventSlim(false);
+        var canceller = new Thread(() =>
+        {
+            cancellation.Cancel();
+            ended.Wait();
+        })
+        {
+            IsBackground = true,
+        };
+        try
+        {
+            canceller.Start();
+            var result = await call.OrHang("the cancelled call");
+
+            Assert.Equal(RestEnd.Cancelled, result.End);
+            Assert.Equal("the request was given up", result.Why);
+            Assert.Equal(0, result.Status);
+            Assert.Equal(1, result.Attempts);
+            Assert.IsAssignableFrom<OperationCanceledException>(result.Failure);
+            var line = Assert.Single(logs.Lines);
+            Assert.Equal(LogLevel.Information, line.Level);
+            Assert.StartsWith(
+                "API call GET https://" + api.ApiHost + RestTestSupport.Route(Summary) + ": 0 in ",
+                line.Text,
+                StringComparison.Ordinal);
+            Assert.Contains(", attempt 1, failed: System.", line.Text, StringComparison.Ordinal);
+            Assert.NotEqual(canceller.ManagedThreadId, line.ThreadId);
+        }
+        finally
+        {
+            ended.Set();
+        }
+    }
+
+    [Fact]
+    public async Task ACancelledCallSaysSo()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        using var transport = RestTestSupport.Transport(RestTestSupport.Settings(api.ApiHost));
+
+        var result = await transport
+            .CallAsync(HttpMethod.Get, Pool.Producer, Whoami, true, true, new CancellationToken(canceled: true))
+            .OrHang("the cancelled call");
+
+        Assert.Equal(RestEnd.Cancelled, result.End);
+        Assert.Equal("the request was given up", result.Why);
+        Assert.Empty(api.Requests());
+    }
+
+    [Theory]
+    [InlineData(200)]
+    [InlineData(401)]
+    [InlineData(0)]
+    public async Task TheTimeOfAnAnswerIsTheFeedsMonotonicClockAtTheEndOfTheLastAttempt(int status)
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        var last = new Reply(status == 0 ? 200 : status, string.Empty);
+        api.Respond(
+            RestTestSupport.Route(Whoami),
+            new Reply(503, string.Empty),
+            status == 0 ? last.ClosesBeforeStatus() : last);
+        var time = new TimerCountingClock(Start);
+        var clock = FeedClock.Of(time);
+        time.Advance(TimeSpan.FromSeconds(5));
+        using var transport = RestTestSupport.Transport(RestTestSupport.Settings(api.ApiHost), clock);
+
+        var call = transport.CallAsync(HttpMethod.Get, Pool.Producer, Whoami, true, true, CancellationToken.None);
+        time.Advance(await time.WaitForTimerAsync(1).OrHang("the first pause"));
+        if (status == 0)
+        {
+            // The third attempt fails like the second.
+            time.Advance(await time.WaitForTimerAsync(2).OrHang("the second pause"));
+        }
+
+        var result = await call.OrHang("the call");
+
+        Assert.Equal(status, result.Status);
+        Assert.Equal(status == 0 ? 3 : 2, result.Attempts);
+        Assert.Equal(clock.MonoMillis(), result.AtMono);
+    }
+
+    [Fact]
+    public async Task AnAttemptCutOffByACancellationAfterTheHeadersIsLoggedWithTheirStatus()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        var summary = Fixtures.Read("rest/match_summary/match_summary.xml");
+        api.Respond(RestTestSupport.Route(Summary), new Reply(200, summary).StallingMidBody());
+        var clock = new FakeTimeProvider(Start);
+        var handler = new SignalingHandler(RestTestSupport.FakeHandler());
+        var logs = new RecordingLoggerFactory();
+        using var transport = RestTestSupport.TransportWith(
+            RestTestSupport.Settings(api.ApiHost, TimeSpan.FromSeconds(10), restConcurrencyLimit: 1, apiCallLogging: true),
+            handler,
+            clock,
+            loggerFactory: logs);
+        using var cancellation = new CancellationTokenSource();
+        try
+        {
+            var call = transport.CallAsync(
+                HttpMethod.Get, Pool.Data, Summary, true, true, cancellation.Token);
+            await api.AwaitRequestAsync("GET", RestTestSupport.Route(Summary));
+            await handler.WaitForBodyReadsAsync(1).OrHang("the body read");
+
+            await cancellation.CancelAsync();
+            api.ReleaseStalls();
+            var result = await call.OrHang("the cancelled call");
+
+            Assert.Equal(RestEnd.Cancelled, result.End);
+            Assert.Equal(200, result.Status);
+            Assert.False(result.Succeeded);
+            Assert.IsAssignableFrom<OperationCanceledException>(result.Failure);
+            Assert.Equal(1, result.Attempts);
+            var line = Assert.Single(logs.Lines);
+            Assert.Equal("Oddin.OddsFeedSdk.ApiCalls", line.Category);
+            Assert.Equal(LogLevel.Information, line.Level);
+            Assert.StartsWith(
+                "API call GET https://" + api.ApiHost + RestTestSupport.Route(Summary) + ": 200 in ",
+                line.Text,
+                StringComparison.Ordinal);
+            Assert.Contains(", attempt 1, failed: ", line.Text, StringComparison.Ordinal);
+
+            api.Respond(RestTestSupport.Route(Summary), new Reply(200, summary));
+            var next = await transport
+                .CallAsync(HttpMethod.Get, Pool.Data, Summary, true, true, CancellationToken.None)
+                .OrHang("the next call");
+            Assert.True(next.Succeeded);
+        }
+        finally
+        {
+            api.ReleaseStalls();
+        }
+    }
+
+    [Fact]
+    public void TheBackoffDoublesUpToFiveSecondsWithJitter()
+    {
+        for (var attempt = 1; attempt <= 6; attempt++)
+        {
+            var expected = Math.Min(500 * Math.Pow(2, attempt - 1), 5000);
+            var backoff = RestTransport.Backoff(attempt);
+            Assert.InRange(backoff.TotalMilliseconds, expected * 0.7, expected * 1.3);
+        }
+    }
+
+    [Fact]
+    public async Task TheDeadlineCoversTheCallAndEveryRetry()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        api.Respond(RestTestSupport.Route(Summary), new Reply(200, string.Empty).NeverComes());
+        var clock = new FakeTimeProvider(Start);
+        using var transport = RestTestSupport.Transport(
+            RestTestSupport.Settings(api.ApiHost, TimeSpan.FromMilliseconds(800)),
+            clock);
+
+        var call = transport.CallAsync(HttpMethod.Get, Pool.Data, Summary, true, true, CancellationToken.None);
+        await api.AwaitRequestAsync("GET", RestTestSupport.Route(Summary));
+        clock.Advance(TimeSpan.FromMilliseconds(800));
+        var timedOut = await call.OrHang("the timed out call");
+        Assert.Equal(RestEnd.TimedOut, timedOut.End);
+        Assert.Equal(0, timedOut.Status);
+        Assert.Equal(1, timedOut.Attempts);
+        Assert.Contains("not done within 800 ms, waiting for the answer", timedOut.Why, StringComparison.Ordinal);
+        Assert.Single(api.Requests(), r => r.Path == RestTestSupport.Route(Summary));
+
+        api.Respond(RestTestSupport.Route(Whoami), new Reply(503, string.Empty));
+        var retryClock = new TimerCountingClock(Start);
+        using var retryTransport = RestTestSupport.Transport(
+            RestTestSupport.Settings(api.ApiHost, TimeSpan.FromMilliseconds(800)),
+            retryClock);
+        var retried = retryTransport.CallAsync(HttpMethod.Get, Pool.Producer, Whoami, true, true, CancellationToken.None);
+        await api.AwaitRequestAsync("GET", RestTestSupport.Route(Whoami));
+        var pause = await retryClock.WaitForTimerAsync(1).OrHang("the pause");
+        retryClock.Advance(pause);
+        var result = await retried.OrHang("the retried call");
+        Assert.Equal(RestEnd.Answered, result.End);
+        Assert.Equal(503, result.Status);
+        Assert.Equal(2, result.Attempts);
+        Assert.Contains("not done within 800 ms", result.Why, StringComparison.Ordinal);
+        Assert.Equal(2, api.Requests().Count(r => r.Path == RestTestSupport.Route(Whoami)));
+    }
+
+    [Fact]
+    public async Task TooManyRequestsIsRetriedAfterTheTimeTheApiAsksFor()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        api.Respond(
+            RestTestSupport.Route(ReplayPlay),
+            new Reply(429, string.Empty).WithHeader("Retry-After", "1"),
+            new Reply(202, string.Empty));
+        var clock = new TimerCountingClock(Start);
+        using var transport = RestTestSupport.Transport(
+            RestTestSupport.Settings(api.ApiHost, TimeSpan.FromSeconds(5)),
+            clock);
+
+        var call = transport.CallAsync(HttpMethod.Post, Pool.Data, ReplayPlay, false, false, CancellationToken.None);
+        await api.AwaitRequestAsync("POST", RestTestSupport.Route(ReplayPlay));
+        var pause = await clock.WaitForTimerAsync(1).OrHang("the pause");
+        Assert.Equal(TimeSpan.FromSeconds(1), pause);
+        clock.Advance(pause);
+        var result = await call.OrHang("the call");
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(202, result.Status);
+        Assert.Equal(2, result.Attempts);
+        Assert.Equal(2, api.Requests().Count(r => r.Path == RestTestSupport.Route(ReplayPlay)));
+    }
+
+    [Fact]
+    public async Task TooManyRequestsFailsAtOnceWhenTheApiAsksForLongerThanTheDeadline()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        api.Respond(RestTestSupport.Route(Whoami), new Reply(429, string.Empty).WithHeader("Retry-After", "30"));
+        using var transport = RestTestSupport.Transport(
+            RestTestSupport.Settings(api.ApiHost, TimeSpan.FromSeconds(2)));
+
+        var result = await transport
+            .CallAsync(HttpMethod.Get, Pool.Producer, Whoami, true, true, CancellationToken.None)
+            .OrHang("the call");
+
+        Assert.Equal(RestEnd.Answered, result.End);
+        Assert.Equal(429, result.Status);
+        Assert.Equal(1, result.Attempts);
+        Assert.Contains("not done within 2000 ms, before it could try again", result.Why, StringComparison.Ordinal);
+        Assert.Single(api.Requests());
+    }
+
+    [Fact]
+    public async Task TooManyRequestsIsRetriedAfterTheDateTheApiAsksFor()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        api.Respond(
+            RestTestSupport.Route(ReplayPlay),
+            new Reply(429, string.Empty).WithHeader("Retry-After", HttpDate(3)),
+            new Reply(202, string.Empty));
+        var clock = new TimerCountingClock(Start);
+        using var transport = RestTestSupport.Transport(
+            RestTestSupport.Settings(api.ApiHost, TimeSpan.FromSeconds(5)),
+            clock);
+
+        var call = transport.CallAsync(HttpMethod.Post, Pool.Data, ReplayPlay, false, false, CancellationToken.None);
+        await api.AwaitRequestAsync("POST", RestTestSupport.Route(ReplayPlay));
+        var pause = await clock.WaitForTimerAsync(1).OrHang("the pause");
+        Assert.Equal(TimeSpan.FromSeconds(3), pause);
+        clock.Advance(pause);
+        var result = await call.OrHang("the call");
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(2, result.Attempts);
+        Assert.Equal(2, api.Requests().Count(r => r.Path == RestTestSupport.Route(ReplayPlay)));
+    }
+
+    [Fact]
+    public async Task TooManyRequestsFailsAtOnceWhenTheDateTheApiAsksForIsAfterTheDeadline()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        api.Respond(RestTestSupport.Route(Whoami), new Reply(429, string.Empty).WithHeader("Retry-After", HttpDate(30)));
+        using var transport = RestTestSupport.Transport(
+            RestTestSupport.Settings(api.ApiHost, TimeSpan.FromSeconds(2)));
+
+        var result = await transport
+            .CallAsync(HttpMethod.Get, Pool.Producer, Whoami, true, true, CancellationToken.None)
+            .OrHang("the call");
+
+        Assert.Equal(RestEnd.Answered, result.End);
+        Assert.Equal(429, result.Status);
+        Assert.Equal(1, result.Attempts);
+        Assert.Contains("not done within 2000 ms, before it could try again", result.Why, StringComparison.Ordinal);
+        Assert.Single(api.Requests());
+    }
+
+    [Fact]
+    public async Task TooManyRequestsIsRetriedAfterTheUnixTimeTheApiAsksFor()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        api.Respond(
+            RestTestSupport.Route(Whoami),
+            new Reply(429, string.Empty).WithHeader("Retry-After", UnixTime(3)),
+            new Reply(200, Fixtures.Read("rest/whoami/bookmaker_details.xml")));
+        var clock = new TimerCountingClock(Start);
+        using var transport = RestTestSupport.Transport(
+            RestTestSupport.Settings(api.ApiHost, TimeSpan.FromSeconds(5)),
+            clock);
+
+        var call = transport.CallAsync(HttpMethod.Get, Pool.Producer, Whoami, true, true, CancellationToken.None);
+        await api.AwaitRequestAsync("GET", RestTestSupport.Route(Whoami));
+        var pause = await clock.WaitForTimerAsync(1).OrHang("the pause");
+        Assert.Equal(TimeSpan.FromSeconds(3), pause);
+        clock.Advance(pause);
+        var result = await call.OrHang("the call");
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(2, result.Attempts);
+        Assert.Equal(2, api.Requests().Count(r => r.Path == RestTestSupport.Route(Whoami)));
+    }
+
+    [Fact]
+    public async Task TooManyRequestsFailsAtOnceWhenTheUnixTimeTheApiAsksForIsAfterTheDeadline()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        api.Respond(RestTestSupport.Route(Whoami), new Reply(429, string.Empty).WithHeader("Retry-After", UnixTime(30)));
+        using var transport = RestTestSupport.Transport(
+            RestTestSupport.Settings(api.ApiHost, TimeSpan.FromSeconds(2)));
+
+        var result = await transport
+            .CallAsync(HttpMethod.Get, Pool.Producer, Whoami, true, true, CancellationToken.None)
+            .OrHang("the call");
+
+        Assert.Equal(RestEnd.Answered, result.End);
+        Assert.Equal(429, result.Status);
+        Assert.Equal(1, result.Attempts);
+        Assert.Contains("not done within 2000 ms, before it could try again", result.Why, StringComparison.Ordinal);
+        Assert.Single(api.Requests());
+    }
+
+    private static string HttpDate(long seconds) =>
+        (Start + TimeSpan.FromSeconds(seconds)).ToUniversalTime().ToString("r", CultureInfo.InvariantCulture);
+
+    private static string UnixTime(long seconds) =>
+        (Start.ToUnixTimeSeconds() + seconds).ToString(CultureInfo.InvariantCulture);
+
+    private static async Task AdvancePauseAsync(TimerCountingClock clock, int index)
+    {
+        var pause = await clock.WaitForTimerAsync(index).OrHang("the pause");
+        clock.Advance(pause);
     }
 
     private static async Task CloseWithRequestsOnTheWire(
