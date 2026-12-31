@@ -1,4 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
 using Oddin.OddsFeedSdk.Internal.Clock;
 using Oddin.OddsFeedSdk.Sessions;
 using ProducersType = Oddin.OddsFeedSdk.Internal.Producers.Producers;
@@ -477,7 +476,7 @@ internal sealed partial class RecoveryMachine
             // disabled, or changed by the client with the machine not told so yet, which it is next
             if (!EnabledAsHeard(track))
             {
-                // later (recovery-6): forgetStaleWindows(track)
+                ForgetStaleWindows(track);
                 continue;
             }
 
@@ -537,7 +536,7 @@ internal sealed partial class RecoveryMachine
                     MarkDown(track, StatusCause.AliveIntervalViolation);
                 }
 
-                // later (recovery-5): checkDelay(track, mono)
+                CheckDelay(track, mono);
                 UpIfNothingKeepsItDown(track);
             }
 
@@ -565,6 +564,7 @@ internal sealed partial class RecoveryMachine
                 && track.ActiveRecovery == null
                 && HasGaps(track)
                 && AskableButForRefusal(track, mono)
+                && !DelayHeld(track, mono)
                 && (oldest == 0 || track.RefusedAt < oldest))
             {
                 oldest = track.RefusedAt;
@@ -650,25 +650,53 @@ internal sealed partial class RecoveryMachine
     /// Where the session's lane of the producer was late from, its start to repeat left out, epoch millis; null when it
     /// keeps no late start or does not receive the producer.
     /// </summary>
-    [SuppressMessage(
-        "Performance",
-        "CA1822:Mark members as static",
-        Justification = "later (recovery-5): the lane's late start")]
-    internal long? LateFrom(int id, long producerId) => null;
+    internal long? LateFrom(int id, long producerId)
+    {
+        Lane? lane = LaneOf(id, producerId);
+        return lane == null || !lane.LateSet ? null : lane.LateFrom;
+    }
 
     internal long? LateRepeat(int id, long producerId) => throw new NotImplementedException();
 
-    internal bool GenuinelyLate(int id, long producerId) => throw new NotImplementedException();
+    /// <summary>Whether the session's lane of the producer keeps a late start that is genuine: see <see cref="Lane.Genuine"/>.</summary>
+    internal bool GenuinelyLate(int id, long producerId)
+    {
+        Lane? lane = LaneOf(id, producerId);
+        return lane != null && lane.LateSet && lane.Genuine;
+    }
 
-    internal bool DelayGapOnly(int id, long producerId) => throw new NotImplementedException();
+    /// <summary>Whether the session's lane of the producer has a gap that nothing but its lateness opened.</summary>
+    internal bool DelayGapOnly(int id, long producerId)
+    {
+        Lane? lane = LaneOf(id, producerId);
+        return lane != null && lane.LaneGap != null && lane.LaneGap.OnlyLate;
+    }
 
-    internal bool DelayGap(int id, long producerId) => throw new NotImplementedException();
+    /// <summary>Whether the session's lane of the producer has a gap that a lane on time again opened or joined.</summary>
+    internal bool DelayGap(int id, long producerId)
+    {
+        Lane? lane = LaneOf(id, producerId);
+        return lane != null && lane.LaneGap != null && lane.LaneGap.FromLate;
+    }
 
-    internal bool Delayed(long producerId) => throw new NotImplementedException();
+    /// <summary>Whether a session processes the producer late, as the last look at the clock found.</summary>
+    internal bool Delayed(long producerId) => TrackOf(producerId).Delayed;
 
-    internal long DelayNotBefore(long producerId) => throw new NotImplementedException();
+    /// <summary>The monotonic time before which no delay recovery of the producer goes out; 0 for none.</summary>
+    internal long DelayNotBefore(long producerId) => TrackOf(producerId).DelayNotBefore;
 
-    internal int ReplayEpisodes(int id) => throw new NotImplementedException();
+    /// <summary>How many episodes of replay time the session keeps.</summary>
+    internal int ReplayEpisodes(int id)
+    {
+        SessionState? session = _sessions.GetValueOrDefault(id);
+        return session == null ? 0 : session.Replayed.Episodes();
+    }
+
+    private Lane? LaneOf(int id, long producerId)
+    {
+        SessionState? session = _sessions.GetValueOrDefault(id);
+        return session?.Lanes.GetValueOrDefault(producerId);
+    }
 
     /// <summary>
     /// What recoveries asked from (<see cref="Active.After"/>), each on its own, ascending: a recovery

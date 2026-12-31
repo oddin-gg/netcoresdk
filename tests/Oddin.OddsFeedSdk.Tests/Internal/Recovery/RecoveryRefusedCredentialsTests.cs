@@ -866,6 +866,76 @@ public class RecoveryRefusedCredentialsTests
         Assert.Equal(new[] { firstRefusedAt + 600_000, secondRefusedAt + 600_000 }, feed.CheckTimes);
     }
 
+    [Fact]
+    public void NoCheckRunsWhileADelayGapWaitsForTheInterval()
+    {
+        var slow = new Harness(Harness.Settings() with { MaxInactivity = TimeSpan.FromMinutes(5) });
+        slow.Open(1, MessageInterest.AllMessages);
+        slow.Start();
+        slow.BothUp(1);
+        slow.RunWithAlives(TimeSpan.FromSeconds(30));
+        slow.LiveMessage(1, Harness.Pre, TimeSpan.FromMinutes(6));
+        slow.Advance(TimeSpan.FromMilliseconds(10));
+        slow.Advance(TimeSpan.FromSeconds(1));
+        slow.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+        slow.Advance(TimeSpan.FromMilliseconds(10));
+        slow.Refuse(slow.LastSnapshot(Harness.Pre), 401);
+        Assert.True(slow.Machine.DelayGapOnly(1, Harness.Pre));
+        Assert.Equal(
+            slow.FeedClock.MonoMillis() + (long)TimeSpan.FromMinutes(15).TotalMilliseconds,
+            slow.Machine.DelayNotBefore(Harness.Pre));
+
+        // the cool-down ends before the interval: the only gap is the delay gap waiting for it
+        slow.RunWithAlives(TimeSpan.FromMinutes(10));
+        Assert.Equal(0, slow.Checks);
+
+        slow.RunWithAlives(TimeSpan.FromMinutes(5));
+        Assert.Equal(1, slow.Checks);
+    }
+
+    [Fact]
+    public void NoCheckRunsWhileALaneIsStillLateBesideADelayGap()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Open(2, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1, 2);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(25));
+        feed.LiveMessage(2, Harness.Pre, TimeSpan.FromSeconds(25));
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        feed.Advance(TimeSpan.FromSeconds(1));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+        feed.LiveMessage(2, Harness.Pre, TimeSpan.FromSeconds(1));
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        feed.Refuse(feed.LastSnapshot(Harness.Pre), 401);
+        Assert.True(feed.Machine.DelayGapOnly(1, Harness.Pre));
+
+        // session 2 turns late again: the delay gap waits for it past the interval
+        feed.LiveMessage(2, Harness.Pre, TimeSpan.FromSeconds(25));
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        for (int second = 0; second < 600; second++)
+        {
+            feed.Clock.Advance(TimeSpan.FromSeconds(1));
+            if (second % 10 == 9)
+            {
+                feed.Alive(Harness.Pre);
+                feed.Alive(Harness.Live);
+            }
+
+            feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+            feed.LiveMessage(2, Harness.Pre, TimeSpan.FromSeconds(25));
+            feed.Machine.Tick();
+        }
+
+        Assert.Equal(0, feed.Checks);
+
+        // session 2 is on time again: the delay gap no longer waits, and the check runs
+        feed.LiveMessage(2, Harness.Pre, TimeSpan.FromSeconds(1));
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        Assert.Equal(1, feed.Checks);
+    }
+
     // ---- the log
 
     [Fact]

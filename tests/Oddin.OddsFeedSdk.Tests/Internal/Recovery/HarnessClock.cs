@@ -13,15 +13,31 @@ internal sealed class HarnessClock : TimeProvider
     private readonly Lock _lock = new();
     private DateTimeOffset _now = Harness.StartAt;
     private long _monoNanos = 5_000_000_000L;
+    private bool _throwOnce;
 
     internal HarnessClock(bool split) => _split = split;
 
     public override long TimestampFrequency => 1_000_000_000L;
 
+    /// <summary>The next reading of the wall clock fails once, as a clock that throws while a fact is handled.</summary>
+    internal void ThrowOnceOnGetUtcNow()
+    {
+        lock (_lock)
+        {
+            _throwOnce = true;
+        }
+    }
+
     public override DateTimeOffset GetUtcNow()
     {
         lock (_lock)
         {
+            if (_throwOnce)
+            {
+                _throwOnce = false;
+                throw new InvalidOperationException("the clock failed once");
+            }
+
             return _now;
         }
     }

@@ -10,6 +10,8 @@ namespace Oddin.OddsFeedSdk.Tests.Internal.Recovery;
 /// </summary>
 public class FullSnapshotRetryPathsTest
 {
+    private static readonly TimeSpan LateBy = TimeSpan.FromSeconds(25);
+
     private Harness feed = new();
 
     /// <summary>Session 1 takes snapshot completes, session 2 does not; ten quiet days; the ladder up to the full snapshot.</summary>
@@ -229,6 +231,120 @@ public class FullSnapshotRetryPathsTest
         // asked for again
         Assert.NotEqual(full.RequestId, next.RequestId);
         // the producer's gap carries the full snapshot's 0: asked for as one
+        Assert.Null(next.After);
+    }
+
+    /// <summary>
+    /// A discard of a full snapshot in flight gives session 2 a gap that asks for a full snapshot again. The lane is
+    /// late meanwhile, then on time again: the flag must stay with the gap the lane's late start is joined into.
+    /// </summary>
+    [Fact]
+    public void AFullGapSurvivesALaneThatTurnsLateAndOnTimeAgain()
+    {
+        var full = LadderToFullSnapshot();
+        feed.Accept(full);
+        feed.Machine.RecoveryDiscarded(2, Harness.Pre, full.RequestId);
+        Assert.True(feed.Machine.GapDropped(2, Harness.Pre));
+        for (int second = 1; second <= 60; second++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(1));
+            if (Tenth())
+            {
+                feed.Alive(Harness.Pre);
+                feed.Alive(Harness.Live);
+                feed.SessionAlive(1, Harness.Pre);
+                feed.SessionAlive(2, Harness.Pre);
+            }
+
+            feed.LiveMessage(2, Harness.Pre, second <= 40 ? LateBy : TimeSpan.FromSeconds(1));
+        }
+
+        feed.Machine.SnapshotComplete(1, Harness.Pre, full.RequestId);
+        var next = feed.LastSnapshot(Harness.Pre);
+        if (next.RequestId == full.RequestId)
+        {
+            next = AskedNext(full);
+        }
+
+        Assert.NotEqual(full.RequestId, next.RequestId);
+        // still a full snapshot
+        Assert.Null(next.After);
+    }
+
+    /// <summary>
+    /// The full snapshot completed for session 1; session 2, which may still hold what it sent, is late and on time
+    /// again: the recovery for what its queue may have dropped meanwhile asks from what it held, a full snapshot.
+    /// </summary>
+    [Fact]
+    public void ALaneThatMayHoldACompletedFullSnapshotAndTurnsLateAndOnTimeAgainAsksForAFullSnapshot()
+    {
+        var full = LadderToFullSnapshot();
+        feed.Complete(full, 1);
+        int asked = feed.Snapshots(Harness.Pre).Count;
+        for (int second = 1; second <= 120 && feed.Snapshots(Harness.Pre).Count == asked; second++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(1));
+            if (Tenth())
+            {
+                feed.Alive(Harness.Pre);
+                feed.Alive(Harness.Live);
+                feed.SessionAlive(1, Harness.Pre);
+                feed.SessionAlive(2, Harness.Pre);
+            }
+
+            feed.LiveMessage(2, Harness.Pre, second <= 40 ? LateBy : TimeSpan.FromSeconds(1));
+        }
+
+        // asked for what the late lane may have lost
+        Assert.True(feed.Snapshots(Harness.Pre).Count > asked);
+        // what session 2 held of the full snapshot is asked for as a full snapshot
+        Assert.Null(feed.LastSnapshot(Harness.Pre).After);
+    }
+
+    /// <summary>The same through a safety-net-free route: the lane is late before the discard, and found late again after.</summary>
+    [Fact]
+    public void AFullGapSurvivesALateSpellThatBeganBeforeTheDiscard()
+    {
+        var full = LadderToFullSnapshot();
+        feed.Accept(full);
+        for (int second = 1; second <= 40; second++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(1));
+            if (Tenth())
+            {
+                feed.Alive(Harness.Pre);
+                feed.Alive(Harness.Live);
+                feed.SessionAlive(1, Harness.Pre);
+            }
+
+            feed.LiveMessage(2, Harness.Pre, LateBy);
+        }
+
+        // a late start
+        Assert.NotNull(feed.Machine.LateFrom(2, Harness.Pre));
+        feed.Machine.RecoveryDiscarded(2, Harness.Pre, full.RequestId);
+        for (int second = 1; second <= 30; second++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(1));
+            if (Tenth())
+            {
+                feed.Alive(Harness.Pre);
+                feed.Alive(Harness.Live);
+                feed.SessionAlive(1, Harness.Pre);
+            }
+
+            feed.LiveMessage(2, Harness.Pre, TimeSpan.FromSeconds(1));
+        }
+
+        feed.Machine.SnapshotComplete(1, Harness.Pre, full.RequestId);
+        var next = feed.LastSnapshot(Harness.Pre);
+        if (next.RequestId == full.RequestId)
+        {
+            next = AskedNext(full);
+        }
+
+        Assert.NotEqual(full.RequestId, next.RequestId);
+        // still a full snapshot
         Assert.Null(next.After);
     }
 
@@ -470,6 +586,85 @@ public class FullSnapshotRetryPathsTest
         Assert.True(feed.Snapshots(Harness.Pre).Count > spent);
         // still a full snapshot
         Assert.Null(feed.LastSnapshot(Harness.Pre).After);
+    }
+
+    /// <summary>The planned session's full gap survives its lane turning late and on time again.</summary>
+    [Fact]
+    public void AFullGapOfAPlannedSessionSurvivesALaneThatTurnsLateAndOnTimeAgain()
+    {
+        var full = PlannedFullSnapshotDiscardedBySecondSession();
+        for (int second = 1; second <= 60; second++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(1));
+            if (Tenth())
+            {
+                feed.Alive(Harness.Pre);
+                feed.Alive(Harness.Live);
+                feed.SessionAlive(1, Harness.Pre);
+                feed.SessionAlive(2, Harness.Pre);
+            }
+
+            feed.LiveMessage(2, Harness.Pre, second <= 40 ? LateBy : TimeSpan.FromSeconds(1));
+        }
+
+        feed.Machine.SnapshotComplete(1, Harness.Pre, full.RequestId);
+        var next = NextAfter(full);
+        // still a full snapshot
+        Assert.Null(next.After);
+    }
+
+    /// <summary>The planned session's full gap survives a late spell that began before the discard.</summary>
+    [Fact]
+    public void AFullGapOfAPlannedSessionSurvivesALateSpellThatBeganBeforeTheDiscard()
+    {
+        feed = new Harness(Harness.Settings(), false, 0);
+        Open(feed, Planned(MessageInterest.HighPriorityMessages, MessageInterest.LowPriorityMessages));
+        feed.Start();
+        feed.BothUp(1, 2);
+        feed.RunWithAlives(TimeSpan.FromSeconds(60));
+        feed.Advance(TimeSpan.FromDays(10));
+        feed.Alive(Harness.Pre);
+        var first = feed.LastSnapshot(Harness.Pre);
+        feed.Refuse(first, 404);
+        var full = ReissuedAfter(first);
+        // a full snapshot
+        Assert.Null(full.After);
+        feed.Accept(full);
+        for (int second = 1; second <= 40; second++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(1));
+            if (Tenth())
+            {
+                feed.Alive(Harness.Pre);
+                feed.Alive(Harness.Live);
+                feed.SessionAlive(1, Harness.Pre);
+                feed.SessionAlive(2, Harness.Pre);
+            }
+
+            feed.LiveMessage(2, Harness.Pre, LateBy);
+        }
+
+        // a late start
+        Assert.NotNull(feed.Machine.LateFrom(2, Harness.Pre));
+        feed.Machine.RecoveryDiscarded(2, Harness.Pre, full.RequestId);
+        for (int second = 1; second <= 30; second++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(1));
+            if (Tenth())
+            {
+                feed.Alive(Harness.Pre);
+                feed.Alive(Harness.Live);
+                feed.SessionAlive(1, Harness.Pre);
+                feed.SessionAlive(2, Harness.Pre);
+            }
+
+            feed.LiveMessage(2, Harness.Pre, TimeSpan.FromSeconds(1));
+        }
+
+        feed.Machine.SnapshotComplete(1, Harness.Pre, full.RequestId);
+        var next = NextAfter(full);
+        // still a full snapshot
+        Assert.Null(next.After);
     }
 
     /// <summary>A closed planned session's full gap leaves no trace on the next unrelated gap.</summary>

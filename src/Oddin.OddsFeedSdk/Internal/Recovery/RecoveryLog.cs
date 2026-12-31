@@ -70,6 +70,9 @@ internal sealed partial class RecoveryLog
         }
     }
 
+    [LoggerMessage(EventId = 23, Level = LogLevel.Information, Message = "Producer {ProducerId}: a session is on time again; it asks for what it may have missed while it was late")]
+    internal partial void OnTimeAgain(long producerId);
+
     [LoggerMessage(EventId = 12, Level = LogLevel.Warning, Message = "A fact about producer {ProducerId}, which the producer list does not have, is ignored, {Unknown} so far")]
     internal partial void UnknownProducer(long producerId, long unknown);
 

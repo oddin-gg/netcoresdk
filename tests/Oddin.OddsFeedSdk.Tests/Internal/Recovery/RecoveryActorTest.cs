@@ -1481,6 +1481,7 @@ public class RecoveryActorTest
         clock.Advance(TimeSpan.FromMilliseconds(10));
         harness.Actor.Wake();
         await completeHandled.Task.OrHang("the snapshot complete handled");
+        long afterFirst = harness.Producers.GetProducer(Harness.Pre)!.GetLastMessageTimestamp();
 
         // delivered while the producer is disabled and decoded later: the alive channel, not built yet, reads the
         // count of changes at the delivery and hands it over with the alive
@@ -1512,6 +1513,14 @@ public class RecoveryActorTest
         ProducerStatusChange up = await harness.Told.NextCauseAsync().OrHang("a status change");
         Assert.False(up.Down);
         Assert.Equal(StatusCause.FirstRecoveryCompleted, up.Cause);
+
+        // the late alive is no alive of the producer as it is now: what the machine notes of a current alive is
+        // unchanged by it, and a current alive then moves it
+        Assert.Equal(afterFirst, harness.Producers.GetProducer(Harness.Pre)!.GetLastMessageTimestamp());
+        long current = harness.Now();
+        harness.Actor.Alive(Harness.Pre, current, Stamp.Of(current), true);
+        await harness.Actor.Barrier().OrHang("the current alive handled");
+        Assert.Equal(current, harness.Producers.GetProducer(Harness.Pre)!.GetLastMessageTimestamp());
     }
 
     /// <summary>
@@ -2080,6 +2089,77 @@ public class RecoveryActorTest
         await enabled.Task.OrHang("the enable made");
         harness.Producers.AfterStateWritten = () => { };
         await harness.Actor.Barrier().OrHang("the enable handled");
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(lastSubscribed),
+            held.GetTimestampForRecovery());
+    }
+
+    /// <summary>
+    /// As <see cref="AnAliveBetweenAChangeAndItsFactWaitsForTheChangeAndIsHandedOverAfterIt"/>, but the machine fails
+    /// while it handles the enable's fact, after it has stored the epoch: one fact failed, and the waiting alive is
+    /// handed over all the same.
+    /// </summary>
+    [Fact]
+    public async Task AnAliveBetweenAChangeAndItsFactIsHandedOverAllTheSameWhenTheMachineFailsOnTheChange()
+    {
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(Settings(), clock: clock);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        harness.StartUp();
+        long lastSubscribed = harness.Now();
+        ProducerView held = await DisabledAfterAMessageAsync(harness, clock, session, lastSubscribed);
+
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.StateChanged { Enabled: true })
+            {
+                clock.ThrowOnceOnGetUtcNow();
+            }
+        };
+        var written = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim(false);
+        var cancellation = TestContext.Current.CancellationToken;
+        harness.Producers.AfterStateWritten = () =>
+        {
+            written.TrySetResult();
+            release.Wait(cancellation);
+        };
+        var enabled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var client = new Thread(() =>
+        {
+            try
+            {
+                harness.Producers.SetProducerState(Harness.Pre, true);
+            }
+            finally
+            {
+                enabled.TrySetResult();
+            }
+        })
+        {
+            IsBackground = true
+        };
+        client.Start();
+        try
+        {
+            await written.Task.OrHang("the enable written");
+            long now = harness.Now();
+            // delivered once the enable's count is raised
+            harness.Actor.Alive(Harness.Pre, now, now, Stamp.Of(now), false, harness.Producers.StateChanges() + 1);
+            await harness.Actor.Barrier().OrHang("the alive handled");
+            Assert.Equal(
+                DateTimeOffset.FromUnixTimeMilliseconds(lastSubscribed + 100),
+                held.GetTimestampForRecovery());
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        await enabled.Task.OrHang("the enable made");
+        harness.Producers.AfterStateWritten = () => { };
+        await harness.Actor.Barrier().OrHang("the enable handled");
+        Assert.Equal(1, harness.Actor.Counters().FactsFailed());
         Assert.Equal(
             DateTimeOffset.FromUnixTimeMilliseconds(lastSubscribed),
             held.GetTimestampForRecovery());

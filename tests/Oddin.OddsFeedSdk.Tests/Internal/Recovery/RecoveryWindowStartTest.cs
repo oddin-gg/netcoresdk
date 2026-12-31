@@ -640,6 +640,202 @@ public class RecoveryWindowStartTest
         return clamped;
     }
 
+    /// <summary>
+    /// As above, with session 1 late after its queue was lost, then on time again, while the recovery is in flight:
+    /// the lane keeps its late start beside the gap, which the recovery covers.
+    /// </summary>
+    [Fact]
+    public void ALaneOnTimeAgainWhileAClampedRecoveryItsGapIsCoveredByIsInFlightAsksAgainFromWhereItAsked()
+    {
+        var clamped = ClampedRecoveryTwoSessionsAwait();
+        feed.Advance(TimeSpan.FromSeconds(5));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(30));
+        // session 1 late
+        Assert.NotNull(feed.Machine.LateFrom(1, Harness.Pre));
+        feed.Advance(TimeSpan.FromSeconds(2));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        // the lateness waits for the end of the recovery
+        Assert.NotNull(feed.Machine.LateFrom(1, Harness.Pre));
+        // still in flight
+        Assert.Equal(clamped.RequestId, feed.Machine.InFlightRecovery(Harness.Pre));
+
+        feed.Advance(TimeSpan.FromSeconds(25));
+        // given up at the silence
+        Assert.Equal(0, feed.Machine.InFlightRecovery(Harness.Pre));
+        feed.Alive(Harness.Pre);
+
+        var again = feed.LastSnapshot(Harness.Pre);
+        // asked for again
+        Assert.NotEqual(clamped.RequestId, again.RequestId);
+        // from where the given-up recovery asked, not from the edge thirty-two seconds on
+        Assert.Equal(clamped.After, again.After);
+    }
+
+    /// <summary>
+    /// As above, with session 2 taking nothing for half a minute after the clamped recovery completed, while it may
+    /// still hold what the recovery sent, and then a message on time, as session 1 does: a queue length limit may have
+    /// dropped what the lane held meanwhile, the clamped recovery's messages with it. The delay recovery asks from
+    /// where the clamped one asked, still inside the window, not from the window's start and the edge's minute as they
+    /// are then, which would skip the first half minute of what the clamped one sent.
+    /// </summary>
+    [Fact]
+    public void ALaneLateWhileItMayHoldARecoveryClampedToTheWindowAsksAgainFromWhereItAsked()
+    {
+        var split = new Harness(Harness.Settings(), false, 60);
+        var clamped = ClampedRecoveryLowPriorityMayHold(split);
+        split.Complete(clamped, 1);
+        for (int i = 0; i < 3; i++)
+        {
+            TenSeconds(split);
+        }
+
+        var late = split.Machine.LateFrom(2, Harness.Pre);
+        // session 2 late from where the clamped recovery's messages began
+        Assert.NotNull(late);
+        Assert.True(late.Value < clamped.After!.Value.ToUnixTimeMilliseconds());
+
+        split.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        split.LiveMessage(2, Harness.Pre, TimeSpan.Zero);
+        split.Advance(TimeSpan.FromMilliseconds(10));
+
+        var again = split.LastSnapshot(Harness.Pre);
+        // the delay recovery
+        Assert.NotEqual(clamped.RequestId, again.RequestId);
+        // from where the recovery session 2 may have held asked
+        Assert.Equal(clamped.After, again.After);
+    }
+
+    /// <summary>
+    /// As above, but session 2 is not quiet when its first late delivery comes, forty-five seconds after the
+    /// completion, stamped past what the completion owes it: that delivery is the first evidence of its lateness, and
+    /// it also settles what the recovery sent. The delay recovery still asks from where the
+    /// clamped one asked, not from the window's start and the edge's minute as they are then, which would skip the first
+    /// forty-five seconds of what the clamped one sent.
+    /// </summary>
+    [Fact]
+    public void AFirstLateDeliveryPastWhatARecoveryClampedToTheWindowOwedStillAsksAgainFromWhereItAsked()
+    {
+        var split = new Harness(Harness.Settings(), false, 60);
+        var clamped = ClampedRecoveryLowPriorityMayHold(split);
+        split.Complete(clamped, 1);
+        SessionTwoTakesOnTimeEveryFifteenSeconds(split);
+
+        // stamped 23 s ago, past the 20 s the completion owes
+        split.LiveMessage(2, Harness.Pre, TimeSpan.FromSeconds(23));
+        var late = split.Machine.LateFrom(2, Harness.Pre);
+        // session 2 late from where the clamped recovery's messages began
+        Assert.NotNull(late);
+        Assert.True(late.Value < clamped.After!.Value.ToUnixTimeMilliseconds());
+        OnTimeAgainAndAskedAgain(split, clamped);
+    }
+
+    /// <summary>As above, with the first late sample of session 2 an alive its queue delivered, which the producer sent.</summary>
+    [Fact]
+    public void AFirstLateAliveOfTheSessionPastWhatARecoveryClampedToTheWindowOwedStillAsksAgainFromWhereItAsked()
+    {
+        var split = new Harness(Harness.Settings(), false, 60);
+        var clamped = ClampedRecoveryLowPriorityMayHold(split);
+        split.Complete(clamped, 1);
+        SessionTwoTakesOnTimeEveryFifteenSeconds(split);
+
+        long stamped = split.Now() - (long)TimeSpan.FromSeconds(23).TotalMilliseconds;
+        split.Machine.SessionAlive(2, Harness.Pre, stamped, Stamp.Of(split.Now()), true);
+        var late = split.Machine.LateFrom(2, Harness.Pre);
+        // session 2 late from where the clamped recovery's messages began
+        Assert.NotNull(late);
+        Assert.True(late.Value < clamped.After!.Value.ToUnixTimeMilliseconds());
+        OnTimeAgainAndAskedAgain(split, clamped);
+    }
+
+    /// <summary>
+    /// As above, with session 2's queue lost while it is late, after a delivery past what the completion owes it: that
+    /// delivery settles what the recovery sent, so the lane may hold none of it any more, but the late start it
+    /// began keeps where the recovery asked from. The recovery after the loss asks from there, not from the window's
+    /// start and the edge's minute as they are then.
+    /// </summary>
+    [Fact]
+    public void AQueueLostWhileALaneIsLateAfterARecoveryClampedToTheWindowAsksAgainFromWhereItAsked()
+    {
+        var split = new Harness(Harness.Settings(), false, 60);
+        var clamped = ClampedRecoveryLowPriorityMayHold(split);
+        split.Complete(clamped, 1);
+        SessionTwoTakesOnTimeEveryFifteenSeconds(split);
+        // stamped 23 s ago, past the 20 s the completion owes
+        split.LiveMessage(2, Harness.Pre, TimeSpan.FromSeconds(23));
+        var late = split.Machine.LateFrom(2, Harness.Pre);
+        // session 2 late from where the clamped recovery's messages began
+        Assert.NotNull(late);
+        Assert.True(late.Value < clamped.After!.Value.ToUnixTimeMilliseconds());
+
+        split.Machine.ChannelLost(2);
+        split.Machine.ChannelReopened(2);
+
+        var again = split.LastSnapshot(Harness.Pre);
+        // asked for again
+        Assert.NotEqual(clamped.RequestId, again.RequestId);
+        // from where the recovery session 2 may have held asked
+        Assert.Equal(clamped.After, again.After);
+    }
+
+    /// <summary>
+    /// Session 2 takes a message of the clamped recovery a long time after the recovery completed, which the machine
+    /// handles late, behind messages session 2 took after it: the lane has taken what the completion owed it, and the
+    /// message owes it the recovery again. A queue lost then asks for the recovery again from where it asked, not
+    /// from where its messages began before the clamp, which has left the window.
+    /// </summary>
+    [Fact]
+    public void AMessageOfARecoveryClampedToTheWindowHandledLateOwesItFromWhereItAsked()
+    {
+        var split = new Harness(Harness.Settings(), false, 60);
+        var clamped = ClampedRecoveryLowPriorityMayHold(split);
+        split.Complete(clamped, 1);
+        Stamp taken = split.FeedClock.Stamp();
+        SessionTwoTakesOnTimeEveryFifteenSeconds(split);
+        // past what the completion owes: the lane holds none of it any more
+        split.LiveMessage(2, Harness.Pre, TimeSpan.Zero);
+
+        split.Machine.Processed(2, Harness.Pre, split.Now(), taken, clamped.RequestId);
+        split.Machine.ChannelLost(2);
+        split.Machine.ChannelReopened(2);
+
+        var again = split.LastSnapshot(Harness.Pre);
+        // asked for again
+        Assert.NotEqual(clamped.RequestId, again.RequestId);
+        // from where the recovery it may hold again asked
+        Assert.Equal(clamped.After, again.After);
+    }
+
+    /// <summary>
+    /// Session 2 takes a message every fifteen seconds after the completion, on time and stamped before the twenty
+    /// seconds the completion owes it, so its lane is never quiet; the last comes thirty seconds after the completion,
+    /// and the clock stands fifteen seconds past it.
+    /// </summary>
+    private static void SessionTwoTakesOnTimeEveryFifteenSeconds(Harness split)
+    {
+        TenSeconds(split);
+        split.Advance(TimeSpan.FromSeconds(5));
+        split.LiveMessage(2, Harness.Pre, TimeSpan.FromSeconds(5));
+        TenSeconds(split);
+        split.Advance(TimeSpan.FromSeconds(5));
+        split.LiveMessage(2, Harness.Pre, TimeSpan.FromSeconds(15));
+        TenSeconds(split);
+        split.Advance(TimeSpan.FromSeconds(5));
+    }
+
+    private static void OnTimeAgainAndAskedAgain(Harness split, IOutbox.Call.Snapshot clamped)
+    {
+        split.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        split.LiveMessage(2, Harness.Pre, TimeSpan.Zero);
+        split.Advance(TimeSpan.FromMilliseconds(10));
+
+        var again = split.LastSnapshot(Harness.Pre);
+        // the delay recovery
+        Assert.NotEqual(clamped.RequestId, again.RequestId);
+        // from where the recovery session 2 may have held asked
+        Assert.Equal(clamped.After, again.After);
+    }
+
     /// <summary>Ten seconds of alives on time.</summary>
     private static void TenSeconds(Harness feed)
     {

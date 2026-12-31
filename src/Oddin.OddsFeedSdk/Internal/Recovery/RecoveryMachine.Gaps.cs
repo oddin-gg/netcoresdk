@@ -13,12 +13,15 @@ internal sealed partial class RecoveryMachine
         from = GapStart(from);
         if (open == null)
         {
+            // later (recovery-6): pendingReset
             return new Gap(from, ++_gapSeq);
         }
 
         open.From = Math.Min(open.From, from);
         open.Seq = ++_gapSeq;
-        // later (recovery-5): a gap joined with another is no longer only a late lane's
+        // later (recovery-6): pendingReset
+        // joined with another, it is no longer only a late lane's
+        open.OnlyLate = false;
         return open;
     }
 
@@ -161,6 +164,7 @@ internal sealed partial class RecoveryMachine
             if (lane != null)
             {
                 any = true;
+                // later (recovery-5): and lane.Repeat
                 long held = Math.Min(LaneStart(lane), lane.DisabledFrom);
                 point = Math.Min(point, lane.LaneGap == null ? held : Math.Min(RequestStart(lane.LaneGap), held));
             }
@@ -204,10 +208,16 @@ internal sealed partial class RecoveryMachine
                 if (gap != null)
                 {
                     gap.From = Math.Min(gap.From, now);
-                    // later (recovery-5): the gap's late start
+                    if (gap.FromLate)
+                    {
+                        gap.LateFrom = Math.Min(gap.LateFrom, now);
+                    }
                 }
 
-                // later (recovery-5): the lane's late start
+                if (lane.LateSet)
+                {
+                    lane.LateFrom = Math.Min(lane.LateFrom, now);
+                }
             }
         }
     }
@@ -273,12 +283,20 @@ internal sealed partial class RecoveryMachine
 
     /// <summary>
     /// Whether a lane keeps a late start that a recovery is yet to ask for: one that is genuine, which the lane asks for
-    /// once it is on time (<c>LateAgain</c>). A gap that went back into the late start (<c>LateFound</c>, a reset
+    /// once it is on time (<see cref="LateAgain"/>). A gap that went back into the late start (<see cref="LateFound"/>, a reset
     /// not made, <c>GiveBackLateStart</c>) is no less missing for that.
     /// </summary>
-    private static bool HasGenuineLateStart(Track track)
+    private bool HasGenuineLateStart(Track track)
     {
-        // later (recovery-5): a lane's late start and whether it is genuine
+        foreach (SessionState session in _sessions.Values)
+        {
+            Lane? lane = session.Lanes.GetValueOrDefault(track.Id);
+            if (lane != null && lane.LateSet && lane.Genuine)
+            {
+                return true;
+            }
+        }
+
         return false;
     }
 
@@ -320,24 +338,22 @@ internal sealed partial class RecoveryMachine
     }
 
     /// <summary>
-    /// Where a recovery would have to start for the lane to miss nothing: where its queue may still
-    /// hold from (<see cref="HeldFrom"/>).
+    /// Where a recovery would have to start for the lane to miss nothing: where its queue may still hold from
+    /// (<see cref="HeldFrom"/>), or the earlier point it was late from and has not been recovered from yet, genuine or not.
+    /// The start of a recovery to repeat is not in it: that one is <c>Lane.Repeat</c>.
     /// </summary>
     private static long LaneStart(Lane lane)
     {
         long start = HeldFrom(lane);
-        // later (recovery-5): the lane's late start
-        return start;
+        return lane.LateSet ? Math.Min(start, lane.LateFrom) : start;
     }
 
     /// <summary>
-    /// What the recoveries whose messages the lane's queue may hold asked from, each, the late start's included.
+    /// What the recoveries whose messages the lane's queue may hold asked from, each, the late start's included: one
+    /// that asks for them again asks from no later than the earliest still inside the window.
     /// </summary>
     private static Starts LaneAsked(Lane lane)
-    {
-        // later (recovery-5): the late start's asked
-        return HeldAsked(lane);
-    }
+        => lane.LateSet ? HeldAsked(lane).With(lane.LateAsked) : HeldAsked(lane);
 
     /// <summary>Whether the lane may still hold what a completed recovery sent: see <see cref="Lane.OwedMessages"/>.</summary>
     private static bool Owes(Lane lane)
@@ -985,9 +1001,13 @@ internal sealed partial class RecoveryMachine
     /// <summary>The lane's queue is gone: where it was late from, its last take and its age were that queue's.</summary>
     private static void ForgetLateness(Lane lane)
     {
-        // later (recovery-5): the lane's late start, its repeat, what it asked and whether it is genuine
+        lane.LateSet = false;
+        lane.LateFrom = 0;
+        // later (recovery-5): lane.Repeat = long.MaxValue
+        lane.LateAsked = Starts.None;
+        lane.Genuine = false;
         lane.LastAt = 0;
-        // later (recovery-6): lane.Age = UnknownAge
+        lane.Age = UnknownAge;
     }
 
     /// <summary>
