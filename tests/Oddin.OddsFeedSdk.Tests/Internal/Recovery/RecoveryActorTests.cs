@@ -107,14 +107,24 @@ public class RecoveryActorTests
     }
 
     [Fact]
-    public async Task AStateChangeGoesToTheMachineAndIsHandledWithoutAFailure()
+    public async Task ADisableAndAnEnableReachTheMachineSoTheProducerIsRecovered()
     {
         await using var harness = new ActorHarness();
+        harness.Open(1, MessageInterest.AllMessages);
+        harness.Actor.Start();
+        harness.Actor.Up();
 
-        harness.Actor.Handle(new Fact.StateChanged(Harness.Pre, false, 1, Stamp.Of(harness.Now())));
+        // the machine asks for nothing until it has heard both changes
+        harness.Producers.SetProducerState(Harness.Pre, false);
+        harness.Producers.SetProducerState(Harness.Pre, true);
+        await harness.Actor.Barrier().OrHang("the changes handled");
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
 
+        RecordedRequest request = await harness.Requests.NextForAsync(Harness.Pre).OrHang("the recovery");
+        Assert.Equal("pre", request.Producer);
         Assert.Equal(0, harness.Actor.Counters().FactsFailed());
-        Assert.Empty(harness.Log.Exceptions);
+        Assert.Empty(harness.Log.Exceptions.OfType<Exception>());
     }
 
     [Fact]

@@ -1372,6 +1372,7 @@ public class DisabledPeriodTest
         feed.Machine.SnapshotComplete(1, Harness.Live, full.RequestId);
         feed.Producers.SetProducerState(Harness.Live, true);
 
+        Assert.NotEqual(full.RequestId, feed.LastSnapshot(Harness.Live).RequestId);
         Assert.Null(feed.LastSnapshot(Harness.Live).After);
     }
 
@@ -1430,6 +1431,23 @@ public class DisabledPeriodTest
         feed.Producers.SetProducerState(Harness.Live, true);
 
         Assert.Equal(atDisable, feed.Machine.GapFrom(1, Harness.Live));
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(atDisable), feed.LastSnapshot(Harness.Live).After);
+    }
+
+    /// <summary>
+    /// An unsubscribed alive that came while the producer was disabled says nothing of the time before the disable: it
+    /// opens no gap of the producer's, so the recovery starts at the checkpoint at the disable, not at the last alive.
+    /// </summary>
+    [Fact]
+    public void AnUnsubscribedAliveReceivedWhileTheProducerIsDisabledOpensNoGapOfTheProducers()
+    {
+        long atDisable = UpWithACheckpoint();
+        feed.Producers.SetProducerState(Harness.Live, false);
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        feed.Unsubscribed(Harness.Live);
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        feed.Producers.SetProducerState(Harness.Live, true);
+
         Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(atDisable), feed.LastSnapshot(Harness.Live).After);
     }
 }
