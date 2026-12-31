@@ -300,6 +300,30 @@ public class FeedLoggerTest : IDisposable
         await factory.CloseAsync(TimeSpan.FromSeconds(5)).OrHang("the close");
     }
 
+    [Fact]
+    public async Task TheClientsIsEnabledSeesTheCallersActivity()
+    {
+        FeedLoggerFactory factory = Create();
+        ILogger logger = factory.CreateLogger("test");
+        _client.IsEnabled = level => level != LogLevel.Information || Activity.Current?.OperationName == "wanted";
+
+        using (new Activity("wanted").Start())
+        {
+            logger.Information("inside");
+        }
+
+        logger.Information("outside");
+        logger.Warning("kept");
+
+        ClientLine line = await _client.NextAsync("the line inside");
+        Assert.Equal("inside", line.Text);
+        ClientLine kept = await _client.NextAsync("the warning");
+        Assert.Equal("kept", kept.Text);
+        Assert.Equal(2, _client.LogCalls);
+        Assert.DoesNotContain(_client.History, received => received.Text == "outside");
+        await factory.CloseAsync(TimeSpan.FromSeconds(5)).OrHang("the close");
+    }
+
     private FeedLoggerFactory Create(int capacity = FeedLoggerFactory.Capacity)
         => new(_clientFactory, _clock, capacity);
 

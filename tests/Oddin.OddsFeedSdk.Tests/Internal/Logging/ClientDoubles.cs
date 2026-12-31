@@ -71,14 +71,11 @@ internal sealed class ClientRecorder
     private readonly ConcurrentQueue<ClientLine> _history = new();
     private readonly object _waitLock = new();
     private readonly List<(int Count, TaskCompletionSource Tcs)> _lineWaiters = new();
-    private readonly List<(int Count, TaskCompletionSource Tcs)> _callWaiters = new();
     private int _logCalls;
     private int _createCalls;
     private int _linesRecorded;
 
     internal Action<string>? OnCreate { get; set; }
-
-    internal Func<string, ILogger>? Create { get; set; }
 
     internal Action<LogLevel>? OnIsEnabled { get; set; }
 
@@ -91,8 +88,6 @@ internal sealed class ClientRecorder
     internal int CreateCalls => Volatile.Read(ref _createCalls);
 
     internal IReadOnlyList<ClientLine> History => _history.ToArray();
-
-    internal ChannelReader<ClientLine> Lines => _lines.Reader;
 
     internal Task<ClientLine> NextAsync(string what)
         => _lines.Reader.ReadAsync(TestContext.Current.CancellationToken).AsTask().OrHang(what);
@@ -112,50 +107,9 @@ internal sealed class ClientRecorder
         }
     }
 
-    internal Task WaitForLogCallsAsync(int count, string what)
-    {
-        lock (_waitLock)
-        {
-            if (_logCalls >= count)
-            {
-                return Task.CompletedTask;
-            }
-
-            var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            _callWaiters.Add((count, tcs));
-            return tcs.Task.OrHang(what);
-        }
-    }
-
     internal void CountCreate() => Interlocked.Increment(ref _createCalls);
 
-    internal int CountLogCall()
-    {
-        int call = Interlocked.Increment(ref _logCalls);
-        List<TaskCompletionSource>? ready = null;
-        lock (_waitLock)
-        {
-            for (int i = _callWaiters.Count - 1; i >= 0; i--)
-            {
-                if (_callWaiters[i].Count <= call)
-                {
-                    ready ??= new List<TaskCompletionSource>();
-                    ready.Add(_callWaiters[i].Tcs);
-                    _callWaiters.RemoveAt(i);
-                }
-            }
-        }
-
-        if (ready != null)
-        {
-            foreach (var tcs in ready)
-            {
-                tcs.TrySetResult();
-            }
-        }
-
-        return call;
-    }
+    internal int CountLogCall() => Interlocked.Increment(ref _logCalls);
 
     internal void Record(ClientLine line)
     {
@@ -201,11 +155,6 @@ internal sealed class TestClientFactory : ILoggerFactory
     {
         _recorder.CountCreate();
         _recorder.OnCreate?.Invoke(categoryName);
-        if (_recorder.Create != null)
-        {
-            return _recorder.Create(categoryName);
-        }
-
         return _loggers.GetOrAdd(categoryName, name => new TestClientLogger(name, _recorder));
     }
 
