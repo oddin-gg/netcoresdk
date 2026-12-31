@@ -4040,6 +4040,32 @@ public class RecoveryMachineTest
     }
 
     [Fact]
+    public void AnEarlierAliveToldWhileTheFirstRecoveryIsInFlightMovesNothing()
+    {
+        // the client's start gives the session a checkpoint an earlier clock could take back
+        feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, feed.Now() - 30_000);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Clock.Advance(TimeSpan.FromSeconds(5));
+        long from = feed.Now() - 60_000;
+        feed.Machine.Alive(Harness.Pre, from, feed.FeedClock.Stamp(), true);
+        Assert.NotEqual(0, feed.Machine.InFlightRecovery(Harness.Pre));
+        long checkpoint = feed.Machine.Checkpoint(1, Harness.Pre);
+        Assert.True(checkpoint > from - 30_000);
+        DateTimeOffset? point = feed.TimestampForRecovery(Harness.Pre);
+
+        feed.Machine.ClockSeen(
+            Harness.Pre,
+            from - 30_000,
+            from - 30_000,
+            feed.FeedClock.Stamp(),
+            feed.Producers.EnableEpoch(Harness.Pre));
+
+        Assert.Equal(checkpoint, feed.Machine.Checkpoint(1, Harness.Pre));
+        Assert.Equal(point, feed.TimestampForRecovery(Harness.Pre));
+    }
+
+    [Fact]
     public void ClockSeenOfAProducerTheListDoesNotHaveIsCounted()
     {
         feed.Open(1, MessageInterest.AllMessages);

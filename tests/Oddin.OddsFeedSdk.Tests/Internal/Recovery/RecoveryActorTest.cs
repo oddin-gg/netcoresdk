@@ -815,37 +815,83 @@ public class RecoveryActorTest
         await using var harness = new ActorHarness(clock: clock);
         ISessionFacts ahead = harness.Open(1, MessageInterest.AllMessages, true);
         ISessionFacts behind = harness.Open(2, MessageInterest.AllMessages, true);
-        await TwoSessionsApartAsync(harness, clock, ahead, behind);
+        DateTimeOffset aheadAt = await TwoSessionsApartAsync(harness, clock, ahead, behind);
         ProducerView held = harness.Producers.GetProducer(Harness.Pre)!;
         behind.Closed();
         await harness.Actor.Barrier().OrHang("the session closed handled");
         // the session ahead's checkpoint
-        Assert.Equal(_aheadAt, held.GetTimestampForRecovery());
+        Assert.Equal(aheadAt, held.GetTimestampForRecovery());
     }
 
     [Fact]
-    public async Task AnAliveOfADisabledProducerHandsOverNoClockAndFailsNothingMore()
+    public async Task AnAliveOfADisabledProducerFailsNothingInTheHandOver()
     {
         await using var harness = new ActorHarness();
         harness.Open(1, MessageInterest.AllMessages, true);
         harness.StartUp();
         harness.Producers.SetProducerState(Harness.Pre, false);
+        await harness.Actor.Barrier().OrHang("the disable handled");
+        long failedBefore = harness.Actor.Counters().FactsFailed();
         long now = harness.Now();
+
         harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
         await harness.Actor.Barrier().OrHang("the alive handled");
 
-        Assert.DoesNotContain(harness.Log.Exceptions, exception => exception is NullReferenceException);
+        Assert.Equal(failedBefore, harness.Actor.Counters().FactsFailed());
         Assert.Equal(0, harness.Actor.Counters().Requested());
     }
 
-    private DateTimeOffset _aheadAt = DateTimeOffset.UnixEpoch;
+    // Three alives joined in one slot, each stamped ahead of the mark the dispatcher took from it: the start is the
+    // lowest mark, the second alive's, not its stamp.
+    [Fact]
+    public async Task TheFirstRecoveryStartsAtTheLowestMarkOfTheSlotNotAtItsStamp()
+    {
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(clock: clock);
+        harness.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, harness.Now() + 59_000);
+        harness.Open(1, MessageInterest.AllMessages, true);
+        var taken = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim(false);
+        var cancellation = TestContext.Current.CancellationToken;
+        int holds = 1;
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.Alives && Interlocked.CompareExchange(ref holds, 0, 1) == 1)
+            {
+                taken.TrySetResult();
+                release.Wait(cancellation);
+            }
+        };
+        harness.StartUp();
+        long lowest;
+        try
+        {
+            Stamp first = harness.FeedClock.Stamp();
+            harness.Actor.Alive(Harness.Pre, first.Wall + 5_000, first.Wall - 1_000, first, true);
+            await taken.Task.OrHang("the slot's fact taken");
+            clock.Advance(TimeSpan.FromSeconds(1));
+            Stamp second = harness.FeedClock.Stamp();
+            lowest = second.Wall - 30_000;
+            harness.Actor.Alive(Harness.Pre, second.Wall + 5_000, lowest, second, true);
+            clock.Advance(TimeSpan.FromSeconds(1));
+            Stamp third = harness.FeedClock.Stamp();
+            harness.Actor.Alive(Harness.Pre, third.Wall + 5_000, third.Wall - 1_000, third, true);
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        RecordedRequest request = await harness.Requests.NextAsync().OrHang("the first request");
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(lowest), request.After);
+    }
 
     /// <summary>
     /// Both producers up on two sessions, then a message of the prematch producer processed on each,
-    /// the second's a tenth of a second older, neither in the producer's future: what the point is
-    /// now, the second's.
+    /// the second's a tenth of a second older, neither in the producer's future: the point is the
+    /// second's now. Gives the first's.
     /// </summary>
-    private async Task<DateTimeOffset> TwoSessionsApartAsync(
+    private static async Task<DateTimeOffset> TwoSessionsApartAsync(
         ActorHarness harness, HarnessClock clock, ISessionFacts first, ISessionFacts second)
     {
         harness.StartUp();
@@ -868,11 +914,11 @@ public class RecoveryActorTest
         clock.Advance(TimeSpan.FromMilliseconds(250));
         first.Processed(Harness.Pre, ahead, Stamp.Of(ahead), 0);
         second.Processed(Harness.Pre, behind, Stamp.Of(behind), 0);
-        _aheadAt = DateTimeOffset.FromUnixTimeMilliseconds(ahead);
-        DateTimeOffset behindAt = DateTimeOffset.FromUnixTimeMilliseconds(behind);
         await harness.Actor.Barrier().OrHang("the messages handled");
         // the session behind's checkpoint
-        Assert.Equal(behindAt, harness.Producers.GetProducer(Harness.Pre)!.GetTimestampForRecovery());
-        return behindAt;
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(behind),
+            harness.Producers.GetProducer(Harness.Pre)!.GetTimestampForRecovery());
+        return DateTimeOffset.FromUnixTimeMilliseconds(ahead);
     }
 }
