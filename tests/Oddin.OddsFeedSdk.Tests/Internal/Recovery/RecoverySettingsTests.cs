@@ -11,7 +11,7 @@ public class RecoverySettingsTests
     [Fact]
     public void TheConfigurationsNumbersMapWithTheirUnits()
     {
-        var settings = RecoverySettings.From(FeedSettings.From(
+        var settings = RecoverySettingsFactory.From(FeedSettings.From(
             Configuration(45, 480, 7, TimeSpan.FromMinutes(30))));
         Assert.Equal(TimeSpan.FromSeconds(45), settings.MaxInactivity);
         Assert.Equal(TimeSpan.FromHours(8), settings.MaxRecoveryTime);
@@ -22,7 +22,7 @@ public class RecoverySettingsTests
     [Fact]
     public void WhatTheConfigurationLeavesUnsetStaysUnset()
     {
-        var settings = RecoverySettings.From(FeedSettings.From(Configuration(20, 360, null, null)));
+        var settings = RecoverySettingsFactory.From(FeedSettings.From(Configuration(20, 360, null, null)));
         Assert.Equal(TimeSpan.FromSeconds(20), settings.MaxInactivity);
         Assert.Equal(TimeSpan.FromHours(6), settings.MaxRecoveryTime);
         Assert.Null(settings.NodeId);
@@ -43,7 +43,7 @@ public class RecoverySettingsTests
                 StaleMessageWindow = TimeSpan.FromSeconds(3)
             })
             .Build();
-        var settings = RecoverySettings.From(FeedSettings.From(configuration));
+        var settings = RecoverySettingsFactory.From(FeedSettings.From(configuration));
         Assert.Equal(TimeSpan.FromSeconds(45), settings.MaxInactivity);
         Assert.Equal(TimeSpan.FromHours(8), settings.MaxRecoveryTime);
         Assert.Equal(TimeSpan.FromSeconds(40), settings.StaleLimit);
@@ -53,7 +53,7 @@ public class RecoverySettingsTests
     [Fact]
     public void TheRestAreTheDesignsNumbers()
     {
-        var settings = RecoverySettings.From(FeedSettings.From(Configuration(20, 360, null, null)));
+        var settings = RecoverySettingsFactory.From(FeedSettings.From(Configuration(20, 360, null, null)));
         Assert.Equal(TimeSpan.FromMinutes(5), settings.SnapshotCompleteTimeout);
         Assert.Equal(3, settings.Reissues);
         Assert.Equal(TimeSpan.FromSeconds(5), settings.FirstReissueBackoff);

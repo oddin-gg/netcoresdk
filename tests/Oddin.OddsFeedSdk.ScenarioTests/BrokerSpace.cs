@@ -44,12 +44,52 @@ public sealed class BrokerSpace : IAsyncDisposable
     /// A test that closes a channel or a connection itself has to wait for its queue to be gone before it
     /// publishes, because the broker refuses a publish in between.
     /// </summary>
-    public Task PublishAsync(string message, string? node = null, bool lowPriority = false) =>
-        PublishAsync(message, node, lowPriority, expectRouted: true);
+    public Task PublishAsync(
+        string message,
+        string? node = null,
+        bool lowPriority = false,
+        string? contentEncoding = null) =>
+        PublishAsync(message, node, lowPriority, expectRouted: true, contentEncoding);
 
     /// <summary>Publishes a message that nobody is to get; throws when a queue takes it.</summary>
     public Task PublishUnroutedAsync(string message, string? node = null, bool lowPriority = false) =>
-        PublishAsync(message, node, lowPriority, expectRouted: false);
+        PublishAsync(message, node, lowPriority, expectRouted: false, contentEncoding: null);
+
+    /// <summary>Stops the relay forwarding in both directions without closing its connections.</summary>
+    internal void PauseForwarding() => _relay.PauseForwarding();
+
+    /// <summary>Lets the relay forward again.</summary>
+    internal void ResumeForwarding() => _relay.ResumeForwarding();
+
+    /// <summary>Completes once the relay has no connection open.</summary>
+    internal Task WhenRelayIdleAsync() => _relay.WhenNoConnectionsAsync();
+
+    /// <summary>Completes once the relay has accepted a client.</summary>
+    internal Task WaitForRelayConnectionAsync() => _relay.WaitForConnectionAsync();
+
+    /// <summary>Deletes a queue from the broker itself, as another connection could not for an exclusive one.</summary>
+    public async Task DeleteQueueAsync(string queue)
+    {
+        ArgumentNullException.ThrowIfNull(queue);
+        var script =
+            "Q = rabbit_misc:r(<<\"" + VirtualHost + "\">>, queue, <<\"" + queue + "\">>),"
+            + " rabbit_amqqueue:with(Q, fun(Queue) -> rabbit_amqqueue:delete(Queue, false, false, <<\"deleted by a test\">>) end).";
+        var result = await _broker.ExecAsync(["rabbitmqctl", "eval", script]);
+        if (result.ExitCode != 0)
+            throw new InvalidOperationException(
+                $"rabbitmqctl eval failed with {result.ExitCode} deleting {queue}: {result.Stdout} {result.Stderr}");
+    }
+
+    /// <summary>Sets a virtual host limit, such as max-connections or max-queues.</summary>
+    public async Task SetLimitAsync(string limit, int value)
+    {
+        ArgumentNullException.ThrowIfNull(limit);
+        var limits = "{\"" + limit + "\":" + value.ToString(System.Globalization.CultureInfo.InvariantCulture) + "}";
+        var result = await _broker.ExecAsync(["rabbitmqctl", "set_vhost_limits", "-p", VirtualHost, limits]);
+        if (result.ExitCode != 0)
+            throw new InvalidOperationException(
+                $"rabbitmqctl set_vhost_limits failed with {result.ExitCode}: {result.Stdout} {result.Stderr}");
+    }
 
     /// <summary>
     /// Resets the connections of this test, without a goodbye from the broker.
@@ -206,13 +246,25 @@ public sealed class BrokerSpace : IAsyncDisposable
         }
     }
 
-    private async Task PublishAsync(string message, string? node, bool lowPriority, bool expectRouted)
+    private async Task PublishAsync(
+        string message,
+        string? node,
+        bool lowPriority,
+        bool expectRouted,
+        string? contentEncoding)
     {
         ArgumentNullException.ThrowIfNull(message);
         var now = _clock.GetUtcNow();
         var stamped = FeedMessages.Stamped(message, now.ToUnixTimeMilliseconds(), TimeSpan.Zero);
         var routingKey = FeedMessages.RoutingKey(stamped, node ?? "-", lowPriority);
         var path = $"api/exchanges/{Uri.EscapeDataString(VirtualHost)}/{Exchange}/publish";
+        var properties = new Dictionary<string, object>
+        {
+            ["timestamp"] = now.ToUnixTimeSeconds(),
+            ["content_type"] = "application/xml"
+        };
+        if (contentEncoding is not null)
+            properties["content_encoding"] = contentEncoding;
         var (status, body) = await _broker.SendAsync(
             HttpMethod.Post,
             path,
@@ -221,11 +273,7 @@ public sealed class BrokerSpace : IAsyncDisposable
                 routing_key = routingKey,
                 payload = stamped,
                 payload_encoding = "string",
-                properties = new
-                {
-                    timestamp = now.ToUnixTimeSeconds(),
-                    content_type = "application/xml",
-                },
+                properties
             });
         if (status != 200)
             throw new InvalidOperationException($"publishing {routingKey} answered {status} {body}");

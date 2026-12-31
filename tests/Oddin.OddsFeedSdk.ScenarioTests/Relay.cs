@@ -3,7 +3,7 @@ using System.Net.Sockets;
 
 namespace Oddin.OddsFeedSdk.ScenarioTests;
 
-/// <summary>Copies bytes between the client and the broker, so that a test can cut its own connections.</summary>
+/// <summary>Copies bytes between the client and the broker, so that a test can cut, pause or watch its connections.</summary>
 internal sealed class Relay : IAsyncDisposable
 {
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
@@ -15,6 +15,9 @@ internal sealed class Relay : IAsyncDisposable
     // Only the accept loop adds to it; the dispose reads it after the loop has ended.
     private readonly List<Task> _connections = [];
     private readonly Task _accept;
+    private TaskCompletionSource _forwarding = Completed();
+    private TaskCompletionSource _idle = Completed();
+    private readonly TaskCompletionSource _accepted = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _disposed;
 
     public Relay(string targetHost, int targetPort)
@@ -49,6 +52,39 @@ internal sealed class Relay : IAsyncDisposable
         }
         foreach (var socket in sockets)
             socket.Dispose();
+    }
+
+    /// <summary>Stops forwarding in both directions without closing the connections.</summary>
+    public void PauseForwarding()
+    {
+        lock (_lock)
+        {
+            if (_forwarding.Task.IsCompleted)
+                _forwarding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+    }
+
+    /// <summary>Forwards again what was held while paused.</summary>
+    public void ResumeForwarding()
+    {
+        TaskCompletionSource forwarding;
+        lock (_lock)
+            forwarding = _forwarding;
+        forwarding.TrySetResult();
+    }
+
+    /// <summary>Completes once a client has been accepted.</summary>
+    public Task WaitForConnectionAsync()
+    {
+        lock (_lock)
+            return _accepted.Task;
+    }
+
+    /// <summary>Completes once no connection is open; a new one makes it wait again.</summary>
+    public Task WhenNoConnectionsAsync()
+    {
+        lock (_lock)
+            return _idle.Task;
     }
 
     public async ValueTask DisposeAsync()
@@ -86,8 +122,11 @@ internal sealed class Relay : IAsyncDisposable
         var broker = new Socket(SocketType.Stream, ProtocolType.Tcp);
         lock (_lock)
         {
+            if (_sockets.Count == 0)
+                _idle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             _sockets.Add(client);
             _sockets.Add(broker);
+            _accepted.TrySetResult();
         }
         try
         {
@@ -104,6 +143,8 @@ internal sealed class Relay : IAsyncDisposable
             {
                 _sockets.Remove(client);
                 _sockets.Remove(broker);
+                if (_sockets.Count == 0)
+                    _idle.TrySetResult();
             }
             client.Dispose();
             broker.Dispose();
@@ -116,7 +157,16 @@ internal sealed class Relay : IAsyncDisposable
         {
             await using var source = new NetworkStream(from);
             await using var target = new NetworkStream(to);
-            await source.CopyToAsync(target, _stop.Token);
+            byte[] buffer = new byte[64 * 1024];
+            while (true)
+            {
+                await WaitForwardingAsync();
+                int read = await source.ReadAsync(buffer, _stop.Token);
+                if (read == 0)
+                    break;
+                await WaitForwardingAsync();
+                await target.WriteAsync(buffer.AsMemory(0, read), _stop.Token);
+            }
             // The other direction may still carry the last words of the other side.
             to.Shutdown(SocketShutdown.Send);
         }
@@ -126,5 +176,20 @@ internal sealed class Relay : IAsyncDisposable
             to.Dispose();
             throw;
         }
+    }
+
+    private Task WaitForwardingAsync()
+    {
+        TaskCompletionSource forwarding;
+        lock (_lock)
+            forwarding = _forwarding;
+        return forwarding.Task.WaitAsync(_stop.Token);
+    }
+
+    private static TaskCompletionSource Completed()
+    {
+        var source = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        source.SetResult();
+        return source;
     }
 }

@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using Oddin.OddsFeedSdk.Configuration.Abstractions;
 using Xunit;
 
@@ -249,5 +251,78 @@ public class FeedOptionsTest
         Assert.Null(options.CallbackStallLimit);
         Assert.Null(options.QueueStallLimit);
         Assert.Null(options.TimelyMessageAge);
+    }
+
+    [Fact]
+    public void MessagingTrustedCertificatesDefaultToNullAndRefuseEmptyOrNullEntries()
+    {
+        Assert.Null(new FeedOptions().MessagingTrustedCertificates);
+        Assert.Throws<ArgumentException>(() =>
+            new FeedOptions { MessagingTrustedCertificates = Array.Empty<X509Certificate2>() });
+        Assert.Throws<ArgumentNullException>(() =>
+            new FeedOptions { MessagingTrustedCertificates = new X509Certificate2[] { null! } });
+    }
+
+    [Fact]
+    public void MessagingTrustedCertificatesAreCopiedWithoutPrivateKeyAndImmutable()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var asked = new CertificateRequest("CN=own authority", key, HashAlgorithmName.SHA256)
+            .CreateSelfSigned(
+                new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero),
+                new DateTimeOffset(2099, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        Assert.True(asked.HasPrivateKey);
+        byte[] raw = asked.RawData;
+        var input = new List<X509Certificate2> { asked };
+        var options = new FeedOptions { MessagingTrustedCertificates = input };
+        input.Clear();
+        asked.Dispose();
+
+        Assert.NotNull(options.MessagingTrustedCertificates);
+        var copy = Assert.Single(options.MessagingTrustedCertificates!);
+        Assert.False(copy.HasPrivateKey);
+        Assert.Equal(raw, copy.RawData);
+        Assert.IsNotType<List<X509Certificate2>>(options.MessagingTrustedCertificates);
+        Assert.IsNotType<X509Certificate2[]>(options.MessagingTrustedCertificates);
+        Assert.Throws<NotSupportedException>(() =>
+            ((IList<X509Certificate2>)options.MessagingTrustedCertificates!).Add(asked));
+        Assert.Throws<NotSupportedException>(() =>
+            ((IList<X509Certificate2>)options.MessagingTrustedCertificates!)[0] = asked);
+
+        var same = new FeedOptions
+        {
+            MessagingTrustedCertificates = options.MessagingTrustedCertificates
+        };
+        Assert.Equal(options, same);
+        Assert.Equal(options.GetHashCode(), same.GetHashCode());
+        copy.Dispose();
+        Assert.Equal(options, same);
+        Assert.Equal(options.GetHashCode(), same.GetHashCode());
+        Assert.Equal(raw, Assert.Single(options.MessagingTrustedCertificateData!));
+    }
+
+    [Fact]
+    public void RecordEqualityComparesTheTrustedCertificatesInOrder()
+    {
+        using var firstKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var secondKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var first = new CertificateRequest("CN=first", firstKey, HashAlgorithmName.SHA256)
+            .CreateSelfSigned(
+                new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero),
+                new DateTimeOffset(2099, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        using var second = new CertificateRequest("CN=second", secondKey, HashAlgorithmName.SHA256)
+            .CreateSelfSigned(
+                new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero),
+                new DateTimeOffset(2099, 1, 1, 0, 0, 0, TimeSpan.Zero));
+
+        var firstOrder = new FeedOptions { MessagingTrustedCertificates = new[] { first, second } };
+        var sameOrder = new FeedOptions { MessagingTrustedCertificates = new[] { first, second } };
+        var otherOrder = new FeedOptions { MessagingTrustedCertificates = new[] { second, first } };
+        var otherCert = new FeedOptions { MessagingTrustedCertificates = new[] { first } };
+        Assert.Equal(firstOrder, sameOrder);
+        Assert.Equal(firstOrder.GetHashCode(), sameOrder.GetHashCode());
+        Assert.NotEqual(firstOrder, otherOrder);
+        Assert.NotEqual(firstOrder, otherCert);
+        Assert.Null(new FeedOptions().MessagingTrustedCertificates);
     }
 }

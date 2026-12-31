@@ -1,4 +1,23 @@
 odds-feed:com.oddin.oddsfeedsdk.internal.amqp	part	feed-4
+odds-feed:com.oddin.oddsfeedsdk.internal.amqp.AmqpTransportTest#aBrokerWhoseCertificateIsNotTrustedIsRefused	twin	scenario/BrokerPortTest.ABrokerWhoseCertificateIsNotTrustedIsRefused
+odds-feed:com.oddin.oddsfeedsdk.internal.amqp.AmqpTransportTest#aHostTheCertificateDoesNotNameIsRefused	twin	scenario/BrokerPortTest.AHostTheCertificateDoesNotNameIsRefused
+odds-feed:com.oddin.oddsfeedsdk.internal.amqp.AmqpTransportTest#withNoTrustGivenTheJvmsDefaultIsWhatChecksTheCertificate	twin	scenario/BrokerPortTest.WithNoTrustGivenTheJvmsDefaultIsWhatChecksTheCertificate
+odds-feed:com.oddin.oddsfeedsdk.internal.amqp.FailureTest#aBrokerAtItsLimitIsOutOfResources	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.amqp.FailureTest#aChannelTheBrokerRefusesIsARefusal	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.amqp.FailureTest#aCloseDuringTheLoginIsARefusalOnlyWhenTheBrokerSaysSo	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.amqp.FailureTest#aLiteralTokenThatOverlapsAnEscapeOfTheTextIsTakenOut	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.amqp.FailureTest#aQueueLimitOnAChannelIsOutOfResources	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.amqp.FailureTest#aRefusedLoginOrVirtualHostIsARefusal	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.amqp.FailureTest#aShortTokenIsNotInTheTextAroundTheRedactedReason	difference	tests the short-token fallbacks of clean, which are not ported
+odds-feed:com.oddin.oddsfeedsdk.internal.amqp.FailureTest#aTextAroundTheReasonThatHoldsTheTokenOnlyEncodedIsNotTold	difference	tests Failure.clean with fallbacks, which is not ported
+odds-feed:com.oddin.oddsfeedsdk.internal.amqp.FailureTest#aTokenWithLimitInItIsStillARefusal	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.amqp.FailureTest#anEncodedTokenIsTakenOutWhateverTheCaseOfItsHexDigits	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.amqp.FailureTest#anythingElseIsTheNetwork	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.amqp.FailureTest#theAccessTokenTheBrokerQuotesIsTakenOut	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.amqp.FailureTest#theDescriptionIsTheBrokersReasonWhenItGaveOne	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.amqp.FailureTest#theFeedsSettingsComeFromItsConfiguration	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.amqp.FailureTest#theSettingsDoNotPrintTheToken	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.amqp.FailureTest#theTokenInAnyFormAndAnyPartOfAFailureIsNotInWhatTheSdkHandsOn	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.amqp.GzipBodiesTest#aBodyAtTheLimitIsDecodedAndOneByteOverIsRefused	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.amqp.GzipBodiesTest#aBodyAtTheLimitIsMadeInFullAndNotOneByteMore	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.amqp.GzipBodiesTest#aBodyCutAtEveryLengthIsRefused	twin	=
@@ -29,6 +48,9 @@ odds-feed:com.oddin.oddsfeedsdk.internal.amqp.GzipBodiesTest#theDecoderMakesNoMo
 odds-feed:com.oddin.oddsfeedsdk.internal.amqp.GzipBodiesTest#theInflaterIsEndedWhateverTheOutcome	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.amqp.GzipBodiesTest#theLargestMaximumMessageSizeDecodesABodyOfAnySizeThatFits	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.amqp.GzipBodiesTest#whatTheJdksGzipStreamDecodesIsWhatThisDecodesForSingleMemberBodies	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.amqp.RedactingExceptionHandlerTest#aClientCallbackThatKeepsFailingIsAnErrorTheFirstAndEveryThousandthAndDebugOtherwise	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.amqp.RedactingExceptionHandlerTest#theClientsReportOfAFailedConsumerDoesNotTellTheToken	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.amqp.RedactingExceptionHandlerTest#theExceptionOfACallbackFailureLoggedAtDebugDoesNotTellTheToken	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.amqp.RoutingKeysTest#aNegativeNodeIdBindsTheSnapshotCompletesOfNoNodeToo	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.amqp.RoutingKeysTest#aSnapshotCompleteIsToldByItsRoutingKey	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.amqp.RoutingKeysTest#anAliveSessionDoesNotBindTheAlivesTwice	twin	=

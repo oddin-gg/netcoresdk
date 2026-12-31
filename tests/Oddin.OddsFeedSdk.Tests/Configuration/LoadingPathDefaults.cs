@@ -15,6 +15,7 @@ internal static class LoadingPathDefaults
         ["MaxFixtureCacheSize"] = 10_000L,
         ["MaxCompetitorCacheSize"] = 20_000L,
         ["MaxPlayerCacheSize"] = 50_000L,
+        ["MessagingTrustedCertificates"] = null,
         ["RestConcurrencyLimit"] = 16,
         ["StartupTimeout"] = TimeSpan.FromSeconds(90),
         ["AmqpPrefetch"] = 200,

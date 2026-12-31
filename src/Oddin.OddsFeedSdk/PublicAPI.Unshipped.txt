@@ -1336,6 +1336,8 @@ Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.MaxMessageSize.get -> i
 Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.MaxMessageSize.init -> void
 Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.MaxPlayerCacheSize.get -> long
 Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.MaxPlayerCacheSize.init -> void
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.MessagingTrustedCertificates.get -> System.Collections.Generic.IReadOnlyList<System.Security.Cryptography.X509Certificates.X509Certificate2!>?
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.MessagingTrustedCertificates.init -> void
 Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.PreloadLocales.get -> System.Collections.Generic.IReadOnlyList<System.Globalization.CultureInfo!>!
 Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.PreloadLocales.init -> void
 Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.QueueStallLimit.get -> System.TimeSpan?
