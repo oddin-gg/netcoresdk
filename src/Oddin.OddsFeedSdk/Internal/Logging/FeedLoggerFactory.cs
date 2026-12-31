@@ -351,6 +351,12 @@ internal sealed class FeedLoggerFactory : ILoggerFactory
 
     private async Task WaitForDrainAsync(TimeSpan timeout)
     {
+        if (timeout < TimeSpan.Zero && timeout != Timeout.InfiniteTimeSpan)
+        {
+            // what is left of a shorter time may be negative; WaitAsync would refuse it
+            timeout = TimeSpan.Zero;
+        }
+
         try
         {
             await _drained.Task.WaitAsync(timeout, _time).ConfigureAwait(false);
