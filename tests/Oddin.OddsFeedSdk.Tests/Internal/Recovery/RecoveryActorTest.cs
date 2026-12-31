@@ -559,4 +559,82 @@ public class RecoveryActorTest
         session.SnapshotComplete(Harness.Pre, request.RequestId);
         await harness.Told.WaitForCauseAsync(Harness.Pre, false).OrHang("producer pre up");
     }
+
+    [Fact]
+    public async Task ARequestTheApiRefusedIsAskedForAgain()
+    {
+        var clock = new HarnessClock(false);
+        RecoverySettings settings = Harness.Settings() with
+        {
+            FirstReissueBackoff = TimeSpan.FromMilliseconds(50),
+            Tick = TimeSpan.FromMilliseconds(10)
+        };
+        await using var harness = new ActorHarness(settings, clock: clock);
+        harness.Open(1, MessageInterest.AllMessages);
+        harness.Requests.OnSend = (_, _) =>
+            Task.FromResult<RequestOutcome>(new RequestOutcome.Failed(null, "503"));
+        var answered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.Answered)
+            {
+                answered.TrySetResult();
+            }
+        };
+        harness.StartUp();
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+        RecordedRequest first = await harness.Requests.NextAsync().OrHang("the first request");
+        await answered.Task.OrHang("the refusal handled");
+        await harness.Actor.Barrier().OrHang("the refusal handled");
+
+        clock.Advance(TimeSpan.FromMilliseconds(50));
+        harness.Actor.Wake();
+        RecordedRequest again = await harness.Requests.NextAsync().OrHang("the request asked for again");
+        Assert.NotEqual(first.RequestId, again.RequestId);
+        Assert.True(harness.Actor.Counters().Reissued() > 0);
+    }
+
+    [Fact]
+    public async Task ARequestThatFailsWithAnErrorCountsAsFailedAndIsAskedForAgain()
+    {
+        var clock = new HarnessClock(false);
+        RecoverySettings settings = Harness.Settings() with
+        {
+            FirstReissueBackoff = TimeSpan.FromMilliseconds(50),
+            Tick = TimeSpan.FromMilliseconds(10)
+        };
+        await using var harness = new ActorHarness(settings, clock: clock);
+        harness.Open(1, MessageInterest.AllMessages);
+        int calls = 0;
+        harness.Requests.OnSend = (_, _) =>
+        {
+            if (Interlocked.Increment(ref calls) == 1)
+            {
+                throw new InvalidOperationException("a broken client");
+            }
+
+            return Task.FromResult<RequestOutcome>(new RequestOutcome.Accepted(null));
+        };
+        var answered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.Answered)
+            {
+                answered.TrySetResult();
+            }
+        };
+        harness.StartUp();
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+        RecordedRequest first = await harness.Requests.NextAsync().OrHang("the first request");
+        await answered.Task.OrHang("the failure handled");
+        await harness.Actor.Barrier().OrHang("the failure handled");
+
+        clock.Advance(TimeSpan.FromMilliseconds(50));
+        harness.Actor.Wake();
+        RecordedRequest again = await harness.Requests.NextAsync().OrHang("the request asked for again");
+        Assert.NotEqual(first.RequestId, again.RequestId);
+        Assert.Equal(1, harness.Actor.Counters().Failed());
+    }
 }

@@ -105,6 +105,8 @@ internal sealed partial class RecoveryMachine
         /// <summary>Whether a status of the producer was told.</summary>
         internal bool Told;
         internal long RetryAt;
+        /// <summary>When the cap was spent, 0 while it is not.</summary>
+        internal long CapSpentAt;
 
         internal Track(ProducerDescription producer, ImmutableHashSet<ProducerScope> scopes, long aliveInterval)
         {

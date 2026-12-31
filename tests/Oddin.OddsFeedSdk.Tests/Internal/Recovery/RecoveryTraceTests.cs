@@ -60,7 +60,7 @@ public class RecoveryTraceTests
         AssertTraceEquals(ReadExpected("open-and-first-recovery"), actual);
     }
 
-    [Fact(Skip = "waits for recovery-3")]
+    [Fact]
     public void LostSnapshotCompleteMatchesTheJavaTrace()
     {
         var actual = RecoveryTrace.LostSnapshotComplete(JavaCommit());

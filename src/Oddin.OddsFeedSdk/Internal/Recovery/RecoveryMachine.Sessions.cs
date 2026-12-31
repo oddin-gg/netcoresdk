@@ -55,13 +55,19 @@ internal sealed partial class RecoveryMachine
 
         if (generatedAt <= 0)
         {
-            // not a time: the stamp would publish 0 or less as the last processed timestamp
-            // later (recovery-3): heard(track, id, generatedAt, requestId)
+            // not a time: the stamp would publish 0 or less as the last processed timestamp, and as
+            // the sample it would read as an age from the epoch, which starts a recovery. A snapshot
+            // message is still heard: the request id says it is on its way, whatever it is stamped
+            if (requestId != 0)
+            {
+                Heard(track, id, generatedAt, requestId);
+            }
+
             return;
         }
 
         _producers.SetLastProcessedMessageGenTimestamp(producerId, generatedAt);
-        // later (recovery-3): heard(track, id, generatedAt, requestId)
+        Heard(track, id, generatedAt, requestId);
         if (requestId == 0)
         {
             // later (recovery-5): the late delivery's start, read before the checkpoint moves
@@ -120,7 +126,7 @@ internal sealed partial class RecoveryMachine
 
         Settle(session, taken.Mono);
         Sampled(track, generatedAt, taken);
-        // later (recovery-3): heard(track, id, generatedAt, 0)
+        Heard(track, id, generatedAt, 0);
         // later (recovery-5): the late delivery's start, read before the checkpoint moves
         if (subscribed)
         {
@@ -188,7 +194,9 @@ internal sealed partial class RecoveryMachine
             {
                 if (active.Seen.Add(id))
                 {
-                    // later (recovery-3): active.HeardAt = Mono()
+                    // a session's first snapshot complete is a sign of life for the sessions still awaited, as an event
+                    // recovery's is; a second one is not
+                    active.HeardAt = Mono();
                 }
 
                 // later (recovery-6): a pending reset the session has what the recovery sent for is cancelled
@@ -311,6 +319,52 @@ internal sealed partial class RecoveryMachine
     {
         // later (recovery-6): a reset under way ignores a delivery of the queue it replaces
         return queueEpoch > session.DeadQueueEpoch;
+    }
+
+    /// <summary>
+    /// What a session took says the recovery in flight is still on its way to it: a message of its
+    /// snapshot, or one the snapshot and its snapshot complete queue behind - a live message or an
+    /// alive sent before the request, or a snapshot message of an earlier recovery of the producer
+    /// that failed, was given up or completed. Any of them puts off the deadline for its snapshot
+    /// complete. A session not awaited, one already in <see cref="Active.Seen"/>, and a live message
+    /// or alive generated at or after the request do not refresh it.
+    /// </summary>
+    private void Heard(Track track, int id, long generatedAt, long requestId)
+    {
+        // later (recovery-7): event recoveries
+        Active? active = track.ActiveRecovery;
+        if (active != null
+            && active.Awaited.Contains(id)
+            && !active.Seen.Contains(id)
+            && (requestId == 0 ? generatedAt < active.RequestedAt : Ahead(track, active, requestId)))
+        {
+            active.HeardAt = Mono();
+        }
+    }
+
+    /// <summary>
+    /// Whether a snapshot message of <paramref name="requestId"/> is the recovery's own, or queued
+    /// ahead of it: what ended or completed before the one in flight was asked for, as the one in
+    /// flight is the only one at a time.
+    /// </summary>
+    private static bool Ahead(Track track, Active active, long requestId)
+    {
+        if (requestId == active.RequestId)
+        {
+            return true;
+        }
+
+        // later (recovery-7): an event recovery asked for before it
+        foreach (Ended one in track.EndedList)
+        {
+            if (one.RequestId == requestId)
+            {
+                return true;
+            }
+        }
+
+        // later (recovery-7): askedBefore(track.endedEvents, requestId, active.Seq)
+        return FinishedOf(track, requestId) != null;
     }
 
     /// <summary>

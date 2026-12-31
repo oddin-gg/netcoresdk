@@ -114,7 +114,7 @@ internal sealed partial class RecoveryMachine
             {
                 StatusCause.Unsubscribed => !track.AwaitsAlive,
                 StatusCause.AliveIntervalViolation => !track.Inactive,
-                // later (recovery-3): RecoveryFailed => track.capSpentAt == 0
+                StatusCause.RecoveryFailed => track.CapSpentAt == 0,
                 StatusCause.ProcessingDelay => false,
                 _ => true
             }))
