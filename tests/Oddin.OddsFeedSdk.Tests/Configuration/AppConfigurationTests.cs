@@ -93,16 +93,19 @@ public class AppConfigurationTests
     }
 
     [Fact]
-    public void EmptyDefaultLocaleAttributeLeavesTheEarlierSetter()
+    public void BlankDefaultLocaleAttributeLeavesTheEarlierSetter()
     {
-        using var config = new TempAppConfig("AccessToken=\"token\" DefaultLocale=\"\"");
-        var loaded = new TokenSetter(config.Provider)
-            .SetAccessToken("token")
-            .SelectProduction()
-            .SetDefaultLocale(CultureInfo.GetCultureInfo("fr"))
-            .LoadFromConfigFile()
-            .Build();
-        Assert.Equal(CultureInfo.GetCultureInfo("fr"), loaded.DefaultLocale);
+        foreach (var value in new[] { "", "   " })
+        {
+            using var config = new TempAppConfig($"AccessToken=\"token\" DefaultLocale=\"{value}\"");
+            var loaded = new TokenSetter(config.Provider)
+                .SetAccessToken("token")
+                .SelectProduction()
+                .SetDefaultLocale(CultureInfo.GetCultureInfo("fr"))
+                .LoadFromConfigFile()
+                .Build();
+            Assert.Equal(CultureInfo.GetCultureInfo("fr"), loaded.DefaultLocale);
+        }
     }
 
     [Fact]

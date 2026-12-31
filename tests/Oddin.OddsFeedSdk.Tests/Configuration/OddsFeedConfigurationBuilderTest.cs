@@ -577,6 +577,8 @@ public class OddsFeedConfigurationBuilderTest
             .SetAccessToken("token")
             .SelectProduction()
             .SetOptions(o => o with { PreloadLocales = new[] { CultureInfo.GetCultureInfo("fr") } });
+        var rootDefault = Assert.Throws<ArgumentException>(() => builder.SetDefaultLocale(CultureInfo.InvariantCulture));
+        Assert.StartsWith("locale must name a language, was \"\"", rootDefault.Message);
         var rootLocale = Assert.Throws<ArgumentException>(() =>
             builder.SetOptions(o => o with
             {

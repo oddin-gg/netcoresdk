@@ -10,10 +10,12 @@ public interface IConfigurationBuilderBase<out T>
     /// Loads the settings from the <c>Oddin</c> section of the application configuration file, overwriting the
     /// settings set before. The default exception handling strategy is <see cref="ExceptionHandlingStrategy.THROW"/>
     /// when loaded from the file, and <see cref="ExceptionHandlingStrategy.CATCH"/> for a builder without one.
+    /// A <c>DefaultLocale</c> that is there but blank leaves the locale set before.
     /// </summary>
     T LoadFromConfigFile();
 
-    /// <summary>The locale a getter without one reads in, and the one fixtures and feed messages are built in.</summary>
+    /// <summary>The locale a getter without one reads in, and the one fixtures and feed messages are built in. It must name
+    /// a language; the invariant culture is refused.</summary>
     T SetDefaultLocale(CultureInfo culture);
 
     /// <summary>What a getter does when it cannot load what it returns.</summary>

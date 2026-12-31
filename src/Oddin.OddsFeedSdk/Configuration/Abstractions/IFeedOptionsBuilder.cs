@@ -13,6 +13,7 @@ public interface IFeedOptionsBuilder<out T>
     /// Loads the settings from the named section of an <see cref="IConfiguration"/>, overwriting the settings set
     /// before. The default exception handling strategy is <see cref="ExceptionHandlingStrategy.THROW"/> when loaded
     /// from configuration, and <see cref="ExceptionHandlingStrategy.CATCH"/> for a builder without one.
+    /// A section without keys counts as missing and is refused.
     /// </summary>
     T LoadFromConfiguration(IConfiguration configuration, string sectionName);
 }

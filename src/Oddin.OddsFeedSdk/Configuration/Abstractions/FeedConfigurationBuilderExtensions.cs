@@ -18,6 +18,7 @@ public static class FeedConfigurationBuilderExtensions
     /// Loads the settings from the named section of an <see cref="IConfiguration"/>, overwriting the settings set
     /// before. The default exception handling strategy is <see cref="ExceptionHandlingStrategy.THROW"/> when loaded
     /// from configuration, and <see cref="ExceptionHandlingStrategy.CATCH"/> for a builder without one.
+    /// A section without keys counts as missing and is refused.
     /// </summary>
     public static T LoadFromConfiguration<T>(
         this IConfigurationBuilderBase<T> builder,
@@ -30,7 +31,10 @@ public static class FeedConfigurationBuilderExtensions
         throw new NotSupportedException($"The builder does not implement {typeof(IFeedOptionsBuilder<T>).FullName}.");
     }
 
-    /// <summary>Reads the access token from the named section of an <see cref="IConfiguration"/> and sets it.</summary>
+    /// <summary>
+    /// Reads the access token from the named section of an <see cref="IConfiguration"/> and sets it. A section
+    /// without keys counts as missing and is refused.
+    /// </summary>
     public static IEnvironmentSelector SetAccessTokenFromConfiguration(
         this ITokenSetter tokenSetter,
         IConfiguration configuration,
@@ -41,7 +45,7 @@ public static class FeedConfigurationBuilderExtensions
         ArgumentNullException.ThrowIfNull(sectionName);
 
         var section = configuration.GetSection(sectionName);
-        if (!section.Exists())
+        if (!section.GetChildren().Any())
             throw new InvalidOperationException($"Unable to load section {sectionName} from configuration");
 
         var token = ConfigurationSectionReader.ReadAccessToken(section, sectionName);

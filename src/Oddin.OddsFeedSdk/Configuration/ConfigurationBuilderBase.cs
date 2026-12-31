@@ -41,7 +41,10 @@ internal abstract class ConfigurationBuilderBase<T> : IConfigurationBuilderBase<
 
     public T SetDefaultLocale(CultureInfo culture)
     {
-        DefaultLocale = culture ?? throw new ArgumentNullException(nameof(culture));
+        ArgumentNullException.ThrowIfNull(culture);
+        if (string.IsNullOrEmpty(culture.Name))
+            throw new ArgumentException($"locale must name a language, was \"{culture.Name}\"", nameof(culture));
+        DefaultLocale = culture;
         return (T)(object)this;
     }
 
@@ -84,7 +87,7 @@ internal abstract class ConfigurationBuilderBase<T> : IConfigurationBuilderBase<
         ArgumentNullException.ThrowIfNull(configuration);
         ArgumentNullException.ThrowIfNull(sectionName);
         var section = configuration.GetSection(sectionName);
-        if (!section.Exists())
+        if (!section.GetChildren().Any())
             throw new InvalidOperationException($"Unable to load section {sectionName} from configuration");
         var loaded = ConfigurationSectionReader.Read(section, sectionName);
         ApplyLoadedConfiguration(loaded);
@@ -97,7 +100,7 @@ internal abstract class ConfigurationBuilderBase<T> : IConfigurationBuilderBase<
     {
         ArgumentNullException.ThrowIfNull(section);
 
-        if (string.IsNullOrEmpty(section.DefaultLocale) == false)
+        if (string.IsNullOrWhiteSpace(section.DefaultLocale) == false)
             SetDefaultLocale(new CultureInfo(section.DefaultLocale.Trim()));
 
         ExceptionHandlingStrategy = section.ExceptionHandlingStrategy;

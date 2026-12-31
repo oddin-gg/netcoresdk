@@ -33,6 +33,8 @@ internal sealed record FeedSettings(
         var accessToken = AccessTokens.Validate(configuration.AccessToken);
         var defaultLocale = configuration.DefaultLocale
             ?? throw new ArgumentException("Default locale must not be null", nameof(configuration));
+        if (string.IsNullOrEmpty(defaultLocale.Name))
+            throw new ArgumentException("Default locale must name a language", nameof(configuration));
         var host = configuration.Host
             ?? throw new ArgumentException("Host must not be null", nameof(configuration));
         var apiHost = configuration.ApiHost
