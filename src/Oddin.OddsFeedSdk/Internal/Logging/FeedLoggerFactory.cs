@@ -321,12 +321,21 @@ internal sealed class FeedLoggerFactory : ILoggerFactory
     {
         if (!_clientLoggers.TryGetValue(category, out ILogger? logger))
         {
-            logger = new MaskingLogger(_client.CreateLogger(category), _mask);
+            ILogger? created = null;
+            InOwnContext(() => created = _client.CreateLogger(category));
+            logger = new MaskingLogger(created!, _mask);
             _clientLoggers[category] = logger;
         }
 
         return logger;
     }
+
+    /// <summary>
+    /// Runs the client's code in the log thread's own context and drops what it leaves there: a scope
+    /// that stays open must not show on a later line, nor pile up.
+    /// </summary>
+    private void InOwnContext(Action action)
+        => ExecutionContext.Run(_threadContext!, static state => ((Action)state!)(), action);
 
     private void ReportLossIfDue()
     {
@@ -344,7 +353,8 @@ internal sealed class FeedLoggerFactory : ILoggerFactory
 
         try
         {
-            LossReportLog.Dropped(ClientLogger(ReportCategory), unreported);
+            ILogger clientLogger = ClientLogger(ReportCategory);
+            InOwnContext(() => LossReportLog.Dropped(clientLogger, unreported));
         }
         catch (Exception)
         {
