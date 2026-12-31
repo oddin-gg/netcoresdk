@@ -137,6 +137,77 @@ public class FeedSettingsTest
     }
 
     [Fact]
+    public void DefaultLocaleMustNameALanguage()
+    {
+        var exception = Assert.Throws<ArgumentException>(() =>
+            FeedSettings.From(new TestFeedConfiguration { DefaultLocale = CultureInfo.InvariantCulture }));
+        Assert.Contains("Default locale must name a language", exception.Message);
+        Assert.Equal("configuration", exception.ParamName);
+    }
+
+    [Fact]
+    public void ForeignConfigurationKeepsHostApiHostPortAndBothTlsFlags()
+    {
+        var first = new TestFeedConfiguration
+        {
+            AccessToken = "token",
+            DefaultLocale = CultureInfo.GetCultureInfo("de"),
+            ExceptionHandlingStrategy = ExceptionHandlingStrategy.CATCH,
+            Host = "broker.example",
+            ApiHost = "api.example",
+            Port = 5671,
+            UseSsl = false,
+            UseApiSsl = true,
+            NodeId = 7,
+            HttpClientTimeout = 45,
+            MaxInactivitySeconds = 30,
+            MaxRecoveryExecutionMinutes = 480,
+            InitialSnapshotTimeInMinutes = 15
+        };
+        var firstSettings = FeedSettings.From(first);
+        Assert.Equal("token", firstSettings.AccessToken);
+        Assert.Equal(CultureInfo.GetCultureInfo("de"), firstSettings.DefaultLocale);
+        Assert.Equal(ExceptionHandlingStrategy.CATCH, firstSettings.ExceptionHandlingStrategy);
+        Assert.Equal("broker.example", firstSettings.Host);
+        Assert.Equal("api.example", firstSettings.ApiHost);
+        Assert.Equal(5671, firstSettings.Port);
+        Assert.False(firstSettings.UseSsl);
+        Assert.True(firstSettings.UseApiSsl);
+        Assert.Equal(7, firstSettings.NodeId);
+        Assert.Equal(TimeSpan.FromSeconds(45), firstSettings.HttpClientTimeout);
+        Assert.Equal(30, firstSettings.MaxInactivitySeconds);
+        Assert.Equal(480, firstSettings.MaxRecoveryExecutionMinutes);
+        Assert.Null(firstSettings.RaisedMaxRecoveryExecutionMinutes);
+        Assert.Equal(TimeSpan.FromMinutes(15), firstSettings.InitialSnapshotInterval);
+        Assert.NotNull(firstSettings.Options);
+
+        var second = new TestFeedConfiguration
+        {
+            Host = "broker.example",
+            ApiHost = "api.example",
+            Port = 5671,
+            UseSsl = true,
+            UseApiSsl = false
+        };
+        var secondSettings = FeedSettings.From(second);
+        Assert.Equal("token", secondSettings.AccessToken);
+        Assert.Equal(CultureInfo.GetCultureInfo("en"), secondSettings.DefaultLocale);
+        Assert.Equal(ExceptionHandlingStrategy.THROW, secondSettings.ExceptionHandlingStrategy);
+        Assert.Equal("broker.example", secondSettings.Host);
+        Assert.Equal("api.example", secondSettings.ApiHost);
+        Assert.Equal(5671, secondSettings.Port);
+        Assert.True(secondSettings.UseSsl);
+        Assert.False(secondSettings.UseApiSsl);
+        Assert.Null(secondSettings.NodeId);
+        Assert.Equal(TimeSpan.FromSeconds(30), secondSettings.HttpClientTimeout);
+        Assert.Equal(20, secondSettings.MaxInactivitySeconds);
+        Assert.Equal(360, secondSettings.MaxRecoveryExecutionMinutes);
+        Assert.Null(secondSettings.RaisedMaxRecoveryExecutionMinutes);
+        Assert.Null(secondSettings.InitialSnapshotInterval);
+        Assert.NotNull(secondSettings.Options);
+    }
+
+    [Fact]
     public void StallLimitsAndTimelyAgeAreComputedAndCrossChecked()
     {
         var defaults = FeedSettings.From(new TestFeedOptionsConfiguration());

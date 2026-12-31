@@ -193,6 +193,60 @@ public class ConfigurationLoadingTests
     }
 
     [Fact]
+    public void SectionWithAValueAndNoKeysCountsAsMissing()
+    {
+        foreach (var value in new[] { "invalid", "" })
+        {
+            var configuration = Config(("Oddin", value));
+            var missing = Assert.Throws<InvalidOperationException>(() =>
+                Feed.GetConfigurationBuilder().SetAccessToken("token").SelectProduction()
+                    .LoadFromConfiguration(configuration));
+            Assert.Equal("Unable to load section Oddin from configuration", missing.Message);
+            var missingToken = Assert.Throws<InvalidOperationException>(() =>
+                Feed.GetConfigurationBuilder().SetAccessTokenFromConfiguration(configuration));
+            Assert.Equal("Unable to load section Oddin from configuration", missingToken.Message);
+        }
+    }
+
+    [Fact]
+    public void SectionWithAValueOfItsOwnAndKeysIsValid()
+    {
+        var configuration = Config(
+            ("Oddin", "invalid"),
+            ("Oddin:AccessToken", "token"),
+            ("Oddin:DefaultLocale", "de"));
+        var built = Feed.GetConfigurationBuilder()
+            .SetAccessTokenFromConfiguration(configuration)
+            .SelectProduction()
+            .LoadFromConfiguration(configuration)
+            .Build();
+        Assert.Equal("token", built.AccessToken);
+        Assert.Equal(CultureInfo.GetCultureInfo("de"), built.DefaultLocale);
+    }
+
+    [Fact]
+    public void LoadFromConfigurationReadsTheNamedSection()
+    {
+        var configuration = Config(
+            ("Oddin:AccessToken", "oddin-token"),
+            ("Oddin:DefaultLocale", "de"),
+            ("Oddin:SdkNodeId", "1"),
+            ("Feed:AccessToken", "feed-token"),
+            ("Feed:DefaultLocale", "fr"),
+            ("Feed:SdkNodeId", "7"),
+            ("Feed:HttpClientTimeout", "45"));
+        var built = Feed.GetConfigurationBuilder()
+            .SetAccessTokenFromConfiguration(configuration, "Feed")
+            .SelectProduction()
+            .LoadFromConfiguration(configuration, "Feed")
+            .Build();
+        Assert.Equal("feed-token", built.AccessToken);
+        Assert.Equal(CultureInfo.GetCultureInfo("fr"), built.DefaultLocale);
+        Assert.Equal(7, built.NodeId);
+        Assert.Equal(45, built.HttpClientTimeout);
+    }
+
+    [Fact]
     public void UnknownKeyThrowsNamingKeyAndSetOptions()
     {
         var configuration = Config(("Oddin:AmqpPrefetch", "300"));
@@ -345,6 +399,8 @@ public class ConfigurationLoadingTests
             ("Oddin:ExceptionHandlingStrategy", "CATCH"),
             ("Oddin:Unknown", "x"));
         Assert.Throws<InvalidOperationException>(() => builder.LoadFromConfiguration(unknown));
+        var valueOnly = Config(("Oddin", "invalid"));
+        Assert.Throws<InvalidOperationException>(() => builder.LoadFromConfiguration(valueOnly));
         var built = builder.Build();
         Assert.Equal(CultureInfo.GetCultureInfo("fr"), built.DefaultLocale);
         Assert.Equal(ExceptionHandlingStrategy.THROW, built.ExceptionHandlingStrategy);
@@ -408,6 +464,19 @@ public class ConfigurationLoadingTests
         var missingException = Assert.Throws<ArgumentException>(() =>
             Feed.GetConfigurationBuilder().SetAccessTokenFromConfiguration(missing));
         Assert.StartsWith("Access Token cannot be a null or empty", missingException.Message);
+    }
+
+    [Fact]
+    public void SetAccessTokenFromConfigurationRefusesAnUnknownKeyAfterTheTokenWithoutQuotingTheToken()
+    {
+        const string token = "secret-token-123";
+        var configuration = Config(
+            ("Oddin:AccessToken", token),
+            ("Oddin:Zzz", "x"));
+        var exception = Assert.Throws<InvalidOperationException>(() =>
+            Feed.GetConfigurationBuilder().SetAccessTokenFromConfiguration(configuration));
+        Assert.Contains("Zzz", exception.Message);
+        Assert.DoesNotContain(token, exception.Message);
     }
 
     [Fact]
