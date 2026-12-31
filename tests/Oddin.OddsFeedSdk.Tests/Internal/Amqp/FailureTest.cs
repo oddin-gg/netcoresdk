@@ -80,10 +80,11 @@ public class FailureTest
             Failures.Describe(
                 new IOException("outer", Closed(AccessRefused, "ACCESS_REFUSED - Login was refused")),
                 new TokenMask("a-token")));
+        var refused = new SocketException((int)SocketError.ConnectionRefused);
         Assert.Equal(
-            "Connection refused",
+            refused.Message,
             Failures.Describe(
-                new IOException("outer", new SocketException((int)SocketError.ConnectionRefused)),
+                new IOException("outer", refused),
                 new TokenMask("a-token")));
     }
 
@@ -299,7 +300,7 @@ public class FailureTest
         Assert.Equal(TimeSpan.FromSeconds(10), settings.Heartbeat);
         Assert.Equal(feed.HttpClientTimeout, settings.StepLimit);
         Assert.Equal(TimeSpan.FromSeconds(1), settings.CloseGrace);
-        Assert.Equal(TimeSpan.FromSeconds(10), settings.CloseLimit);
+        Assert.Equal(TimeSpan.FromSeconds(8), settings.CloseLimit);
 
         using var key = System.Security.Cryptography.ECDsa.Create(
             System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
@@ -324,6 +325,73 @@ public class FailureTest
         Assert.NotNull(ownSettings.TrustedCertificates);
         Assert.Single(ownSettings.TrustedCertificates!);
         Assert.Equal(own.RawData, ownSettings.TrustedCertificates![0].RawData);
+    }
+
+    [Fact]
+    public void AShutdownOfTheLibraryKeepsTheMaskedCause()
+    {
+        var mask = new TokenMask("secret-token");
+        var reason = new ShutdownEventArgs(
+            ShutdownInitiator.Library,
+            0,
+            "the connection broke",
+            new IOException("broken for secret-token"));
+        BrokerFailure failure = Failures.FromShutdown(reason, mask);
+        Assert.Equal(Failure.Network, failure.Kind);
+        Assert.Equal(0, failure.ReplyCode);
+        Assert.Equal("broken for <access token>", failure.Reason);
+        Assert.NotNull(failure.Exception);
+        Assert.DoesNotContain("secret-token", failure.Exception!.ToString());
+        Assert.Contains(TokenMask.Token, failure.Exception.ToString());
+    }
+
+    [Fact]
+    public void AShutdownOfTheLibraryWithoutACauseUsesItsReplyText()
+    {
+        var mask = new TokenMask("secret-token");
+        BrokerFailure empty = Failures.FromShutdown(
+            new ShutdownEventArgs(ShutdownInitiator.Library, 0, string.Empty),
+            mask);
+        Assert.Equal(Failure.Network, empty.Kind);
+        Assert.Equal(0, empty.ReplyCode);
+        Assert.Equal("the connection was lost", empty.Reason);
+        Assert.NotNull(empty.Exception);
+        Assert.DoesNotContain("secret-token", empty.Exception!.ToString());
+
+        BrokerFailure withToken = Failures.FromShutdown(
+            new ShutdownEventArgs(ShutdownInitiator.Library, 0, "lost for secret-token"),
+            mask);
+        Assert.Equal(Failure.Network, withToken.Kind);
+        Assert.Equal(0, withToken.ReplyCode);
+        Assert.Equal("lost for <access token>", withToken.Reason);
+        Assert.NotNull(withToken.Exception);
+        Assert.DoesNotContain("secret-token", withToken.Exception!.ToString());
+        Assert.Contains(TokenMask.Token, withToken.Exception.ToString());
+    }
+
+    [Fact]
+    public void AShutdownOfThePeerKeepsItsCodeAndMaskedReason()
+    {
+        var mask = new TokenMask("secret-token");
+        BrokerFailure refused = Failures.FromShutdown(
+            new ShutdownEventArgs(
+                ShutdownInitiator.Peer,
+                403,
+                "ACCESS_REFUSED - Login was refused for user 'secret-token'"),
+            mask);
+        Assert.Equal(Failure.Refused, refused.Kind);
+        Assert.Equal(403, refused.ReplyCode);
+        Assert.Equal("403 ACCESS_REFUSED - Login was refused for user '<access token>'", refused.Reason);
+        Assert.NotNull(refused.Exception);
+        Assert.DoesNotContain("secret-token", refused.Exception!.ToString());
+        Assert.Contains(TokenMask.Token, refused.Exception.ToString());
+
+        BrokerFailure atLimit = Failures.FromShutdown(
+            new ShutdownEventArgs(ShutdownInitiator.Peer, 530, "NOT_ALLOWED - connection limit (5) is reached"),
+            mask);
+        Assert.Equal(Failure.Resources, atLimit.Kind);
+        Assert.Equal(530, atLimit.ReplyCode);
+        Assert.Equal("530 NOT_ALLOWED - connection limit (5) is reached", atLimit.Reason);
     }
 
     private static OperationInterruptedException Closed(int code, string text) =>

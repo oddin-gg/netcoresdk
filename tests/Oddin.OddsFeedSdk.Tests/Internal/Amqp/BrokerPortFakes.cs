@@ -212,6 +212,12 @@ internal sealed class FakeChannel
 
     internal int DisposeCalls => Volatile.Read(ref _state.DisposeCalls);
 
+    internal int DeclareCalls => Volatile.Read(ref _state.DeclareCalls);
+
+    internal int AckCalls => Volatile.Read(ref _state.AckCalls);
+
+    internal int ConsumeCalls => Volatile.Read(ref _state.ConsumeCalls);
+
     internal IAsyncBasicConsumer? Consumer => _state.Consumer;
 
     internal Task ShutdownAsync(ShutdownEventArgs reason) =>
@@ -252,6 +258,12 @@ internal sealed class FakeChannelState
 
     internal int DisposeCalls;
 
+    internal int DeclareCalls;
+
+    internal int AckCalls;
+
+    internal int ConsumeCalls;
+
     internal IAsyncBasicConsumer? Consumer { get; set; }
 
     internal AsyncEventHandler<ShutdownEventArgs>? ShutdownHandler { get; set; }
@@ -270,6 +282,7 @@ internal sealed class FakeChannelState
                 return 1;
             case "QueueDeclareAsync":
                 {
+                    Interlocked.Increment(ref DeclareCalls);
                     CancellationToken token = args is { Length: > 7 } && args[7] is CancellationToken value
                         ? value
                         : CancellationToken.None;
@@ -279,10 +292,12 @@ internal sealed class FakeChannelState
             case "BasicQosAsync":
                 return Task.CompletedTask;
             case "BasicConsumeAsync":
+                Interlocked.Increment(ref ConsumeCalls);
                 Consumer = (IAsyncBasicConsumer)args![6]!;
                 return Task.FromResult("consumer-tag");
             case "BasicAckAsync":
                 {
+                    Interlocked.Increment(ref AckCalls);
                     ulong deliveryTag = (ulong)args![0]!;
                     bool multiple = (bool)args[1]!;
                     CancellationToken token = (CancellationToken)args[2]!;

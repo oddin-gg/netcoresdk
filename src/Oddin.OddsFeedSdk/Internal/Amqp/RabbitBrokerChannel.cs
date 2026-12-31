@@ -16,6 +16,7 @@ internal sealed class RabbitBrokerChannel : IBrokerChannel
     private readonly ChannelConsumer _consumer;
     private readonly object _gate = new();
     private bool _lost;
+    private BrokerFailure? _lossFailure;
     private bool _closeRequested;
     private bool _abandoned;
     private bool _abandonTimedOut;
@@ -226,6 +227,10 @@ internal sealed class RabbitBrokerChannel : IBrokerChannel
                 failure = _abandonFailure;
                 timedOut = _abandonTimedOut;
             }
+            else if (_lost)
+            {
+                failure = _lossFailure;
+            }
             else if (_closeRequested)
             {
                 closed = true;
@@ -296,7 +301,7 @@ internal sealed class RabbitBrokerChannel : IBrokerChannel
             timedOut: false,
             connectionLost: _connection.IsGone);
 
-    private bool TakeLoss()
+    private bool TakeLoss(BrokerFailure failure)
     {
         bool connectionClosing = _connection.IsClosing;
         lock (_gate)
@@ -304,31 +309,32 @@ internal sealed class RabbitBrokerChannel : IBrokerChannel
             if (_lost || _closeRequested || connectionClosing)
                 return false;
             _lost = true;
+            _lossFailure = failure;
             return true;
         }
     }
 
     private Task OnChannelShutdownAsync(object sender, ShutdownEventArgs reason)
     {
-        if (!TakeLoss())
+        BrokerFailure failure = Failures.FromShutdown(reason, _mask);
+        if (!TakeLoss(failure))
             return Task.CompletedTask;
 
-        BrokerFailure failure = Failures.FromShutdown(reason, _mask);
         _listener.Lost(failure);
         return Task.CompletedTask;
     }
 
     private void OnConsumerCancelled()
     {
-        if (!TakeLoss())
-            return;
-
         var exception = new IOException("the broker cancelled the consumer");
         var failure = new BrokerFailure(
             Failure.Network,
             0,
             _mask.Text(exception.Message),
             _mask.Exception(exception));
+        if (!TakeLoss(failure))
+            return;
+
         _listener.Lost(failure);
     }
 
@@ -352,8 +358,9 @@ internal sealed class RabbitBrokerChannel : IBrokerChannel
         }
         catch (Exception exception)
         {
-            if (TakeLoss())
-                _listener.Lost(Failures.FromException(exception, _mask));
+            BrokerFailure failure = Failures.FromException(exception, _mask);
+            if (TakeLoss(failure))
+                _listener.Lost(failure);
         }
     }
 

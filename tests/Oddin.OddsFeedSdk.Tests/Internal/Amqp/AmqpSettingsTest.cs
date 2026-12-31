@@ -4,6 +4,7 @@ using Oddin.OddsFeedSdk.Configuration.Abstractions;
 using Oddin.OddsFeedSdk.Internal.Amqp;
 using Oddin.OddsFeedSdk.Internal.Configuration;
 using Oddin.OddsFeedSdk.Internal.Logging;
+using Oddin.OddsFeedSdk.Internal.Rest;
 using Oddin.OddsFeedSdk.Tests.Configuration;
 using Xunit;
 
@@ -48,7 +49,30 @@ public class AmqpSettingsTest
         Assert.Equal(TimeSpan.FromSeconds(45), settings.StepLimit);
         Assert.Equal(4096, settings.MaxMessageSize);
         Assert.Equal(TimeSpan.FromSeconds(1), settings.CloseGrace);
-        Assert.Equal(TimeSpan.FromSeconds(10), settings.CloseLimit);
+        Assert.Equal(TimeSpan.FromSeconds(8), settings.CloseLimit);
+    }
+
+    [Fact]
+    public void AStepLimitAboveTheRestCutIsCutToItAndATimerTakesIt()
+    {
+        var configuration = new TestFeedOptionsConfiguration
+        {
+            Host = "mq.example.invalid",
+            Port = 5671,
+            AccessToken = "secret-token",
+            HttpClientTimeout = 30,
+            Options = new FeedOptions { MaxMessageSize = 4096 }
+        };
+        FeedSettings feed = FeedSettings.From(configuration) with
+        {
+            HttpClientTimeout = TimeSpan.FromSeconds(int.MaxValue)
+        };
+        AmqpSettings settings = AmqpSettings.Of(feed, "of-sdk-53-1");
+        Assert.Equal(RestTransport.CutTimeout(TimeSpan.FromSeconds(int.MaxValue)), settings.StepLimit);
+        Assert.Equal(TimeSpan.FromMilliseconds(int.MaxValue), settings.StepLimit);
+        var time = new ManualTimeProvider(Start);
+        using ITimer timer = time.CreateTimer(_ => { }, null, settings.StepLimit, Timeout.InfiniteTimeSpan);
+        Assert.Equal(settings.StepLimit, time.DueTime(0));
     }
 
     [Fact]

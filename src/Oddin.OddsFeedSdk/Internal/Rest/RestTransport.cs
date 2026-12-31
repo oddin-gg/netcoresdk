@@ -457,7 +457,7 @@ internal sealed class RestTransport : IDisposable
         return handler;
     }
 
-    private static TimeSpan CutTimeout(TimeSpan timeout)
+    internal static TimeSpan CutTimeout(TimeSpan timeout)
     {
         if (timeout < TimeSpan.Zero)
             return TimeSpan.Zero;
