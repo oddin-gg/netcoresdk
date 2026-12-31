@@ -841,6 +841,45 @@ public class RecoveryActorTest
         Assert.Equal(0, harness.Actor.Counters().Requested());
     }
 
+    [Fact]
+    public async Task TheFirstRecoveryStartsAtTheFirstReceiptByTheClockALaterAliveOfTheSlotShows()
+    {
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(clock: clock);
+        harness.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, harness.Now() + 59_000);
+        harness.Open(1, MessageInterest.AllMessages, true);
+        var taken = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim(false);
+        var cancellation = TestContext.Current.CancellationToken;
+        int holds = 1;
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.Alives && Interlocked.CompareExchange(ref holds, 0, 1) == 1)
+            {
+                taken.TrySetResult();
+                release.Wait(cancellation);
+            }
+        };
+        harness.StartUp();
+        Stamp first = harness.FeedClock.Stamp();
+        try
+        {
+            // stamped ahead of a producer thirty seconds behind, as only the second alive shows
+            harness.Actor.Alive(Harness.Pre, first.Wall + 20_000, first.Wall, first, true);
+            await taken.Task.OrHang("the slot's fact taken");
+            clock.Advance(TimeSpan.FromSeconds(10));
+            Stamp second = harness.FeedClock.Stamp();
+            harness.Actor.Alive(Harness.Pre, second.Wall - 30_000, second.Wall - 30_000, second, true);
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        RecordedRequest request = await harness.Requests.NextAsync().OrHang("the first request");
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(first.Wall - 30_000), request.After);
+    }
+
     // Three alives joined in one slot, each stamped ahead of the mark the dispatcher took from it: the start is the
     // lowest mark, the second alive's, not its stamp.
     [Fact]

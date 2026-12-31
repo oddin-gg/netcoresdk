@@ -68,7 +68,9 @@ internal sealed partial class RecoveryMachine
         }
         else
         {
-            // later (recovery-4): the refusal of the start and the rejected starts
+            // its start may lie before the API's window by an alive's delay: the reissues read the latest clock
+            track.RequestRefused = true;
+            // later (recovery-4): the rejected start, rejectedUpTo and rejections
             loggedFailure = Failed(track, active, FailureReason(track, outcome));
         }
 
@@ -110,7 +112,14 @@ internal sealed partial class RecoveryMachine
 
     internal int PendingCompletions() => throw new NotImplementedException();
 
-    internal static long Edge(long window) => throw new NotImplementedException();
+    /// <summary>
+    /// How far past the window's start a recovery clamped or raised to it asks from, in millis: the
+    /// <see cref="WindowEdgeMargin"/>, but at most a quarter of the <paramref name="window"/>, so that a short
+    /// window keeps most of itself: a gap older than a window of a minute is asked for from 45 seconds back,
+    /// not from the producer's now.
+    /// </summary>
+    internal static long Edge(long window)
+        => Math.Min(Millis(WindowEdgeMargin), Math.Max(0, window) / 4);
 
     /// <summary>
     /// Publishes each producer's resume point that moved, for the producer's timestamp for recovery:
@@ -184,13 +193,15 @@ internal sealed partial class RecoveryMachine
         // later (recovery-5): a lane on time again hands its late start to the recovery
         long wall = Wall();
         long gapStart = OldestGap(track);
-        long afterStart = After(track, gapStart);
+        // a DateTimeOffset ends with the year 9999: a producer's clock past it still gets its request out
+        long afterStart = Math.Min(After(track, gapStart), LatestInstant);
         // where the machine counts its messages from: the start without the window edge's margin.
         // A full snapshot has no start, but what is outstanding began at the gap's: that is where its
         // messages are counted from, so that the resume point and a retry of it keep the start of the
         // gap, not 0, a cold start
-        long netAfter = afterStart == 0 ? Capped(track, gapStart) : afterStart;
-        // later (recovery-4): the window edge's margin in the start the machine counts from
+        long netAfter = afterStart == 0
+            ? Capped(track, gapStart)
+            : Math.Min(afterStart, After(track, gapStart, 0, WindowNow(track)));
         long requestId = _ids.Next(InFlight);
         var active = new Active(
             requestId,
@@ -217,12 +228,39 @@ internal sealed partial class RecoveryMachine
             requestId,
             track.Id,
             afterStart == 0 ? "as a full snapshot" : "from " + InstantText(afterStart));
-        // later (recovery-4): the warning of a start clamped to the stateful recovery window
+        if (afterStart > gapStart)
+        {
+            Clamped(track, requestId, gapStart, afterStart);
+        }
+
         _outbox.Request(new IOutbox.Call.Snapshot(
             track.Id,
             track.Producer.Name,
             requestId,
             afterStart == 0 ? null : DateTimeOffset.FromUnixTimeMilliseconds(afterStart)));
+    }
+
+    /// <summary>
+    /// A recovery asked for from <paramref name="after"/>, after the producer's stateful recovery window, not
+    /// from <paramref name="gapStart"/>, where its oldest gap began: what the producer sent between them is not
+    /// recovered. A warning the first time for that gap; the re-issues of the same request, with the
+    /// window moving on, are debug.
+    /// </summary>
+    private void Clamped(Track track, long requestId, long gapStart, long after)
+    {
+        string gapStartText = InstantText(gapStart);
+        long windowMinutes = Window(track) / 60_000;
+        string afterText = InstantText(after);
+        string dropped = JavaDuration(after - gapStart);
+        if (track.ClampWarnedFrom != gapStart)
+        {
+            track.ClampWarnedFrom = gapStart;
+            _log.ClampedWarn(requestId, track.Id, gapStartText, windowMinutes, afterText, dropped);
+        }
+        else
+        {
+            _log.ClampedDebug(requestId, track.Id, gapStartText, windowMinutes, afterText, dropped);
+        }
     }
 
     private void Accepted(Track track, Active active, long at)
@@ -304,7 +342,8 @@ internal sealed partial class RecoveryMachine
 
         // the API took the request, and a snapshot complete came: that says nothing against the next one
         track.Failures = 0;
-        // later (recovery-4): track.refused = false; track.rejections = 0
+        track.RequestRefused = false;
+        // later (recovery-4): track.rejections = 0
         track.RetryAt = 0;
         track.CapSpentAt = 0;
         bool delivered = !active.TookOut;
@@ -380,7 +419,8 @@ internal sealed partial class RecoveryMachine
         {
             // nothing is missing, so nothing is asked for again, and nothing failed in a row
             track.Failures = 0;
-            // later (recovery-4): track.refused = false; clear the rejections
+            track.RequestRefused = false;
+            // later (recovery-4): clear the rejections
             UpIfNothingMissing(track);
             return false;
         }
@@ -463,7 +503,7 @@ internal sealed partial class RecoveryMachine
     private static void Rearm(Track track)
     {
         track.Failures = 0;
-        // later (recovery-4): track.refused = false
+        track.RequestRefused = false;
         track.CapSpentAt = 0;
         track.RetryAt = 0;
     }

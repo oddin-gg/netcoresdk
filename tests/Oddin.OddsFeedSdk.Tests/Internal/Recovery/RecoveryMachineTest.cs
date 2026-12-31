@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using Oddin.OddsFeedSdk.Internal.Clock;
 using Oddin.OddsFeedSdk.Internal.Recovery;
 using Oddin.OddsFeedSdk.Managers.Recovery;
@@ -4154,6 +4156,28 @@ public class RecoveryMachineTest
     }
 
     [Fact]
+    public void ClockSeenKeepsTheEarliestReceiptWhenTheWallClockIsSetBackBetweenTheAlives()
+    {
+        feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, feed.Now() + 59_000);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        long t0 = feed.Now();
+        long epoch = feed.Producers.EnableEpoch(Harness.Pre);
+        // a producer thirty seconds behind whose first alive does not show it; the wall clock then goes back by fifteen
+        feed.Machine.ClockSeen(Harness.Pre, t0, t0, Stamp.Of(t0), epoch);
+        long second = t0 + 10_000;
+        feed.Machine.ClockSeen(
+            Harness.Pre, second - 30_000, second - 30_000, new Stamp(second - 15_000, second), epoch);
+        long third = t0 + 20_000;
+
+        feed.Machine.Alive(
+            Harness.Pre, third - 30_000, third - 30_000, new Stamp(third - 15_000, third), true);
+
+        Assert.Equal(t0 - 30_000, feed.Machine.Checkpoint(1, Harness.Pre));
+    }
+
+    [Fact]
     public void ClockSeenKeepsTheFirstOfTwoAlivesReceivedAtTheSameMoment()
     {
         feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, feed.Now() + 59_000);
@@ -5186,5 +5210,608 @@ public class RecoveryMachineTest
         Assert.Equal(9, split.Snapshots(Harness.Live).Count);
         Assert.False(split.Producers.IsProducerDown(Harness.Live));
         return first;
+    }
+
+    // ---- the stateful recovery window
+
+    [Fact]
+    public void ARecoveryPointIsClampedToTheStatefulRecoveryWindow()
+    {
+        // inside the window when the client set it, outside once the feed has run an hour
+        long from = feed.Now()
+                    - (long)TimeSpan.FromDays(3).TotalMilliseconds
+                    + (long)TimeSpan.FromMinutes(1).TotalMilliseconds;
+        feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, from);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Clock.Advance(TimeSpan.FromHours(1));
+        feed.Alive(Harness.Pre);
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(
+                feed.Now() - (long)TimeSpan.FromDays(3).TotalMilliseconds + 60_000),
+            feed.LastSnapshot(Harness.Pre).After);
+    }
+
+    [Fact]
+    public void ARecoveryClampedToTheStatefulRecoveryWindowIsAWarningWithWhatIsDropped()
+    {
+        long from = feed.Now()
+                    - (long)TimeSpan.FromDays(3).TotalMilliseconds
+                    + (long)TimeSpan.FromMinutes(1).TotalMilliseconds;
+        feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, from);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Clock.Advance(TimeSpan.FromHours(1));
+        feed.Alive(Harness.Pre);
+        var asked = feed.LastSnapshot(Harness.Pre).After;
+        var clamps = feed.Log.Lines
+            .Where(line => line.Contains("stateful recovery window", StringComparison.Ordinal))
+            .ToList();
+        Assert.Equal(
+            new[]
+            {
+                "WARN Recovery " + feed.LastSnapshot(Harness.Pre).RequestId
+                + " of producer 1: the gap began at " + InstantText(from)
+                + ", before the producer's stateful recovery window of 4320"
+                + " minutes; asking from " + InstantText(asked!.Value.ToUnixTimeMilliseconds())
+                + ", so PT1H of what the producer sent cannot be recovered"
+            },
+            clamps);
+    }
+
+    [Fact]
+    public void ARecoveryInsideTheStatefulRecoveryWindowIsNoWarning()
+    {
+        long from = feed.Now()
+                    - (long)TimeSpan.FromDays(3).TotalMilliseconds
+                    + (long)TimeSpan.FromMinutes(1).TotalMilliseconds;
+        feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, from);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(from), feed.LastSnapshot(Harness.Pre).After);
+        Assert.DoesNotContain(
+            feed.Log.Lines,
+            line => line.Contains("stateful recovery window", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void TheReissuesOfARecoveryClampedToTheWindowAreNoMoreWarnings()
+    {
+        long from = feed.Now()
+                    - (long)TimeSpan.FromDays(3).TotalMilliseconds
+                    + (long)TimeSpan.FromMinutes(1).TotalMilliseconds;
+        feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, from);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Clock.Advance(TimeSpan.FromHours(1));
+        feed.Alive(Harness.Pre);
+        var first = feed.LastSnapshot(Harness.Pre);
+        feed.Refuse(first);
+        feed.Advance(TimeSpan.FromSeconds(5));
+        var again = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(first.RequestId, again.RequestId);
+        Assert.Equal(first.After!.Value.AddSeconds(5), again.After);
+        var clamps = feed.Log.Lines
+            .Where(line => line.Contains("stateful recovery window", StringComparison.Ordinal))
+            .ToList();
+        Assert.Equal(new[] { ClampLine("WARN", first, from), ClampLine("DEBUG", again, from) }, clamps);
+    }
+
+    [Fact]
+    public void ANewGapClampedToTheWindowIsAWarningOfItsOwn()
+    {
+        long from = feed.Now()
+                    - (long)TimeSpan.FromDays(3).TotalMilliseconds
+                    + (long)TimeSpan.FromMinutes(1).TotalMilliseconds;
+        feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, from);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Clock.Advance(TimeSpan.FromHours(1));
+        feed.Alive(Harness.Pre);
+        var first = feed.LastSnapshot(Harness.Pre);
+        feed.Complete(first, 1);
+        // the producer is quiet for four days: the gap its next alive finds began, at its last
+        // alive, before the window
+        long lastAlive = feed.Now();
+        feed.Advance(TimeSpan.FromDays(4));
+        feed.Alive(Harness.Pre);
+        var second = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(first.RequestId, second.RequestId);
+        var clamps = feed.Log.Lines
+            .Where(line => line.Contains("stateful recovery window", StringComparison.Ordinal))
+            .ToList();
+        Assert.Equal(new[] { ClampLine("WARN", first, from), ClampLine("WARN", second, lastAlive) }, clamps);
+    }
+
+    [Fact]
+    public void AProducerWithNoStatefulWindowClampsNothing()
+    {
+        var feed = new Harness(Harness.Settings(), false, 0);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+        // quiet for ten days: the gap its next alive finds began at its last alive
+        long lastAlive = feed.Now();
+        feed.Advance(TimeSpan.FromDays(10));
+        feed.Alive(Harness.Pre);
+        Assert.Equal(2, feed.Snapshots(Harness.Pre).Count);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(lastAlive), feed.LastSnapshot(Harness.Pre).After);
+        Assert.DoesNotContain(
+            feed.Log.Lines,
+            line => line.Contains("stateful recovery window", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AFullSnapshotIsNoClamp()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Clock.Advance(TimeSpan.FromHours(1));
+        feed.Alive(Harness.Pre);
+        Assert.Null(feed.LastSnapshot(Harness.Pre).After);
+        Assert.DoesNotContain(
+            feed.Log.Lines,
+            line => line.Contains("stateful recovery window", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// A producer's clock steadily ahead of the SDK's by more than its stateful window, 90 minutes
+    /// against 60: the session takes live messages after the first recovery, then loses its queue.
+    /// The recovery after the loss asks from the window's start, all there is to ask for, with the
+    /// warning of a recovery clamped to the window: capped at the SDK's clock, its start would lie half
+    /// an hour before the window, which the API refuses. The checkpoint stays at the SDK's clock.
+    /// </summary>
+    [Fact]
+    public void ARecoveryOfAProducerAheadOfTheSdkByMoreThanItsWindowAsksFromTheWindowsStart()
+    {
+        long lead = 90 * 60_000;
+        var feed = new Harness(Harness.Settings(), false, 60);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        long ahead = feed.Now() + lead;
+        // ahead for longer than the alive dispatcher's minute, so marked as stamped
+        feed.Machine.Alive(Harness.Pre, ahead, ahead, feed.FeedClock.Stamp(), true);
+        feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+        for (int i = 0; i < 3; i++)
+        {
+            feed.Clock.Advance(TimeSpan.FromSeconds(10));
+            ahead = feed.Now() + lead;
+            feed.Machine.Alive(Harness.Pre, ahead, ahead, feed.FeedClock.Stamp(), true);
+            feed.Machine.Processed(1, Harness.Pre, ahead, ahead, feed.FeedClock.Stamp(), 0);
+        }
+
+        long checkpoint = feed.Machine.Checkpoint(1, Harness.Pre);
+        Assert.Equal(feed.Now(), checkpoint);
+        int before = feed.Snapshots(Harness.Pre).Count;
+        feed.Machine.ChannelLost(1);
+        feed.Machine.ChannelReopened(1);
+        ahead = feed.Now() + lead;
+        feed.Machine.Alive(Harness.Pre, ahead, ahead, feed.FeedClock.Stamp(), true);
+        Assert.Equal(before + 1, feed.Snapshots(Harness.Pre).Count);
+        var recovery = feed.LastSnapshot(Harness.Pre);
+        var windowStart = DateTimeOffset.FromUnixTimeMilliseconds(feed.Now() + lead - 60 * 60_000 + 60_000);
+        Assert.Equal(windowStart, recovery.After);
+        Assert.Contains(
+            "WARN Recovery " + recovery.RequestId + " of producer 1: the gap began at "
+            + InstantText(checkpoint)
+            + ", before the producer's stateful recovery window of 60"
+            + " minutes; asking from " + InstantText(windowStart.ToUnixTimeMilliseconds())
+            + ", so PT31M of what the producer sent cannot be recovered",
+            feed.Log.Lines);
+        feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+        Assert.Equal(feed.Now(), feed.Machine.Checkpoint(1, Harness.Pre));
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(feed.Now()), feed.TimestampForRecovery(Harness.Pre));
+    }
+
+    [Fact]
+    public void TheResumePointIsNotClampedToTheStatefulRecoveryWindow()
+    {
+        long from = feed.Now()
+                    - (long)TimeSpan.FromDays(3).TotalMilliseconds
+                    + (long)TimeSpan.FromMinutes(1).TotalMilliseconds;
+        feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, from);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Clock.Advance(TimeSpan.FromHours(1));
+        feed.Alive(Harness.Pre);
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(
+                feed.Now() - (long)TimeSpan.FromDays(3).TotalMilliseconds + 60_000),
+            feed.LastSnapshot(Harness.Pre).After);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(from), feed.TimestampForRecovery(Harness.Pre));
+        Assert.Throws<ArgumentException>(() => feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, from));
+    }
+
+    [Fact]
+    public void TheWindowIsCountedBackByTheProducersClockWhicheverWayItIsOff()
+    {
+        foreach (long offset in new[] { 10 * 60_000, -10 * 60_000 })
+        {
+            var feed = new Harness();
+            long from = feed.Now()
+                        - (long)TimeSpan.FromDays(3).TotalMilliseconds
+                        + (long)TimeSpan.FromMinutes(1).TotalMilliseconds;
+            feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, from);
+            feed.Open(1, MessageInterest.AllMessages);
+            feed.Start();
+            feed.Clock.Advance(TimeSpan.FromHours(1));
+            // the producer's clock behind the SDK's by the offset, or ahead of it
+            feed.Machine.Alive(Harness.Pre, feed.Now() - offset, Stamp.Of(feed.Now()), true);
+            Assert.Equal(
+                DateTimeOffset.FromUnixTimeMilliseconds(
+                    feed.Now() - offset - (long)TimeSpan.FromDays(3).TotalMilliseconds + 60_000),
+                feed.LastSnapshot(Harness.Pre).After);
+        }
+    }
+
+    [Fact]
+    public void AGapTheDiscardLeavesGoesBackToTheStartOfAProducerWideGapTheStatefulWindowClamped()
+    {
+        var window = new Harness(Harness.Settings(), false, 60);
+        window.Open(1, MessageInterest.AllMessages);
+        window.Start();
+        window.BothUp(1);
+        long lastSubscribedAlive = window.Now();
+        window.Advance(TimeSpan.FromSeconds(10));
+        window.LiveMessage(1, Harness.Live, TimeSpan.Zero);
+        // silent for longer than the window: the producer's gap starts at the last subscribed alive
+        window.Advance(TimeSpan.FromMinutes(70));
+        window.Alive(Harness.Live);
+        var first = window.LastSnapshot(Harness.Live);
+        Assert.True(
+            first.After!.Value > DateTimeOffset.FromUnixTimeMilliseconds(window.Machine.Checkpoint(1, Harness.Live)));
+        window.Accept(first);
+
+        window.Machine.RecoveryDiscarded(1, Harness.Live, first.RequestId);
+        window.Machine.SnapshotComplete(1, Harness.Live, first.RequestId);
+
+        Assert.Equal(3, window.Snapshots(Harness.Live).Count);
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(lastSubscribedAlive),
+            window.TimestampForRecovery(Harness.Live));
+    }
+
+    /// <summary>
+    /// As above, with the awaited session's discard told ten seconds after the clamped recovery was asked for: the
+    /// recovery that asks again asks from where the discarded one asked, still inside the window, not from the edge
+    /// as it is ten seconds later, and the client still resumes from the start of the producer's gap.
+    /// </summary>
+    [Fact]
+    public void AnAwaitedSessionsDiscardOfARecoveryClampedToTheWindowAsksAgainFromWhereItAsked()
+    {
+        var window = new Harness(Harness.Settings(), false, 60);
+        window.Open(1, MessageInterest.AllMessages);
+        window.Start();
+        window.BothUp(1);
+        long lastSubscribedAlive = window.Now();
+        window.Advance(TimeSpan.FromSeconds(10));
+        window.LiveMessage(1, Harness.Live, TimeSpan.Zero);
+        window.Advance(TimeSpan.FromMinutes(70));
+        window.Alive(Harness.Live);
+        var first = window.LastSnapshot(Harness.Live);
+        window.Accept(first);
+        window.Advance(TimeSpan.FromSeconds(10));
+        window.Alive(Harness.Live);
+
+        window.Machine.RecoveryDiscarded(1, Harness.Live, first.RequestId);
+        window.Machine.SnapshotComplete(1, Harness.Live, first.RequestId);
+
+        Assert.Equal(3, window.Snapshots(Harness.Live).Count);
+        Assert.Equal(first.After, window.LastSnapshot(Harness.Live).After);
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(lastSubscribedAlive),
+            window.TimestampForRecovery(Harness.Live));
+    }
+
+    // ---- added tests without a Java twin
+
+    [Fact]
+    public void AnOnlyAliveStampedNearTheEndOfTimeStillGetsItsRecoveryAskedFor()
+    {
+        var feed = new Harness(Harness.Settings(), false, 60);
+        feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, feed.Now() - 60_000);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+
+        feed.Machine.Alive(Harness.Pre, long.MaxValue - 1, feed.FeedClock.Stamp(), true);
+
+        Assert.Equal(
+            DateTimeOffset.MaxValue.ToUnixTimeMilliseconds(),
+            feed.LastSnapshot(Harness.Pre).After?.ToUnixTimeMilliseconds());
+    }
+
+    /// <summary>
+    /// A producer that has sent only unsubscribed alives asks from its first alive, however old it is: at the
+    /// window's start it is asked for whole, a millisecond before it is clamped to the edge with the warning, and
+    /// long before it is clamped to the edge too; the snapshot complete then brings the producer up with nothing
+    /// missing. The alives keep flowing so that the producer does not go silent.
+    /// </summary>
+    [Theory]
+    [InlineData(3_600_000, false)]
+    [InlineData(3_600_001, true)]
+    [InlineData(7_200_000, true)]
+    public void AProducerThatSentOnlyUnsubscribedAlivesAsksFromItsFirstAliveHoweverOldItIs(long age, bool clamped)
+    {
+        var feed = new Harness(Harness.Settings(), false, 60);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        long firstAlive = feed.Now();
+        feed.Unsubscribed(Harness.Pre);
+        feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+        // the session's own gap begins later than the producer's, and past the edge of a window that begins there:
+        // only the producer's gap can say where to ask from
+        feed.Clock.Advance(TimeSpan.FromSeconds(61));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        feed.Machine.ChannelLost(1);
+        feed.Unsubscribed(Harness.Pre);
+        Assert.Equal(feed.Now(), feed.Machine.GapFrom(1, Harness.Pre));
+        long end = firstAlive + age;
+        while (feed.Now() + 10_000 <= end)
+        {
+            feed.Advance(TimeSpan.FromSeconds(10));
+            feed.Unsubscribed(Harness.Pre);
+        }
+
+        feed.Advance(TimeSpan.FromMilliseconds(end - feed.Now()));
+        feed.Unsubscribed(Harness.Pre);
+        feed.Machine.ChannelReopened(1);
+
+        var recovery = feed.LastSnapshot(Harness.Pre);
+        long windowStart = feed.Now() - 3_600_000;
+        long expected = clamped ? windowStart + 60_000 : firstAlive;
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(expected), recovery.After);
+        Assert.Equal(
+            clamped,
+            feed.Log.Lines.Any(line => line.StartsWith("WARN ", StringComparison.Ordinal)
+                                       && line.Contains(
+                                           "the gap began at " + InstantText(firstAlive), StringComparison.Ordinal)));
+        feed.Complete(recovery, 1);
+        Assert.False(feed.Producers.IsProducerDown(Harness.Pre));
+        Assert.Equal(-1, feed.Machine.GapFrom(1, Harness.Pre));
+    }
+
+    /// <summary>
+    /// A refusal with a 401 sets the flag too: once a call succeeds, the reissue counts the window back from the
+    /// latest clock of the minute, so a gap inside the window by the earliest clock is asked from the edge.
+    /// </summary>
+    [Fact]
+    public void ARefusalWith401SetsTheFlagTooAndTheReissueAsksFromTheEdgeByTheLatestClock()
+    {
+        var feed = new Harness(
+            Harness.WithInitialSnapshotInterval(TimeSpan.FromMinutes(59).Add(TimeSpan.FromSeconds(35))), false, 60);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Machine.Start();
+        long t0 = feed.Now();
+        long late = 40_000;
+        feed.Machine.Alive(Harness.Pre, t0 - late, t0 - late, Stamp.Of(t0), true);
+        feed.Advance(TimeSpan.FromSeconds(10));
+        feed.Machine.Alive(Harness.Pre, t0 + 10_000, t0 + 10_000 - late, Stamp.Of(t0 + 10_000), true);
+        feed.Machine.ConnectionUp();
+
+        var first = feed.LastSnapshot(Harness.Pre);
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(feed.Now() - (3_600_000 + 25_000)),
+            first.After);
+        feed.Refuse(first, 401);
+        Assert.True(feed.Machine.Refused(Harness.Pre));
+        feed.LastSuccessAt = feed.FeedClock.MonoMillis() + 1;
+        feed.Advance(TimeSpan.FromSeconds(5));
+
+        var again = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(first.RequestId, again.RequestId);
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(feed.Now() - 3_600_000 + 60_000),
+            again.After);
+    }
+
+    /// <summary>The refusal flag is cleared once the reissue completes.</summary>
+    [Fact]
+    public void TheRefusalFlagIsClearedOnceTheReissueCompletes()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.Unsubscribed(Harness.Pre);
+        var first = feed.LastSnapshot(Harness.Pre);
+        feed.Refuse(first);
+        Assert.True(feed.Machine.Refused(Harness.Pre));
+        feed.Advance(TimeSpan.FromSeconds(5));
+        var reissue = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(first.RequestId, reissue.RequestId);
+
+        feed.Complete(reissue, 1);
+
+        Assert.False(feed.Machine.Refused(Harness.Pre));
+    }
+
+    /// <summary>A refusal that finds nothing missing any more clears the flag with the streak.</summary>
+    [Fact]
+    public void TheRefusalFlagIsClearedWhenTheFailureFindsNothingMissing()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        var recovery = feed.LastSnapshot(Harness.Pre);
+        feed.Close(1);
+
+        feed.Refuse(recovery);
+
+        Assert.False(feed.Machine.Refused(Harness.Pre));
+    }
+
+    /// <summary>An alive after a silence re-arms the recovery and clears the flag with the streak.</summary>
+    [Fact]
+    public void TheRefusalFlagIsClearedOnceAnAliveAfterASilenceReArmsTheRecovery()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        feed.Unsubscribed(Harness.Pre);
+        feed.Refuse(feed.LastSnapshot(Harness.Pre));
+        Assert.True(feed.Machine.Refused(Harness.Pre));
+        feed.Advance(TimeSpan.FromSeconds(30));
+        Assert.True(feed.Machine.Refused(Harness.Pre));
+
+        feed.Alive(Harness.Pre);
+
+        Assert.False(feed.Machine.Refused(Harness.Pre));
+    }
+
+    /// <summary>A window of nothing or less has no edge.</summary>
+    [Fact]
+    public void EdgeOfANonPositiveWindowIsZero()
+    {
+        Assert.Equal(0, RecoveryMachine.Edge(0));
+        Assert.Equal(0, RecoveryMachine.Edge(-60_000));
+    }
+
+    /// <summary>
+    /// A producer ahead of the SDK by more than its window: the recovery's messages are counted from the window's
+    /// start by the producer's clock, even though that lies ahead of the SDK's clock, and a retry asks from there.
+    /// </summary>
+    [Fact]
+    public void AProducerAheadByMoreThanItsWindowCountsItsRecoveryFromTheWindowsStart()
+    {
+        long lead = 90 * 60_000;
+        var feed = new Harness(Harness.WithInitialSnapshotInterval(TimeSpan.FromMinutes(10)), false, 60);
+        feed.Open(1, MessageInterest.HighPriorityMessages);
+        feed.Open(new SessionInfo(2, MessageInterest.LowPriorityMessages, false));
+        feed.Start();
+        long ahead = feed.Now() + lead;
+        feed.Machine.Alive(Harness.Pre, ahead, ahead, feed.FeedClock.Stamp(), true);
+        var first = feed.LastSnapshot(Harness.Pre);
+        feed.Complete(first, 1);
+
+        feed.Machine.RecoveryDiscarded(2, Harness.Pre, first.RequestId);
+
+        var again = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(first.RequestId, again.RequestId);
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(feed.Now() + lead - 60 * 60_000),
+            again.After);
+    }
+
+    /// <summary>
+    /// A start inside the window that the cap at the SDK's clock moves back is raised again as far as the edge
+    /// past the window's start, no further than where it was.
+    /// </summary>
+    [Theory]
+    [InlineData(6 * 60 * 60, 35, false)]
+    [InlineData(40, 5 * 60, true)]
+    public void AClampedRecoveryThatTimesOutIsAskedAgainFromWhereItAsked(
+        int maxRecoveryTime, int snapshotCompleteTimeout, bool sessionAlives)
+    {
+        var slow = new Harness(
+            Harness.Settings(TimeSpan.FromSeconds(maxRecoveryTime), TimeSpan.FromSeconds(snapshotCompleteTimeout)),
+            false,
+            60);
+        // inside the window when the client set it, outside once the feed has run an hour
+        slow.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, slow.Now() - 3_600_000 + 60_000);
+        slow.Open(1, MessageInterest.AllMessages);
+        slow.Start();
+        slow.Clock.Advance(TimeSpan.FromHours(1));
+        slow.Alive(Harness.Pre);
+        var clamped = slow.LastSnapshot(Harness.Pre);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(slow.Now() - 3_600_000 + 60_000), clamped.After);
+        slow.Accept(clamped);
+        for (int i = 0; i < 5 && slow.Machine.InFlightRecovery(Harness.Pre) == clamped.RequestId; i++)
+        {
+            slow.Advance(TimeSpan.FromSeconds(10));
+            slow.Alive(Harness.Pre);
+            if (sessionAlives)
+            {
+                slow.SessionAlive(1, Harness.Pre);
+            }
+        }
+
+        Assert.NotEqual(clamped.RequestId, slow.Machine.InFlightRecovery(Harness.Pre));
+        slow.Advance(TimeSpan.FromSeconds(10));
+        slow.Alive(Harness.Pre);
+
+        var again = slow.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(clamped.RequestId, again.RequestId);
+        Assert.Equal(clamped.After, again.After);
+    }
+
+    [Fact]
+    public void ACappedStartInsideTheWindowIsRaisedAsFarAsTheEdge()
+    {
+        var stepped = new Harness(Harness.Settings(), true, 1);
+        stepped.Open(1, MessageInterest.AllMessages);
+        stepped.Start();
+        stepped.BothUp(1);
+        for (int i = 0; i < 3; i++)
+        {
+            stepped.Advance(TimeSpan.FromSeconds(10));
+            stepped.Alive(Harness.Pre);
+            stepped.Alive(Harness.Live);
+        }
+
+        stepped.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        long producerClock = stepped.Now();
+        stepped.StepWall(TimeSpan.FromSeconds(-50));
+        stepped.Machine.ChannelLost(1);
+        stepped.Machine.ChannelReopened(1);
+
+        long windowStart = producerClock - 60_000;
+        long edge = windowStart + 15_000;
+        long checkpoint = stepped.Machine.Checkpoint(1, Harness.Pre);
+        Assert.True(checkpoint > edge);
+        Assert.True(stepped.Now() < edge);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(edge), stepped.LastSnapshot(Harness.Pre).After);
+    }
+
+    private static string ClampLine(string level, IOutbox.Call.Snapshot recovery, long gapStart)
+    {
+        long after = recovery.After!.Value.ToUnixTimeMilliseconds();
+        return level + " Recovery " + recovery.RequestId + " of producer 1: the gap began at "
+               + InstantText(gapStart) + ", before the producer's stateful recovery window of 4320"
+               + " minutes; asking from " + InstantText(after) + ", so " + DurationText(after - gapStart)
+               + " of what the producer sent cannot be recovered";
+    }
+
+    /// <summary>An instant as Java's <c>Instant.toString</c> writes it, from epoch millis.</summary>
+    private static string InstantText(long millis)
+    {
+        DateTime time = DateTimeOffset.FromUnixTimeMilliseconds(millis).UtcDateTime;
+        string format = millis % 1000 == 0 ? "yyyy-MM-dd'T'HH:mm:ss'Z'" : "yyyy-MM-dd'T'HH:mm:ss.fff'Z'";
+        return time.ToString(format, CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>A duration as Java's <c>Duration.toString</c> writes it, from millis.</summary>
+    private static string DurationText(long totalMillis)
+    {
+        long seconds = totalMillis / 1000;
+        long millis = totalMillis % 1000;
+        long hours = seconds / 3600;
+        long minutes = seconds % 3600 / 60;
+        long secs = seconds % 60;
+        var text = new StringBuilder("PT");
+        if (hours != 0)
+        {
+            text.Append(hours.ToString(CultureInfo.InvariantCulture)).Append('H');
+        }
+
+        if (minutes != 0)
+        {
+            text.Append(minutes.ToString(CultureInfo.InvariantCulture)).Append('M');
+        }
+
+        if (secs != 0 || millis != 0 || (hours == 0 && minutes == 0))
+        {
+            text.Append(secs.ToString(CultureInfo.InvariantCulture));
+            if (millis != 0)
+            {
+                text.Append('.')
+                    .Append(millis.ToString("000", CultureInfo.InvariantCulture).TrimEnd('0'));
+            }
+
+            text.Append('S');
+        }
+
+        return text.ToString();
     }
 }

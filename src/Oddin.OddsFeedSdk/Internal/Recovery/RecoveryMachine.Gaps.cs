@@ -452,18 +452,206 @@ internal sealed partial class RecoveryMachine
     }
 
     /// <summary>
-    /// Where a recovery starts: the oldest open gap, capped at the producer's now; for none, the initial
-    /// snapshot interval when set, else 0 for a full snapshot.
+    /// Where a recovery starts: the oldest open gap, clamped to the producer's stateful recovery
+    /// window and capped at the producer's now, but never before the window's start, where a
+    /// producer ahead of the SDK by more than its window would put it; for none, the initial
+    /// snapshot interval when set, else 0 for a full snapshot. The window counts back from the
+    /// earliest of the producer's clocks the alives of the last minute show (<see cref="WindowNow"/>), for a reissue
+    /// after a refusal from the latest (<see cref="WindowClock"/>).
+    ///
+    /// <para>
+    /// Only a start before the window's start is clamped, and to the <see cref="Edge"/> past it; a start inside the
+    /// window is asked for as it is, its first margin too: with the clocks in sync all of it can be recovered, and
+    /// moving it on would lose what lies between for sure. An alive delayed in transit can make such a start lie
+    /// before the API's window: the request is refused then, and its reissues count the window back from the latest
+    /// clock of the minute, by which such a start lies before the window and is clamped to the edge past it.
+    /// A start the cap moves back is raised again as far as the edge, no further than where it was: a producer ahead
+    /// of the SDK by more than its window less the edge is asked from the edge.
+    /// </para>
+    ///
+    /// <para>
+    /// A gap that asks again for what a recovery sent, which a session discarded or lost, starts where the
+    /// recovery's messages began, before its clamp (<see cref="Active.NetAfter"/>); clamped again a moment later, it would
+    /// start past what that recovery asked from, and what lies between would never be asked for. It asks from no later
+    /// than that recovery did (<see cref="Gap.Asked"/>) while that start is inside the window; of several such recoveries,
+    /// no later than the earliest whose start is still inside it, as one that has left the window cannot be asked
+    /// from and says nothing of what a later one sent.
+    /// </para>
+    ///
+    /// <para>
+    /// A start before the window's start goes to the edge past it, but no later than the earliest start inside the
+    /// window of any other gap of the producer (<see cref="EarliestInWindow"/>): the margin is the cost of a gap older than
+    /// the window alone, and a gap that began inside it, a lane's or the producer's, keeps its start beside it.
+    /// </para>
     /// </summary>
     private long After(Track track, long oldestGap)
     {
-        // later (recovery-4): the window clamp and the floor of a rejected start
-        if (oldestGap == 0 || AsksFullSnapshot(track))
+        long after = oldestGap;
+        long window = Window(track);
+        if (after == 0 || AsksFullSnapshot(track))
         {
+            // no start but the one a full snapshot is without
             return 0;
         }
 
-        return Capped(track, oldestGap);
+        if (window <= 0)
+        {
+            // later (recovery-4): the floor of a rejected start
+            return Capped(track, after);
+        }
+
+        long windowStart = WindowClock(track) - window;
+        long edge = windowStart + Edge(window);
+        // the earliest start a request may ask from: the window's start
+        // later (recovery-4): or past the last start the API rejected
+        long floor = windowStart;
+        if (after < floor)
+        {
+            // no later than the earliest start inside the window of another gap of the producer, or of a recovery that
+            // a gap asks for again: the edge, a moment on, lies past it, and would skip what the API still holds
+            // later (recovery-4): a start the API rejected is no such start, nor is any before it
+            return Math.Min(edge, EarliestInWindow(track, floor));
+        }
+
+        // a start of the floor or later stays there: the cap is the producer's now, and the floor of a rejected start
+        // lies no later than that
+        return Math.Max(Capped(track, after), Math.Min(after, edge));
+    }
+
+    /// <summary>
+    /// The earliest start at or after <paramref name="floor"/> of the producer's gap and of its lanes' gaps, and of the
+    /// <see cref="Gap.Asked"/> of those; <see cref="long.MaxValue"/> for none. The floor is the window's start.
+    /// </summary>
+    private long EarliestInWindow(Track track, long floor)
+    {
+        long earliest = long.MaxValue;
+        if (track.ProducerGap != null)
+        {
+            earliest = InWindow(track.ProducerGap, floor, earliest);
+        }
+
+        foreach (SessionState session in _sessions.Values)
+        {
+            Lane? lane = session.Lanes.GetValueOrDefault(track.Id);
+            if (lane != null && lane.LaneGap != null)
+            {
+                earliest = InWindow(lane.LaneGap, floor, earliest);
+            }
+        }
+
+        return earliest;
+    }
+
+    private static long InWindow(Gap gap, long floor, long earliest)
+    {
+        long start = gap.From >= floor ? gap.From : long.MaxValue;
+        // later (recovery-5): the gap's repeat
+        return Math.Min(earliest, Math.Min(start, gap.Asked.EarliestFrom(floor)));
+    }
+
+    /// <summary>
+    /// The start of a recovery, with every start before <paramref name="margin"/>, in millis, past the window's start moved to
+    /// there, and the window counted back from <paramref name="now"/>, the producer's clock: no margin for
+    /// <see cref="Active.NetAfter"/>, the safety net's own and the edge's for the safety net's window check, which counts back from the
+    /// latest clock of the minute.
+    /// </summary>
+    private long After(Track track, long oldestGap, long margin, long now)
+    {
+        long after = oldestGap;
+        long window = Window(track);
+        if (AsksFullSnapshot(track))
+        {
+            // a full snapshot covers any checkpoint: nothing lies before the start of one
+            return 0;
+        }
+
+        if (after == 0 || window <= 0)
+        {
+            return Capped(track, after);
+        }
+
+        // the window counts back from now by the producer's clock, as the gaps' starts are; for a request by the
+        // earliest the alives of the minute show, so one stamped ahead moves the start past nothing the producer sent
+        // the margin is in it before anything is decided: a gap that begins between the window's start and the margin
+        // is clamped, and a producer ahead is raised once the start with the margin lies past the SDK's clock
+        long windowStart = now - window + margin;
+        // a producer's clock ahead of the SDK's by more than its window, as every alive of the minute shows it: the
+        // cap at the SDK's clock would ask from before the window, which the API refuses; the window's start is all
+        // there is to ask for, as for any gap older than the window. Only the start asked for lies ahead of the SDK's
+        // clock then.
+        return Math.Max(Capped(track, Math.Max(after, windowStart)), windowStart);
+    }
+
+    /// <summary>The producer's stateful recovery window, in millis; 0 or less for none.</summary>
+    private static long Window(Track track)
+        => Millis(TimeSpan.FromMinutes(track.Producer.StatefulRecoveryWindowInMinutes));
+
+    /// <summary>
+    /// The producer's clock now as the earliest of the alives of the last minute shows it, by the largest of
+    /// their offsets as of this moment: what the stateful recovery window counts back from. The last alive's
+    /// alone, stamped ahead of a producer on time or at the SDK's clock by a producer behind, would move the
+    /// window's start past the producer's clock and a recovery's start with it, so what lies between is never
+    /// asked for. A producer ahead of the SDK by more than its window has its window's start ahead of the
+    /// SDK's clock only once every alive of the minute shows it so, a minute after its clock went ahead.
+    /// </summary>
+    private long WindowNow(Track track)
+    {
+        Stamp now = _clock.Stamp();
+        long largest = OffsetAt(track, now);
+        foreach (Measured measured in track.Offsets)
+        {
+            largest = Math.Max(largest, measured.Offset.At(now));
+        }
+
+        return now.Wall - largest;
+    }
+
+    /// <summary>
+    /// What a request's stateful recovery window counts back from: the earliest clock of the minute (<see cref="WindowNow"/>),
+    /// or the latest (<see cref="LatestNow"/>) once the API refused a request of the streak. An alive
+    /// delayed in transit makes the earliest read early by its delay, and a start inside the window by it can lie
+    /// before the API's: asked for as it is again, it would be refused again while that alive is among those of the
+    /// minute. By the latest clock, such a start is clamped to the edge past the window's start. A first request
+    /// keeps the earliest, so an alive stamped ahead moves its start past nothing the producer sent; a reissue after a
+    /// refusal gives that up, but by no more than the edge's margin: the latest clock counts no later than that margin
+    /// past the earliest. The cost: an alive delayed in transit by more than twice the margin can still be refused, as
+    /// the start asked from is then before the API's window, while it is among the alives of the minute.
+    /// </summary>
+    private long WindowClock(Track track)
+    {
+        long earliest = WindowNow(track);
+        if (!track.RequestRefused)
+        {
+            return earliest;
+        }
+
+        // an alive stamped ahead in the minute reads the latest clock ahead by its whole lead, near the end of time
+        // by a long's whole range: a start counted back from there would lie in the producer's future, and its
+        // snapshot_complete would close the gap over what was never asked for. The edge's margin past the earliest
+        // still covers an alive delayed in transit by up to it
+        return Math.Min(LatestNow(track), Saturated(earliest, Edge(Window(track))));
+    }
+
+    /// <summary>
+    /// The producer's clock now as the latest of the alives of the last minute shows it, by the smallest of
+    /// their offsets, the last alive's among them, as of this moment: what the safety net's window check
+    /// counts back from, and a reissue after a refusal (<see cref="WindowClock"/>), the counterpart of <see cref="WindowNow"/>. An alive late in
+    /// transit, the last one too, reads the producer's clock early, and the window's start with it, which
+    /// would let a reset through whose recovery asks from a later start once that alive no longer counts. An alive
+    /// stamped near the end of time shows a clock that, read forward, is later than a long can say: it is read as
+    /// <see cref="long.MaxValue"/>, which puts every checkpoint beyond the window, not as the overflowing sum, which would
+    /// put the window's start before the epoch and let a reset through.
+    /// </summary>
+    private long LatestNow(Track track)
+    {
+        Stamp now = _clock.Stamp();
+        long smallest = OffsetAt(track, now);
+        foreach (Measured measured in track.Offsets)
+        {
+            smallest = Math.Min(smallest, measured.Offset.At(now));
+        }
+
+        return smallest < 0 && now.Wall > long.MaxValue + smallest ? long.MaxValue : now.Wall - smallest;
     }
 
     /// <summary>

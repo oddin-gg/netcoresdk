@@ -21,6 +21,9 @@ internal sealed partial class RecoveryMachine
     /// </summary>
     internal static readonly TimeSpan WindowEdgeMargin = TimeSpan.FromMinutes(1);
 
+    /// <summary>The latest start a request can carry, in epoch millis.</summary>
+    private static readonly long LatestInstant = DateTimeOffset.MaxValue.ToUnixTimeMilliseconds();
+
     /// <summary>
     /// Rejections in a row after which a producer with a stateful window asks for a full snapshot: a start
     /// further on would be rejected again as often as not, as the API's range is not known.
@@ -598,7 +601,8 @@ internal sealed partial class RecoveryMachine
         return lane == null ? -1 : lane.Checkpoint;
     }
 
-    internal bool Refused(long producerId) => throw new NotImplementedException();
+    /// <summary>Whether the API refused a request of the producer's streak of failures, for a test.</summary>
+    internal bool Refused(long producerId) => TrackOf(producerId).RequestRefused;
 
     /// <summary>How many offsets the producer keeps for the stateful recovery window's start, for a test.</summary>
     internal long OffsetsKept(long producerId) => TrackOf(producerId).Offsets.Count;
