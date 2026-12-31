@@ -57,11 +57,11 @@ public class DefaultBodiesTests
 
         public URN? RefId => null;
 
-        public IReadOnlyDictionary<CultureInfo, string>? Names => null;
+        public IReadOnlyDictionary<CultureInfo, string> Names => new Dictionary<CultureInfo, string>();
 
-        public IReadOnlyDictionary<CultureInfo, string>? Countries => null;
+        public IReadOnlyDictionary<CultureInfo, string> Countries => new Dictionary<CultureInfo, string>();
 
-        public IReadOnlyDictionary<CultureInfo, string>? Abbreviations => null;
+        public IReadOnlyDictionary<CultureInfo, string> Abbreviations => new Dictionary<CultureInfo, string>();
 
         public bool? IsVirtual => null;
 
@@ -81,7 +81,7 @@ public class DefaultBodiesTests
 
         public IEnumerable<ISport>? GetSports() => null;
 
-        public IEnumerable<IPlayer>? GetPlayers() => null;
+        public IEnumerable<IPlayer> GetPlayers() => [];
     }
 #pragma warning restore CS0618
 }

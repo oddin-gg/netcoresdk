@@ -21,5 +21,7 @@ public class ItemNotFoundExceptionTests
         Assert.Equal("id-2", plain.Id);
         Assert.Equal("missing", plain.Message);
         Assert.Null(plain.InnerException);
+
+        Assert.Null(new ItemNotFoundException(null, "no id").Id);
     }
 }

@@ -40,7 +40,7 @@ public class RawMessageEventArgs : EventArgs
     /// <summary>The routing key of the message.</summary>
     public string MessageRoutingKey { get; }
 
-    /// <summary>The message text, decoded as UTF-8, or null when there are no bytes.</summary>
+    /// <summary>The message text, decoded as UTF-8, or null when the raw message is null.</summary>
     public string? GetRawMessage() =>
         _rawMessage == null
             ? null

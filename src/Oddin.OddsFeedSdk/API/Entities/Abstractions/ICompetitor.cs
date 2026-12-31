@@ -14,13 +14,13 @@ public interface ICompetitor
     URN? RefId { get; }
 
     /// <summary>The names of the competitor by culture.</summary>
-    IReadOnlyDictionary<CultureInfo, string>? Names { get; }
+    IReadOnlyDictionary<CultureInfo, string> Names { get; }
 
     /// <summary>The countries of the competitor by culture.</summary>
-    IReadOnlyDictionary<CultureInfo, string>? Countries { get; }
+    IReadOnlyDictionary<CultureInfo, string> Countries { get; }
 
     /// <summary>The abbreviations of the competitor by culture.</summary>
-    IReadOnlyDictionary<CultureInfo, string>? Abbreviations { get; }
+    IReadOnlyDictionary<CultureInfo, string> Abbreviations { get; }
 
     /// <summary>Whether the competitor is virtual.</summary>
     bool? IsVirtual { get; }
@@ -53,6 +53,6 @@ public interface ICompetitor
     /// <summary>The sports of the competitor.</summary>
     IEnumerable<ISport>? GetSports();
 
-    /// <summary>The players of the competitor.</summary>
-    IEnumerable<IPlayer>? GetPlayers();
+    /// <summary>The players of the competitor; empty when it has none.</summary>
+    IEnumerable<IPlayer> GetPlayers();
 }

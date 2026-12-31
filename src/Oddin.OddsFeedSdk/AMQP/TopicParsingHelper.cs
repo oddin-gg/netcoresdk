@@ -50,7 +50,7 @@ public static class TopicParsingHelper
         return sections;
     }
 
-    /// <summary>The type of the message in the topic, or <see cref="MessageType.UNKNOWN"/> when it is not known.</summary>
+    /// <summary>The type of the message in the topic, or <see cref="MessageType.UNKNOWN"/> when it is no name of a type. A number is taken as the value.</summary>
     public static MessageType GetMessageType(string topic)
     {
         var messageTypeString = GetSections(topic)[MESSAGE_TYPE_SECTION_INDEX];
