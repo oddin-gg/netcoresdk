@@ -446,8 +446,8 @@ internal sealed partial class RecoveryMachine
         Gap? open = lane.LaneGap;
         bool alone = open == null || open.OnlyLate;
         long lateFrom = open != null && open.FromLate ? Math.Min(lane.LateFrom, open.LateFrom) : lane.LateFrom;
-        // later (recovery-6): netsOwn = open != null && open.PendingReset && open.From <= lane.LateFrom
-        Gap gap = OpenGap(track, open, lane.LateFrom, false);
+        bool netsOwn = open != null && open.PendingReset && open.From <= lane.LateFrom;
+        Gap gap = OpenGap(track, open, lane.LateFrom, netsOwn);
         RepeatInto(gap, lane);
         gap.FromLate = true;
         gap.LateFrom = lateFrom;
@@ -505,8 +505,7 @@ internal sealed partial class RecoveryMachine
         foreach (SessionState session in _sessions.Values)
         {
             Lane? lane = session.Lanes.GetValueOrDefault(track.Id);
-            // later (recovery-6): || (lane.LaneGap != null && lane.LaneGap.PendingReset && lane.LaneGap.FromLate)
-            if (lane != null && lane.LateSet)
+            if (lane != null && (lane.LateSet || (lane.LaneGap != null && lane.LaneGap.PendingReset && lane.LaneGap.FromLate)))
             {
                 return true;
             }

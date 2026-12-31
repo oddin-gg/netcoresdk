@@ -112,6 +112,35 @@ public class LateAfterLostQueueTest
         return repeat == null ? from : Math.Min(from, repeat.Value);
     }
 
+    /// <summary>
+    /// Second by second, session <paramref name="session"/> takes a live message of producer 1 aged by <paramref name="age"/>, with both
+    /// producers' alives every ten seconds, until a request goes out.
+    /// </summary>
+    /// <returns>the seconds that took, or -1 when none went out within <paramref name="limit"/></returns>
+    private int StaleUntilAsked(int session, TimeSpan age, TimeSpan limit)
+    {
+        int before = feed.Calls.Count;
+        for (int second = 1; second <= (long)limit.TotalSeconds; second++)
+        {
+            feed.Clock.Advance(TimeSpan.FromSeconds(1));
+            if ((long)(feed.Clock.GetUtcNow() - Harness.StartAt).TotalSeconds % 10 == 0)
+            {
+                feed.Alive(Harness.Pre);
+                feed.Alive(Harness.Live);
+            }
+
+            long now = feed.Now();
+            feed.Machine.Processed(session, Harness.Pre, now - (long)age.TotalMilliseconds, feed.FeedClock.Stamp(), 0);
+            feed.Machine.Tick();
+            if (feed.Calls.Count > before)
+            {
+                return second;
+            }
+        }
+
+        return -1;
+    }
+
     /// <summary>The producer unsubscribes its session: its own gap opens, and the recovery from there is in flight.</summary>
     private IOutbox.Call.Snapshot ProducersGap()
     {
@@ -2452,4 +2481,388 @@ public class LateAfterLostQueueTest
     [Fact]
     public void ASlowSessionWhoseQueueLossAndDisableAlternateAfterEachCompletionMovesOn()
         => AssertMovesOn(SlowSession(After.Alternate));
+
+    [Fact]
+    public void ASlowSessionResetByTheSafetyNetAfterEachCompletionMovesOn()
+        => AssertMovesOn(SlowSession(After.Reset));
+
+    /// <summary>
+    /// A session that stays slow is reset by the safety net again and again, and each recovery after a reset
+    /// completes while it is late. The recovery the net asks for before a reset is given up by it, which is no reason
+    /// to repeat its start once more: the starts move on. The first one is asked from three times, as the session
+    /// handled nothing on time between the first two and is late from there both times.
+    /// </summary>
+    [Fact]
+    public void ASessionResetByTheSafetyNetAfterEachCompletionMovesOnFromTheFourthRound()
+    {
+        feed = new Harness(Harness.Settings(), false, 600);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        feed.LiveMessage(1, Harness.Pre, LateBy);
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        var starts = new List<DateTimeOffset>();
+        for (int round = 0; round < 6; round++)
+        {
+            int resets = feed.Resets.Count;
+            Assert.True(
+                StaleUntilAsked(1, TimeSpan.FromMinutes(3), TimeSpan.FromMinutes(30)) > 0,
+                "the net asked for a recovery");
+            feed.Accept(feed.LastSnapshot(Harness.Pre));
+            feed.Accept(feed.LastSnapshot(Harness.Live));
+            Assert.True(feed.Resets.Count == resets + 1, "the reset is made");
+            feed.ResetDone();
+            var follow = feed.LastSnapshot(Harness.Pre);
+            starts.Add(follow.After!.Value);
+            feed.Advance(TimeSpan.FromSeconds(1));
+            feed.LiveMessage(1, Harness.Pre, LateBy);
+            feed.Complete(follow, 1);
+            feed.Complete(feed.LastSnapshot(Harness.Live), 1);
+            Assert.NotNull(feed.Machine.LateFrom(1, Harness.Pre));
+        }
+
+        Assert.All(starts.GetRange(0, 3), start => Assert.Equal(starts[0], start));
+        for (int i = 3; i < starts.Count; i++)
+        {
+            Assert.True(starts[i] > starts[i - 1], "starts after the round before");
+        }
+    }
+
+    [Fact]
+    public void TheRecoveryThatRepeatsALostQueuesStartSettlesItThoughItCancelsTheReset()
+    {
+        feed = new Harness();
+        feed.Open(1, MessageInterest.PrematchMessagesOnly);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        lostAt = feed.Machine.Checkpoint(1, Harness.Pre);
+        feed.Machine.ChannelLost(1);
+        feed.Machine.ChannelReopened(1);
+        feed.Alive(Harness.Pre);
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        var recovery = feed.LastSnapshot(Harness.Pre);
+        Assert.Equal(At(lostAt), recovery.After);
+        feed.Accept(recovery);
+        feed.Advance(TimeSpan.FromSeconds(5));
+        feed.Alive(Harness.Pre);
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        feed.Advance(TimeSpan.FromSeconds(2));
+        feed.Alive(Harness.Pre);
+        Stamp taken = feed.FeedClock.Stamp();
+        LateDelivery(taken);
+        feed.Complete(recovery, 1);
+        Assert.Equal<long?>(lostAt, feed.Machine.LateRepeat(1, Harness.Pre));
+
+        // the safety net asks for recoveries before it resets: the pending gap carries the repeat
+        int before = feed.Snapshots(Harness.Pre).Count;
+        for (int second = 0; second < 180 && feed.Snapshots(Harness.Pre).Count == before; second++)
+        {
+            feed.Clock.Advance(TimeSpan.FromSeconds(1));
+            if ((long)(feed.Clock.GetUtcNow() - Harness.StartAt).TotalSeconds % 10 == 0)
+            {
+                feed.Alive(Harness.Pre);
+            }
+
+            long now = feed.Now();
+            feed.Machine.Processed(
+                1, Harness.Pre, now - (long)TimeSpan.FromMinutes(3).TotalMilliseconds, now, Stamp.Of(now), 0);
+            feed.Machine.Tick();
+        }
+
+        Assert.True(feed.Snapshots(Harness.Pre).Count > before, "a recovery was asked for");
+        var asked = feed.LastSnapshot(Harness.Pre);
+        Assert.Equal(At(lostAt), asked.After);
+        Assert.Equal(lostAt, feed.Machine.GapRepeat(1, Harness.Pre));
+
+        // the recovery the net asked for completes before the reset: the reset is cancelled
+        feed.Machine.SnapshotComplete(1, Harness.Pre, asked.RequestId);
+        Assert.Empty(feed.Resets);
+        long own = EarliestLateStart(1);
+        Assert.True(own > lostAt, "the start was asked for once more");
+
+        // on time again: the lane asks from its own late start
+        Assert.Equal(At(own), NextRequestWithin(asked, TimeSpan.FromMinutes(10)).After);
+    }
+
+    [Fact]
+    public void ARepeatFoundAfterTheSafetyNetOpenedItsPendingGapGoesIntoTheResetGap()
+    {
+        feed = Harness.UpWith(MessageInterest.AllMessages);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        lostAt = feed.Machine.Checkpoint(1, Harness.Pre);
+        feed.Machine.ChannelLost(1);
+        feed.Machine.ChannelReopened(1);
+        feed.Alive(Harness.Pre);
+        feed.Alive(Harness.Live);
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        var preRecovery = feed.LastSnapshot(Harness.Pre);
+        var liveRecovery = feed.LastSnapshot(Harness.Live);
+        Assert.Equal(At(lostAt), preRecovery.After);
+        feed.Accept(preRecovery);
+        feed.Accept(liveRecovery);
+        feed.Advance(TimeSpan.FromSeconds(5));
+        feed.Alive(Harness.Pre);
+        feed.Alive(Harness.Live);
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        Assert.True(feed.Machine.Checkpoint(1, Harness.Pre) > lostAt);
+        feed.Advance(TimeSpan.FromSeconds(2));
+        feed.Alive(Harness.Pre);
+        feed.Alive(Harness.Live);
+        Stamp taken = feed.FeedClock.Stamp();
+        feed.Complete(preRecovery, 1);
+        feed.Complete(liveRecovery, 1);
+        Assert.Null(feed.Machine.LateFrom(1, Harness.Pre));
+
+        // live's stale samples open the net's pending gaps while prematch's lane has no repeat
+        int before = feed.Snapshots(Harness.Pre).Count;
+        for (int second = 0; second < 180 && feed.Snapshots(Harness.Pre).Count == before; second++)
+        {
+            feed.Clock.Advance(TimeSpan.FromSeconds(1));
+            if ((long)(feed.Clock.GetUtcNow() - Harness.StartAt).TotalSeconds % 10 == 0)
+            {
+                feed.Alive(Harness.Pre);
+                feed.Alive(Harness.Live);
+            }
+
+            long now = feed.Now();
+            feed.Machine.Processed(
+                1, Harness.Live, now - (long)TimeSpan.FromMinutes(3).TotalMilliseconds, now, Stamp.Of(now), 0);
+        }
+
+        Assert.True(feed.Snapshots(Harness.Pre).Count > before, "the net asked for a recovery");
+        var netPre = feed.LastSnapshot(Harness.Pre);
+        var netLive = feed.LastSnapshot(Harness.Live);
+        Assert.Equal(At(feed.Machine.Checkpoint(1, Harness.Pre)), netPre.After);
+
+        // a late delivery taken before the earlier completion is handled: the lane gets its repeat
+        LateDelivery(taken);
+        Assert.Equal<long?>(lostAt, feed.Machine.LateRepeat(1, Harness.Pre));
+
+        // the reset is made: its gap takes the repeat the lane got after the pending gap opened
+        feed.Accept(netPre);
+        feed.Accept(netLive);
+        Assert.Single(feed.Resets);
+        feed.ResetDone();
+        var afterReset = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(netPre.RequestId, afterReset.RequestId);
+        Assert.Equal(At(lostAt), afterReset.After);
+    }
+
+    [Fact]
+    public void AResetGivesTheRepeatsOfADisabledProducersLaneToItsGap()
+    {
+        feed = new Harness();
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        feed.LiveMessage(1, Harness.Live, TimeSpan.Zero);
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        lostAt = feed.Machine.Checkpoint(1, Harness.Live);
+        feed.Machine.ChannelLost(1);
+        feed.Machine.ChannelReopened(1);
+        feed.Alive(Harness.Pre);
+        feed.Alive(Harness.Live);
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        var liveRecovery = feed.LastSnapshot(Harness.Live);
+        var preRecovery = feed.LastSnapshot(Harness.Pre);
+        Assert.Equal(At(lostAt), liveRecovery.After);
+        Assert.Equal(At(lostAt), preRecovery.After);
+        feed.Accept(liveRecovery);
+        feed.Accept(preRecovery);
+        feed.Advance(TimeSpan.FromSeconds(5));
+        feed.Alive(Harness.Pre);
+        feed.Alive(Harness.Live);
+        feed.LiveMessage(1, Harness.Live, TimeSpan.Zero);
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        feed.Advance(TimeSpan.FromSeconds(2));
+        feed.Alive(Harness.Pre);
+        feed.Alive(Harness.Live);
+        Stamp taken = feed.FeedClock.Stamp();
+        long generated = taken.Wall - (long)LateBy.TotalMilliseconds;
+        feed.Machine.Processed(1, Harness.Live, generated, generated, taken, 0);
+        feed.Complete(liveRecovery, 1);
+        feed.Complete(preRecovery, 1);
+        Assert.Equal<long?>(lostAt, feed.Machine.LateRepeat(1, Harness.Live));
+
+        // live is disabled with the repeat still outstanding, and prematch's staleness resets the session
+        feed.Producers.SetProducerState(Harness.Live, false);
+        int resets = feed.Resets.Count;
+        int before = feed.Snapshots(Harness.Pre).Count;
+        for (int second = 0; second < 180 && feed.Resets.Count == resets; second++)
+        {
+            feed.Clock.Advance(TimeSpan.FromSeconds(1));
+            if ((long)(feed.Clock.GetUtcNow() - Harness.StartAt).TotalSeconds % 10 == 0)
+            {
+                feed.Alive(Harness.Pre);
+            }
+
+            long now = feed.Now();
+            feed.Machine.Processed(
+                1, Harness.Pre, now - (long)TimeSpan.FromMinutes(3).TotalMilliseconds, now, Stamp.Of(now), 0);
+            feed.Machine.Tick();
+            if (feed.Snapshots(Harness.Pre).Count > before)
+            {
+                before = feed.Snapshots(Harness.Pre).Count;
+                feed.Accept(feed.LastSnapshot(Harness.Pre));
+            }
+        }
+
+        Assert.True(feed.Resets.Count == resets + 1, "the safety net reset the session");
+        feed.ResetDone();
+
+        // live is enabled again: its gap starts at the lost queue's start, the repeat the reset kept
+        int liveBefore = feed.Snapshots(Harness.Live).Count;
+        feed.Producers.SetProducerState(Harness.Live, true);
+        feed.Alive(Harness.Live);
+        Assert.True(feed.Snapshots(Harness.Live).Count > liveBefore, "enabling the producer asked for a new recovery");
+        Assert.NotEqual(liveRecovery.RequestId, feed.LastSnapshot(Harness.Live).RequestId);
+        Assert.Equal(At(lostAt), feed.LastSnapshot(Harness.Live).After);
+    }
+
+    [Fact]
+    public void TheRecoveryThatRepeatsAStartSettlesItAfterTheLaneWentOnTimeAgain()
+    {
+        feed = new Harness();
+        feed.Open(1, MessageInterest.PrematchMessagesOnly);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        lostAt = feed.Machine.Checkpoint(1, Harness.Pre);
+        feed.Machine.ChannelLost(1);
+        feed.Machine.ChannelReopened(1);
+        feed.Alive(Harness.Pre);
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        var recovery = feed.LastSnapshot(Harness.Pre);
+        feed.Accept(recovery);
+        feed.Advance(TimeSpan.FromSeconds(5));
+        feed.Alive(Harness.Pre);
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        feed.Advance(TimeSpan.FromSeconds(2));
+        feed.Alive(Harness.Pre);
+        Stamp taken = feed.FeedClock.Stamp();
+        LateDelivery(taken);
+        feed.Complete(recovery, 1);
+        Assert.Equal<long?>(lostAt, feed.Machine.LateRepeat(1, Harness.Pre));
+
+        // the safety net opens a pending gap and asks for a recovery, which is not accepted yet
+        int before = feed.Snapshots(Harness.Pre).Count;
+        for (int second = 0; second < 180 && feed.Snapshots(Harness.Pre).Count == before; second++)
+        {
+            feed.Clock.Advance(TimeSpan.FromSeconds(1));
+            if ((long)(feed.Clock.GetUtcNow() - Harness.StartAt).TotalSeconds % 10 == 0)
+            {
+                feed.Alive(Harness.Pre);
+            }
+
+            long now = feed.Now();
+            feed.Machine.Processed(
+                1, Harness.Pre, now - (long)TimeSpan.FromMinutes(3).TotalMilliseconds, now, Stamp.Of(now), 0);
+            feed.Machine.Tick();
+        }
+
+        Assert.True(feed.Snapshots(Harness.Pre).Count > before, "a recovery was asked for");
+        var asked = feed.LastSnapshot(Harness.Pre);
+        Assert.Equal(At(lostAt), asked.After);
+
+        // on time again: the recovery in flight covers the net's pending gap, so the lane keeps its late start
+        for (int second = 0; second < 5; second++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(1));
+            feed.Alive(Harness.Pre);
+            feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        }
+
+        Assert.Equal<long?>(lostAt, feed.Machine.LateRepeat(1, Harness.Pre));
+        Assert.False(feed.Machine.DelayGap(1, Harness.Pre));
+
+        // the recovery the net asked for completes before the reset: the reset is cancelled
+        feed.Machine.SnapshotComplete(1, Harness.Pre, asked.RequestId);
+        Assert.Empty(feed.Resets);
+        Assert.True(NextRequestWithin(asked, TimeSpan.FromMinutes(10)).After > At(lostAt));
+    }
+
+    [Fact]
+    public void ALateDeliveryWhileAProducersOwnGapRecoveryIsInFlightKeepsItsStartAsARepeat()
+    {
+        feed = new Harness();
+        feed.Open(1, MessageInterest.PrematchMessagesOnly);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        feed.Advance(TimeSpan.FromSeconds(5));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        long own = feed.Machine.Checkpoint(1, Harness.Pre);
+        Stamp taken = feed.FeedClock.Stamp();
+        long generated = taken.Wall - (long)LateBy.TotalMilliseconds;
+        feed.Machine.Processed(1, Harness.Pre, generated, generated, taken, 0);
+        Assert.Equal(own, EarliestLateStart(1));
+
+        // the producer's own gap from its last subscribed alive at 30 s is in flight
+        feed.Unsubscribed(Harness.Pre);
+        var producerGap = feed.LastSnapshot(Harness.Pre);
+        long middle = Harness.StartAt.AddSeconds(30).ToUnixTimeMilliseconds();
+        Assert.Equal(At(middle), producerGap.After);
+        feed.Accept(producerGap);
+        // a late delivery while it is in flight: its start is a repeat, not the lane's own late start
+        feed.Machine.Processed(1, Harness.Pre, generated, generated, taken, 0);
+        Assert.Equal<long?>(middle, feed.Machine.LateRepeat(1, Harness.Pre));
+        feed.Complete(producerGap, 1);
+        Assert.Equal<long?>(middle, feed.Machine.LateRepeat(1, Harness.Pre));
+
+        // the safety net opens a pending gap and resets the session
+        int before = feed.Snapshots(Harness.Pre).Count;
+        for (int second = 0; second < 180 && feed.Snapshots(Harness.Pre).Count == before; second++)
+        {
+            feed.Clock.Advance(TimeSpan.FromSeconds(1));
+            if ((long)(feed.Clock.GetUtcNow() - Harness.StartAt).TotalSeconds % 10 == 0)
+            {
+                feed.Alive(Harness.Pre);
+            }
+
+            long now = feed.Now();
+            feed.Machine.Processed(
+                1, Harness.Pre, now - (long)TimeSpan.FromMinutes(3).TotalMilliseconds, now, Stamp.Of(now), 0);
+            feed.Machine.Tick();
+        }
+
+        Assert.True(feed.Snapshots(Harness.Pre).Count > before, "a recovery was asked for");
+        var asked = feed.LastSnapshot(Harness.Pre);
+        Assert.Equal(At(middle), asked.After);
+        feed.Accept(asked);
+        Assert.Single(feed.Resets);
+        feed.ResetDone();
+        var afterReset = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(asked.RequestId, afterReset.RequestId);
+        Assert.Equal(At(middle), afterReset.After);
+        feed.Accept(afterReset);
+
+        // the lane is late when the reset's recovery completes: its gap's own start is carried
+        feed.Advance(TimeSpan.FromSeconds(2));
+        feed.Alive(Harness.Pre);
+        Stamp again = feed.FeedClock.Stamp();
+        long late = again.Wall - (long)LateBy.TotalMilliseconds;
+        feed.Machine.Processed(1, Harness.Pre, late, late, again, 0);
+        feed.Complete(afterReset, 1);
+
+        // on time again: the next recovery starts at the own start of the gap the reset closed, not at the repeat again
+        int beforeNext = feed.Snapshots(Harness.Pre).Count;
+        for (int second = 0; second < 60 && feed.Snapshots(Harness.Pre).Count == beforeNext; second++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(1));
+            feed.Alive(Harness.Pre);
+            feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        }
+
+        Assert.True(feed.Snapshots(Harness.Pre).Count > beforeNext, "a recovery was asked for");
+        Assert.Equal(At(own), feed.LastSnapshot(Harness.Pre).After);
+    }
 }

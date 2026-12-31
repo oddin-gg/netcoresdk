@@ -731,4 +731,69 @@ public class RejectedLadderMutantTest
         // the first rejection of this gap: a full snapshot
         Assert.Null(y.After);
     }
+
+    /// <summary>
+    /// A producer with no window whose first start the API rejected owes a full snapshot, and a late start holds the
+    /// missing work (no gap is open, the count of rejections stays): the safety net sees the full snapshot covers any
+    /// checkpoint, so it resets the session rather than leaving it lagging, and the recovery it asks for is a full
+    /// snapshot.
+    /// </summary>
+    [Fact]
+    public void TheSafetyNetResetsWhileALateStartHoldsTheStepsOfARejectedStart()
+    {
+        feed = new Harness(Harness.Settings(), false, 0);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        feed.LiveMessage(1, Harness.Pre, LateBy);
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        LateFor(TimeSpan.FromSeconds(30));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        var first = feed.LastSnapshot(Harness.Pre);
+        feed.Refuse(first, 404);
+        // late again: the gap is held in the late start, and stays so while the lane takes nothing
+        LateFor(TimeSpan.FromSeconds(10));
+        Assert.NotNull(feed.Machine.LateFrom(1, Harness.Pre));
+        for (int i = 0; i < 30_240; i++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(10));
+            feed.Alive(Harness.Pre);
+            feed.Alive(Harness.Live);
+        }
+
+        Assert.NotNull(feed.Machine.LateFrom(1, Harness.Pre));
+        int before = feed.Snapshots(Harness.Pre).Count;
+        int callsBefore = feed.Calls.Count;
+        for (int second = 1; second <= 180 && feed.Resets.Count == 0 && !feed.Machine.Lagging(1); second++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(1));
+            if (second % 10 == 0)
+            {
+                feed.Alive(Harness.Pre);
+                feed.Alive(Harness.Live);
+            }
+
+            feed.LiveMessage(1, Harness.Pre, TimeSpan.FromHours(77));
+        }
+
+        Assert.False(feed.Machine.Lagging(1), "a full snapshot covers any checkpoint");
+        Assert.True(feed.Snapshots(Harness.Pre).Count > before, "the net asked for the recovery");
+        var preflight = feed.LastSnapshot(Harness.Pre);
+        Assert.Null(preflight.After);
+        foreach (var call in feed.Calls.Skip(callsBefore).ToList())
+        {
+            if (call is IOutbox.Call.Snapshot)
+            {
+                feed.Accept(call);
+            }
+        }
+
+        Assert.Equal(new List<int> { 1 }, feed.Resets);
+        feed.ResetDone();
+        var again = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(preflight.RequestId, again.RequestId);
+        Assert.Null(again.After);
+    }
 }
