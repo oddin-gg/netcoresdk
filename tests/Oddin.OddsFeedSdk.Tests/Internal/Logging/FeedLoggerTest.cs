@@ -176,6 +176,33 @@ public class FeedLoggerTest : IDisposable
     }
 
     [Fact]
+    public async Task WhatTheClientLeavesSetDoesNotReachALineOfACallerWithSuppressedFlow()
+    {
+        FeedLoggerFactory factory = Create();
+        ILogger logger = factory.CreateLogger("test");
+        TestClientLogger clientLogger = _clientFactory.LoggerFor("test");
+        _client.OnCreate = _ => clientLogger.BeginScope("left open by CreateLogger");
+        _client.OnLog = (call, _, _) =>
+        {
+            if (call == 1)
+            {
+                clientLogger.BeginScope("left open by Log");
+            }
+        };
+
+        using (ExecutionContext.SuppressFlow())
+        {
+            logger.Information("one");
+            logger.Information("two");
+        }
+
+        await _client.NextAsync("the first line");
+        ClientLine second = await _client.NextAsync("the second line");
+        Assert.Null(second.Scope);
+        await factory.CloseAsync(TimeSpan.FromSeconds(5)).OrHang("the close");
+    }
+
+    [Fact]
     public async Task TheLogThreadHoldsNoContextOfTheFirstCaller()
     {
         FeedLoggerFactory factory = Create(capacity: 1);

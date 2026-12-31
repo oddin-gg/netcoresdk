@@ -1204,6 +1204,42 @@ public class FeedLoggerFactoryTest : IDisposable
     }
 
     [Fact]
+    public async Task CloseWithoutATimeoutWaitsForTheClient()
+    {
+        FeedLoggerFactory factory = Create();
+        ILogger logger = factory.CreateLogger("test");
+        using var gate = new Gate();
+        var cancellation = TestContext.Current.CancellationToken;
+        _client.OnLog = (call, category, level) =>
+        {
+            if (call == 1)
+            {
+                gate.Enter(cancellation);
+            }
+        };
+
+        logger.Warning("blocking");
+        await gate.Entered.OrHang("the log thread in the client's logger");
+        logger.Warning("queued");
+        Task close = factory.CloseAsync(Timeout.InfiniteTimeSpan);
+        Assert.False(close.IsCompleted);
+
+        gate.Release();
+        await close.OrHang("the close");
+        Assert.Equal(2, _client.History.Count);
+        Assert.Equal(0, factory.Dropped);
+    }
+
+    [Fact]
+    public async Task DisposeWithoutAnyLineCompletesDrained()
+    {
+        FeedLoggerFactory factory = Create();
+        factory.Dispose();
+        await factory.Drained.OrHang("the end without a thread");
+        await factory.CloseAsync(TimeSpan.FromSeconds(5)).OrHang("the close after the dispose");
+    }
+
+    [Fact]
     public void AddProviderThrowsNotSupported()
     {
         FeedLoggerFactory factory = Create();

@@ -36,6 +36,9 @@ internal sealed class FeedLoggerFactory : ILoggerFactory
     /// <summary>The client's loggers by category; the log thread only.</summary>
     private readonly Dictionary<string, ILogger> _clientLoggers = new();
 
+    /// <summary>The empty context of the log thread, for a line whose caller suppressed the flow; the log thread only.</summary>
+    private ExecutionContext? _threadContext;
+
     private Thread? _thread;
     private bool _closed;
     private bool _running;
@@ -104,8 +107,7 @@ internal sealed class FeedLoggerFactory : ILoggerFactory
     {
         lock (_gate)
         {
-            _closed = true;
-            Monitor.PulseAll(_gate);
+            SetClosed();
         }
     }
 
@@ -124,14 +126,7 @@ internal sealed class FeedLoggerFactory : ILoggerFactory
             onLogThread = Thread.CurrentThread == _thread;
             if (_closeTask is null)
             {
-                _closed = true;
-                Monitor.PulseAll(_gate);
-                if (!_running)
-                {
-                    DiscardQueued();
-                    _drained.TrySetResult();
-                }
-
+                SetClosed();
                 _closeTask = WaitForDrainAsync(timeout);
             }
 
@@ -197,6 +192,18 @@ internal sealed class FeedLoggerFactory : ILoggerFactory
         }
     }
 
+    /// <summary>No line is accepted from now on; the caller holds <see cref="_gate"/>.</summary>
+    private void SetClosed()
+    {
+        _closed = true;
+        Monitor.PulseAll(_gate);
+        if (!_running)
+        {
+            DiscardQueued();
+            _drained.TrySetResult();
+        }
+    }
+
     private int Limit(LogLevel level) => level < LogLevel.Warning ? _lowerCapacity : _capacity;
 
     private void StartThread()
@@ -236,6 +243,7 @@ internal sealed class FeedLoggerFactory : ILoggerFactory
 
     private void Run()
     {
+        _threadContext = ExecutionContext.Capture();
         while (true)
         {
             QueuedLine line;
@@ -267,21 +275,14 @@ internal sealed class FeedLoggerFactory : ILoggerFactory
         try
         {
             ILogger clientLogger = ClientLogger(line.Category);
-            if (line.Context is null)
-            {
-                WriteIfEnabled(clientLogger, line);
-            }
-            else
-            {
-                ExecutionContext.Run(
-                    line.Context,
-                    static state =>
-                    {
-                        var args = (WriteArgs)state!;
-                        WriteIfEnabled(args.Logger, args.Line);
-                    },
-                    new WriteArgs(clientLogger, line));
-            }
+            ExecutionContext.Run(
+                line.Context ?? _threadContext!,
+                static state =>
+                {
+                    var args = (WriteArgs)state!;
+                    WriteIfEnabled(args.Logger, args.Line);
+                },
+                new WriteArgs(clientLogger, line));
         }
         catch (Exception)
         {
@@ -350,21 +351,9 @@ internal sealed class FeedLoggerFactory : ILoggerFactory
 
     private async Task WaitForDrainAsync(TimeSpan timeout)
     {
-        Task drained = _drained.Task;
-        if (drained.IsCompleted)
-        {
-            return;
-        }
-
-        if (timeout <= TimeSpan.Zero)
-        {
-            DiscardAfterTimeout();
-            return;
-        }
-
         try
         {
-            await drained.WaitAsync(timeout, _time).ConfigureAwait(false);
+            await _drained.Task.WaitAsync(timeout, _time).ConfigureAwait(false);
         }
         catch (TimeoutException)
         {
