@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -29,6 +30,7 @@ public sealed class FakeRestServer : IAsyncDisposable
 
     private readonly WebApplication _app;
     private readonly TimeSpan _disposeTimeout;
+    private readonly ConnectionTracker _connections;
     private readonly object _lock = new();
     private readonly List<RecordedRequest> _requests = new();
     private readonly List<RecordedRequest> _inWork = new();
@@ -45,16 +47,23 @@ public sealed class FakeRestServer : IAsyncDisposable
     private int _refused;
     private int _disposed;
 
-    private FakeRestServer(WebApplication app, TimeSpan disposeTimeout)
+    private FakeRestServer(WebApplication app, TimeSpan disposeTimeout, ConnectionTracker connections)
     {
         _app = app;
         _disposeTimeout = disposeTimeout;
+        _connections = connections;
         _shutdownToken = _shutdown.Token;
     }
 
     public string ApiHost { get; private set; } = string.Empty;
 
     public int RecoveriesRefused => Volatile.Read(ref _refused);
+
+    /// <summary>The client connections open at the server now.</summary>
+    public int OpenConnections => _connections.Open;
+
+    /// <summary>Completes when no client connection is open; immediately when none is.</summary>
+    public Task WaitForNoConnectionsAsync() => _connections.WaitForNone();
 
     public static Task<FakeRestServer> StartAsync(TimeSpan? disposeTimeout = null) =>
         StartAsync(TestCertificates.ServerCertificate, disposeTimeout);
@@ -63,6 +72,7 @@ public sealed class FakeRestServer : IAsyncDisposable
         X509Certificate2 serverCertificate,
         TimeSpan? disposeTimeout = null)
     {
+        var connections = new ConnectionTracker();
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
         builder.WebHost.UseUrls("https://127.0.0.1:0");
@@ -71,9 +81,22 @@ public sealed class FakeRestServer : IAsyncDisposable
         {
             options.AddServerHeader = false;
             options.ConfigureHttpsDefaults(https => https.ServerCertificate = serverCertificate);
+            options.ConfigureEndpointDefaults(listenOptions =>
+                listenOptions.Use(next => async connection =>
+                {
+                    connections.Opened();
+                    try
+                    {
+                        await next(connection).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        connections.Closed();
+                    }
+                }));
         });
         var app = builder.Build();
-        var server = new FakeRestServer(app, disposeTimeout ?? TimeSpan.FromSeconds(5));
+        var server = new FakeRestServer(app, disposeTimeout ?? TimeSpan.FromSeconds(5), connections);
         app.Run(server.HandleAsync);
         var started = false;
         try
@@ -230,7 +253,8 @@ public sealed class FakeRestServer : IAsyncDisposable
         var method = context.Request.Method;
         var path = context.Request.Path.Value ?? "/";
         var query = context.Request.QueryString.HasValue ? context.Request.QueryString.Value![1..] : null;
-        var request = new RecordedRequest(method, path, query, ReadHeaders(context.Request.Headers));
+        var rawTarget = context.Features.Get<IHttpRequestFeature>()?.RawTarget ?? path;
+        var request = new RecordedRequest(method, path, query, rawTarget, ReadHeaders(context.Request.Headers));
         lock (_lock)
         {
             if (_inFlight == 0)
@@ -257,6 +281,29 @@ public sealed class FakeRestServer : IAsyncDisposable
                     context.Abort();
                     return;
                 }
+            }
+
+            if (reply.Never)
+            {
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(
+                    context.RequestAborted,
+                    _shutdownToken);
+                var never = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                try
+                {
+                    await never.Task.WaitAsync(linked.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (linked.IsCancellationRequested)
+                {
+                    context.Abort();
+                    return;
+                }
+            }
+
+            if (reply.CloseBeforeStatus)
+            {
+                context.Abort();
+                return;
             }
 
             try
@@ -516,6 +563,58 @@ public sealed class FakeRestServer : IAsyncDisposable
             .Replace("\u0001", "[a-z]{2}", StringComparison.Ordinal)
             .Replace("\u0002", "[^/]+", StringComparison.Ordinal) + "$";
         return new Route(new Regex(pattern, RegexOptions.CultureInvariant), new Reply(200, Fixtures.Read(fixture)));
+    }
+
+    private sealed class ConnectionTracker
+    {
+        private readonly object _lock = new();
+        private int _open;
+        private TaskCompletionSource _none = Completed();
+
+        internal int Open
+        {
+            get
+            {
+                lock (_lock)
+                    return _open;
+            }
+        }
+
+        internal Task WaitForNone()
+        {
+            lock (_lock)
+                return _none.Task;
+        }
+
+        internal void Opened()
+        {
+            lock (_lock)
+            {
+                if (_open == 0)
+                    _none = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _open++;
+            }
+        }
+
+        internal void Closed()
+        {
+            TaskCompletionSource? signal = null;
+            lock (_lock)
+            {
+                _open--;
+                if (_open == 0)
+                    signal = _none;
+            }
+
+            signal?.TrySetResult();
+        }
+
+        private static TaskCompletionSource Completed()
+        {
+            var source = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            source.SetResult();
+            return source;
+        }
     }
 
     private sealed class Waiter

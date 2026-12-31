@@ -275,4 +275,44 @@ public class FakeRestServerTest
         await api.DisposeAsync();
         await api.DisposeAsync();
     }
+
+    [Fact]
+    public async Task OpenConnectionsAreCountedAndTheEndOfTheLastIsSignalled()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var api = await FakeRestServer.StartAsync();
+        Assert.Equal(0, api.OpenConnections);
+        await api.WaitForNoConnectionsAsync().OrHang("no connections at the start");
+        var client = TestCertificates.CreateClient();
+
+        using (var response = await client.GetAsync($"https://{api.ApiHost}{Whoami}", cancellation))
+        {
+            Assert.Equal(200, (int)response.StatusCode);
+        }
+
+        Assert.Equal(1, api.OpenConnections);
+        client.Dispose();
+        await api.WaitForNoConnectionsAsync().OrHang("the connection to close");
+        Assert.Equal(0, api.OpenConnections);
+    }
+
+    [Fact]
+    public async Task TheRawTargetIsRecordedAsItArrived()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var api = await FakeRestServer.StartAsync();
+        using var client = TestCertificates.CreateClient();
+        const string path = "/v1/sports/en/sport_events/a%2Fb/summary?x=a%7Cb";
+        var seen = new TaskCompletionSource<RecordedRequest>(TaskCreationOptions.RunContinuationsAsynchronously);
+        api.RespondWith(request =>
+        {
+            seen.TrySetResult(request);
+            return new Reply(200, "<ok/>");
+        });
+
+        using var response = await client.GetAsync($"https://{api.ApiHost}{path}", cancellation);
+        var recorded = await seen.Task.OrHang("the recorded request");
+
+        Assert.Equal(path, recorded.RawTarget);
+    }
 }
