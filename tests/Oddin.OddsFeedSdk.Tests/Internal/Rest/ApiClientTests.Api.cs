@@ -83,7 +83,7 @@ public partial class ApiClientTests
 
         var heroes = await client.GetHeroesAsync(CancellationToken.None);
 
-        Assert.Equal(["GET /v1/descriptions/heroes"], api.Requests().Select(request => request.Method + " " + request.Path));
+        Assert.Equal(["GET /v1/descriptions/heroes"], api.Requests().Select(Wire));
         Assert.Equal(
             [
                 (1u, "npc_dota_hero_antimage", "https://cdn.example.com/heroes/antimage.png"),
@@ -283,6 +283,33 @@ public partial class ApiClientTests
             Assert.True(task.IsFaulted, $"{paramName}: the exception did not come from the returned task");
             var failure = await Assert.ThrowsAsync<ArgumentNullException>(() => task);
             Assert.Equal(paramName, failure.ParamName);
+        }
+
+        Assert.Empty(api.Requests());
+    }
+
+    [Theory]
+    [InlineData(".")]
+    [InlineData("..")]
+    public async Task ANameThatWouldLeadToAnotherEndpointIsRefusedBeforeAnythingIsSent(string name)
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        var settings = RestTestSupport.Settings(api.ApiHost);
+        using var transport = RestTestSupport.Transport(settings);
+        var client = Client(transport, settings);
+
+        (string ParamName, Func<Task> Call)[] calls =
+        [
+            ("producerName", () => client.PostRecoveryRequest(name, 1, null)),
+            ("producerName", () => client.PostEventRecoveryRequest(name, Match, 1, null)),
+            ("producerName", () => client.PostEventStatefulRecoveryRequest(name, Match, 1, null)),
+            ("marketVariant", () => client.GetMarketDescriptionsWithDynamicOutcomesAsync(1, name, En)),
+        ];
+        foreach (var (paramName, call) in calls)
+        {
+            var failure = await Assert.ThrowsAsync<ArgumentException>(call);
+            Assert.Equal(paramName, failure.ParamName);
+            Assert.StartsWith("\"" + name + "\" cannot be a part of a path.", failure.Message, StringComparison.Ordinal);
         }
 
         Assert.Empty(api.Requests());
@@ -583,14 +610,8 @@ public partial class ApiClientTests
         Assert.Equal(12, api.Requests().Count);
     }
 
-    private static async Task<bool> ProbeAsync(ApiClient client, Pool pool)
-    {
-        if (pool == Pool.Catalog)
-            await client.GetWhoAmIAsync(CancellationToken.None);
-        else
-            await client.GetMarketVoidReasonsAsync();
-        return true;
-    }
+    private static Task ProbeAsync(ApiClient client, Pool pool) =>
+        pool == Pool.Catalog ? client.GetWhoAmIAsync(CancellationToken.None) : client.GetMarketVoidReasonsAsync();
 
     private static int PoolSize(Pool pool) => pool == Pool.Data ? 1 : 2;
 
@@ -684,7 +705,7 @@ public partial class ApiClientTests
             var before = api.Requests().Count(request => request.Method == member.Method && request.Path == member.Path);
             var call = member.Call(client);
             await clock.WaitForTimerAsync(holders).OrHang(member.Name + " waiting for its pool");
-            Assert.True(await ProbeAsync(client, member.Pool), member.Name + ": a member of another pool was blocked");
+            await ProbeAsync(client, member.Pool).OrHang(member.Name + ": a member of another pool");
             Assert.False(call.IsCompleted, member.Name + " did not wait for its pool");
             Assert.Equal(
                 before,
