@@ -596,6 +596,54 @@ public class RecoveryActorTest
     }
 
     [Fact]
+    public async Task AStartRejectedThroughTheActorEndsInARequestPastTheRejectedStart()
+    {
+        var clock = new HarnessClock(false);
+        RecoverySettings settings = Harness.Settings() with
+        {
+            FirstReissueBackoff = TimeSpan.FromMilliseconds(50),
+            Tick = TimeSpan.FromMilliseconds(10)
+        };
+        await using var harness = new ActorHarness(settings, Harness.List(60), clock);
+        long start = harness.Now() - 60_000;
+        harness.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, start);
+        harness.Open(1, MessageInterest.AllMessages);
+        int calls = 0;
+        harness.Requests.OnSend = (_, _) =>
+        {
+            if (Interlocked.Increment(ref calls) == 1)
+            {
+                return Task.FromResult<RequestOutcome>(new RequestOutcome.StartRejected(404, "answered 404"));
+            }
+
+            return Task.FromResult<RequestOutcome>(new RequestOutcome.Accepted(null));
+        };
+        var answered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.Answered)
+            {
+                answered.TrySetResult();
+            }
+        };
+        harness.StartUp();
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+        RecordedRequest first = await harness.Requests.NextAsync().OrHang("the first request");
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(start), first.After);
+        await answered.Task.OrHang("the rejection handled");
+        await harness.Actor.Barrier().OrHang("the rejection handled");
+
+        clock.Advance(TimeSpan.FromMilliseconds(50));
+        harness.Actor.Wake();
+        RecordedRequest again = await harness.Requests.NextAsync().OrHang("the request asked for again");
+        Assert.NotEqual(first.RequestId, again.RequestId);
+        Assert.NotNull(again.After);
+        Assert.True(again.After!.Value > first.After!.Value);
+        Assert.Equal(first.After!.Value.AddMilliseconds(1), again.After);
+    }
+
+    [Fact]
     public async Task ARequestThatFailsWithAnErrorCountsAsFailedAndIsAskedForAgain()
     {
         var clock = new HarnessClock(false);

@@ -1,0 +1,513 @@
+using Oddin.OddsFeedSdk.Internal.Recovery;
+using Oddin.OddsFeedSdk.Sessions;
+using Xunit;
+
+namespace Oddin.OddsFeedSdk.Tests.Internal.Recovery;
+
+/// <summary>
+/// A full snapshot that the steps of a rejected start ended in, and what every path that asks for a recovery's messages
+/// again does with it: it stays a full snapshot until it completes.
+/// </summary>
+public class FullSnapshotRetryPathsTest
+{
+    private Harness feed = new();
+
+    /// <summary>Session 1 takes snapshot completes, session 2 does not; ten quiet days; the ladder up to the full snapshot.</summary>
+    private IOutbox.Call.Snapshot LadderToFullSnapshot()
+    {
+        feed = new Harness(Harness.Settings(), false, 0);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.RunWithAlives(TimeSpan.FromSeconds(60));
+        // session 2 opens later, takes nothing, so it is never quiet, and owes what the recoveries after it send
+        feed.Open(new SessionInfo(2, MessageInterest.AllMessages, false));
+        int asked = feed.Snapshots(Harness.Pre).Count;
+        feed.Alive(Harness.Pre);
+        feed.Advance(TimeSpan.FromSeconds(1));
+        for (int i = 0; i < 20 && feed.Snapshots(Harness.Pre).Count == asked; i++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(1));
+            feed.Alive(Harness.Pre);
+        }
+
+        if (feed.Snapshots(Harness.Pre).Count > asked)
+        {
+            feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+        }
+
+        feed.Advance(TimeSpan.FromDays(10));
+        feed.Alive(Harness.Pre);
+        var first = feed.LastSnapshot(Harness.Pre);
+        // a start, ten days back
+        Assert.NotNull(first.After);
+        feed.Refuse(first, 404);
+        var full = ReissuedAfter(first);
+        // the first rejection of a producer with no window: a full snapshot
+        Assert.Null(full.After);
+        return full;
+    }
+
+    private IOutbox.Call.Snapshot ReissuedAfter(IOutbox.Call.Snapshot previous)
+    {
+        feed.Advance(TimeSpan.FromSeconds(10));
+        feed.Alive(Harness.Pre);
+        for (int i = 0; i < 24 && feed.LastSnapshot(Harness.Pre).RequestId == previous.RequestId; i++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(5));
+            feed.Alive(Harness.Pre);
+        }
+
+        var next = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(previous.RequestId, next.RequestId);
+        return next;
+    }
+
+    private IOutbox.Call.Snapshot AskedNext(IOutbox.Call.Snapshot previous) => ReissuedAfter(previous);
+
+    private bool Tenth() => (feed.Clock.GetUtcNow() - Harness.StartAt).Ticks / TimeSpan.TicksPerSecond % 10 == 0;
+
+    // ---- invariant 3: a retry that must be a full snapshot stays one
+
+    /// <summary>
+    /// The full snapshot completed for session 1; session 2, which takes no snapshot completes, may still hold what it
+    /// sent, and loses its queue. What it lost is what a full snapshot sent: asked from a start of the API's range it
+    /// would not be recovered, as a full snapshot carries what no timed start reaches.
+    /// </summary>
+    [Fact]
+    public void ALostQueueOfASessionThatMayHoldACompletedFullSnapshotAsksForAFullSnapshot()
+    {
+        var full = LadderToFullSnapshot();
+        feed.Complete(full, 1);
+        feed.Machine.ChannelLost(2);
+        feed.Machine.ChannelReopened(2);
+        var next = feed.LastSnapshot(Harness.Pre);
+        if (next.RequestId == full.RequestId)
+        {
+            next = AskedNext(full);
+        }
+
+        Assert.NotEqual(full.RequestId, next.RequestId);
+        // what session 2's queue held of the full snapshot is asked for as a full snapshot
+        Assert.Null(next.After);
+    }
+
+    /// <summary>The same, with the full snapshot still in flight when the queue is lost: session 2 is not awaited by it.</summary>
+    [Fact]
+    public void ALostQueueOfASessionNotAwaitedByAFullSnapshotInFlightAsksForAFullSnapshot()
+    {
+        var full = LadderToFullSnapshot();
+        feed.Accept(full);
+        feed.Machine.ChannelLost(2);
+        feed.Machine.ChannelReopened(2);
+        feed.Machine.SnapshotComplete(1, Harness.Pre, full.RequestId);
+        var next = feed.LastSnapshot(Harness.Pre);
+        if (next.RequestId == full.RequestId)
+        {
+            next = AskedNext(full);
+        }
+
+        Assert.NotEqual(full.RequestId, next.RequestId);
+        // what session 2 lost of the full snapshot is asked for as a full snapshot
+        Assert.Null(next.After);
+    }
+
+    /// <summary>
+    /// Nine completed recoveries after the full snapshot, none taken by session 2: its owed starts hold more than the
+    /// eight they keep, and the 0 of the full snapshot, the earliest, is the one that would go. It is kept, and
+    /// session 2's dispatcher tells its discard now: the gap that asks for it again is still a full snapshot's.
+    /// </summary>
+    [Fact]
+    public void ADiscardOfAForgottenFullSnapshotIsStillAskedForAsOneAfterNineMoreStartsAreOwed()
+    {
+        var full = LadderToFullSnapshot();
+        feed.Complete(full, 1);
+        var previous = full;
+        for (int i = 0; i < 9; i++)
+        {
+            // session 1 takes what the producer sends, session 2 nothing: its checkpoint moves on, and it owes the rest
+            for (int second = 1; second <= 30; second++)
+            {
+                feed.Advance(TimeSpan.FromSeconds(1));
+                if (Tenth())
+                {
+                    feed.Alive(Harness.Pre);
+                    feed.Alive(Harness.Live);
+                    feed.SessionAlive(1, Harness.Pre);
+                    feed.SessionAlive(1, Harness.Live);
+                }
+            }
+
+            feed.Machine.ChannelLost(1);
+            feed.Machine.ChannelReopened(1);
+            var one = feed.LastSnapshot(Harness.Pre);
+            for (int j = 0; j < 40 && one.RequestId == previous.RequestId; j++)
+            {
+                feed.Advance(TimeSpan.FromSeconds(5));
+                feed.Alive(Harness.Pre);
+                one = feed.LastSnapshot(Harness.Pre);
+            }
+
+            Assert.NotEqual(previous.RequestId, one.RequestId);
+            // a start the API takes
+            Assert.NotNull(one.After);
+            feed.Complete(one, 1);
+            previous = one;
+        }
+
+        long before = feed.Snapshots(Harness.Pre).Count;
+        feed.Machine.RecoveryDiscarded(2, Harness.Pre, full.RequestId);
+        for (int j = 0; j < 40 && feed.Snapshots(Harness.Pre).Count == before; j++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(5));
+            feed.Alive(Harness.Pre);
+        }
+
+        // asked for again
+        Assert.True(feed.Snapshots(Harness.Pre).Count > before);
+        // a full snapshot again: session 2 may have lost what it sent
+        Assert.Null(feed.LastSnapshot(Harness.Pre).After);
+    }
+
+    /// <summary>
+    /// An unsubscribed alive before the API accepts the full snapshot renumbers the producer's own gap, past what the
+    /// full snapshot covers, and keeps its 0. The recovery completes and clears the steps of the rejected starts; the
+    /// gap stays open, and what it asks for again is a full snapshot still, not a start the API may reject again.
+    /// </summary>
+    [Fact]
+    public void AProducerGapRenumberedByAnUnsubscribedAliveBeforeTheAcceptanceStillAsksForAFullSnapshot()
+    {
+        feed = new Harness(Harness.Settings(), false, 0);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.RunWithAlives(TimeSpan.FromSeconds(60));
+        feed.Advance(TimeSpan.FromDays(10));
+        feed.Alive(Harness.Pre);
+        var first = feed.LastSnapshot(Harness.Pre);
+        // a start, ten days back
+        Assert.NotNull(first.After);
+        feed.Refuse(first, 404);
+        var second = ReissuedAfter(first);
+        feed.Refuse(second, 404);
+        var full = ReissuedAfter(second);
+        // the second rejection: a full snapshot
+        Assert.Null(full.After);
+        // the producer says unsubscribed before the API took the full snapshot
+        feed.Unsubscribed(Harness.Pre);
+        feed.Complete(full, 1);
+        var next = feed.LastSnapshot(Harness.Pre);
+        for (int i = 0; i < 24 && next.RequestId == full.RequestId; i++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(5));
+            feed.Alive(Harness.Pre);
+            next = feed.LastSnapshot(Harness.Pre);
+        }
+
+        // asked for again
+        Assert.NotEqual(full.RequestId, next.RequestId);
+        // the producer's gap carries the full snapshot's 0: asked for as one
+        Assert.Null(next.After);
+    }
+
+    // ---- invariant 2: the resume point
+
+    [Fact]
+    public void TheResumePointStaysAtWhatIsOutstandingWhenAnAwaitedFullSnapshotIsDiscardedByAnotherSessionAndCompletes()
+    {
+        var full = LadderToFullSnapshot();
+        feed.Accept(full);
+        feed.Machine.RecoveryDiscarded(2, Harness.Pre, full.RequestId);
+        feed.Machine.SnapshotComplete(1, Harness.Pre, full.RequestId);
+        // a full snapshot is owed: a restart asks for one
+        Assert.Null(feed.TimestampForRecovery(Harness.Pre));
+        var again = feed.LastSnapshot(Harness.Pre);
+        if (again.RequestId == full.RequestId)
+        {
+            again = AskedNext(full);
+        }
+
+        // a full snapshot
+        Assert.Null(again.After);
+        // still a full snapshot while it is in flight
+        Assert.Null(feed.TimestampForRecovery(Harness.Pre));
+    }
+
+    // ---- invariant 3: cooldown and rearm
+
+    /// <summary>The full snapshot a discard's gap asks for again fails with 503s to the cap and its cool-down.</summary>
+    [Fact]
+    public void AFullGapStaysAFullSnapshotThroughTheCapAndTheCoolDown()
+    {
+        var full = LadderToFullSnapshot();
+        feed.Accept(full);
+        feed.Machine.RecoveryDiscarded(2, Harness.Pre, full.RequestId);
+        feed.Machine.SnapshotComplete(1, Harness.Pre, full.RequestId);
+        var request = feed.LastSnapshot(Harness.Pre);
+        if (request.RequestId == full.RequestId)
+        {
+            request = AskedNext(full);
+        }
+
+        for (int i = 0; i < 4; i++)
+        {
+            // a full snapshot, request i
+            Assert.Null(request.After);
+            feed.Refuse(request, 503);
+            if (i < 3)
+            {
+                request = ReissuedAfter(request);
+            }
+        }
+
+        var spent = feed.Snapshots(Harness.Pre).Count;
+        for (int i = 0; i < 100 && feed.Snapshots(Harness.Pre).Count == spent; i++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(10));
+            feed.Alive(Harness.Pre);
+        }
+
+        // asked again after the cool-down
+        Assert.True(feed.Snapshots(Harness.Pre).Count > spent);
+        // still a full snapshot
+        Assert.Null(feed.LastSnapshot(Harness.Pre).After);
+    }
+
+    // ---- invariant 4: no trace
+
+    [Fact]
+    public void AClosedSessionsFullGapLeavesNoTraceOnTheNextUnrelatedGap()
+    {
+        var full = LadderToFullSnapshot();
+        feed.Accept(full);
+        feed.Machine.RecoveryDiscarded(2, Harness.Pre, full.RequestId);
+        feed.Machine.SnapshotComplete(1, Harness.Pre, full.RequestId);
+        feed.Close(2);
+        feed.Advance(TimeSpan.FromSeconds(1));
+        feed.Alive(Harness.Pre);
+        // session 1 takes what the producer sends past what the full snapshot's messages owe: it holds none of them
+        for (int second = 1; second <= 900; second++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(1));
+            if (Tenth())
+            {
+                feed.Alive(Harness.Pre);
+                feed.Alive(Harness.Live);
+                feed.SessionAlive(1, Harness.Pre);
+                feed.SessionAlive(1, Harness.Live);
+            }
+
+            feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+            feed.Machine.Tick();
+        }
+
+        var before = feed.Snapshots(Harness.Pre).Count;
+        feed.Machine.ChannelLost(1);
+        feed.Machine.ChannelReopened(1);
+        for (int i = 0; i < 40 && feed.Snapshots(Harness.Pre).Count == before; i++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(5));
+            feed.Alive(Harness.Pre);
+        }
+
+        Assert.True(feed.Snapshots(Harness.Pre).Count > before);
+        // a start, as for a producer that never had a rejection
+        Assert.NotNull(feed.LastSnapshot(Harness.Pre).After);
+    }
+
+    // ---- the same retry paths with sessions built by the public planner
+
+    /// <summary>
+    /// The sessions of a supported configuration the public planner builds, in the order given: a high and a low
+    /// priority session take snapshot completes, and a single all-messages session too.
+    /// </summary>
+    private static List<SessionInfo> Planned(params MessageInterest[] interests)
+    {
+        var sessions = new List<SessionInfo>();
+        int id = 1;
+        foreach (var interest in interests)
+        {
+            sessions.Add(new SessionInfo(id++, interest, true));
+        }
+
+        return sessions;
+    }
+
+    private static void Open(Harness feed, List<SessionInfo> sessions)
+    {
+        foreach (var session in sessions)
+        {
+            feed.Open(session);
+        }
+    }
+
+    private IOutbox.Call.Snapshot NextAfter(IOutbox.Call.Snapshot previous)
+    {
+        var next = feed.LastSnapshot(Harness.Pre);
+        return next.RequestId == previous.RequestId ? AskedNext(previous) : next;
+    }
+
+    /// <summary>
+    /// Two planned sessions of a supported configuration - a high and a low priority one, both taking snapshot
+    /// completes and receiving both producers - the ladder of a rejected start to its full snapshot, the snapshot
+    /// accepted, and session 2 discarding it: its gap asks for a full snapshot again while session 1 still waits for
+    /// the snapshot complete.
+    /// </summary>
+    private IOutbox.Call.Snapshot PlannedFullSnapshotDiscardedBySecondSession()
+    {
+        feed = new Harness(Harness.Settings(), false, 0);
+        Open(feed, Planned(MessageInterest.HighPriorityMessages, MessageInterest.LowPriorityMessages));
+        feed.Start();
+        feed.BothUp(1, 2);
+        feed.RunWithAlives(TimeSpan.FromSeconds(60));
+        feed.Advance(TimeSpan.FromDays(10));
+        feed.Alive(Harness.Pre);
+        var first = feed.LastSnapshot(Harness.Pre);
+        // a start, ten days back
+        Assert.NotNull(first.After);
+        feed.Refuse(first, 404);
+        var full = ReissuedAfter(first);
+        // the first rejection of a producer with no window: a full snapshot
+        Assert.Null(full.After);
+        feed.Accept(full);
+        feed.Machine.RecoveryDiscarded(2, Harness.Pre, full.RequestId);
+        return full;
+    }
+
+    /// <summary>
+    /// A full snapshot discarded by a second planned session is asked for again as one once the first session's
+    /// snapshot complete completes it: the rejection steps are cleared, and the gap asks for a full snapshot.
+    /// </summary>
+    [Fact]
+    public void AFullSnapshotDiscardedByASecondPlannedSessionIsAskedForAgainAfterTheFirstCompletes()
+    {
+        var full = PlannedFullSnapshotDiscardedBySecondSession();
+        feed.Machine.SnapshotComplete(1, Harness.Pre, full.RequestId);
+        // a full snapshot is owed: a restart asks for one
+        Assert.Null(feed.TimestampForRecovery(Harness.Pre));
+        var again = NextAfter(full);
+        // a full snapshot
+        Assert.Null(again.After);
+        // still a full snapshot while it is in flight
+        Assert.Null(feed.TimestampForRecovery(Harness.Pre));
+    }
+
+    /// <summary>A planned session owing a full snapshot loses its queue: the gap asks for a full snapshot again.</summary>
+    [Fact]
+    public void ALostQueueOfASecondPlannedSessionOwingAFullSnapshotAsksForAFullSnapshot()
+    {
+        var full = PlannedFullSnapshotDiscardedBySecondSession();
+        feed.Machine.SnapshotComplete(1, Harness.Pre, full.RequestId);
+        var before = feed.LastSnapshot(Harness.Pre);
+        feed.Machine.ChannelLost(2);
+        feed.Machine.ChannelReopened(2);
+        var next = NextAfter(before);
+        // a full snapshot again
+        Assert.Null(next.After);
+    }
+
+    /// <summary>The planned session's full gap stays a full snapshot through the cap and the cool-down.</summary>
+    [Fact]
+    public void AFullGapOfAPlannedSessionStaysAFullSnapshotThroughTheCapAndTheCoolDown()
+    {
+        var full = PlannedFullSnapshotDiscardedBySecondSession();
+        feed.Machine.SnapshotComplete(1, Harness.Pre, full.RequestId);
+        var request = NextAfter(full);
+        for (int i = 0; i < 4; i++)
+        {
+            // a full snapshot, request i
+            Assert.Null(request.After);
+            feed.Refuse(request, 503);
+            if (i < 3)
+            {
+                request = ReissuedAfter(request);
+            }
+        }
+
+        var spent = feed.Snapshots(Harness.Pre).Count;
+        for (int i = 0; i < 100 && feed.Snapshots(Harness.Pre).Count == spent; i++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(10));
+            feed.Alive(Harness.Pre);
+        }
+
+        // asked again after the cool-down
+        Assert.True(feed.Snapshots(Harness.Pre).Count > spent);
+        // still a full snapshot
+        Assert.Null(feed.LastSnapshot(Harness.Pre).After);
+    }
+
+    /// <summary>A closed planned session's full gap leaves no trace on the next unrelated gap.</summary>
+    [Fact]
+    public void AClosedPlannedSessionsFullGapLeavesNoTraceOnTheNextUnrelatedGap()
+    {
+        var full = PlannedFullSnapshotDiscardedBySecondSession();
+        feed.Machine.SnapshotComplete(1, Harness.Pre, full.RequestId);
+        feed.Close(2);
+        feed.Advance(TimeSpan.FromSeconds(1));
+        feed.Alive(Harness.Pre);
+        for (int second = 1; second <= 900; second++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(1));
+            if (Tenth())
+            {
+                feed.Alive(Harness.Pre);
+                feed.Alive(Harness.Live);
+                feed.SessionAlive(1, Harness.Pre);
+                feed.SessionAlive(1, Harness.Live);
+            }
+
+            feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+            feed.Machine.Tick();
+        }
+
+        var before = feed.Snapshots(Harness.Pre).Count;
+        feed.Machine.ChannelLost(1);
+        feed.Machine.ChannelReopened(1);
+        for (int i = 0; i < 40 && feed.Snapshots(Harness.Pre).Count == before; i++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(5));
+            feed.Alive(Harness.Pre);
+        }
+
+        Assert.True(feed.Snapshots(Harness.Pre).Count > before);
+        // a start, as for a producer that never had a rejection
+        Assert.NotNull(feed.LastSnapshot(Harness.Pre).After);
+    }
+
+    /// <summary>The producer gap renumbered by an unsubscribed alive before the acceptance still asks for a full snapshot.</summary>
+    [Fact]
+    public void AProducerGapRenumberedByAnUnsubscribedAliveBeforeTheAcceptanceStillAsksForAFullSnapshotWithPlannedSessions()
+    {
+        feed = new Harness(Harness.Settings(), false, 0);
+        Open(feed, Planned(MessageInterest.AllMessages));
+        feed.Start();
+        feed.BothUp(1);
+        feed.RunWithAlives(TimeSpan.FromSeconds(60));
+        feed.Advance(TimeSpan.FromDays(10));
+        feed.Alive(Harness.Pre);
+        var first = feed.LastSnapshot(Harness.Pre);
+        // a start, ten days back
+        Assert.NotNull(first.After);
+        feed.Refuse(first, 404);
+        var second = ReissuedAfter(first);
+        feed.Refuse(second, 404);
+        var full = ReissuedAfter(second);
+        // a full snapshot
+        Assert.Null(full.After);
+        feed.Unsubscribed(Harness.Pre);
+        feed.Complete(full, 1);
+        var next = feed.LastSnapshot(Harness.Pre);
+        for (int i = 0; i < 24 && next.RequestId == full.RequestId; i++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(5));
+            feed.Alive(Harness.Pre);
+            next = feed.LastSnapshot(Harness.Pre);
+        }
+
+        // asked for again
+        Assert.NotEqual(full.RequestId, next.RequestId);
+        // the producer's gap carries the full snapshot's 0: asked for as one
+        Assert.Null(next.After);
+    }
+}

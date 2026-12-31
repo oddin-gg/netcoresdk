@@ -25,14 +25,15 @@ internal sealed partial class RecoveryMachine
     private static readonly long LatestInstant = DateTimeOffset.MaxValue.ToUnixTimeMilliseconds();
 
     /// <summary>
-    /// Rejections in a row after which a producer with a stateful window asks for a full snapshot: a start
-    /// further on would be rejected again as often as not, as the API's range is not known.
+    /// The rejections in a row of a request that asks from a start (<see cref="Track.Rejections"/>) after which a producer
+    /// with a stateful window asks for a full snapshot: a start further on would be rejected again as often as not, as
+    /// the API's range is not known.
     /// </summary>
     private const int RejectionsBeforeFullSnapshot = 2;
 
     /// <summary>
-    /// Rejections in a row after which a producer with no stateful window asks for a full snapshot: the
-    /// first, as it has no window to count back from and the API's range is not known.
+    /// The rejections in a row after which a producer with no stateful window asks for a full snapshot: the first, as
+    /// it has no window to count back from and the API's range is not known.
     /// </summary>
     private const int RejectionsBeforeFullSnapshotWithoutWindow = 1;
 
@@ -469,7 +470,10 @@ internal sealed partial class RecoveryMachine
             // later (recovery-6): track.disabledNoticed = false
             if (track.ActiveRecovery == null)
             {
-                // later (recovery-4): clearRejectionsIfNothingMissing(track)
+                // the gaps went away, with a session that closed or a reset given up, while the producer waited out a
+                // backoff, so no answer says so: a gap that opens now, the silence below included, is no step of a
+                // ladder that began with the last
+                ClearRejectionsIfNothingMissing(track);
             }
 
             // later (recovery-6): downWhileResetting(track)

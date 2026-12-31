@@ -1,0 +1,301 @@
+using Oddin.OddsFeedSdk.Internal.Clock;
+using Oddin.OddsFeedSdk.Internal.Recovery;
+using Oddin.OddsFeedSdk.Sessions;
+using Xunit;
+
+namespace Oddin.OddsFeedSdk.Tests.Internal.Recovery;
+
+/// <summary>
+/// Tries to break the rule that a start the API rejected (it answers one outside its range with a 404) is not asked again, while any other failure keeps it:
+/// the start is kept by more holders than the gaps' asked the rejection cleans.
+/// </summary>
+public class RejectedStartBreakerTest
+{
+    private static readonly TimeSpan EdgeTime = TimeSpan.FromMinutes(1);
+
+    private static DateTimeOffset Edge(Harness harness)
+        => DateTimeOffset.FromUnixTimeMilliseconds(
+            harness.Now() - (long)TimeSpan.FromHours(1).TotalMilliseconds + (long)EdgeTime.TotalMilliseconds);
+
+    /// <summary>A high priority session 1 and a low priority session 2 (no snapshot complete), a clamped recovery out.</summary>
+    private static IOutbox.Call.Snapshot ClampedRecoveryLowPriorityMayHold(Harness split)
+    {
+        split.Open(1, MessageInterest.HighPriorityMessages);
+        split.Open(new SessionInfo(2, MessageInterest.LowPriorityMessages, false));
+        split.Start();
+        split.BothUp(1);
+        for (int i = 0; i < 540; i++)
+        {
+            split.Advance(TimeSpan.FromSeconds(10));
+            split.Alive(Harness.Pre);
+            split.Alive(Harness.Live);
+        }
+
+        split.LiveMessage(2, Harness.Pre, TimeSpan.Zero);
+        split.Machine.SessionAlive(1, Harness.Pre, split.Now(), Stamp.Of(split.Now()), false);
+        split.Machine.ChannelLost(1);
+        split.Machine.ChannelReopened(1);
+        var clamped = split.LastSnapshot(Harness.Pre);
+        // the window's start and the edge's minute
+        Assert.Equal(Edge(split), clamped.After);
+        return clamped;
+    }
+
+    /// <summary>
+    /// A window of <paramref name="minutes"/>, one session, both producers up: <paramref name="tens"/> times ten seconds
+    /// of alives, a live message of LIVE's before the last, and a session alive of PRE's at the end, subscribed or not.
+    /// The session's channel is lost and reopened: both ask for a recovery. PRE's start is the feed's start when its
+    /// session alive was not subscribed, and the end when it was, so that LIVE's start lies ten seconds before it,
+    /// inside a window of a minute.
+    /// </summary>
+    private static Harness LostAfter(int tens, int minutes, bool subscribed)
+    {
+        var feed = new Harness(Harness.Settings(), false, minutes);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        for (int i = 1; i <= tens; i++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(10));
+            feed.Alive(Harness.Pre);
+            feed.Alive(Harness.Live);
+            if (i == tens - 1)
+            {
+                feed.LiveMessage(1, Harness.Live, TimeSpan.Zero);
+            }
+        }
+
+        feed.Machine.SessionAlive(1, Harness.Pre, feed.Now(), Stamp.Of(feed.Now()), subscribed);
+        feed.Machine.ChannelLost(1);
+        feed.Machine.ChannelReopened(1);
+        return feed;
+    }
+
+    [Theory]
+    [InlineData(4)]
+    [InlineData(5)]
+    public void AStartInsideTheWindowThatTheApiRejectedIsNotAskedAgain(int tens)
+    {
+        var shortWindow = LostAfter(tens, 1, false);
+        var first = shortWindow.LastSnapshot(Harness.Pre);
+
+        shortWindow.Refuse(first, 404);
+        shortWindow.Advance(TimeSpan.FromSeconds(5));
+        shortWindow.Alive(Harness.Pre);
+
+        var again = shortWindow.LastSnapshot(Harness.Pre);
+        // asked for again
+        Assert.NotEqual(first.RequestId, again.RequestId);
+        if (tens == 4)
+        {
+            // the first millisecond past the start the API rejected, which is the edge
+            Assert.Equal(RequireStart(first).AddMilliseconds(1), again.After);
+        }
+        else
+        {
+            // the edge, which lies past the start the API rejected
+            Assert.Equal(
+                DateTimeOffset.FromUnixTimeMilliseconds(
+                    shortWindow.Now() - (long)TimeSpan.FromSeconds(45).TotalMilliseconds),
+                again.After);
+        }
+    }
+
+    [Fact]
+    public void TwoRejectionsInARowAreFollowedByAFullSnapshot()
+    {
+        var shortWindow = LostAfter(5, 1, true);
+        var first = shortWindow.LastSnapshot(Harness.Pre);
+        shortWindow.Refuse(first, 404);
+        shortWindow.Advance(TimeSpan.FromSeconds(5));
+        shortWindow.Alive(Harness.Pre);
+        var second = shortWindow.LastSnapshot(Harness.Pre);
+        // asked for again
+        Assert.NotEqual(first.RequestId, second.RequestId);
+        Assert.Equal(RequireStart(first).AddMilliseconds(1), second.After);
+
+        shortWindow.Refuse(second, 404);
+        shortWindow.Advance(TimeSpan.FromSeconds(10));
+        shortWindow.Alive(Harness.Pre);
+
+        var third = shortWindow.LastSnapshot(Harness.Pre);
+        // asked for again
+        Assert.NotEqual(second.RequestId, third.RequestId);
+        // a full snapshot, from no start
+        Assert.Null(third.After);
+    }
+
+    [Fact]
+    public void AStartTheApiRejectedForOneProducerIsNotTheMarkOfAnother()
+    {
+        var shortWindow = LostAfter(4, 1, true);
+        var pre = shortWindow.LastSnapshot(Harness.Pre);
+        var live = shortWindow.LastSnapshot(Harness.Live);
+        // live's start lies before prematch's
+        Assert.True(RequireStart(live) < RequireStart(pre));
+
+        shortWindow.Refuse(pre, 404);
+        shortWindow.Refuse(live, 503);
+        shortWindow.Advance(TimeSpan.FromSeconds(5));
+        shortWindow.Alive(Harness.Pre);
+        shortWindow.Alive(Harness.Live);
+
+        var again = shortWindow.LastSnapshot(Harness.Live);
+        // asked for again
+        Assert.NotEqual(live.RequestId, again.RequestId);
+        // from live's own start
+        Assert.Equal(live.After, again.After);
+        // prematch past its rejected one
+        Assert.Equal(RequireStart(pre).AddMilliseconds(1), shortWindow.LastSnapshot(Harness.Pre).After);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AStartTheApiRejectedIsOnlyOneItAnsweredWithItsRangeAnswer(bool range)
+    {
+        var shortWindow = LostAfter(5, 1, true);
+        var first = shortWindow.LastSnapshot(Harness.Pre);
+
+        shortWindow.Refuse(first, 404, range);
+        shortWindow.Advance(TimeSpan.FromSeconds(5));
+        shortWindow.Alive(Harness.Pre);
+
+        var again = shortWindow.LastSnapshot(Harness.Pre);
+        // asked for again
+        Assert.NotEqual(first.RequestId, again.RequestId);
+        if (range)
+        {
+            Assert.Equal(RequireStart(first).AddMilliseconds(1), again.After);
+        }
+        else
+        {
+            // from where it asked
+            Assert.Equal(first.After, again.After);
+        }
+    }
+
+    [Fact]
+    public void AStartTheApiRejectedIsNotAskedAgainOfAProducerWithNoStatefulWindow()
+    {
+        var noWindow = LostAfter(5, 0, true);
+        var first = noWindow.LastSnapshot(Harness.Pre);
+
+        noWindow.Refuse(first, 404);
+        noWindow.Advance(TimeSpan.FromSeconds(5));
+        noWindow.Alive(Harness.Pre);
+
+        var again = noWindow.LastSnapshot(Harness.Pre);
+        // asked for again
+        Assert.NotEqual(first.RequestId, again.RequestId);
+        // a full snapshot, from no start
+        Assert.Null(again.After);
+    }
+
+    [Fact]
+    public void AStartTheApiAnsweredWith503IsAskedAgainOfAProducerWithNoStatefulWindow()
+    {
+        var noWindow = LostAfter(5, 0, true);
+        var first = noWindow.LastSnapshot(Harness.Pre);
+
+        noWindow.Refuse(first, 503);
+        noWindow.Advance(TimeSpan.FromSeconds(5));
+        noWindow.Alive(Harness.Pre);
+
+        var again = noWindow.LastSnapshot(Harness.Pre);
+        // asked for again
+        Assert.NotEqual(first.RequestId, again.RequestId);
+        Assert.Equal(first.After, again.After);
+    }
+
+    [Theory]
+    [InlineData(30)]
+    [InlineData(70)]
+    public void AStepBackOfTheProducersClockCapsTheStartPastTheRejectedOneAtItsNow(int minutesBehind)
+    {
+        var split = new Harness(Harness.Settings(), false, 60);
+        var clamped = ClampedRecoveryLowPriorityMayHold(split);
+        split.Refuse(clamped, 404);
+        var behind = TimeSpan.FromMinutes(minutesBehind);
+        split.Machine.Alive(
+            Harness.Pre,
+            split.Now() - (long)behind.TotalMilliseconds,
+            split.FeedClock.Stamp(),
+            true);
+        split.Advance(TimeSpan.FromSeconds(5));
+
+        var again = split.LastSnapshot(Harness.Pre);
+        // asked for again
+        Assert.NotEqual(clamped.RequestId, again.RequestId);
+        if (minutesBehind == 30)
+        {
+            // past the producer's now is no start, but the mark plus a millisecond lies before it
+            Assert.Equal(RequireStart(clamped).AddMilliseconds(1), again.After);
+        }
+        else
+        {
+            // the producer's now, which lies before the mark: the cap wins
+            Assert.Equal(
+                DateTimeOffset.FromUnixTimeMilliseconds(split.Now() - (long)behind.TotalMilliseconds),
+                again.After);
+        }
+    }
+
+    [Fact]
+    public void AStartTheApiRejectedIsNotAskedAgainFromWhatALaneStillOwes()
+    {
+        var split = new Harness(Harness.Settings(), false, 60);
+        var clamped = ClampedRecoveryLowPriorityMayHold(split);
+        split.Complete(clamped, 1);
+        split.Advance(TimeSpan.FromSeconds(2));
+        split.LiveMessage(2, Harness.Pre, TimeSpan.Zero);
+        split.Machine.ChannelLost(2);
+        split.Machine.ChannelReopened(2);
+        var second = split.LastSnapshot(Harness.Pre);
+        // session 2's loss asked again
+        Assert.NotEqual(clamped.RequestId, second.RequestId);
+        // from where the completed one asked
+        Assert.Equal(clamped.After, second.After);
+
+        split.Refuse(second, 404);
+        split.Machine.ChannelLost(2);
+        split.Machine.ChannelReopened(2);
+        split.Advance(TimeSpan.FromSeconds(10));
+        split.Alive(Harness.Pre);
+
+        var third = split.LastSnapshot(Harness.Pre);
+        // asked for again
+        Assert.NotEqual(second.RequestId, third.RequestId);
+        // not from the rejected start
+        Assert.True(third.After!.Value > RequireStart(second));
+    }
+
+    [Fact]
+    public void ControlAStartTheApiRejectedIsNotAskedAgainWhenALaneOwedItAndNoSecondLossCame()
+    {
+        var split = new Harness(Harness.Settings(), false, 60);
+        var clamped = ClampedRecoveryLowPriorityMayHold(split);
+        split.Complete(clamped, 1);
+        split.Advance(TimeSpan.FromSeconds(2));
+        split.LiveMessage(2, Harness.Pre, TimeSpan.Zero);
+        split.Machine.ChannelLost(2);
+        split.Machine.ChannelReopened(2);
+        var second = split.LastSnapshot(Harness.Pre);
+
+        split.Refuse(second, 404);
+        split.Advance(TimeSpan.FromSeconds(10));
+        split.Alive(Harness.Pre);
+
+        var third = split.LastSnapshot(Harness.Pre);
+        // asked for again
+        Assert.NotEqual(second.RequestId, third.RequestId);
+        // not from the rejected start
+        Assert.True(third.After!.Value > RequireStart(second));
+    }
+
+    private static DateTimeOffset RequireStart(IOutbox.Call.Snapshot call)
+    {
+        Assert.NotNull(call.After);
+        return call.After!.Value;
+    }
+}

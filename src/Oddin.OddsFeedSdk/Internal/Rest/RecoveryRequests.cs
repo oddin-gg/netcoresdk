@@ -106,7 +106,7 @@ internal sealed class RecoveryRequests : IRecoveryRequests
         }
     }
 
-    private static bool HoldsRangeAnswer(byte[] body) =>
+    internal static bool HoldsRangeAnswer(byte[] body) =>
         Encoding.UTF8.GetString(body).Contains(RangeAnswer, StringComparison.OrdinalIgnoreCase);
 
     private string Message(RestResult result) => _mask.Text(result.FailureText());

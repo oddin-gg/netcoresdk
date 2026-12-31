@@ -123,6 +123,24 @@ internal sealed partial class RecoveryMachine
         /// latest clock of the minute (<c>WindowClock</c>). A completion, and a streak that ends, clear it.
         /// </summary>
         internal bool RequestRefused;
+        /// <summary>
+        /// The latest start the API rejected (it answers one outside its range with a 404 that says "Supported is only 3
+        /// day range") of a request of the producer, or 0 for none: no request asks from it or from an earlier one,
+        /// whatever still holds it (<see cref="Gap.Asked"/>, a lane's owed or disabled starts), as the API would reject it
+        /// again; see <see cref="RejectedFloor"/> for what a step back of the producer's clock does to it. Past the window the
+        /// producer's clock moves, it says nothing. Any other 404 does not set it: the start is kept, as the API may
+        /// take it once the cause clears.
+        /// </summary>
+        internal long RejectedUpTo;
+        /// <summary>
+        /// How many requests of this streak that asked from a start the API rejected (<see cref="RejectedUpTo"/>), whatever
+        /// other failures came between them:
+        /// after the first a producer with no stateful window asks for a full snapshot, after the second a producer
+        /// with one does (<see cref="After(Track, long)"/>). A rejected full snapshot does not count, nor does a timeout, a
+        /// 5xx or any other failure. A completion, and nothing missing any more, clear it; a re-arm, which is no word
+        /// of the API's, does not.
+        /// </summary>
+        internal int Rejections;
         /// <summary>The start of the gap whose recovery was last clamped to the stateful window and warned of; 0 for none.</summary>
         internal long ClampWarnedFrom;
 

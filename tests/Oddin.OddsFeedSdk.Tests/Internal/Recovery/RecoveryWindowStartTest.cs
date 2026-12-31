@@ -378,6 +378,34 @@ public class RecoveryWindowStartTest
     }
 
     /// <summary>
+    /// The API took the request and nothing came until its deadline, with alives stamped two hours ahead among those on
+    /// time: a timeout is no refusal, so the reissue still counts the window back from the earliest clock of the minute,
+    /// and skips nothing for the alives stamped ahead.
+    /// </summary>
+    [Fact]
+    public void AReissueAfterATimeoutStillCountsBackFromTheEarliestClock()
+    {
+        delayed.Open(1, MessageInterest.AllMessages);
+        delayed.Machine.Start();
+        delayedChannel.Alive(delayed.Now());
+        delayed.Machine.ConnectionUp();
+        var first = delayed.LastSnapshot(Harness.Pre);
+        delayed.Accept(first);
+
+        for (int i = 0; i < 40 && delayed.Snapshots(Harness.Pre).Count == 1; i++)
+        {
+            delayedChannel.Alive(delayed.Now() + 2 * 3_600_000);
+            delayedChannel.Alive(delayed.Now());
+            delayed.Advance(TimeSpan.FromSeconds(10));
+        }
+
+        var again = delayed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(first.RequestId, again.RequestId);
+        Assert.False(delayed.Machine.Refused(Harness.Pre));
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(delayed.Now() - 3_600_000 + Edge), again.After);
+    }
+
+    /// <summary>
     /// A window of a minute, whose edge is fifteen seconds: the gap is ninety minutes old, the producer on time, and one
     /// alive of the minute is stamped two hours ahead. The reissue after a refusal counts the window back from no later
     /// than those fifteen seconds past the earliest clock, and asks from thirty seconds before the producer's now, not
@@ -845,6 +873,30 @@ public class RecoveryWindowStartTest
     }
 
     /// <summary>
+    /// As above, the API not having taken the request, and the producer's gap numbered anew by the unsubscribed alive
+    /// while it is out: the gap takes the request's start. The API then rejects the request (a 404, as it answers a start outside its range), and the
+    /// reissue asks from the edge as it is five seconds on, not from the start it rejected.
+    /// </summary>
+    [Fact]
+    public void AStartTheApiRejectedIsNotAskedAgainFromTheProducersGapThatWasNumberedAnew()
+    {
+        var clamped = AskedClampedRecoveryOfTheProducersOwnGap();
+        feed.Advance(TimeSpan.FromSeconds(1));
+        feed.Unsubscribed(Harness.Pre);
+
+        feed.Refuse(clamped, 404);
+        feed.Advance(TimeSpan.FromSeconds(5));
+        feed.Alive(Harness.Pre);
+
+        var again = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(clamped.RequestId, again.RequestId);
+        // the window's start and the edge's minute, as they are six seconds on
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(feed.Now() - 3_600_000 + Edge),
+            again.After);
+    }
+
+    /// <summary>
     /// The client's own start (a rewind) is 55 minutes old when it is set, and ten minutes pass before the feed opens:
     /// two sessions' lane gaps start from it, older than the window, and the recovery asked for at the first alive,
     /// which the producer sends in time, is clamped to the window. The API takes it, session 1 closes, and the
@@ -1155,6 +1207,57 @@ public class RecoveryWindowStartTest
         var again = split.LastSnapshot(Harness.Pre);
         Assert.NotEqual(retry.RequestId, again.RequestId);
         Assert.Equal(first.After, again.After);
+    }
+
+    /// <summary>
+    /// The API refuses a recovery and its reissue completes: the refusal is over, whatever the recovery that follows
+    /// is asked for.
+    /// </summary>
+    [Fact]
+    public void ARefusalIsOverOnceTheReissueCompletes()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.Unsubscribed(Harness.Pre);
+        var first = feed.LastSnapshot(Harness.Pre);
+        feed.Refuse(first);
+        // refused
+        Assert.True(feed.Machine.Refused(Harness.Pre));
+        feed.Advance(TimeSpan.FromSeconds(5));
+        var reissue = feed.LastSnapshot(Harness.Pre);
+        // reissued
+        Assert.NotEqual(first.RequestId, reissue.RequestId);
+
+        feed.Complete(reissue, 1);
+
+        // over once it completed
+        Assert.False(feed.Machine.Refused(Harness.Pre));
+    }
+
+    /// <summary>
+    /// The API refuses a recovery, the producer then goes silent for longer than the maximum inactivity, and its next
+    /// alive re-arms the recovery: the refusal is over with the failures before it.
+    /// </summary>
+    [Fact]
+    public void ARefusalIsOverOnceTheAliveAfterASilenceReArmsTheRecovery()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        feed.Unsubscribed(Harness.Pre);
+        feed.Refuse(feed.LastSnapshot(Harness.Pre));
+        // refused
+        Assert.True(feed.Machine.Refused(Harness.Pre));
+        feed.Advance(TimeSpan.FromSeconds(30));
+        // still, with no alive to re-arm it
+        Assert.True(feed.Machine.Refused(Harness.Pre));
+
+        feed.Alive(Harness.Pre);
+
+        // over once the alive re-armed it
+        Assert.False(feed.Machine.Refused(Harness.Pre));
     }
 
     /// <summary>
