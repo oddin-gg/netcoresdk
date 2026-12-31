@@ -88,6 +88,7 @@ public class BrokerPortLossTest
             TimeSpan.FromSeconds(10),
             TimeSpan.FromSeconds(1),
             1 << 20,
+            10,
             TimeSpan.FromSeconds(1),
             TimeSpan.FromSeconds(8));
         var connection = new RabbitBrokerConnection(

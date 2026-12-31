@@ -1112,6 +1112,7 @@ public class BrokerPortTest
             TimeSpan.FromSeconds(10),
             stepLimit ?? TimeSpan.FromSeconds(1),
             1 << 20,
+            200,
             closeGrace ?? TimeSpan.FromSeconds(1),
             closeLimit ?? TimeSpan.FromSeconds(8));
 

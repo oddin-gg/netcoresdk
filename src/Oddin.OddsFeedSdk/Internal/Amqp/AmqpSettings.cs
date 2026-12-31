@@ -16,6 +16,7 @@ internal sealed record AmqpSettings(
     TimeSpan Heartbeat,
     TimeSpan StepLimit,
     int MaxMessageSize,
+    int Prefetch,
     TimeSpan CloseGrace,
     TimeSpan CloseLimit)
 {
@@ -32,7 +33,7 @@ internal sealed record AmqpSettings(
 
     /// <summary>The settings with the access token left out: it is a credential, and printing it leaks it.</summary>
     public override string ToString() =>
-        $"AmqpSettings[host={Host}, port={Port}, accessToken={TokenMask.Token}, connectionName={ConnectionName}, trustedCertificates={(TrustedCertificates is null ? "null" : TrustedCertificates.Count.ToString(CultureInfo.InvariantCulture))}, heartbeat={Heartbeat}, stepLimit={StepLimit}, maxMessageSize={MaxMessageSize}, closeGrace={CloseGrace}, closeLimit={CloseLimit}]";
+        $"AmqpSettings[host={Host}, port={Port}, accessToken={TokenMask.Token}, connectionName={ConnectionName}, trustedCertificates={(TrustedCertificates is null ? "null" : TrustedCertificates.Count.ToString(CultureInfo.InvariantCulture))}, heartbeat={Heartbeat}, stepLimit={StepLimit}, maxMessageSize={MaxMessageSize}, prefetch={Prefetch}, closeGrace={CloseGrace}, closeLimit={CloseLimit}]";
 
     /// <summary>For the feed: its environment and limits, the step limit its HTTP timeout, and a connection name.</summary>
     internal static AmqpSettings Of(FeedSettings settings, string connectionName)
@@ -51,6 +52,7 @@ internal sealed record AmqpSettings(
             DefaultHeartbeat,
             RestTransport.CutTimeout(settings.HttpClientTimeout),
             settings.Options.MaxMessageSize,
+            settings.Options.AmqpPrefetch,
             DefaultCloseGrace,
             DefaultCloseLimit);
     }

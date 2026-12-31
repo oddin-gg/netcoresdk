@@ -48,6 +48,7 @@ public class AmqpSettingsTest
         Assert.Equal(TimeSpan.FromSeconds(10), settings.Heartbeat);
         Assert.Equal(TimeSpan.FromSeconds(45), settings.StepLimit);
         Assert.Equal(4096, settings.MaxMessageSize);
+        Assert.Equal(200, settings.Prefetch);
         Assert.Equal(TimeSpan.FromSeconds(1), settings.CloseGrace);
         Assert.Equal(TimeSpan.FromSeconds(8), settings.CloseLimit);
     }
