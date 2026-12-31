@@ -127,7 +127,8 @@ internal sealed class RestTransport : IDisposable
         // A cancellation completes what waits for it on the thread that cancels. Without this hop the
         // code of whoever awaits the call would run inside Dispose, the caller's Cancel or the timer of
         // the deadline. It has to be here and not in a method that is awaited: such a method can be
-        // complete before its awaiter looks, and then nothing leaves the thread.
+        // complete before its awaiter looks, and then nothing leaves the thread. The semaphore and the
+        // delay of the framework leave the thread by themselves today, but do not promise it.
         await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
         return result;
     }
