@@ -6,6 +6,7 @@ using Oddin.OddsFeedSdk.AMQP.Messages;
 using Oddin.OddsFeedSdk.API.Entities.Abstractions;
 using Oddin.OddsFeedSdk.Exceptions;
 using Oddin.OddsFeedSdk.Internal.Messages;
+using Oddin.OddsFeedSdk.TestFakes;
 using Xunit;
 
 namespace Oddin.OddsFeedSdk.Tests.Internal.Messages;
@@ -769,7 +770,7 @@ public class MessageMapperTests
 
         var market = MapOdds(
                 world,
-                OddsChange("<odds><market id=\"1\" specifiers=\"variant=way:two\" status=\"1\"><outcome id=\"1\"/></market></odds>"))
+                OddsChange("<odds><market id=\"1\" specifiers=\"variant=way:two\" status=\"1\"><outcome id=\"7\"/></market></odds>"))
             .Markets!.Single();
         var outcome = market.OutcomeOdds!.Single();
 
@@ -790,7 +791,10 @@ public class MessageMapperTests
         Assert.Equal("Heim", outcome.GetName(german));
         var outcomeCalls = world.Dependencies.OutcomeNameCalls.ToArray();
         Assert.Equal(2, outcomeCalls.Length);
-        Assert.Equal("1", outcomeCalls[0].OutcomeId);
+        Assert.Equal("7", outcomeCalls[0].OutcomeId);
+        Assert.Equal(1, outcomeCalls[0].MarketId);
+        Assert.Equal("way:two", outcomeCalls[0].Specifiers["variant"]);
+        Assert.Same(marketCalls[0].Event, outcomeCalls[0].Event);
         Assert.Equal(english, outcomeCalls[0].Culture);
         Assert.Equal(german, outcomeCalls[1].Culture);
 
@@ -798,6 +802,76 @@ public class MessageMapperTests
         world.Dependencies.OutcomeNameHandler = (_, _, _, _, _) => null;
         Assert.Null(market.GetName(english));
         Assert.Null(outcome.GetName(english));
+    }
+
+    [Fact]
+    public void ASettledOutcomeAsksForItsNameWithItsMarketAndEvent()
+    {
+        var world = new MapperTestWorld();
+        var english = CultureInfo.GetCultureInfo("en-US");
+        world.Dependencies.OutcomeNameHandler = (_, _, _, _, _) => "Home";
+        var settlement = MapBetSettlement(
+            world,
+            $"<bet_settlement product=\"2\" event_id=\"{MatchId}\" timestamp=\"1\"><outcomes>" +
+            "<market id=\"1\" specifiers=\"variant=way:two\"><outcome id=\"7\" result=\"1\"/></market></outcomes></bet_settlement>");
+
+        Assert.Equal("Home", settlement.Markets!.Single().OutcomeSettlements.Single().GetName(english));
+
+        var call = Assert.Single(world.Dependencies.OutcomeNameCalls);
+        Assert.Equal(1, call.MarketId);
+        Assert.Equal("way:two", call.Specifiers["variant"]);
+        Assert.Same(settlement.Event, call.Event);
+        Assert.Equal("7", call.OutcomeId);
+        Assert.Equal(english, call.Culture);
+    }
+
+    public static TheoryData<string, string> MessagesAndTheirNames => new()
+    {
+        { "odds_change", "odds change" },
+        { "bet_stop", "bet stop" },
+        { "bet_settlement", "bet settlement" },
+        { "bet_cancel", "bet cancel" },
+        { "rollback_bet_settlement", "rollback bet settlement" },
+        { "rollback_bet_cancel", "rollback bet cancel" },
+        { "fixture_change", "fixture change" },
+    };
+
+    [Theory]
+    [MemberData(nameof(MessagesAndTheirNames))]
+    public void AFailureWhileMappingAnyMessageLeavesAsMappingException(string type, string name)
+    {
+        var world = new MapperTestWorld();
+        Assert.NotNull(MapValid(world, type));
+
+        var producerFailure = new InvalidOperationException("producer failed");
+        world.Dependencies.ProducerFactory = _ => throw producerFailure;
+        var producer = Assert.Throws<MappingException>(() => MapValid(world, type));
+        Assert.Same(producerFailure, producer.InnerException);
+        Assert.Equal($"cannot map the {name} message", producer.Message);
+
+        var noMemory = new FakeOutOfMemoryException();
+        world.Dependencies.ProducerFactory = _ => new FakeProducer(2);
+        world.Dependencies.EventFactory = (_, _, _) => throw noMemory;
+        var memory = Assert.Throws<MappingException>(() => MapValid(world, type));
+        Assert.Same(noMemory, memory.InnerException);
+        Assert.Equal($"cannot map the {name} message", memory.Message);
+    }
+
+    private static object MapValid(MapperTestWorld world, string type)
+    {
+        var start = $"<{type} product=\"2\" event_id=\"{MatchId}\" timestamp=\"1\">";
+        var end = $"</{type}>";
+        return type switch
+        {
+            "odds_change" => MapOdds(world, start + end),
+            "bet_stop" => MapBetStop(world, start + end),
+            "bet_settlement" => MapBetSettlement(world, start + "<outcomes/>" + end),
+            "bet_cancel" => MapBetCancel(world, start + "<market id=\"1\"/>" + end),
+            "rollback_bet_settlement" => MapRollbackSettlement(world, start + end),
+            "rollback_bet_cancel" => MapRollbackCancel(world, start + end),
+            "fixture_change" => MapFixtureChange(world, start + end),
+            _ => throw new ArgumentOutOfRangeException(nameof(type), type, "unknown message"),
+        };
     }
 
     [Fact]
@@ -888,6 +962,7 @@ public class MessageMapperTests
         var clock = new MapperClock(300);
         var mapper = new MessageMapper(world.Dependencies, clock);
         var times = new MessageTimes(100, null, 200);
+        CultureInfo LastCulture() => Assert.Single(world.Dependencies.EventCalls.Last().Cultures);
 
         var oddsArgs = new OddsChangeEventArgs<ISportEvent>(
             mapper,
@@ -916,8 +991,10 @@ public class MessageMapperTests
             times,
             [english]);
         Assert.Same(stopArgs.GetBetStop(), stopArgs.GetBetStop(null));
+        Assert.Equal(english, LastCulture());
         clock.Set(500);
         Assert.Equal(500, stopArgs.GetBetStop(german).Timestamps.Dispatched);
+        Assert.Equal(german, LastCulture());
 
         var settlementArgs = new BetSettlementEventArgs<ISportEvent>(
             mapper,
@@ -927,8 +1004,10 @@ public class MessageMapperTests
             times,
             [english]);
         Assert.Same(settlementArgs.GetBetSettlement(), settlementArgs.GetBetSettlement(null));
+        Assert.Equal(english, LastCulture());
         clock.Set(600);
         Assert.Equal(600, settlementArgs.GetBetSettlement(german).Timestamps.Dispatched);
+        Assert.Equal(german, LastCulture());
 
         var cancelArgs = new BetCancelEventArgs<ISportEvent>(
             mapper,
@@ -938,8 +1017,10 @@ public class MessageMapperTests
             times,
             [english]);
         Assert.Same(cancelArgs.GetBetCancel(), cancelArgs.GetBetCancel(null));
+        Assert.Equal(english, LastCulture());
         clock.Set(700);
         Assert.Equal(700, cancelArgs.GetBetCancel(german).Timestamps.Dispatched);
+        Assert.Equal(german, LastCulture());
 
         var fixtureArgs = new FixtureChangeEventArgs<ISportEvent>(
             mapper,
@@ -949,8 +1030,10 @@ public class MessageMapperTests
             times,
             [english]);
         Assert.Same(fixtureArgs.GetFixtureChange(), fixtureArgs.GetFixtureChange(null));
+        Assert.Equal(english, LastCulture());
         clock.Set(800);
         Assert.Equal(800, fixtureArgs.GetFixtureChange(german).Timestamps.Dispatched);
+        Assert.Equal(german, LastCulture());
 
         var rollbackSettlementArgs = new RollbackBetSettlementEventArgs<ISportEvent>(
             mapper,
@@ -960,8 +1043,10 @@ public class MessageMapperTests
             times,
             [english]);
         Assert.Same(rollbackSettlementArgs.GetRollbackBetSettlement(), rollbackSettlementArgs.GetRollbackBetSettlement(null));
+        Assert.Equal(english, LastCulture());
         clock.Set(900);
         Assert.Equal(900, rollbackSettlementArgs.GetRollbackBetSettlement(german).Timestamps.Dispatched);
+        Assert.Equal(german, LastCulture());
 
         var rollbackCancelArgs = new RollbackBetCancelEventArgs<ISportEvent>(
             mapper,
@@ -971,8 +1056,10 @@ public class MessageMapperTests
             times,
             [english]);
         Assert.Same(rollbackCancelArgs.GetRollbackBetCancel(), rollbackCancelArgs.GetRollbackBetCancel(null));
+        Assert.Equal(english, LastCulture());
         clock.Set(1000);
         Assert.Equal(1000, rollbackCancelArgs.GetRollbackBetCancel(german).Timestamps.Dispatched);
+        Assert.Equal(german, LastCulture());
     }
 
     [Fact]
@@ -997,11 +1084,12 @@ public class MessageMapperTests
     public async Task TwoMessagesAreMappedAtTheSameTime()
     {
         using var barrier = new Barrier(2);
+        using var released = new CancellationTokenSource();
         var dependencies = new FakeDependencies
         {
             EventFactory = (id, sport, cultures) =>
             {
-                barrier.SignalAndWait();
+                barrier.SignalAndWait(released.Token);
                 return new FakeEvent(id);
             },
         };
@@ -1024,7 +1112,15 @@ public class MessageMapperTests
             MapperTestWorld.Times(1),
             []));
 
-        await Task.WhenAll(first, second);
+        try
+        {
+            await Task.WhenAll(first, second).OrHang("both messages, each waiting for the other");
+        }
+        finally
+        {
+            await released.CancelAsync();
+        }
+
         Assert.Equal(1, (await first).Markets!.Single().Id);
         Assert.Equal(GroupsAB, (await second).Groups);
     }
