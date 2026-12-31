@@ -92,6 +92,17 @@ public class BrokerSpaceTest : ScenarioTest
     }
 
     [Fact]
+    public async Task AnUnroutedLowPriorityMessageIsNotTakenByAQueueBoundToTheHighPriorityKey()
+    {
+        await using var connection = await BrokerClient.ConnectAsync(Broker).OrHang("the connection");
+        IReadOnlyList<string> keys = ["hi.-.live.odds_change.-.od:match.1.8"];
+        await using var consumer = await BrokerClient.ConsumeAsync(connection, keys).OrHang("the consumer");
+
+        await Broker.PublishUnroutedAsync(BrokerClient.EventMessage("od:match:1"), "8", lowPriority: true)
+            .OrHang("the unrouted low priority publish");
+    }
+
+    [Fact]
     public async Task TheMessageCarriesTheStampOfTheClockMovedForwardByAnHour()
     {
         await using var connection = await BrokerClient.ConnectAsync(Broker).OrHang("the connection");

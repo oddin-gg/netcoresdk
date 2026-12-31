@@ -34,16 +34,24 @@ internal static class BrokerClient
     public static async Task<IConnection> ConnectAsync(BrokerSpace space) =>
         await Factory(space).CreateConnectionAsync(TestContext.Current.CancellationToken);
 
-    public static async Task<QueueConsumer> ConsumeAsync(IConnection connection)
+    public static Task<QueueConsumer> ConsumeAsync(IConnection connection) =>
+        ConsumeAsync(connection, ["#"]);
+
+    public static async Task<QueueConsumer> ConsumeAsync(IConnection connection, IReadOnlyList<string> keys)
     {
+        ArgumentNullException.ThrowIfNull(connection);
+        ArgumentNullException.ThrowIfNull(keys);
         var cancellation = TestContext.Current.CancellationToken;
         var channel = await connection.CreateChannelAsync(cancellationToken: cancellation);
         var queue = await channel.QueueDeclareAsync(cancellationToken: cancellation);
-        await channel.QueueBindAsync(
-            queue.QueueName,
-            "oddinfeed",
-            "#",
-            cancellationToken: cancellation);
+        foreach (var key in keys)
+        {
+            await channel.QueueBindAsync(
+                queue.QueueName,
+                "oddinfeed",
+                key,
+                cancellationToken: cancellation);
+        }
         var inbox = Channel.CreateUnbounded<ReceivedMessage>(
             new UnboundedChannelOptions { SingleReader = true });
         var consumer = new AsyncEventingBasicConsumer(channel);
