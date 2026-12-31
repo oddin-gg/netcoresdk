@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Reflection;
 using System.Reflection.Emit;
@@ -562,6 +563,8 @@ internal sealed class DependencyWalker
         "System.Reflection" => definition == typeof(MemberInfo),
         // The old collections have wrappers that lock.
         "System.Collections" => definition.IsInterface,
+        // The read-only collection wrapper takes no lock, runs no thread and reads no clock.
+        "System.Collections.ObjectModel" => definition == typeof(ReadOnlyCollection<>),
         // Awaiters and method builders schedule work elsewhere.
         "System.Runtime.CompilerServices" => AllowedCompilerTypes.Contains(definition)
                                              || definition.Name.StartsWith("InlineArray", StringComparison.Ordinal)

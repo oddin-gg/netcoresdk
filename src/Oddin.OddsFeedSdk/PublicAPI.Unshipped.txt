@@ -1267,3 +1267,133 @@ static readonly Oddin.OddsFeedSdk.Sessions.MessageInterest.LiveMessagesOnly -> O
 static readonly Oddin.OddsFeedSdk.Sessions.MessageInterest.LowPriorityMessages -> Oddin.OddsFeedSdk.Sessions.MessageInterest!
 static readonly Oddin.OddsFeedSdk.Sessions.MessageInterest.PrematchMessagesOnly -> Oddin.OddsFeedSdk.Sessions.MessageInterest!
 static readonly Oddin.OddsFeedSdk.Sessions.MessageInterest.SystemAliveOnlyMessages -> Oddin.OddsFeedSdk.Sessions.MessageInterest!
+Oddin.OddsFeedSdk.Configuration.Abstractions.ExceptionHandlingStrategy
+Oddin.OddsFeedSdk.Configuration.Abstractions.ExceptionHandlingStrategy.CATCH = 1 -> Oddin.OddsFeedSdk.Configuration.Abstractions.ExceptionHandlingStrategy
+Oddin.OddsFeedSdk.Configuration.Abstractions.ExceptionHandlingStrategy.THROW = 0 -> Oddin.OddsFeedSdk.Configuration.Abstractions.ExceptionHandlingStrategy
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedConfigurationBuilderExtensions
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.<Clone>$() -> Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions!
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.AmqpPrefetch.get -> int
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.AmqpPrefetch.init -> void
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.ApiCallLogging.get -> bool
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.ApiCallLogging.init -> void
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.CallbackStallLimit.get -> System.TimeSpan?
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.CallbackStallLimit.init -> void
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.CatalogStaleLimit.get -> System.TimeSpan
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.CatalogStaleLimit.init -> void
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.ConnectionDownLimit.get -> System.TimeSpan
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.ConnectionDownLimit.init -> void
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.EagerEntityPreload.get -> bool
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.EagerEntityPreload.init -> void
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.Equals(Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions? other) -> bool
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.ExchangeName.get -> string!
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.ExchangeName.init -> void
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.FeedOptions() -> void
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.FutureStampMargin.get -> System.TimeSpan
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.FutureStampMargin.init -> void
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.MaxCompetitorCacheSize.get -> long
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.MaxCompetitorCacheSize.init -> void
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.MaxFixtureCacheSize.get -> long
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.MaxFixtureCacheSize.init -> void
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.MaxMatchCacheSize.get -> long
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.MaxMatchCacheSize.init -> void
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.MaxMessageSize.get -> int
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.MaxMessageSize.init -> void
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.MaxPlayerCacheSize.get -> long
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.MaxPlayerCacheSize.init -> void
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.PreloadLocales.get -> System.Collections.Generic.IReadOnlyList<System.Globalization.CultureInfo!>!
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.PreloadLocales.init -> void
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.QueueStallLimit.get -> System.TimeSpan?
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.QueueStallLimit.init -> void
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.ReplayExchangeName.get -> string!
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.ReplayExchangeName.init -> void
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.RestConcurrencyLimit.get -> int
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.RestConcurrencyLimit.init -> void
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.ShutdownTimeout.get -> System.TimeSpan
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.ShutdownTimeout.init -> void
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.StaleMessageLimit.get -> System.TimeSpan
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.StaleMessageLimit.init -> void
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.StaleMessageWindow.get -> System.TimeSpan
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.StaleMessageWindow.init -> void
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.StartupTimeout.get -> System.TimeSpan?
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.StartupTimeout.init -> void
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.TimelyMessageAge.get -> System.TimeSpan?
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.TimelyMessageAge.init -> void
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.WatchdogInterval.get -> System.TimeSpan
+Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.WatchdogInterval.init -> void
+Oddin.OddsFeedSdk.Configuration.Abstractions.IConfigurationBuilder
+Oddin.OddsFeedSdk.Configuration.Abstractions.IConfigurationBuilderBase<T>
+Oddin.OddsFeedSdk.Configuration.Abstractions.IConfigurationBuilderBase<T>.Build() -> Oddin.OddsFeedSdk.Configuration.Abstractions.IFeedConfiguration!
+Oddin.OddsFeedSdk.Configuration.Abstractions.IConfigurationBuilderBase<T>.LoadFromConfigFile() -> T
+Oddin.OddsFeedSdk.Configuration.Abstractions.IConfigurationBuilderBase<T>.SetDefaultLocale(System.Globalization.CultureInfo! culture) -> T
+Oddin.OddsFeedSdk.Configuration.Abstractions.IConfigurationBuilderBase<T>.SetExceptionHandlingStrategy(Oddin.OddsFeedSdk.Configuration.Abstractions.ExceptionHandlingStrategy strategy) -> T
+Oddin.OddsFeedSdk.Configuration.Abstractions.IConfigurationBuilderBase<T>.SetHttpClientTimeout(int httpClientTimeout) -> T
+Oddin.OddsFeedSdk.Configuration.Abstractions.IConfigurationBuilderBase<T>.SetInitialSnapshotTimeInMinutes(int initialSnapshotTimeInMinutes) -> T
+Oddin.OddsFeedSdk.Configuration.Abstractions.IConfigurationBuilderBase<T>.SetNodeId(int nodeId) -> T
+Oddin.OddsFeedSdk.Configuration.Abstractions.IEnvironmentSelector
+Oddin.OddsFeedSdk.Configuration.Abstractions.IEnvironmentSelector.SelectEnvironment(string! host, string! apiHost, int port = 5672) -> Oddin.OddsFeedSdk.Configuration.Abstractions.IConfigurationBuilder!
+Oddin.OddsFeedSdk.Configuration.Abstractions.IEnvironmentSelector.SelectIntegration(string! region = "") -> Oddin.OddsFeedSdk.Configuration.Abstractions.IConfigurationBuilder!
+Oddin.OddsFeedSdk.Configuration.Abstractions.IEnvironmentSelector.SelectProduction(string! region = "") -> Oddin.OddsFeedSdk.Configuration.Abstractions.IConfigurationBuilder!
+Oddin.OddsFeedSdk.Configuration.Abstractions.IEnvironmentSelector.SelectReplay() -> Oddin.OddsFeedSdk.Configuration.Abstractions.IReplayConfigurationBuilder!
+Oddin.OddsFeedSdk.Configuration.Abstractions.IEnvironmentSelector.SelectTest(string! region = "") -> Oddin.OddsFeedSdk.Configuration.Abstractions.IConfigurationBuilder!
+Oddin.OddsFeedSdk.Configuration.Abstractions.IFeedConfiguration
+Oddin.OddsFeedSdk.Configuration.Abstractions.IFeedConfiguration.AccessToken.get -> string!
+Oddin.OddsFeedSdk.Configuration.Abstractions.IFeedConfiguration.ApiHost.get -> string!
+Oddin.OddsFeedSdk.Configuration.Abstractions.IFeedConfiguration.DefaultLocale.get -> System.Globalization.CultureInfo!
+Oddin.OddsFeedSdk.Configuration.Abstractions.IFeedConfiguration.ExceptionHandlingStrategy.get -> Oddin.OddsFeedSdk.Configuration.Abstractions.ExceptionHandlingStrategy
+Oddin.OddsFeedSdk.Configuration.Abstractions.IFeedConfiguration.Host.get -> string!
+Oddin.OddsFeedSdk.Configuration.Abstractions.IFeedConfiguration.HttpClientTimeout.get -> int
+Oddin.OddsFeedSdk.Configuration.Abstractions.IFeedConfiguration.InitialSnapshotTimeInMinutes.get -> int
+Oddin.OddsFeedSdk.Configuration.Abstractions.IFeedConfiguration.MaxInactivitySeconds.get -> int
+Oddin.OddsFeedSdk.Configuration.Abstractions.IFeedConfiguration.MaxRecoveryExecutionMinutes.get -> int
+Oddin.OddsFeedSdk.Configuration.Abstractions.IFeedConfiguration.NodeId.get -> int?
+Oddin.OddsFeedSdk.Configuration.Abstractions.IFeedConfiguration.Port.get -> int
+Oddin.OddsFeedSdk.Configuration.Abstractions.IFeedConfiguration.UseApiSsl.get -> bool
+Oddin.OddsFeedSdk.Configuration.Abstractions.IFeedConfiguration.UseSsl.get -> bool
+Oddin.OddsFeedSdk.Configuration.Abstractions.IFeedOptionsBuilder<T>
+Oddin.OddsFeedSdk.Configuration.Abstractions.IFeedOptionsBuilder<T>.LoadFromConfiguration(Microsoft.Extensions.Configuration.IConfiguration! configuration, string! sectionName) -> T
+Oddin.OddsFeedSdk.Configuration.Abstractions.IFeedOptionsBuilder<T>.SetOptions(System.Func<Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions!, Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions!>! change) -> T
+Oddin.OddsFeedSdk.Configuration.Abstractions.IFeedOptionsConfiguration
+Oddin.OddsFeedSdk.Configuration.Abstractions.IFeedOptionsConfiguration.Options.get -> Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions!
+Oddin.OddsFeedSdk.Configuration.Abstractions.IRecoveryConfigurationBuilder<T>
+Oddin.OddsFeedSdk.Configuration.Abstractions.IRecoveryConfigurationBuilder<T>.SetMaxInactivitySeconds(int inactivitySeconds) -> T
+Oddin.OddsFeedSdk.Configuration.Abstractions.IRecoveryConfigurationBuilder<T>.SetMaxRecoveryExecutionMinutes(int maxRecoveryExecutionMinutes) -> T
+Oddin.OddsFeedSdk.Configuration.Abstractions.IReplayConfigurationBuilder
+Oddin.OddsFeedSdk.Configuration.Abstractions.ITokenSetter
+Oddin.OddsFeedSdk.Configuration.Abstractions.ITokenSetter.SetAccessToken(string! accessToken) -> Oddin.OddsFeedSdk.Configuration.Abstractions.IEnvironmentSelector!
+Oddin.OddsFeedSdk.Configuration.Abstractions.ITokenSetter.SetAccessTokenFromConfigFile() -> Oddin.OddsFeedSdk.Configuration.Abstractions.IEnvironmentSelector!
+Oddin.OddsFeedSdk.Configuration.Abstractions.Region
+Oddin.OddsFeedSdk.Feed
+Oddin.OddsFeedSdk.SdkDefaults
+const Oddin.OddsFeedSdk.Configuration.Abstractions.Region.AP_SOUTHEAST_1 = "ap-southeast-1." -> string!
+const Oddin.OddsFeedSdk.Configuration.Abstractions.Region.DEFAULT = "" -> string!
+const Oddin.OddsFeedSdk.SdkDefaults.DefaultHttpClientTimeout = 30 -> int
+const Oddin.OddsFeedSdk.SdkDefaults.DefaultPort = 5672 -> int
+const Oddin.OddsFeedSdk.SdkDefaults.MaxHttpClientTimeout = 60 -> int
+const Oddin.OddsFeedSdk.SdkDefaults.MinHttpClientTimeout = 10 -> int
+const Oddin.OddsFeedSdk.SdkDefaults.StatefulRecoveryWindowInMinutes = 4320 -> int
+const Oddin.OddsFeedSdk.SdkDefaults.UnknownProducerId = 99 -> int
+override Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.Equals(object? obj) -> bool
+override Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.GetHashCode() -> int
+override Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.ToString() -> string!
+static Oddin.OddsFeedSdk.Configuration.Abstractions.FeedConfigurationBuilderExtensions.LoadFromConfiguration<T>(this Oddin.OddsFeedSdk.Configuration.Abstractions.IConfigurationBuilderBase<T>! builder, Microsoft.Extensions.Configuration.IConfiguration! configuration, string! sectionName = "Oddin") -> T
+static Oddin.OddsFeedSdk.Configuration.Abstractions.FeedConfigurationBuilderExtensions.SetAccessTokenFromConfiguration(this Oddin.OddsFeedSdk.Configuration.Abstractions.ITokenSetter! tokenSetter, Microsoft.Extensions.Configuration.IConfiguration! configuration, string! sectionName = "Oddin") -> Oddin.OddsFeedSdk.Configuration.Abstractions.IEnvironmentSelector!
+static Oddin.OddsFeedSdk.Configuration.Abstractions.FeedConfigurationBuilderExtensions.SetOptions<T>(this Oddin.OddsFeedSdk.Configuration.Abstractions.IConfigurationBuilderBase<T>! builder, System.Func<Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions!, Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions!>! change) -> T
+static Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.operator !=(Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions? left, Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions? right) -> bool
+static Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions.operator ==(Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions? left, Oddin.OddsFeedSdk.Configuration.Abstractions.FeedOptions? right) -> bool
+static Oddin.OddsFeedSdk.Feed.AvailableLanguages() -> System.Collections.Generic.IEnumerable<System.Globalization.CultureInfo!>!
+static Oddin.OddsFeedSdk.Feed.GetConfigurationBuilder() -> Oddin.OddsFeedSdk.Configuration.Abstractions.ITokenSetter!
+static Oddin.OddsFeedSdk.SdkDefaults.GetIntegrationApiHost(string! region = "") -> string!
+static Oddin.OddsFeedSdk.SdkDefaults.GetIntegrationHost(string! region = "") -> string!
+static Oddin.OddsFeedSdk.SdkDefaults.GetProductionApiHost(string! region = "") -> string!
+static Oddin.OddsFeedSdk.SdkDefaults.GetProductionHost(string! region = "") -> string!
+static Oddin.OddsFeedSdk.SdkDefaults.GetTestApiHost(string! region = "") -> string!
+static Oddin.OddsFeedSdk.SdkDefaults.GetTestHost(string! region = "") -> string!
+static Oddin.OddsFeedSdk.SdkDefaults.MaxInactivitySeconds -> int
+static Oddin.OddsFeedSdk.SdkDefaults.MaxRecoveryExecutionMinutes -> int
+static readonly Oddin.OddsFeedSdk.SdkDefaults.IntegrationApiHost -> string!
+static readonly Oddin.OddsFeedSdk.SdkDefaults.IntegrationHost -> string!
+static readonly Oddin.OddsFeedSdk.SdkDefaults.ProductionApiHost -> string!
+static readonly Oddin.OddsFeedSdk.SdkDefaults.ProductionHost -> string!
+static readonly Oddin.OddsFeedSdk.SdkDefaults.TestApiHost -> string!
+static readonly Oddin.OddsFeedSdk.SdkDefaults.TestHost -> string!
