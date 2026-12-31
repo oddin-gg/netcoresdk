@@ -1,3 +1,4 @@
+using System.Globalization;
 using Oddin.OddsFeedSdk.Common;
 using Oddin.OddsFeedSdk.Internal.Clock;
 using RecoveryInfo = Oddin.OddsFeedSdk.Internal.Producers.Recovery;
@@ -33,9 +34,15 @@ internal sealed partial class RecoveryMachine
             Active? active = track.ActiveRecovery;
             if (active != null && active.RequestId == requestId)
             {
+                if (outcome is RequestOutcome.RateLimited limited)
+                {
+                    // before Failed, which returns early when nothing is missing
+                    LimitUntil(track, limited.NotBeforeMono);
+                }
+
                 if (active.Accepted)
                 {
-                    // a snapshot complete came first and said the API took it: the answer changes nothing
+                    // a snapshot complete came first and said the API took it: the answer changes nothing else
                     _log.AnsweredAfterSnapshotComplete(requestId);
                 }
                 else if (outcome is RequestOutcome.Accepted)
@@ -44,16 +51,55 @@ internal sealed partial class RecoveryMachine
                 }
                 else
                 {
-                    // later (recovery-3): not before the time the server allows, nor after refused credentials
+                    // later (recovery-3): nothing asked for again after refused credentials until a call succeeds
                     // later (recovery-4): the refusal of the start and the rejected starts
-                    Failed(track, active, "the API did not accept it: " + FailureMessage(outcome));
+                    Failed(track, active, FailureReason(track, outcome));
                 }
 
                 return;
             }
         }
 
+        if (outcome is RequestOutcome.RateLimited late)
+        {
+            foreach (Track track in _tracks.Values)
+            {
+                if (HasEnded(track, requestId))
+                {
+                    LimitUntil(track, late.NotBeforeMono);
+                    break;
+                }
+            }
+        }
+
         _log.AnsweredAfterGivenUp(requestId);
+    }
+
+    /// <summary>
+    /// Raises the time the server allows the producer's next recovery request; never lowers it.
+    /// </summary>
+    private static void LimitUntil(Track track, long notBefore)
+        => track.NotBefore = Math.Max(track.NotBefore, notBefore);
+
+    /// <summary>
+    /// The reason a failed answer is logged with; a rate-limited one says how long no request may go out
+    /// when the server's time is still ahead.
+    /// </summary>
+    private string FailureReason(Track track, RequestOutcome outcome)
+    {
+        string reason = "the API did not accept it: " + FailureMessage(outcome);
+        if (outcome is RequestOutcome.RateLimited)
+        {
+            long mono = Mono();
+            if (track.NotBefore > mono)
+            {
+                reason += string.Create(
+                    CultureInfo.InvariantCulture,
+                    $", no other request within {track.NotBefore - mono} ms");
+            }
+        }
+
+        return reason;
     }
 
     internal void RecoverEvent(long producerId, URN eventId, bool stateful, TaskCompletionSource<long?> reply)
@@ -120,6 +166,7 @@ internal sealed partial class RecoveryMachine
                && !track.AwaitsAlive
                && !AwaitsChannel(track)
                && mono >= track.RetryAt
+               && mono >= track.NotBefore
                && (track.CapSpentAt == 0
                    || mono - track.CapSpentAt >= Millis(_settings.Cooldown));
     }
@@ -335,14 +382,16 @@ internal sealed partial class RecoveryMachine
         else
         {
             track.RetryAt = mono + Backoff(_settings.FirstReissueBackoff, track.Failures);
+            // the server's time may hold the request past the backoff
+            long wait = Math.Max(track.RetryAt, track.NotBefore) - mono;
             // the first failure of a streak is a warning; the rest, until a recovery or a cool-down ends it, are debug
             if (track.Failures == 1)
             {
-                _log.FailedWarn(active.RequestId, track.Id, reason, track.RetryAt - mono);
+                _log.FailedWarn(active.RequestId, track.Id, reason, wait);
             }
             else
             {
-                _log.FailedDebug(active.RequestId, track.Id, reason, track.RetryAt - mono);
+                _log.FailedDebug(active.RequestId, track.Id, reason, wait);
             }
         }
     }

@@ -342,6 +342,17 @@ internal sealed class Harness
     /// <summary>The API answered the request with <paramref name="status"/>, as the transport reports it: a 404 with its range answer.</summary>
     internal void Refuse(IOutbox.Call call, int status) => Refuse(call, status, status == 404);
 
+    /// <summary>
+    /// The API limited the pace: no request of the producer before <paramref name="fromNow"/> millis from
+    /// now, on the monotonic clock.
+    /// </summary>
+    internal void RateLimit(IOutbox.Call call, long fromNow)
+    {
+        long now = FeedClock.MonoMillis();
+        long notBefore = fromNow > long.MaxValue - now ? long.MaxValue : now + fromNow;
+        Machine.Answered(call.RequestId, new RequestOutcome.RateLimited(429, "answered 429", notBefore), now);
+    }
+
     /// <summary>The API answered the request with <paramref name="status"/>, and a body that is its range answer when <paramref name="range"/>.</summary>
     internal void Refuse(IOutbox.Call call, int status, bool range)
         => Machine.Answered(call.RequestId, Refusal(status, range), FeedClock.MonoMillis());

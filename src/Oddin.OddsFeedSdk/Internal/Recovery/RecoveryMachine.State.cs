@@ -107,6 +107,11 @@ internal sealed partial class RecoveryMachine
         internal long RetryAt;
         /// <summary>When the cap was spent, 0 while it is not.</summary>
         internal long CapSpentAt;
+        /// <summary>
+        /// When the server allows the producer's next recovery request, on the monotonic clock; 0 for none.
+        /// Only ever raised, and nothing clears it: it passes by itself. It holds only its own producer.
+        /// </summary>
+        internal long NotBefore;
 
         internal Track(ProducerDescription producer, ImmutableHashSet<ProducerScope> scopes, long aliveInterval)
         {
