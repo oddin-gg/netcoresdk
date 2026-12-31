@@ -1165,8 +1165,10 @@ public class FeedLoggerFactoryTest : IDisposable
         await factory.CloseAsync(TimeSpan.FromSeconds(5)).OrHang("the close");
     }
 
-    [Fact]
-    public async Task CloseWithZeroTimeoutDiscardsTheQueueAtOnce()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1000)]
+    public async Task CloseWithNoTimeLeftDiscardsTheQueueAtOnce(int milliseconds)
     {
         const int capacity = 4;
         FeedLoggerFactory factory = Create(capacity);
@@ -1193,7 +1195,7 @@ public class FeedLoggerFactoryTest : IDisposable
             },
             cancellation).OrHang("the log calls return");
 
-        Task close = factory.CloseAsync(TimeSpan.Zero);
+        Task close = factory.CloseAsync(TimeSpan.FromMilliseconds(milliseconds));
         Assert.True(close.IsCompleted);
         await close.OrHang("the close");
         Assert.Equal(2, factory.Dropped);
