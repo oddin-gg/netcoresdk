@@ -349,22 +349,11 @@ internal sealed partial class RecoveryMachine
     /// </summary>
     private static bool Ahead(Track track, Active active, long requestId)
     {
-        if (requestId == active.RequestId)
-        {
-            return true;
-        }
-
         // later (recovery-7): an event recovery asked for before it
-        foreach (Ended one in track.EndedList)
-        {
-            if (one.RequestId == requestId)
-            {
-                return true;
-            }
-        }
-
         // later (recovery-7): askedBefore(track.endedEvents, requestId, active.Seq)
-        return FinishedOf(track, requestId) != null;
+        return requestId == active.RequestId
+               || HasEnded(track, requestId)
+               || FinishedOf(track, requestId) != null;
     }
 
     /// <summary>
