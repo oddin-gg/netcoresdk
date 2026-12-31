@@ -6,6 +6,7 @@ using Oddin.OddsFeedSdk.Internal.Recovery;
 using Oddin.OddsFeedSdk.Sessions;
 using Oddin.OddsFeedSdk.TestFakes;
 using Xunit;
+using ProducersType = Oddin.OddsFeedSdk.Internal.Producers.Producers;
 
 namespace Oddin.OddsFeedSdk.Tests.Internal.Recovery;
 
@@ -971,6 +972,1272 @@ public class RecoveryActorTest
 
         RecordedRequest request = await harness.Requests.NextAsync().OrHang("the first request");
         Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(lowest), request.After);
+    }
+
+    [Fact]
+    public async Task ADisableAndAnEnableReachTheMachineThroughTheActorAndAskForTheDisabledPeriod()
+    {
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(Settings(), clock: clock);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        harness.StartUp();
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+        RecordedRequest first = await harness.Requests.NextAsync().OrHang("a request");
+        session.SnapshotComplete(Harness.Pre, first.RequestId);
+        ProducerStatusChange up = await harness.Told.NextCauseAsync().OrHang("a status change");
+        Assert.False(up.Down);
+        // a millisecond after the completion: a take in its millisecond counts as one before it
+        clock.Advance(TimeSpan.FromMilliseconds(1));
+        long taken = harness.Now();
+        session.Processed(Harness.Pre, taken, taken, Stamp.Of(taken), 0);
+        await harness.Actor.Barrier().OrHang("the message handled");
+        long checkpoint = Math.Max(taken, now);
+
+        harness.Producers.SetProducerState(Harness.Pre, false);
+        harness.Producers.SetProducerState(Harness.Pre, true);
+
+        RecordedRequest second = await harness.Requests.NextForAsync(Harness.Pre).OrHang("the recovery");
+        Assert.NotNull(second.After);
+        Assert.True(
+            second.After <= DateTimeOffset.FromUnixTimeMilliseconds(checkpoint),
+            "from where the session had got to at the disable, or earlier");
+        ProducerStatusChange down = await harness.Told.NextCauseAsync().OrHang("a status change");
+        Assert.True(down.Down);
+        Assert.Equal(StatusCause.EnabledAgain, down.Cause);
+        session.SnapshotComplete(Harness.Pre, second.RequestId);
+        ProducerStatusChange back = await harness.Told.NextCauseAsync().OrHang("a status change");
+        Assert.False(back.Down);
+        Assert.Equal(StatusCause.RecoveryCompleted, back.Cause);
+    }
+
+    [Fact]
+    public async Task ARecoveryDiscardedWhileItsProducerWasDisabledIsAskedAgainOnceEnabledAndOnlyThatOneBringsItUp()
+    {
+        await using var harness = new ActorHarness(Settings());
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        harness.StartUp();
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+        RecordedRequest first = await harness.Requests.NextAsync().OrHang("a request");
+        Assert.Null(first.After);
+
+        harness.Producers.SetProducerState(Harness.Pre, false);
+        // a request this feed never asked for marks nothing; the discard of the one it did is queued once
+        session.RecoveryDiscarded(Harness.Pre, first.RequestId + 1_000_000);
+        session.RecoveryDiscarded(Harness.Pre, first.RequestId);
+        session.RecoveryDiscarded(Harness.Pre, first.RequestId);
+        session.SnapshotComplete(Harness.Pre, first.RequestId);
+        // handled while the producer is disabled; the next test has them handled after the client's enable
+        await harness.Actor.Barrier().OrHang("the facts handled");
+        harness.Producers.SetProducerState(Harness.Pre, true);
+
+        RecordedRequest second = await harness.Requests.NextForAsync(Harness.Pre).OrHang("the recovery");
+        Assert.NotEqual(first.RequestId, second.RequestId);
+        Assert.Null(second.After);
+        Assert.Equal(
+            new[] { StatusCause.EnabledAgain },
+            harness.Told.Causes.Select(change => change.Cause));
+        Assert.Equal(StatusCause.EnabledAgain, (await harness.Told.NextCauseAsync().OrHang("a status change")).Cause);
+        Assert.True(harness.Producers.IsProducerDown(Harness.Pre));
+        Assert.Equal(0, harness.Actor.Counters().Failed());
+
+        session.SnapshotComplete(Harness.Pre, second.RequestId);
+        ProducerStatusChange up = await harness.Told.NextCauseAsync().OrHang("a status change");
+        Assert.Equal(StatusCause.FirstRecoveryCompleted, up.Cause);
+        Assert.False(harness.Producers.IsProducerDown(Harness.Pre));
+    }
+
+    /// <summary>
+    /// The client disabled and enabled the producer before the feed built the actor: those changes reach no listener,
+    /// and the actor starts from the epoch they left, so the producer is not taken for one changed since.
+    /// </summary>
+    [Fact]
+    public async Task ChangesMadeBeforeTheActorIsBuiltHoldNothingBack()
+    {
+        var clock = new HarnessClock(false);
+        var producers = new ProducersType(Harness.List(4320), clock);
+        producers.SetProducerState(Harness.Pre, false);
+        producers.SetProducerState(Harness.Pre, true);
+        await using var harness = new ActorHarness(Settings(), clock: clock, producers: producers);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        harness.StartUp();
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+
+        RecordedRequest first = await harness.Requests.NextAsync().OrHang("a request");
+        session.SnapshotComplete(Harness.Pre, first.RequestId);
+        ProducerStatusChange up = await harness.Told.NextCauseAsync().OrHang("a status change");
+        Assert.False(up.Down);
+        Assert.Equal(StatusCause.FirstRecoveryCompleted, up.Cause);
+    }
+
+    /// <summary>
+    /// The discard and the completion of a recovery the producer was disabled through, which the actor handles after
+    /// the client has enabled the producer again but before the enable's fact: the producer still counts as disabled
+    /// then, so nothing is asked for and nothing told before the enable. The enable's recovery is the one asked, and
+    /// its completion brings the producer up; a recovery asked before the enable's gaps were open would have covered
+    /// none of them, and the producer would have stayed down after it.
+    /// </summary>
+    [Fact]
+    public async Task ADiscardHandledAfterTheClientsEnableButBeforeItsFactAsksForNothingBeforeTheEnable()
+    {
+        await using var harness = new ActorHarness(Settings());
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        var taken = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim(false);
+        var cancellation = TestContext.Current.CancellationToken;
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.RecoveryDiscarded && taken.TrySetResult())
+            {
+                release.Wait(cancellation);
+            }
+        };
+        harness.StartUp();
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+        RecordedRequest first = await harness.Requests.NextAsync().OrHang("a request");
+
+        harness.Producers.SetProducerState(Harness.Pre, false);
+        try
+        {
+            session.RecoveryDiscarded(Harness.Pre, first.RequestId);
+            session.SnapshotComplete(Harness.Pre, first.RequestId);
+            await taken.Task.OrHang("the discard's fact taken");
+            // the producer reads enabled now; the enable's fact is queued behind the discard and the completion
+            harness.Producers.SetProducerState(Harness.Pre, true);
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        RecordedRequest second = await harness.Requests.NextForAsync(Harness.Pre).OrHang("the recovery");
+        Assert.NotEqual(first.RequestId, second.RequestId);
+        Assert.Null(second.After);
+        Assert.Equal(
+            new[] { StatusCause.EnabledAgain },
+            harness.Told.Causes.Select(change => change.Cause));
+        Assert.Equal(StatusCause.EnabledAgain, (await harness.Told.NextCauseAsync().OrHang("a status change")).Cause);
+        session.SnapshotComplete(Harness.Pre, second.RequestId);
+        ProducerStatusChange up = await harness.Told.NextCauseAsync().OrHang("a status change");
+        Assert.Equal(StatusCause.FirstRecoveryCompleted, up.Cause);
+        Assert.False(harness.Producers.IsProducerDown(Harness.Pre));
+        Assert.Equal(2, harness.Requests.Count);
+    }
+
+    /// <summary>
+    /// The client disables and enables the producer, then sets a later recovery start, while the first recovery is
+    /// in flight and before the actor has handled the enable. The start is read as the feed opens and ignored from
+    /// then on, and no fact moves a session's gap or checkpoint to it, so the recovery that follows the first asks
+    /// from no later than what the producer sent while disabled: from the start the session had at the disable.
+    /// </summary>
+    [Fact]
+    public async Task AStartTheClientSetsAfterADisableAndAnEnableMovesNoGapPastTheDisabledTime()
+    {
+        var clock = new HarnessClock(false);
+        var producers = new ProducersType(Harness.List(4320), clock);
+        long seed = clock.GetUtcNow().ToUnixTimeMilliseconds() - 30_000;
+        producers.SetProducerRecoveryFromTimestamp(Harness.Pre, seed);
+        // as the feed does as it opens, before it builds the actor
+        producers.Opened();
+        await using var harness = new ActorHarness(Settings(), clock: clock, producers: producers);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        harness.StartUp();
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+        RecordedRequest first = await harness.Requests.NextAsync().OrHang("a request");
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(seed), first.After);
+
+        harness.Producers.SetProducerState(Harness.Pre, false);
+        // what the producer sends now the session's dispatcher drops, with no word to the actor
+        long dropped = harness.Now();
+        harness.Producers.SetProducerState(Harness.Pre, true);
+        // the feed has opened: the later start is refused, and the start the session had stays
+        Assert.Throws<InvalidOperationException>(
+            () => harness.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, harness.Now()));
+        session.SnapshotComplete(Harness.Pre, first.RequestId);
+
+        RecordedRequest second = await harness.Requests.NextForAsync(Harness.Pre).OrHang("the recovery");
+        Assert.NotNull(second.After);
+        Assert.True(second.After <= DateTimeOffset.FromUnixTimeMilliseconds(dropped));
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(seed), second.After);
+        Assert.Equal(seed, harness.Producers.RecoveryFrom(Harness.Pre));
+    }
+
+    /// <summary>
+    /// The client's start an hour ahead of the producer's clock, and the producer disabled before its first alive
+    /// while the actor is busy: the actor handles the disable after the client has enabled the producer again, half a
+    /// minute later. The disable is placed where the client made it, so the first recovery, asked at the first alive
+    /// after the enable, skips nothing the session dropped meanwhile.
+    /// </summary>
+    [Fact]
+    public async Task ADisableTheActorHandlesLateIsPlacedWhereTheClientMadeIt()
+    {
+        var clock = new HarnessClock(false);
+        var producers = new ProducersType(Harness.List(4320), clock);
+        producers.SetProducerRecoveryFromTimestamp(
+            Harness.Pre,
+            clock.GetUtcNow().ToUnixTimeMilliseconds() + (long)TimeSpan.FromHours(1).TotalMilliseconds);
+        await using var harness = new ActorHarness(Settings(), clock: clock, producers: producers);
+        harness.Open(1, MessageInterest.AllMessages);
+        var taken = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim(false);
+        var cancellation = TestContext.Current.CancellationToken;
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.StateChanged && taken.TrySetResult())
+            {
+                release.Wait(cancellation);
+            }
+        };
+        harness.StartUp();
+        long disabledAt = harness.Now();
+        harness.Producers.SetProducerState(Harness.Pre, false);
+        try
+        {
+            await taken.Task.OrHang("the disable's fact taken");
+            clock.Advance(TimeSpan.FromSeconds(30));
+            harness.Producers.SetProducerState(Harness.Pre, true);
+            clock.Advance(TimeSpan.FromSeconds(1));
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        Stamp now = harness.FeedClock.Stamp();
+        harness.Actor.Alive(Harness.Pre, now.Wall, now, true);
+        RecordedRequest request = await harness.Requests.NextForAsync(Harness.Pre).OrHang("the recovery");
+        Assert.NotNull(request.After);
+        Assert.True(
+            request.After <= DateTimeOffset.FromUnixTimeMilliseconds(disabledAt),
+            "from no later than the disable the client made");
+    }
+
+    /// <summary>
+    /// The client's thread is held at its reading of the clock for a disable, half a minute, while a session's
+    /// dispatcher takes a live message of the producer, and drops it if the producer reads disabled. The clock is read
+    /// before the disable is made, so whatever the session drops comes after that reading. With the client's start an
+    /// hour ahead of the producer's clock and no alive before the disable, the disable is what places the first
+    /// recovery's start, asked at the first alive after the enable: it skips nothing the session dropped.
+    /// </summary>
+    [Fact]
+    public async Task AClientHeldAtItsReadingOfTheClockForADisableLetsTheRecoverySkipNothingDropped()
+    {
+        var wall = new HarnessClock(false);
+        var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim(false);
+        var held = new HeldClock(wall, reading, release);
+        var producers = new ProducersType(Harness.List(4320), held);
+        producers.SetProducerRecoveryFromTimestamp(
+            Harness.Pre,
+            wall.GetUtcNow().ToUnixTimeMilliseconds() + (long)TimeSpan.FromHours(1).TotalMilliseconds);
+        await using var harness = new ActorHarness(Settings(), clock: held, producers: producers);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        harness.StartUp();
+        var dropped = new List<long>();
+        var disabled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var client = new Thread(() =>
+        {
+            try
+            {
+                harness.Producers.SetProducerState(Harness.Pre, false);
+            }
+            finally
+            {
+                disabled.TrySetResult();
+            }
+        })
+        {
+            IsBackground = true
+        };
+        held.Hold(client);
+        client.Start();
+        try
+        {
+            await reading.Task.OrHang("the client at its reading of the clock");
+            TakeOrDrop(session, harness.FeedClock, harness.Producers, dropped);
+            wall.Advance(TimeSpan.FromSeconds(30));
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        await disabled.Task.OrHang("the disable made");
+        TakeOrDrop(session, harness.FeedClock, harness.Producers, dropped);
+        wall.Advance(TimeSpan.FromSeconds(1));
+        harness.Producers.SetProducerState(Harness.Pre, true);
+        wall.Advance(TimeSpan.FromSeconds(1));
+
+        Stamp now = harness.FeedClock.Stamp();
+        harness.Actor.Alive(Harness.Pre, now.Wall, now, true);
+        RecordedRequest request = await harness.Requests.NextForAsync(Harness.Pre).OrHang("the recovery");
+        Assert.NotNull(request.After);
+        Assert.True(
+            request.After <= DateTimeOffset.FromUnixTimeMilliseconds(dropped[0]),
+            $"from no later than the first message dropped, at {dropped[0]}");
+    }
+
+    /// <summary>
+    /// The client disables and enables a producer just after the feed started, before the actor has handled the
+    /// start, and a session drops what the producer sends meanwhile; the actor handles the start half a minute later,
+    /// after both changes were made. The start counts from when the feed made it, before its transport opened, not
+    /// from when the actor handled it, so the first recovery, with the client's start an hour ahead of the producer's
+    /// clock, skips nothing the session dropped.
+    /// </summary>
+    [Fact]
+    public async Task AStartTheActorHandlesAfterADisableAndAnEnableCountsFromWhenTheFeedStarted()
+    {
+        var clock = new HarnessClock(false);
+        var producers = new ProducersType(Harness.List(4320), clock);
+        producers.SetProducerRecoveryFromTimestamp(
+            Harness.Pre,
+            clock.GetUtcNow().ToUnixTimeMilliseconds() + (long)TimeSpan.FromHours(1).TotalMilliseconds);
+        await using var harness = new ActorHarness(Settings(), clock: clock, producers: producers);
+        harness.Open(1, MessageInterest.AllMessages);
+        var taken = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim(false);
+        var cancellation = TestContext.Current.CancellationToken;
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.Start && taken.TrySetResult())
+            {
+                release.Wait(cancellation);
+            }
+        };
+        harness.Actor.Start();
+        long droppedAt;
+        try
+        {
+            await taken.Task.OrHang("the start's fact taken");
+            harness.Producers.SetProducerState(Harness.Pre, false);
+            // what the producer sends now the session drops
+            droppedAt = harness.Now();
+            clock.Advance(TimeSpan.FromSeconds(30));
+            harness.Producers.SetProducerState(Harness.Pre, true);
+            clock.Advance(TimeSpan.FromSeconds(1));
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        harness.Actor.Up();
+        Stamp now = harness.FeedClock.Stamp();
+        harness.Actor.Alive(Harness.Pre, now.Wall, now, true);
+        RecordedRequest request = await harness.Requests.NextForAsync(Harness.Pre).OrHang("the recovery");
+        Assert.NotNull(request.After);
+        Assert.True(
+            request.After <= DateTimeOffset.FromUnixTimeMilliseconds(droppedAt),
+            "from no later than what the session dropped");
+    }
+
+    [Theory]
+    [InlineData(404)]
+    public async Task AStartTheApiAnsweredWithAStatusOfRejectionIsNotAskedAgain(int status)
+    {
+        (RecordedRequest first, RecordedRequest again) = await AskedAgainAfterARefusalWithAsync(status);
+        Assert.NotEqual(first.RequestId, again.RequestId);
+        Assert.NotNull(first.After);
+        Assert.NotNull(again.After);
+        Assert.True(
+            again.After > first.After,
+            "from the edge as it is five seconds on, not from the start the API rejected");
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(400)]
+    [InlineData(503)]
+    public async Task AStartTheApiDidNotRejectIsAskedAgainFromTheSameStart(int status)
+    {
+        (RecordedRequest first, RecordedRequest again) = await AskedAgainAfterARefusalWithAsync(status);
+        Assert.NotEqual(first.RequestId, again.RequestId);
+        Assert.NotNull(first.After);
+        Assert.Equal(first.After, again.After);
+    }
+
+    /// <summary>
+    /// An alive that came while the client had the producer disabled tells the producer's clock alone: handed over
+    /// after the client has enabled the producer again, it is no alive read since the enabling. The producer, whose
+    /// first recovery completed while it was disabled, stays down at the ticks after the enable, and comes up once the
+    /// recovery of what it dropped while it was disabled completes.
+    /// </summary>
+    [Fact]
+    public async Task AnAliveThatCameWhileTheProducerWasDisabledReachesNothingAndBringsNothingUp()
+    {
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(Settings(), clock: clock);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        int counting = 0;
+        int alivesHandled = 0;
+        int released = 0;
+        int ticks = 0;
+        var ticksAfter = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.Alives && Volatile.Read(ref counting) == 1)
+            {
+                Interlocked.Increment(ref alivesHandled);
+            }
+            else if (fact is Fact.Tick && Volatile.Read(ref released) == 1)
+            {
+                if (Interlocked.Increment(ref ticks) == 3)
+                {
+                    ticksAfter.TrySetResult();
+                }
+            }
+        };
+        harness.StartUp();
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+        RecordedRequest first = await harness.Requests.NextAsync().OrHang("a request");
+        // the marker was taken while the producer was enabled; the actor completes the recovery once it is disabled
+        harness.Producers.SetProducerState(Harness.Pre, false);
+        session.SnapshotComplete(Harness.Pre, first.RequestId);
+
+        Volatile.Write(ref counting, 1);
+        now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+        await harness.Actor.Barrier().OrHang("the alive handled");
+        Assert.Equal(1, Volatile.Read(ref alivesHandled));
+        Assert.Equal(0, harness.Actor.Counters().FactsFailed());
+        harness.Producers.SetProducerState(Harness.Pre, true);
+        Volatile.Write(ref released, 1);
+        for (int i = 0; i < 3; i++)
+        {
+            await TickAsync(harness, clock);
+        }
+
+        await ticksAfter.Task.OrHang("ticks after the enable");
+        Assert.DoesNotContain(
+            harness.Told.Causes,
+            change => change.ProducerId == Harness.Pre && !change.Down);
+        Assert.True(harness.Producers.IsProducerDown(Harness.Pre));
+
+        RecordedRequest second = await harness.Requests.NextForAsync(Harness.Pre).OrHang("the recovery of the disabled time");
+        Assert.NotEqual(first.RequestId, second.RequestId);
+        session.SnapshotComplete(Harness.Pre, second.RequestId);
+        ProducerStatusChange up = await harness.Told.WaitForCauseAsync(Harness.Pre, false).OrHang("producer pre up");
+        Assert.False(up.Down);
+        Assert.Equal(StatusCause.FirstRecoveryCompleted, up.Cause);
+    }
+
+    /// <summary>
+    /// An alive the broker delivered while the client had the producer disabled, which the alive channel decodes and
+    /// hands to the actor only once the client has enabled the producer again, counts in the enable epoch it was
+    /// delivered in: it tells the producer's clock alone, so it is no alive read since the enabling. The producer,
+    /// whose first recovery completed while it was disabled, stays down at the ticks after it, and comes up once the
+    /// recovery of what it dropped while it was disabled completes.
+    /// </summary>
+    [Fact]
+    public async Task AnAliveDeliveredWhileTheProducerWasDisabledBringsNothingUpWhenItIsDecodedAfterTheEnabling()
+    {
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(Settings(), clock: clock);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        int completeTaken = 0;
+        var completeHandled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int counting = 0;
+        int alivesHandled = 0;
+        int handedOver = 0;
+        int ticks = 0;
+        var ticksAfter = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.SnapshotComplete)
+            {
+                Volatile.Write(ref completeTaken, 1);
+            }
+            else if (fact is Fact.Tick && Volatile.Read(ref completeTaken) == 1)
+            {
+                // the actor's one thread took the tick after the snapshot complete: that is handled
+                completeHandled.TrySetResult();
+            }
+
+            if (fact is Fact.Alives && Volatile.Read(ref counting) == 1)
+            {
+                Interlocked.Increment(ref alivesHandled);
+            }
+            else if (fact is Fact.Tick && Volatile.Read(ref handedOver) == 1)
+            {
+                if (Interlocked.Increment(ref ticks) == 3)
+                {
+                    ticksAfter.TrySetResult();
+                }
+            }
+        };
+        harness.StartUp();
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+        RecordedRequest first = await harness.Requests.NextAsync().OrHang("a request");
+        // the marker was taken while the producer was enabled; the actor completes the recovery once it is disabled
+        harness.Producers.SetProducerState(Harness.Pre, false);
+        session.SnapshotComplete(Harness.Pre, first.RequestId);
+        clock.Advance(TimeSpan.FromMilliseconds(10));
+        harness.Actor.Wake();
+        await completeHandled.Task.OrHang("the snapshot complete handled");
+
+        // delivered while the producer is disabled; the alive channel's thread, not started yet, decodes it later
+        long delivered = harness.Producers.StateChanges();
+        now = harness.Now();
+        Stamp received = Stamp.Of(now);
+        harness.Producers.SetProducerState(Harness.Pre, true);
+        Volatile.Write(ref counting, 1);
+        harness.Actor.Alive(Harness.Pre, now, now, received, true, delivered);
+        Volatile.Write(ref handedOver, 1);
+        await harness.Actor.Barrier().OrHang("the alive handed to the actor");
+        for (int i = 0; i < 3; i++)
+        {
+            await TickAsync(harness, clock);
+        }
+
+        await ticksAfter.Task.OrHang("ticks after the alive was handed over");
+        Assert.Equal(1, Volatile.Read(ref alivesHandled));
+        Assert.Equal(0, harness.Actor.Counters().FactsFailed());
+        Assert.DoesNotContain(
+            harness.Told.Causes,
+            change => change.ProducerId == Harness.Pre && !change.Down);
+        Assert.True(harness.Producers.IsProducerDown(Harness.Pre));
+
+        RecordedRequest second = await harness.Requests.NextForAsync(Harness.Pre).OrHang("the recovery of the disabled time");
+        Assert.NotEqual(first.RequestId, second.RequestId);
+        session.SnapshotComplete(Harness.Pre, second.RequestId);
+        ProducerStatusChange up = await harness.Told.WaitForCauseAsync(Harness.Pre, false).OrHang("producer pre up");
+        Assert.False(up.Down);
+        Assert.Equal(StatusCause.FirstRecoveryCompleted, up.Cause);
+    }
+
+    /// <summary>
+    /// Alives of one producer the actor has not taken yet share a slot, which keeps only some of them. One the alive
+    /// channel received while the client had the producer disabled tells the producer's clock alone, so it takes no
+    /// place among those received after the enable: the first unsubscribed alive since the enable is handed over and
+    /// gives up the recovery the producer accepted before and lost, and the next is asked for.
+    /// </summary>
+    [Fact]
+    public async Task AnAliveReceivedWhileTheProducerWasDisabledTakesNoPlaceAmongTheAlivesReceivedAfterTheEnable()
+    {
+        await using var harness = new ActorHarness(Settings());
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        var taken = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim(false);
+        var cancellation = TestContext.Current.CancellationToken;
+        var answered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.Answered)
+            {
+                answered.TrySetResult();
+            }
+            else if (fact is Fact.StateChanged && taken.TrySetResult())
+            {
+                release.Wait(cancellation);
+            }
+        };
+        harness.StartUp();
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+        RecordedRequest first = await harness.Requests.NextAsync().OrHang("a request");
+        // the API's acceptance handled
+        await answered.Task.OrHang("the answer handled");
+        await harness.Actor.Barrier().OrHang("the answer handled");
+
+        harness.Producers.SetProducerState(Harness.Pre, false);
+        try
+        {
+            await taken.Task.OrHang("the disable's fact taken");
+            now = harness.Now();
+            harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), false);
+            harness.Producers.SetProducerState(Harness.Pre, true);
+            // the producer lost the recovery it accepted, and says so; then something else subscribed it again
+            now = harness.Now();
+            harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), false);
+            now = harness.Now();
+            harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        RecordedRequest second = await harness.Requests.NextForAsync(Harness.Pre).OrHang("a request");
+        Assert.NotEqual(first.RequestId, second.RequestId);
+    }
+
+    /// <summary>
+    /// An unsubscribed alive received before the client disabled the producer waits in its slot while the actor holds
+    /// the slot's fact; the client disables and enables the producer, and an unsubscribed alive and a subscribed one
+    /// come. The machine ignores the alive from before the disable, so it takes no place among those received after
+    /// the enable: the first unsubscribed alive since the enable is handed over, gives up the recovery the producer
+    /// accepted before and lost, and the next is asked for.
+    /// </summary>
+    [Fact]
+    public async Task AnAliveFromBeforeADisableAndAnEnableTakesNoPlaceAmongTheAlivesReceivedAfterTheEnable()
+    {
+        await using var harness = new ActorHarness(Settings());
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        int holds = 0;
+        var taken = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim(false);
+        var cancellation = TestContext.Current.CancellationToken;
+        var answered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.Answered)
+            {
+                answered.TrySetResult();
+            }
+            else if (fact is Fact.Alives && Volatile.Read(ref holds) == 1 && taken.TrySetResult())
+            {
+                release.Wait(cancellation);
+            }
+        };
+        harness.StartUp();
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+        RecordedRequest first = await harness.Requests.NextAsync().OrHang("a request");
+        // the API's acceptance handled
+        await answered.Task.OrHang("the answer handled");
+        await harness.Actor.Barrier().OrHang("the answer handled");
+
+        Volatile.Write(ref holds, 1);
+        try
+        {
+            now = harness.Now();
+            harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), false);
+            // the actor has taken the slot's fact and holds it, the slot still open to join
+            await taken.Task.OrHang("the slot's fact taken");
+            harness.Producers.SetProducerState(Harness.Pre, false);
+            harness.Producers.SetProducerState(Harness.Pre, true);
+            // the producer lost the recovery it accepted, and says so; then something else subscribed it again
+            now = harness.Now();
+            harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), false);
+            now = harness.Now();
+            harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        RecordedRequest second = await harness.Requests.NextForAsync(Harness.Pre).OrHang("a request");
+        Assert.NotEqual(first.RequestId, second.RequestId);
+    }
+
+    /// <summary>
+    /// An alive's slot and its fact wait while the actor is busy with a tick; the client disables and enables the
+    /// producer, and an unsubscribed alive comes, which starts the slot again. The slot's fact, queued before both
+    /// changes, does not hand that alive over before their facts: the machine handles it after the enable, with the
+    /// producer's state heard, and tells the producer down for it, after the enable's cause.
+    /// </summary>
+    [Fact]
+    public async Task AnAliveThatStartsItsSlotAgainAfterADisableAndAnEnableIsHandledAfterTheirFacts()
+    {
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(Settings(), clock: clock);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        harness.StartUp();
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+        RecordedRequest first = await harness.Requests.NextAsync().OrHang("a request");
+        session.SnapshotComplete(Harness.Pre, first.RequestId);
+        ProducerStatusChange up = await harness.Told.NextCauseAsync().OrHang("a status change");
+        Assert.False(up.Down);
+
+        int holds = 1;
+        var taken = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim(false);
+        var cancellation = TestContext.Current.CancellationToken;
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.Tick && Interlocked.CompareExchange(ref holds, 0, 1) == 1)
+            {
+                taken.TrySetResult();
+                release.Wait(cancellation);
+            }
+        };
+        try
+        {
+            clock.Advance(TimeSpan.FromMilliseconds(10));
+            harness.Actor.Wake();
+            await taken.Task.OrHang("the actor busy with a tick");
+            now = harness.Now();
+            harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+            harness.Producers.SetProducerState(Harness.Pre, false);
+            harness.Producers.SetProducerState(Harness.Pre, true);
+            now = harness.Now();
+            harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), false);
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        await harness.Actor.Barrier().OrHang("the facts handled");
+
+        var causes = harness.Told.Causes.Select(change => change.Cause).ToList();
+        int enabledAgain = causes.IndexOf(StatusCause.EnabledAgain);
+        int unsubscribed = enabledAgain < 0 ? -1 : causes.IndexOf(StatusCause.Unsubscribed, enabledAgain + 1);
+        Assert.True(
+            enabledAgain >= 0 && unsubscribed > enabledAgain,
+            "the enable's cause, then the unsubscribed alive's");
+    }
+
+    /// <summary>
+    /// While the actor is busy with a tick, the client disables and enables the producer, the recovery the producer
+    /// accepted before completes, and then an unsubscribed alive comes, in a slot of its own. The enable's fact does
+    /// not hand that slot over ahead of the completion queued before it: the completion is handled first, and the
+    /// recovery of the disabled time follows it at once. Handed over ahead of it, the alive gave up the recovery the
+    /// completion was for, and the next waited for another alive.
+    /// </summary>
+    [Fact]
+    public async Task AChangeOfTheProducersStateHandsNoAliveOverAheadOfACompletionQueuedBeforeIt()
+    {
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(Settings(), clock: clock);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        var answered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int holds = 0;
+        var taken = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim(false);
+        var cancellation = TestContext.Current.CancellationToken;
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.Answered)
+            {
+                answered.TrySetResult();
+            }
+            else if (fact is Fact.Tick && Volatile.Read(ref holds) == 1 && taken.TrySetResult())
+            {
+                release.Wait(cancellation);
+            }
+        };
+        harness.StartUp();
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+        RecordedRequest first = await harness.Requests.NextAsync().OrHang("a request");
+        // the API's acceptance handled
+        await answered.Task.OrHang("the answer handled");
+        await harness.Actor.Barrier().OrHang("the answer handled");
+
+        Volatile.Write(ref holds, 1);
+        try
+        {
+            clock.Advance(TimeSpan.FromMilliseconds(10));
+            harness.Actor.Wake();
+            await taken.Task.OrHang("the actor busy with a tick");
+            harness.Producers.SetProducerState(Harness.Pre, false);
+            harness.Producers.SetProducerState(Harness.Pre, true);
+            session.SnapshotComplete(Harness.Pre, first.RequestId);
+            now = harness.Now();
+            harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), false);
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        RecordedRequest second = await harness.Requests.NextForAsync(Harness.Pre).OrHang("the recovery of the disabled time");
+        Assert.NotEqual(first.RequestId, second.RequestId);
+    }
+
+    /// <summary>
+    /// As above, with the unsubscribed alive starting the slot of an alive from before the disable again: the actor
+    /// holds that slot's fact, taken before the client disables and enables the producer and the completion is queued.
+    /// The slot started again is handed over in the place of the alive that started it, after the completion, not in
+    /// the place of the fact the actor holds, nor at the enable's fact.
+    /// </summary>
+    [Fact]
+    public async Task AnAliveThatStartsItsSlotAgainIsHandedOverAfterACompletionQueuedBeforeIt()
+    {
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(Settings(), clock: clock);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        var answered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int holds = 0;
+        var taken = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim(false);
+        var cancellation = TestContext.Current.CancellationToken;
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.Answered)
+            {
+                answered.TrySetResult();
+            }
+            else if (fact is Fact.Alives && Volatile.Read(ref holds) == 1 && taken.TrySetResult())
+            {
+                release.Wait(cancellation);
+            }
+        };
+        harness.StartUp();
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+        RecordedRequest first = await harness.Requests.NextAsync().OrHang("a request");
+        // the API's acceptance handled
+        await answered.Task.OrHang("the answer handled");
+        await harness.Actor.Barrier().OrHang("the answer handled");
+
+        Volatile.Write(ref holds, 1);
+        try
+        {
+            now = harness.Now();
+            harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+            // the actor has taken the slot's fact and holds it, the slot still open to join
+            await taken.Task.OrHang("the slot's fact taken");
+            harness.Producers.SetProducerState(Harness.Pre, false);
+            harness.Producers.SetProducerState(Harness.Pre, true);
+            session.SnapshotComplete(Harness.Pre, first.RequestId);
+            now = harness.Now();
+            harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), false);
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        RecordedRequest second = await harness.Requests.NextForAsync(Harness.Pre).OrHang("the recovery of the disabled time");
+        Assert.NotEqual(first.RequestId, second.RequestId);
+    }
+
+    /// <summary>
+    /// Prematch is up after a recovery from an hour back, its last two alives stamped four days ahead, two minutes apart and
+    /// after the on-time one, so the offsets of the last minute say the producer's clock is four days ahead. The actor
+    /// is held on the disable's fact: an on-time alive comes while the producer is disabled and the client enables it,
+    /// and another on-time alive comes after. The disable's recovery is asked for when the enable's fact is handled,
+    /// before the slot the second alive restarted: the offset of the on-time alive of the disabled time is not told
+    /// yet, so the stateful recovery window, by the offsets the machine has, starts a day ahead of the producer's
+    /// clock and the recovery asks from there, after what the producer sent during the disable.
+    /// </summary>
+    [Fact]
+    public async Task AnAliveOnTimeDuringADisableCorrectsTheWindowBeforeTheRecoveryOfTheDisabledTimeIsAsked()
+    {
+        var clock = new HarnessClock(false);
+        var producers = new ProducersType(Harness.List(4320), clock);
+        producers.SetProducerRecoveryFromTimestamp(
+            Harness.Pre,
+            clock.GetUtcNow().ToUnixTimeMilliseconds() - (long)TimeSpan.FromHours(1).TotalMilliseconds);
+        await using var harness = new ActorHarness(
+            WithInactivity(TimeSpan.FromMinutes(10), null),
+            clock: clock,
+            producers: producers);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        var answered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.Answered)
+            {
+                answered.TrySetResult();
+            }
+        };
+        harness.StartUp();
+        Stamp onTime = harness.FeedClock.Stamp();
+        harness.Actor.Alive(Harness.Pre, onTime.Wall, onTime, true);
+        RecordedRequest first = await harness.Requests.NextAsync().OrHang("a request");
+        await answered.Task.OrHang("the answer handled");
+        await harness.Actor.Barrier().OrHang("the answer handled");
+        session.SnapshotComplete(Harness.Pre, first.RequestId);
+        await harness.Told.WaitForCauseAsync(Harness.Pre, false).OrHang("producer pre up");
+        // twice, so that the on-time alive's offset, which a lone alive keeps, is no longer among the minute's
+        for (int i = 0; i < 2; i++)
+        {
+            clock.Advance(TimeSpan.FromMinutes(2));
+            Stamp ahead = harness.FeedClock.Stamp();
+            harness.Actor.Alive(
+                Harness.Pre,
+                ahead.Wall + (long)TimeSpan.FromDays(4).TotalMilliseconds,
+                ahead.Wall,
+                ahead,
+                true);
+            await harness.Actor.Barrier().OrHang("the alive handled");
+        }
+
+        var taken = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim(false);
+        var cancellation = TestContext.Current.CancellationToken;
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.StateChanged && taken.TrySetResult())
+            {
+                release.Wait(cancellation);
+            }
+        };
+        long disabledAt = harness.Now();
+        try
+        {
+            harness.Producers.SetProducerState(Harness.Pre, false);
+            await taken.Task.OrHang("the disable's fact taken");
+            clock.Advance(TimeSpan.FromSeconds(1));
+            Stamp whileDisabled = harness.FeedClock.Stamp();
+            harness.Actor.Alive(Harness.Pre, whileDisabled.Wall, whileDisabled, true);
+            clock.Advance(TimeSpan.FromSeconds(1));
+            harness.Producers.SetProducerState(Harness.Pre, true);
+            clock.Advance(TimeSpan.FromSeconds(1));
+            Stamp afterEnable = harness.FeedClock.Stamp();
+            harness.Actor.Alive(Harness.Pre, afterEnable.Wall, afterEnable, true);
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        RecordedRequest second = await harness.Requests.NextForAsync(Harness.Pre).OrHang("the recovery of the disabled time");
+        Assert.NotNull(second.After);
+        Assert.True(
+            second.After <= DateTimeOffset.FromUnixTimeMilliseconds(disabledAt),
+            "the recovery of the disabled time asks from inside the window by the producer's real clock");
+    }
+
+    /// <summary>
+    /// An unsubscribed alive was delivered while the producer was enabled, and reaches the actor once the client has
+    /// disabled and enabled it: it counts for its offset alone, but it says the producer had stopped sending after the
+    /// last subscribed alive, and a session took a message after that. The recovery of the disabled time asks from that
+    /// message, and one more follows it from the last subscribed alive.
+    /// </summary>
+    [Fact]
+    public async Task AnUnsubscribedAliveDeliveredBeforeADisableAndAnEnableStillTakesTheGapFromTheLastSubscribedAlive()
+    {
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(Settings(), clock: clock);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        harness.StartUp();
+        long lastSubscribed = harness.Now();
+        await DisabledAfterAMessageAsync(harness, clock, session, lastSubscribed);
+        // delivered before the disable, which is the last change
+        long delivered = harness.Producers.StateChanges() - 1;
+        harness.Producers.SetProducerState(Harness.Pre, true);
+        await harness.Actor.Barrier().OrHang("the enable handled");
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, now, Stamp.Of(now), false, delivered);
+
+        DateTimeOffset? lastAsked = null;
+        for (int i = 0; i < 4; i++)
+        {
+            RecordedRequest asked = await harness.Requests.NextAsync().OrHang("a request");
+            if (asked.Producer != "pre")
+            {
+                continue;
+            }
+
+            lastAsked = asked.After;
+            if (lastAsked == null || lastAsked <= DateTimeOffset.FromUnixTimeMilliseconds(lastSubscribed))
+            {
+                break;
+            }
+
+            session.SnapshotComplete(Harness.Pre, asked.RequestId);
+        }
+
+        Assert.True(
+            lastAsked == null || lastAsked <= DateTimeOffset.FromUnixTimeMilliseconds(lastSubscribed),
+            $"a recovery from the last subscribed alive {lastSubscribed}, asked from {lastAsked}");
+    }
+
+    /// <summary>
+    /// An unsubscribed alive is queued while the producer is enabled, and the actor is held while the client disables
+    /// and enables the producer and a subscribed alive comes: the subscribed alive counts in the new epoch and starts
+    /// the slot again, which forgets the unsubscribed one that counted when it came. It still says the producer had
+    /// stopped sending after the last subscribed alive, and a session took a message after that: a recovery from the
+    /// last subscribed alive follows the one of the disabled time.
+    /// </summary>
+    [Fact]
+    public async Task AnUnsubscribedAliveQueuedBeforeADisableAndAnEnableStillTakesTheGapOnceASubscribedAliveRestartsItsSlot()
+    {
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(Settings(), clock: clock);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        harness.StartUp();
+        long lastSubscribed = harness.Now();
+        harness.Actor.Alive(Harness.Pre, lastSubscribed, Stamp.Of(lastSubscribed), true);
+        harness.Actor.Alive(Harness.Live, lastSubscribed, Stamp.Of(lastSubscribed), true);
+        RecordedRequest one = await harness.Requests.NextAsync().OrHang("a request");
+        RecordedRequest two = await harness.Requests.NextAsync().OrHang("a request");
+        session.SnapshotComplete(ProducerOf(one), one.RequestId);
+        session.SnapshotComplete(ProducerOf(two), two.RequestId);
+        await harness.Told.WaitForCauseAsync(Harness.Pre, false).OrHang("producer pre up");
+        ProducerView held = harness.Producers.GetProducer(Harness.Pre)!;
+        long later = lastSubscribed + 100;
+        // a point is never published past the producer's now
+        long wait = later + 1 - harness.Now();
+        if (wait > 0)
+        {
+            clock.Advance(TimeSpan.FromMilliseconds(wait));
+        }
+
+        session.Processed(Harness.Pre, later + 60_000, later, Stamp.Of(later), 0);
+        await harness.Actor.Barrier().OrHang("the message handled");
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(later), held.GetTimestampForRecovery());
+
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim(false);
+        var cancellation = TestContext.Current.CancellationToken;
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.Processed message && message.ProducerId == 99 && entered.TrySetResult())
+            {
+                release.Wait(cancellation);
+            }
+        };
+        session.Processed(99, 1, Stamp.Of(1), 0);
+        await entered.Task.OrHang("the actor held");
+        try
+        {
+            long unsubscribedAt = harness.Now();
+            harness.Actor.Alive(Harness.Pre, unsubscribedAt, unsubscribedAt, Stamp.Of(unsubscribedAt), false);
+            harness.Producers.SetProducerState(Harness.Pre, false);
+            harness.Producers.SetProducerState(Harness.Pre, true);
+            long subscribedAt = harness.Now();
+            harness.Actor.Alive(Harness.Pre, subscribedAt, subscribedAt, Stamp.Of(subscribedAt), true);
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        DateTimeOffset? lastAsked = null;
+        for (int i = 0; i < 4; i++)
+        {
+            RecordedRequest asked = await harness.Requests.NextAsync().OrHang("a request");
+            if (asked.Producer != "pre")
+            {
+                continue;
+            }
+
+            lastAsked = asked.After;
+            if (lastAsked == null || lastAsked <= DateTimeOffset.FromUnixTimeMilliseconds(lastSubscribed))
+            {
+                break;
+            }
+
+            session.SnapshotComplete(Harness.Pre, asked.RequestId);
+        }
+
+        Assert.True(
+            lastAsked == null || lastAsked <= DateTimeOffset.FromUnixTimeMilliseconds(lastSubscribed),
+            $"a recovery from the last subscribed alive {lastSubscribed}, asked from {lastAsked}");
+    }
+
+    /// <summary>
+    /// An unsubscribed alive comes as the client enables the producer, after the enable is written and before its fact
+    /// is posted, so the fact of its slot finds it waiting for the enable. The enable's fact hands the slot over, and
+    /// the alive takes the resume point back to the last subscribed alive.
+    /// </summary>
+    [Fact]
+    public async Task AnAliveBetweenAChangeAndItsFactWaitsForTheChangeAndIsHandedOverAfterIt()
+    {
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(Settings(), clock: clock);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        harness.StartUp();
+        long lastSubscribed = harness.Now();
+        ProducerView held = await DisabledAfterAMessageAsync(harness, clock, session, lastSubscribed);
+
+        var written = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim(false);
+        var cancellation = TestContext.Current.CancellationToken;
+        harness.Producers.AfterStateWritten = () =>
+        {
+            written.TrySetResult();
+            release.Wait(cancellation);
+        };
+        var enabled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var client = new Thread(() =>
+        {
+            try
+            {
+                harness.Producers.SetProducerState(Harness.Pre, true);
+            }
+            finally
+            {
+                enabled.TrySetResult();
+            }
+        })
+        {
+            IsBackground = true
+        };
+        client.Start();
+        try
+        {
+            await written.Task.OrHang("the enable written");
+            long now = harness.Now();
+            // delivered once the enable's count is raised
+            harness.Actor.Alive(Harness.Pre, now, now, Stamp.Of(now), false, harness.Producers.StateChanges() + 1);
+            await harness.Actor.Barrier().OrHang("the alive handled");
+            Assert.Equal(
+                DateTimeOffset.FromUnixTimeMilliseconds(lastSubscribed + 100),
+                held.GetTimestampForRecovery());
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        await enabled.Task.OrHang("the enable made");
+        harness.Producers.AfterStateWritten = () => { };
+        await harness.Actor.Barrier().OrHang("the enable handled");
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(lastSubscribed),
+            held.GetTimestampForRecovery());
+    }
+
+    private static RecoverySettings Settings()
+        => Harness.Settings() with { Tick = TimeSpan.FromMilliseconds(10) };
+
+    private static RecoverySettings WithInactivity(TimeSpan maxInactivity, TimeSpan? initialSnapshotInterval)
+        => Settings() with { MaxInactivity = maxInactivity, InitialSnapshotInterval = initialSnapshotInterval };
+
+    private static long ProducerOf(RecordedRequest request)
+        => request.Producer == "pre" ? Harness.Pre : Harness.Live;
+
+    private static async Task TickAsync(ActorHarness harness, HarnessClock clock)
+    {
+        clock.Advance(TimeSpan.FromMilliseconds(10));
+        harness.Actor.Wake();
+        await harness.Actor.Barrier().OrHang("a tick");
+    }
+
+    private static void TakeOrDrop(
+        ISessionFacts session, FeedClock clock, ProducersType producers, List<long> dropped)
+    {
+        Stamp now = clock.Stamp();
+        if (producers.IsProducerEnabled(Harness.Pre))
+        {
+            session.Processed(Harness.Pre, now.Wall, now.Wall, now, 0);
+        }
+        else
+        {
+            dropped.Add(now.Wall);
+        }
+    }
+
+    private static async Task<ProducerView> DisabledAfterAMessageAsync(
+        ActorHarness harness, HarnessClock clock, ISessionFacts session, long lastSubscribed)
+    {
+        harness.Actor.Alive(Harness.Pre, lastSubscribed, Stamp.Of(lastSubscribed), true);
+        harness.Actor.Alive(Harness.Live, lastSubscribed, Stamp.Of(lastSubscribed), true);
+        RecordedRequest one = await harness.Requests.NextAsync().OrHang("a request");
+        RecordedRequest two = await harness.Requests.NextAsync().OrHang("a request");
+        session.SnapshotComplete(ProducerOf(one), one.RequestId);
+        session.SnapshotComplete(ProducerOf(two), two.RequestId);
+        await harness.Told.WaitForCauseAsync(Harness.Pre, false).OrHang("producer pre up");
+        ProducerView held = harness.Producers.GetProducer(Harness.Pre)!;
+        long later = lastSubscribed + 100;
+        // a point is never published past the producer's now
+        long wait = later + 1 - harness.Now();
+        if (wait > 0)
+        {
+            clock.Advance(TimeSpan.FromMilliseconds(wait));
+        }
+
+        session.Processed(Harness.Pre, later + 60_000, later, Stamp.Of(later), 0);
+        await harness.Actor.Barrier().OrHang("the message handled");
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(later), held.GetTimestampForRecovery());
+        harness.Producers.SetProducerState(Harness.Pre, false);
+        await harness.Actor.Barrier().OrHang("the disable handled");
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(later), held.GetTimestampForRecovery());
+        return held;
+    }
+
+    private static RequestOutcome RefusalOutcome(int status)
+        => status == 404
+            ? new RequestOutcome.StartRejected(404, "answered 404")
+            : new RequestOutcome.Failed(status == 0 ? null : status, status == 0 ? "503" : $"answered {status}");
+
+    private static async Task<(RecordedRequest First, RecordedRequest Again)> AskedAgainAfterARefusalWithAsync(int status)
+    {
+        var clock = new HarnessClock(false);
+        var producers = new ProducersType(Harness.List(4320), clock);
+        producers.SetProducerRecoveryFromTimestamp(
+            Harness.Pre,
+            clock.GetUtcNow().ToUnixTimeMilliseconds() - (long)TimeSpan.FromHours(70).TotalMilliseconds);
+        await using var harness = new ActorHarness(
+            Settings() with { FirstReissueBackoff = TimeSpan.FromMilliseconds(50) },
+            clock: clock,
+            producers: producers);
+        harness.Open(1, MessageInterest.AllMessages);
+        harness.StartUp();
+        clock.Advance(TimeSpan.FromHours(5));
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Requests.OnSend = async (_, _) =>
+        {
+            await held.Task;
+            return RefusalOutcome(status);
+        };
+        var answered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.Answered)
+            {
+                answered.TrySetResult();
+            }
+        };
+        try
+        {
+            Stamp first = harness.FeedClock.Stamp();
+            harness.Actor.Alive(Harness.Pre, first.Wall, first, true);
+            RecordedRequest asked = await harness.Requests.NextForAsync(Harness.Pre).OrHang("the first request");
+            harness.Producers.SetProducerState(Harness.Pre, false);
+            await harness.Actor.Barrier().OrHang("the disable handled");
+            harness.Producers.SetProducerState(Harness.Pre, true);
+            await harness.Actor.Barrier().OrHang("the enable handled");
+            clock.Advance(TimeSpan.FromSeconds(5));
+            held.SetResult();
+            await answered.Task.OrHang("the answer handled");
+            await harness.Actor.Barrier().OrHang("the answer handled");
+            // an alive five seconds on, which the reissue's window counts back from, before its backoff has passed
+            Stamp later = harness.FeedClock.Stamp();
+            harness.Actor.Alive(Harness.Pre, later.Wall, later, true);
+            await harness.Actor.Barrier().OrHang("the alive handled");
+            clock.Advance(TimeSpan.FromMilliseconds(100));
+            harness.Actor.Wake();
+            RecordedRequest again = await harness.Requests.NextForAsync(Harness.Pre).OrHang("the request asked for again");
+            return (asked, again);
+        }
+        finally
+        {
+            held.TrySetResult();
+        }
+    }
+
+    /// <summary>A clock that holds one thread at its first reading, until the test lets it go.</summary>
+    private sealed class HeldClock : TimeProvider
+    {
+        private readonly HarnessClock _inner;
+        private readonly TaskCompletionSource _reading;
+        private readonly ManualResetEventSlim _release;
+        private Thread? _held;
+
+        internal HeldClock(HarnessClock inner, TaskCompletionSource reading, ManualResetEventSlim release)
+        {
+            _inner = inner;
+            _reading = reading;
+            _release = release;
+        }
+
+        public override long TimestampFrequency => _inner.TimestampFrequency;
+
+        internal void Hold(Thread thread) => Volatile.Write(ref _held, thread);
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            Thread? held = Volatile.Read(ref _held);
+            if (held != null
+                && held == Thread.CurrentThread
+                && Interlocked.CompareExchange(ref _held, null, held) == held)
+            {
+                _reading.TrySetResult();
+                _release.Wait(TestContext.Current.CancellationToken);
+            }
+
+            return _inner.GetUtcNow();
+        }
+
+        public override long GetTimestamp() => _inner.GetTimestamp();
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+            => _inner.CreateTimer(callback, state, dueTime, period);
     }
 
     /// <summary>
