@@ -136,7 +136,7 @@ public class ScenarioIsolationTest
             Assert.Equal(406, channelShutdown.ReplyCode);
             Assert.True(session1.Connection.IsOpen);
 
-            Broker.CutConnections();
+            await Broker.CutConnectionsAsync().OrHang("cutting the connections");
             var cut = await session1.ConnectionDown.Task.OrHang("the cut connection");
             Assert.NotEqual(ShutdownInitiator.Peer, cut.Initiator);
             Assert.NotNull(cut.Exception);
