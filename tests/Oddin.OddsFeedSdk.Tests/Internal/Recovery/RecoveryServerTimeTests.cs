@@ -308,6 +308,89 @@ public class RecoveryServerTimeTests
     }
 
     [Fact]
+    public void ALateRateLimitedAnswerOfACompletedRecoveryHoldsTheNextOne()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        var recovery = feed.LastSnapshot(Harness.Pre);
+        feed.Machine.SnapshotComplete(1, Harness.Pre, recovery.RequestId);
+        Assert.Equal(1, feed.Counters.Completed());
+
+        feed.RateLimit(recovery, 60_000);
+        Assert.Equal(0, feed.Counters.Failed());
+        Assert.False(feed.Producers.IsProducerDown(Harness.Pre));
+        feed.Open(2, MessageInterest.AllMessages);
+        Assert.Single(feed.Snapshots(Harness.Pre));
+        feed.RunWithAlives(TimeSpan.FromSeconds(59));
+        Assert.Single(feed.Snapshots(Harness.Pre));
+        feed.RunWithAlives(TimeSpan.FromSeconds(1));
+        Assert.Equal(2, feed.Snapshots(Harness.Pre).Count);
+    }
+
+    [Fact]
+    public void ALateRateLimitedAnswerHoldsHoweverManyRecoveriesWereGivenUpSince()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        var first = feed.LastSnapshot(Harness.Pre);
+        for (var lost = 0; lost < 20; lost++)
+        {
+            feed.Machine.ConnectionDown();
+            feed.Machine.ConnectionUp();
+        }
+
+        Assert.Equal(21, feed.Snapshots(Harness.Pre).Count);
+        feed.RateLimit(first, 60_000);
+        feed.Machine.ConnectionDown();
+        feed.Machine.ConnectionUp();
+        Assert.Equal(21, feed.Snapshots(Harness.Pre).Count);
+        feed.RunWithAlives(TimeSpan.FromSeconds(60));
+        Assert.Equal(22, feed.Snapshots(Harness.Pre).Count);
+    }
+
+    [Fact]
+    public void AnOrdinaryFailureAfterTheLimitDoesNotShortenIt()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        var first = feed.LastSnapshot(Harness.Pre);
+        feed.Machine.ConnectionDown();
+        feed.Machine.ConnectionUp();
+        var second = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(first.RequestId, second.RequestId);
+
+        feed.RateLimit(first, 60_000);
+        feed.Refuse(second);
+        Assert.Equal(1, feed.Counters.Failed());
+        feed.RunWithAlives(TimeSpan.FromSeconds(59));
+        Assert.Equal(2, feed.Snapshots(Harness.Pre).Count);
+        feed.RunWithAlives(TimeSpan.FromSeconds(1));
+        Assert.Equal(3, feed.Snapshots(Harness.Pre).Count);
+    }
+
+    [Fact]
+    public void TheServersTimeStandsHoweverLateTheAnswerIsHandled()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        var first = feed.LastSnapshot(Harness.Pre);
+        long at = feed.FeedClock.MonoMillis();
+        var answer = new RequestOutcome.RateLimited(429, "answered 429", at + 30_000);
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        feed.Machine.Answered(first.ProducerId, first.RequestId, answer, at);
+        feed.Alive(Harness.Pre);
+
+        feed.RunWithAlives(TimeSpan.FromSeconds(19));
+        Assert.Single(feed.Snapshots(Harness.Pre));
+        feed.RunWithAlives(TimeSpan.FromSeconds(1));
+        Assert.Equal(2, feed.Snapshots(Harness.Pre).Count);
+    }
+
+    [Fact]
     public void ARateLimitedAnswerWithNothingMissingKeepsTheTimeForTheNextGap()
     {
         feed.Open(1, MessageInterest.AllMessages);

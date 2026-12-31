@@ -261,7 +261,7 @@ internal sealed partial class RecoveryActor
 
                     break;
                 case Fact.Answered answered:
-                    _machine.Answered(answered.RequestId, answered.Outcome, answered.At);
+                    _machine.Answered(answered.ProducerId, answered.RequestId, answered.Outcome, answered.At);
                     break;
                 case Fact.ResetDone reset:
                     _machine.ResetDone(reset.Session, reset.Number, reset.Replaced, reset.Ended, reset.QueueEpoch);

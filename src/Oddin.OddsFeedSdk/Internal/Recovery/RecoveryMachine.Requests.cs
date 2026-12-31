@@ -25,54 +25,45 @@ internal sealed partial class RecoveryMachine
 
     // ---- the REST workers and the client
 
-    /// <summary>A request's outcome: accepted when <paramref name="outcome"/> is <see cref="RequestOutcome.Accepted"/>.</summary>
-    internal void Answered(long requestId, RequestOutcome outcome, long at)
+    /// <summary>
+    /// The outcome of a request of the producer: accepted when <paramref name="outcome"/> is
+    /// <see cref="RequestOutcome.Accepted"/>.
+    /// </summary>
+    internal void Answered(long producerId, long requestId, RequestOutcome outcome, long at)
     {
         // later (recovery-7): an event recovery's reply and its answer
-        foreach (Track track in _tracks.Values)
+        if (!_tracks.TryGetValue(producerId, out Track? track))
         {
-            Active? active = track.ActiveRecovery;
-            if (active != null && active.RequestId == requestId)
-            {
-                if (outcome is RequestOutcome.RateLimited limited)
-                {
-                    // before Failed, which returns early when nothing is missing
-                    LimitUntil(track, limited.NotBeforeMono);
-                }
-
-                if (active.Accepted)
-                {
-                    // a snapshot complete came first and said the API took it: the answer changes nothing else
-                    _log.AnsweredAfterSnapshotComplete(requestId);
-                }
-                else if (outcome is RequestOutcome.Accepted)
-                {
-                    Accepted(track, active, at);
-                }
-                else
-                {
-                    // later (recovery-3): nothing asked for again after refused credentials until a call succeeds
-                    // later (recovery-4): the refusal of the start and the rejected starts
-                    Failed(track, active, FailureReason(track, outcome));
-                }
-
-                return;
-            }
+            _log.AnsweredAfterGivenUp(requestId);
+            return;
         }
 
-        if (outcome is RequestOutcome.RateLimited late)
+        if (outcome is RequestOutcome.RateLimited limited)
         {
-            foreach (Track track in _tracks.Values)
-            {
-                if (HasEnded(track, requestId))
-                {
-                    LimitUntil(track, late.NotBeforeMono);
-                    break;
-                }
-            }
+            // whatever became of the request meanwhile, and before Failed, which returns early when nothing is missing
+            LimitUntil(track, limited.NotBeforeMono);
         }
 
-        _log.AnsweredAfterGivenUp(requestId);
+        Active? active = track.ActiveRecovery;
+        if (active == null || active.RequestId != requestId)
+        {
+            _log.AnsweredAfterGivenUp(requestId);
+        }
+        else if (active.Accepted)
+        {
+            // a snapshot complete came first and said the API took it: the answer changes nothing else
+            _log.AnsweredAfterSnapshotComplete(requestId);
+        }
+        else if (outcome is RequestOutcome.Accepted)
+        {
+            Accepted(track, active, at);
+        }
+        else
+        {
+            // later (recovery-3): nothing asked for again after refused credentials until a call succeeds
+            // later (recovery-4): the refusal of the start and the rejected starts
+            Failed(track, active, FailureReason(track, outcome));
+        }
     }
 
     /// <summary>
@@ -350,7 +341,8 @@ internal sealed partial class RecoveryMachine
 
     /// <summary>
     /// The API did not accept the recovery, or it timed out: asked for again after the backoff, or, with
-    /// the cap on failures in a row spent, after the cool-down; the producer stays down meanwhile.
+    /// the cap on failures in a row spent, after the cool-down, in neither case before the time the server
+    /// allows; the producer stays down meanwhile.
     /// </summary>
     private void Failed(Track track, Active active, string reason)
     {

@@ -97,8 +97,8 @@ internal sealed class RecoveryTrace : IOutbox, IRecoveryEvents
         => _machine.SessionAlive(
             session, producer, _clock.GetUtcNow().ToUnixTimeMilliseconds(), _feedClock.Stamp(), true);
 
-    internal void Accept(long requestId)
-        => _machine.Answered(requestId, new RequestOutcome.Accepted(null), _feedClock.MonoMillis());
+    internal void Accept(IOutbox.Call call)
+        => _machine.Answered(call.ProducerId, call.RequestId, new RequestOutcome.Accepted(null), _feedClock.MonoMillis());
 
     internal void SnapshotComplete(int session, long producer, long requestId)
         => _machine.SnapshotComplete(session, producer, requestId);
@@ -173,8 +173,8 @@ internal sealed class RecoveryTrace : IOutbox, IRecoveryEvents
         trace.Step("alive of producer 2", () => trace.Alive(Harness.Live));
         trace.Step("both requests accepted", () =>
         {
-            trace.Accept(trace.LastSnapshot(Harness.Pre).RequestId);
-            trace.Accept(trace.LastSnapshot(Harness.Live).RequestId);
+            trace.Accept(trace.LastSnapshot(Harness.Pre));
+            trace.Accept(trace.LastSnapshot(Harness.Live));
         });
         trace.Step("snapshot complete of producer 1 in session 1", () =>
             trace.SnapshotComplete(1, Harness.Pre, trace.LastSnapshot(Harness.Pre).RequestId));
@@ -202,8 +202,8 @@ internal sealed class RecoveryTrace : IOutbox, IRecoveryEvents
         });
         trace.Step("both requests accepted", () =>
         {
-            trace.Accept(trace.LastSnapshot(Harness.Pre).RequestId);
-            trace.Accept(trace.LastSnapshot(Harness.Live).RequestId);
+            trace.Accept(trace.LastSnapshot(Harness.Pre));
+            trace.Accept(trace.LastSnapshot(Harness.Live));
         });
         var firstLiveRequest = trace.LastSnapshot(Harness.Live).RequestId;
         trace.Step("snapshot complete of producer 1", () =>
@@ -211,7 +211,7 @@ internal sealed class RecoveryTrace : IOutbox, IRecoveryEvents
         trace.Step("four minutes with alives", () => trace.RunWithAlives(240));
         trace.Step("two more minutes with alives", () => trace.RunWithAlives(120));
         trace.Step("the new request accepted", () =>
-            trace.Accept(trace.LastSnapshot(Harness.Live).RequestId));
+            trace.Accept(trace.LastSnapshot(Harness.Live)));
         trace.Step("late snapshot complete of the first request", () =>
             trace.SnapshotComplete(1, Harness.Live, firstLiveRequest));
         trace.Step("snapshot complete of the new request", () =>
@@ -230,8 +230,8 @@ internal sealed class RecoveryTrace : IOutbox, IRecoveryEvents
             trace.Machine.ConnectionUp();
             trace.Alive(Harness.Pre);
             trace.Alive(Harness.Live);
-            trace.Accept(trace.LastSnapshot(Harness.Pre).RequestId);
-            trace.Accept(trace.LastSnapshot(Harness.Live).RequestId);
+            trace.Accept(trace.LastSnapshot(Harness.Pre));
+            trace.Accept(trace.LastSnapshot(Harness.Live));
             trace.SnapshotComplete(1, Harness.Pre, trace.LastSnapshot(Harness.Pre).RequestId);
             trace.SnapshotComplete(1, Harness.Live, trace.LastSnapshot(Harness.Live).RequestId);
         });
@@ -246,8 +246,8 @@ internal sealed class RecoveryTrace : IOutbox, IRecoveryEvents
         });
         trace.Step("both new requests accepted", () =>
         {
-            trace.Accept(trace.LastSnapshot(Harness.Pre).RequestId);
-            trace.Accept(trace.LastSnapshot(Harness.Live).RequestId);
+            trace.Accept(trace.LastSnapshot(Harness.Pre));
+            trace.Accept(trace.LastSnapshot(Harness.Live));
         });
         trace.Step("snapshot complete of producer 1", () =>
             trace.SnapshotComplete(1, Harness.Pre, trace.LastSnapshot(Harness.Pre).RequestId));

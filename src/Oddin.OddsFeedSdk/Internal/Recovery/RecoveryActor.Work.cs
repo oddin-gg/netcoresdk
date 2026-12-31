@@ -120,7 +120,7 @@ internal sealed partial class RecoveryActor
                 RemoveCall(call.RequestId, cancellation);
             }
 
-            _actor.PostEssential(new Fact.Answered(call.RequestId, outcome, at));
+            _actor.PostEssential(new Fact.Answered(call.ProducerId, call.RequestId, outcome, at));
         }
 
         private void RemoveCall(long requestId, CancellationTokenSource cancellation)
