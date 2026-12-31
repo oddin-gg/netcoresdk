@@ -208,3 +208,4 @@ removed | type class fixture_change | moved to Oddin.OddsFeedSdk.AMQP.Messages; 
 removed | type enum Oddin.OddsFeedSdk.AMQP.Messages.eventStatus : System.Int32 | status is an int now, an unknown value must not fail the message
 removed | type enum Oddin.OddsFeedSdk.API.Models.ResponseCode : System.Int32 | ResponseCode is a string now, with the same values
 removed | type enum Oddin.OddsFeedSdk.API.Models.response_code : System.Int32 | response_code is a string now, with the same values
+changed | Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IFixtureChange<T> property abstract System.Int64 StartTime get | Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IFixtureChange<T> property abstract System.Int64 StartTime get [Obsolete] | The feed does not send a start time; the value is always 0. Read the start time from the event.
