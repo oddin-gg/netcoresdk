@@ -1,45 +1,6 @@
 # Public API lines of 1.1.39 that 2.0 does not have yet.
 # When you add a public type or member, delete its lines here.
 # A line whose member exists in 2.0 in another shape belongs in accepted-differences.txt as a changed line.
-Oddin.OddsFeedSdk.AMQP.Enums.BetSettlementCertainty enum-member Confirmed = 2
-Oddin.OddsFeedSdk.AMQP.Enums.BetSettlementCertainty enum-member LiveScouted = 1
-Oddin.OddsFeedSdk.AMQP.Enums.BetSettlementCertainty enum-member Unknown = 0
-Oddin.OddsFeedSdk.AMQP.Enums.EventStatus enum-member Abandoned = 6
-Oddin.OddsFeedSdk.AMQP.Enums.EventStatus enum-member Cancelled = 5
-Oddin.OddsFeedSdk.AMQP.Enums.EventStatus enum-member Delayed = 7
-Oddin.OddsFeedSdk.AMQP.Enums.EventStatus enum-member Ended = 3
-Oddin.OddsFeedSdk.AMQP.Enums.EventStatus enum-member Finished = 4
-Oddin.OddsFeedSdk.AMQP.Enums.EventStatus enum-member Interrupted = 10
-Oddin.OddsFeedSdk.AMQP.Enums.EventStatus enum-member Live = 1
-Oddin.OddsFeedSdk.AMQP.Enums.EventStatus enum-member NotStarted = 0
-Oddin.OddsFeedSdk.AMQP.Enums.EventStatus enum-member Postponed = 9
-Oddin.OddsFeedSdk.AMQP.Enums.EventStatus enum-member Suspended = 2
-Oddin.OddsFeedSdk.AMQP.Enums.EventStatus enum-member Unknown = 8
-Oddin.OddsFeedSdk.AMQP.Enums.FixtureChangeType enum-member CANCELLED = 3
-Oddin.OddsFeedSdk.AMQP.Enums.FixtureChangeType enum-member COVERAGE = 5
-Oddin.OddsFeedSdk.AMQP.Enums.FixtureChangeType enum-member DATE_TIME = 2
-Oddin.OddsFeedSdk.AMQP.Enums.FixtureChangeType enum-member FORMAT = 4
-Oddin.OddsFeedSdk.AMQP.Enums.FixtureChangeType enum-member NEW = 1
-Oddin.OddsFeedSdk.AMQP.Enums.FixtureChangeType enum-member STREAM_URL = 106
-Oddin.OddsFeedSdk.AMQP.Enums.LiveOddsAvailability enum-member AVAILABLE = 1
-Oddin.OddsFeedSdk.AMQP.Enums.LiveOddsAvailability enum-member NOT_AVAILABLE = 0
-Oddin.OddsFeedSdk.AMQP.Enums.MarketStatus enum-member ACTIVE = 1
-Oddin.OddsFeedSdk.AMQP.Enums.MarketStatus enum-member CANCELLED = -4
-Oddin.OddsFeedSdk.AMQP.Enums.MarketStatus enum-member DEACTIVATED = 0
-Oddin.OddsFeedSdk.AMQP.Enums.MarketStatus enum-member HANDED_OVER = -2
-Oddin.OddsFeedSdk.AMQP.Enums.MarketStatus enum-member INACTIVE = 0
-Oddin.OddsFeedSdk.AMQP.Enums.MarketStatus enum-member SETTLED = -3
-Oddin.OddsFeedSdk.AMQP.Enums.MarketStatus enum-member SUSPENDED = -1
-Oddin.OddsFeedSdk.AMQP.Enums.OddsDisplayType enum-member American = 1
-Oddin.OddsFeedSdk.AMQP.Enums.OddsDisplayType enum-member Decimal = 0
-Oddin.OddsFeedSdk.AMQP.Enums.OutcomeResult enum-member Lost = 0
-Oddin.OddsFeedSdk.AMQP.Enums.OutcomeResult enum-member UndecidedYet = 2
-Oddin.OddsFeedSdk.AMQP.Enums.OutcomeResult enum-member Won = 1
-Oddin.OddsFeedSdk.AMQP.Enums.OutcomeType enum-member Competitor = 1
-Oddin.OddsFeedSdk.AMQP.Enums.OutcomeType enum-member Player = 0
-Oddin.OddsFeedSdk.AMQP.Enums.VoidFactor enum-member Half = 0
-Oddin.OddsFeedSdk.AMQP.Enums.VoidFactor enum-member One = 1
-Oddin.OddsFeedSdk.AMQP.EventArguments.AliveEventArgs : System.EventArgs
 Oddin.OddsFeedSdk.AMQP.EventArguments.BetCancelEventArgs<T> : System.EventArgs
 Oddin.OddsFeedSdk.AMQP.EventArguments.BetCancelEventArgs<T> method Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IBetCancel<T> GetBetCancel(System.Globalization.CultureInfo culture = null)
 Oddin.OddsFeedSdk.AMQP.EventArguments.BetSettlementEventArgs<T> : System.EventArgs
@@ -50,137 +11,10 @@ Oddin.OddsFeedSdk.AMQP.EventArguments.FixtureChangeEventArgs<T> : System.EventAr
 Oddin.OddsFeedSdk.AMQP.EventArguments.FixtureChangeEventArgs<T> method Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IFixtureChange<T> GetFixtureChange(System.Globalization.CultureInfo culture = null)
 Oddin.OddsFeedSdk.AMQP.EventArguments.OddsChangeEventArgs<T> : System.EventArgs
 Oddin.OddsFeedSdk.AMQP.EventArguments.OddsChangeEventArgs<T> method Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IOddsChange<T> GetOddsChange(System.Globalization.CultureInfo culture = null)
-Oddin.OddsFeedSdk.AMQP.EventArguments.RawMessageEventArgs : System.EventArgs
-Oddin.OddsFeedSdk.AMQP.EventArguments.RawMessageEventArgs ctor (Oddin.OddsFeedSdk.AMQP.Messages.MessageType messageType, Oddin.OddsFeedSdk.Sessions.MessageInterest messageInterest, System.String messageRoutingKey, System.String producer, System.String eventId, System.Byte[] rawMessage)
-Oddin.OddsFeedSdk.AMQP.EventArguments.RawMessageEventArgs method System.String GetRawMessage()
-Oddin.OddsFeedSdk.AMQP.EventArguments.RawMessageEventArgs property Oddin.OddsFeedSdk.AMQP.Messages.MessageType MessageType get
-Oddin.OddsFeedSdk.AMQP.EventArguments.RawMessageEventArgs property Oddin.OddsFeedSdk.Sessions.MessageInterest MessageInterest get
-Oddin.OddsFeedSdk.AMQP.EventArguments.RawMessageEventArgs property System.String EventId get
-Oddin.OddsFeedSdk.AMQP.EventArguments.RawMessageEventArgs property System.String MessageRoutingKey get
-Oddin.OddsFeedSdk.AMQP.EventArguments.RawMessageEventArgs property System.String Producer get
 Oddin.OddsFeedSdk.AMQP.EventArguments.RollbackBetCancelEventArgs<T> : System.EventArgs
 Oddin.OddsFeedSdk.AMQP.EventArguments.RollbackBetCancelEventArgs<T> method Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IRollbackBetCancel<T> GetRollbackBetCancel(System.Globalization.CultureInfo culture = null)
 Oddin.OddsFeedSdk.AMQP.EventArguments.RollbackBetSettlementEventArgs<T> : System.EventArgs
 Oddin.OddsFeedSdk.AMQP.EventArguments.RollbackBetSettlementEventArgs<T> method Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IRollbackBetSettlement<T> GetRollbackBetSettlement(System.Globalization.CultureInfo culture = null)
-Oddin.OddsFeedSdk.AMQP.EventArguments.SimpleMessageEventArgs<T> : System.EventArgs
-Oddin.OddsFeedSdk.AMQP.EventArguments.SimpleMessageEventArgs<T> ctor (T feedMessage, System.Byte[] rawMessage)
-Oddin.OddsFeedSdk.AMQP.EventArguments.SimpleMessageEventArgs<T> property System.Byte[] RawMessage get
-Oddin.OddsFeedSdk.AMQP.EventArguments.SimpleMessageEventArgs<T> property T FeedMessage get
-Oddin.OddsFeedSdk.AMQP.EventArguments.SnapshotCompleteEventArgs : System.EventArgs
-Oddin.OddsFeedSdk.AMQP.EventArguments.UnparsableMessageEventArgs : System.EventArgs
-Oddin.OddsFeedSdk.AMQP.EventArguments.UnparsableMessageEventArgs ctor (Oddin.OddsFeedSdk.AMQP.Messages.MessageType messageType, System.String producer, System.String eventId, System.Byte[] rawMessage)
-Oddin.OddsFeedSdk.AMQP.EventArguments.UnparsableMessageEventArgs method System.String GetRawMessage()
-Oddin.OddsFeedSdk.AMQP.EventArguments.UnparsableMessageEventArgs property Oddin.OddsFeedSdk.AMQP.Messages.MessageType MessageType get
-Oddin.OddsFeedSdk.AMQP.EventArguments.UnparsableMessageEventArgs property System.String EventId get
-Oddin.OddsFeedSdk.AMQP.EventArguments.UnparsableMessageEventArgs property System.String Producer get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IAdditionalProbabilities property abstract System.Nullable<System.Double> HalfLose get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IAdditionalProbabilities property abstract System.Nullable<System.Double> HalfWin get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IAdditionalProbabilities property abstract System.Nullable<System.Double> Lose get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IAdditionalProbabilities property abstract System.Nullable<System.Double> Refund get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IAdditionalProbabilities property abstract System.Nullable<System.Double> Win get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IBetCancel<T> : Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IEventMessage<T>
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IBetCancel<T> : Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarketMessage<Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarketCancel, T>
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IBetCancel<T> : Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMessage
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IBetCancel<T> property abstract Oddin.OddsFeedSdk.Common.URN SupersededBy get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IBetCancel<T> property abstract System.Nullable<System.Int64> EndTime get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IBetCancel<T> property abstract System.Nullable<System.Int64> StartTime get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IBetSettlement<T> : Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IEventMessage<T>
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IBetSettlement<T> : Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarketMessage<Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarketWithSettlement, T>
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IBetSettlement<T> : Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMessage
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IBetSettlement<T> property abstract Oddin.OddsFeedSdk.AMQP.Enums.BetSettlementCertainty Certainty get [Obsolete]
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IBetStop<T> : Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IEventMessage<T>
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IBetStop<T> : Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMessage
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IBetStop<T> property abstract Oddin.OddsFeedSdk.AMQP.Enums.MarketStatus MarketStatus get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IBetStop<T> property abstract System.Collections.Generic.IEnumerable<System.String> Groups get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IEventMessage<T> : Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMessage
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IEventMessage<T> property abstract System.Byte[] RawMessage get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IEventMessage<T> property abstract System.Nullable<System.Int64> RequestId get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IEventMessage<T> property abstract T Event get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IFixtureChange<T> : Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IEventMessage<T>
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IFixtureChange<T> : Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMessage
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IFixtureChange<T> property abstract System.Int64 StartTime get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IFixtureChange<T> property abstract System.Nullable<Oddin.OddsFeedSdk.AMQP.Enums.FixtureChangeType> ChangeType get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IFixtureChange<T> property abstract System.Nullable<System.Int64> NextLiveTime get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarket method abstract System.String GetName(System.Globalization.CultureInfo culture)
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarket property abstract System.Collections.Generic.IEnumerable<System.String> Groups get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarket property abstract System.Collections.Generic.IReadOnlyDictionary<System.String, System.String> Specifiers get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarket property abstract System.Int32 Id get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarket property abstract System.Int32 RefId get [Obsolete]
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarket property abstract System.String ExtendedSpecifiers get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarketCancel : Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarket
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarketCancel property abstract System.Nullable<System.Int32> VoidReason get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarketCancel property abstract System.Nullable<System.Int32> VoidReasonId get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarketCancel property abstract System.String? VoidReasonParams get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarketMessage<T, T1> : Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IEventMessage<T1>
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarketMessage<T, T1> : Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMessage
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarketMessage<T, T1> property abstract System.Collections.Generic.IEnumerable<T> Markets get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarketMetadata property abstract System.Nullable<System.Int64> NextBetstop get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarketMetadata property virtual System.Nullable<System.DateTime> NextBetstopDate get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarketWithOdds : Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarket
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarketWithOdds property abstract Oddin.OddsFeedSdk.AMQP.Enums.MarketStatus Status get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarketWithOdds property abstract Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarketMetadata MarketMetadata get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarketWithOdds property abstract System.Boolean IsFavorite get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarketWithOdds property abstract System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IOutcomeOdds> OutcomeOdds get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarketWithSettlement : Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarket
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarketWithSettlement : Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarketCancel
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarketWithSettlement property abstract Oddin.OddsFeedSdk.AMQP.Enums.MarketStatus MarketStatus get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarketWithSettlement property abstract System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IOutcomeSettlement> OutcomeSettlements get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMessage property abstract Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMessageTimestamp Timestamps get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMessage property abstract Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer Producer get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMessageTimestamp property abstract System.Int64 Created get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMessageTimestamp property abstract System.Int64 Dispatched get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMessageTimestamp property abstract System.Int64 Received get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMessageTimestamp property abstract System.Int64 Sent get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IOddsChange<T> : Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IEventMessage<T>
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IOddsChange<T> : Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarketMessage<Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarketWithOdds, T>
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IOddsChange<T> : Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMessage
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IOddsChange<T> property abstract System.Nullable<System.Int32> BetStopReason get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IOddsChange<T> property abstract System.Nullable<System.Int32> BettingStatus get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IOutcome method abstract System.String GetName(System.Globalization.CultureInfo culture)
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IOutcome property abstract System.Int64 RefId get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IOutcome property abstract System.String Id get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IOutcomeOdds : Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IOutcome
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IOutcomeOdds : Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IOutcomeProbabilities
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IOutcomeOdds method abstract System.Nullable<System.Double> GetOdds(Oddin.OddsFeedSdk.AMQP.Enums.OddsDisplayType oddsDisplayType = 0)
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IOutcomeProbabilities : Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IOutcome
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IOutcomeProbabilities property abstract System.Nullable<System.Boolean> Active get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IOutcomeProbabilities property abstract System.Nullable<System.Double> Probabilities get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IOutcomeProbabilities property virtual Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IAdditionalProbabilities AdditionalProbabilities get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IOutcomeSettlement : Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IOutcome
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IOutcomeSettlement property abstract Oddin.OddsFeedSdk.AMQP.Enums.OutcomeResult OutcomeResult get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IOutcomeSettlement property abstract System.Nullable<Oddin.OddsFeedSdk.AMQP.Enums.VoidFactor> VoidFactor get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IOutcomeSettlement property abstract System.Nullable<System.Double> DeadHeatFactor get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IRollbackBetCancel<T> : Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IEventMessage<T>
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IRollbackBetCancel<T> : Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarketMessage<Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarket, T>
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IRollbackBetCancel<T> : Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMessage
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IRollbackBetCancel<T> property abstract System.Nullable<System.Int64> EndTime get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IRollbackBetCancel<T> property abstract System.Nullable<System.Int64> StartTime get
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IRollbackBetSettlement<T> : Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IEventMessage<T>
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IRollbackBetSettlement<T> : Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarketMessage<Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarket, T>
-Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IRollbackBetSettlement<T> : Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMessage
-Oddin.OddsFeedSdk.AMQP.Messages.MessageType enum-member ALIVE = 3
-Oddin.OddsFeedSdk.AMQP.Messages.MessageType enum-member BET_CANCEL = 6
-Oddin.OddsFeedSdk.AMQP.Messages.MessageType enum-member BET_SETTLEMENT = 8
-Oddin.OddsFeedSdk.AMQP.Messages.MessageType enum-member BET_STOP = 5
-Oddin.OddsFeedSdk.AMQP.Messages.MessageType enum-member FIXTURE_CHANGE = 4
-Oddin.OddsFeedSdk.AMQP.Messages.MessageType enum-member ODDS_CHANGE = 10
-Oddin.OddsFeedSdk.AMQP.Messages.MessageType enum-member PRODUCER_DOWN = 1
-Oddin.OddsFeedSdk.AMQP.Messages.MessageType enum-member ROLLBACK_BET_CANCEL = 7
-Oddin.OddsFeedSdk.AMQP.Messages.MessageType enum-member ROLLBACK_BET_SETTLEMENT = 9
-Oddin.OddsFeedSdk.AMQP.Messages.MessageType enum-member SNAPSHOT_COMPLETE = 2
-Oddin.OddsFeedSdk.AMQP.Messages.MessageType enum-member UNKNOWN = 0
-Oddin.OddsFeedSdk.AMQP.TopicParsingHelper field const System.Int32 EVENT_ID_SECTION_INDEX = 6
-Oddin.OddsFeedSdk.AMQP.TopicParsingHelper field const System.Int32 LIVE_SECTION_INDEX = 2
-Oddin.OddsFeedSdk.AMQP.TopicParsingHelper field const System.Int32 MESSAGE_TYPE_SECTION_INDEX = 3
-Oddin.OddsFeedSdk.AMQP.TopicParsingHelper field const System.Int32 PRE_SECTION_INDEX = 1
-Oddin.OddsFeedSdk.AMQP.TopicParsingHelper field const System.Int32 SPORT_SECTION_INDEX = 4
-Oddin.OddsFeedSdk.AMQP.TopicParsingHelper field const System.Int32 TOTAL_SECTIONS_COUNT = 8
-Oddin.OddsFeedSdk.AMQP.TopicParsingHelper field const System.String LIVE_PRODUCER_STRING = "live"
-Oddin.OddsFeedSdk.AMQP.TopicParsingHelper field const System.String PRE_PRODUCER_STRING = "pre"
-Oddin.OddsFeedSdk.AMQP.TopicParsingHelper method static Oddin.OddsFeedSdk.AMQP.Messages.MessageType GetMessageType(System.String topic)
-Oddin.OddsFeedSdk.AMQP.TopicParsingHelper method static Oddin.OddsFeedSdk.Common.URN GetSportURN(System.String topic)
-Oddin.OddsFeedSdk.AMQP.TopicParsingHelper method static System.String GetEventId(System.String topic)
-Oddin.OddsFeedSdk.AMQP.TopicParsingHelper method static System.String GetProducer(System.String topic)
 Oddin.OddsFeedSdk.API.Abstractions.IApiClient method abstract Oddin.OddsFeedSdk.API.Entities.Abstractions.IBookmakerDetails GetBookmakerDetails()
 Oddin.OddsFeedSdk.API.Abstractions.IApiClient method abstract System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer> GetProducers()
 Oddin.OddsFeedSdk.API.Abstractions.IApiClient method abstract System.Threading.Tasks.Task<Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatchSummary> GetMatchSummaryAsync(Oddin.OddsFeedSdk.Common.URN sportEventId, System.Globalization.CultureInfo culture = null)
@@ -193,22 +27,6 @@ Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetition property abstract Syste
 Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitionStatus property abstract Oddin.OddsFeedSdk.AMQP.Enums.EventStatus Status get
 Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitionStatus property abstract Oddin.OddsFeedSdk.Common.URN WinnerId get
 Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitionStatus property abstract System.Collections.Generic.IReadOnlyDictionary<System.String, System.Object> Properties get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor method abstract System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.IPlayer> GetPlayers()
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor method abstract System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.ISport> GetSports()
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor method abstract System.String GetAbbreviation(System.Globalization.CultureInfo culture)
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor method abstract System.String GetCountry(System.Globalization.CultureInfo culture)
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor method abstract System.String GetName(System.Globalization.CultureInfo culture)
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor method abstract System.Threading.Tasks.Task<Oddin.OddsFeedSdk.API.Entities.Abstractions.ISport> GetSportAsync() [Obsolete]
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor property abstract Oddin.OddsFeedSdk.Common.URN Id get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor property abstract Oddin.OddsFeedSdk.Common.URN RefId get [Obsolete]
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor property abstract System.Collections.Generic.IReadOnlyDictionary<System.Globalization.CultureInfo, System.String> Abbreviations get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor property abstract System.Collections.Generic.IReadOnlyDictionary<System.Globalization.CultureInfo, System.String> Countries get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor property abstract System.Collections.Generic.IReadOnlyDictionary<System.Globalization.CultureInfo, System.String> Names get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor property abstract System.Nullable<System.Boolean> IsVirtual get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor property abstract System.String CountryCode get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor property abstract System.String IconPath get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor property abstract System.String Underage get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor property virtual System.String ShortName get
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IFixture property abstract Oddin.OddsFeedSdk.Common.URN Id get
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IFixture property abstract System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.ITvChannel> TvChannels get
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IFixture property abstract System.Collections.Generic.IReadOnlyDictionary<System.String, System.String> ExtraInfo get
@@ -288,33 +106,6 @@ Oddin.OddsFeedSdk.API.Entities.Abstractions.IPeriodScore property abstract Syste
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IPeriodScore property abstract System.Nullable<System.Int32> HomeWicketsFallen get
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IPeriodScore property abstract System.Nullable<System.Int32> HomeWonRounds get
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IPeriodScore property abstract System.String Type get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IPlayer method abstract System.String GetFullName(System.Globalization.CultureInfo culture)
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IPlayer method abstract System.String GetName(System.Globalization.CultureInfo culture)
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IPlayer method abstract System.String GetSportID(System.Globalization.CultureInfo culture)
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IPlayer property abstract Oddin.OddsFeedSdk.API.Entities.Abstractions.UnderageStatus Underage get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IPlayer property abstract Oddin.OddsFeedSdk.Common.URN Id get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IPlayer property abstract System.Collections.Generic.IReadOnlyDictionary<System.Globalization.CultureInfo, System.String> FullNames get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IPlayer property abstract System.Collections.Generic.IReadOnlyDictionary<System.Globalization.CultureInfo, System.String> Names get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IPlayer property abstract System.Collections.Generic.IReadOnlyDictionary<System.Globalization.CultureInfo, System.String> SportIDs get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer property abstract Oddin.OddsFeedSdk.API.Entities.Abstractions.IRecoveryInfo RecoveryInfo get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer property abstract System.Boolean IsAvailable get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer property abstract System.Boolean IsDisabled get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer property abstract System.Boolean IsProducerDown get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer property abstract System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.ProducerScope> ProducerScopes get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer property abstract System.Int32 Id get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer property abstract System.Int32 StatefulRecoveryWindowInMinutes get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer property abstract System.Int64 LastMessageTimestamp get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer property abstract System.Int64 LastProcessedMessageGenTimestamp get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer property abstract System.Int64 ProcessingQueDelay get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer property abstract System.Int64 TimestampForRecovery get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer property abstract System.String ApiUrl get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer property abstract System.String Description get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer property abstract System.String Name get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IRecoveryInfo property abstract System.Boolean Successful get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IRecoveryInfo property abstract System.Int64 After get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IRecoveryInfo property abstract System.Int64 RequestId get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IRecoveryInfo property abstract System.Int64 Timestamp get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IRecoveryInfo property abstract System.Nullable<System.Int32> NodeId get
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Boolean> AwayBatting get
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Boolean> ClockRunning get
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Boolean> HomeBatting get
@@ -353,35 +144,12 @@ Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Int32> Time get
 Oddin.OddsFeedSdk.API.Entities.Abstractions.ISpecifier property abstract System.String Name get
 Oddin.OddsFeedSdk.API.Entities.Abstractions.ISpecifier property abstract System.String Type get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ISport : Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportSummary
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ISport property abstract System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.ITournament> Tournaments get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ISport property abstract System.String IconPath get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent method abstract System.Threading.Tasks.Task<Oddin.OddsFeedSdk.API.Entities.Abstractions.ISport> GetSportAsync()
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent method abstract System.Threading.Tasks.Task<Oddin.OddsFeedSdk.Common.URN> GetSportIdAsync()
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent method abstract System.Threading.Tasks.Task<System.Nullable<System.DateTime>> GetScheduledEndTimeAsync()
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent method abstract System.Threading.Tasks.Task<System.Nullable<System.DateTime>> GetScheduledTimeAsync()
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent method abstract System.Threading.Tasks.Task<System.String> GetNameAsync(System.Globalization.CultureInfo culture)
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent property abstract Oddin.OddsFeedSdk.Common.URN Id get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent property abstract Oddin.OddsFeedSdk.Common.URN RefId get [Obsolete]
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportSummary method abstract System.String GetName(System.Globalization.CultureInfo culture)
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportSummary property abstract Oddin.OddsFeedSdk.Common.URN Id get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportSummary property abstract Oddin.OddsFeedSdk.Common.URN RefId get [Obsolete]
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportSummary property abstract System.Collections.Generic.IReadOnlyDictionary<System.Globalization.CultureInfo, System.String> Names get
 Oddin.OddsFeedSdk.API.Entities.Abstractions.ITeamCompetitor : Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor
 Oddin.OddsFeedSdk.API.Entities.Abstractions.ITeamCompetitor property abstract System.String Qualifier get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ITournament : Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ITournament method abstract System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor> GetCompetitors()
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ITournament method abstract System.Nullable<System.DateTime> GetEndDate()
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ITournament method abstract System.Nullable<System.DateTime> GetStartDate()
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ITournament method abstract System.Nullable<System.Int32> RiskTier()
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ITournament property abstract System.String IconPath get
 Oddin.OddsFeedSdk.API.Entities.Abstractions.ITvChannel property abstract System.Globalization.CultureInfo Language get
 Oddin.OddsFeedSdk.API.Entities.Abstractions.ITvChannel property abstract System.Nullable<System.DateTime> StartTime get
 Oddin.OddsFeedSdk.API.Entities.Abstractions.ITvChannel property abstract System.String Name get
 Oddin.OddsFeedSdk.API.Entities.Abstractions.ITvChannel property abstract System.String StreamUrl get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.UnderageStatus enum-member No = 0
-Oddin.OddsFeedSdk.API.Entities.Abstractions.UnderageStatus enum-member Unknown = -1
-Oddin.OddsFeedSdk.API.Entities.Abstractions.UnderageStatus enum-member Yes = 1
 Oddin.OddsFeedSdk.API.Entities.SportFormat method System.Boolean IsClassic()
 Oddin.OddsFeedSdk.API.Entities.SportFormat method System.Boolean IsRace()
 Oddin.OddsFeedSdk.API.Entities.SportFormat method System.Boolean IsUnknown()
@@ -408,13 +176,7 @@ Oddin.OddsFeedSdk.Abstractions.IOddsFeed property abstract Oddin.OddsFeedSdk.Man
 Oddin.OddsFeedSdk.Abstractions.IReplayOddsFeed : Oddin.OddsFeedSdk.Abstractions.IOddsFeed
 Oddin.OddsFeedSdk.Abstractions.IReplayOddsFeed : System.IDisposable
 Oddin.OddsFeedSdk.Abstractions.IReplayOddsFeed property abstract Oddin.OddsFeedSdk.Managers.Abstractions.IReplayManager ReplayManager get
-Oddin.OddsFeedSdk.Common.EnumParsingHelper method static TEnum GetEnumFromInt<TEnum>(System.Int32 value) where TEnum : System.Enum
 Oddin.OddsFeedSdk.Common.MarketDescriptionGroups field const System.String PlayerProps = "player_props"
-Oddin.OddsFeedSdk.Common.Timestamp method static System.DateTime FromEpochTimeMilliseconds(this System.Int64 timestamp)
-Oddin.OddsFeedSdk.Common.Timestamp method static System.Int64 FromMinutes(System.Int32 minutes)
-Oddin.OddsFeedSdk.Common.Timestamp method static System.Int64 FromSeconds(System.Int32 seconds)
-Oddin.OddsFeedSdk.Common.Timestamp method static System.Int64 Now()
-Oddin.OddsFeedSdk.Common.Timestamp method static System.Int64 ToEpochTimeMilliseconds(this System.DateTime dateTime)
 Oddin.OddsFeedSdk.Dispatch.Abstractions.IEntityDispatcher<T> event abstract System.EventHandler<Oddin.OddsFeedSdk.AMQP.EventArguments.BetCancelEventArgs<T>> OnBetCancel
 Oddin.OddsFeedSdk.Dispatch.Abstractions.IEntityDispatcher<T> event abstract System.EventHandler<Oddin.OddsFeedSdk.AMQP.EventArguments.BetSettlementEventArgs<T>> OnBetSettlement
 Oddin.OddsFeedSdk.Dispatch.Abstractions.IEntityDispatcher<T> event abstract System.EventHandler<Oddin.OddsFeedSdk.AMQP.EventArguments.BetStopEventArgs<T>> OnBetStop
@@ -438,14 +200,6 @@ Oddin.OddsFeedSdk.Dispatch.EventArguments.FeedCloseEventArgs : System.EventArgs
 Oddin.OddsFeedSdk.Dispatch.EventArguments.FeedCloseEventArgs method System.String GetReason()
 Oddin.OddsFeedSdk.Dispatch.EventArguments.ProducerStatusChangeEventArgs : System.EventArgs
 Oddin.OddsFeedSdk.Dispatch.EventArguments.ProducerStatusChangeEventArgs method Oddin.OddsFeedSdk.Dispatch.Abstractions.IProducerStatusChange GetProducerStatusChange()
-Oddin.OddsFeedSdk.Exceptions.ItemNotFoundException : Oddin.OddsFeedSdk.Exceptions.SdkException
-Oddin.OddsFeedSdk.Exceptions.ItemNotFoundException : System.Exception
-Oddin.OddsFeedSdk.Exceptions.ItemNotFoundException ctor (System.String id, System.String message)
-Oddin.OddsFeedSdk.Exceptions.ItemNotFoundException ctor (System.String id, System.String message, System.Exception innerException)
-Oddin.OddsFeedSdk.Exceptions.ItemNotFoundException property System.String Id get
-Oddin.OddsFeedSdk.Exceptions.MappingException : Oddin.OddsFeedSdk.Exceptions.SdkException
-Oddin.OddsFeedSdk.Exceptions.MappingException : System.Exception
-Oddin.OddsFeedSdk.Exceptions.MappingException ctor (System.String message, System.Exception innerException)
 Oddin.OddsFeedSdk.Feed : Oddin.OddsFeedSdk.Abstractions.IOddsFeed
 Oddin.OddsFeedSdk.Feed : Oddin.OddsFeedSdk.Dispatch.DispatcherBase
 Oddin.OddsFeedSdk.Feed : System.IDisposable
@@ -537,70 +291,27 @@ Oddin.OddsFeedSdk.Sessions.Abstractions.IOddsFeedSession property abstract Oddin
 Oddin.OddsFeedSdk.Sessions.Abstractions.IOddsFeedSession property abstract System.String Name get
 Oddin.OddsFeedSdk.Sessions.Abstractions.IOddsFeedSessionBuilder method abstract Oddin.OddsFeedSdk.Sessions.Abstractions.ISessionBuilder SetMessageInterest(Oddin.OddsFeedSdk.Sessions.MessageInterest messageInterest)
 Oddin.OddsFeedSdk.Sessions.Abstractions.ISessionBuilder method abstract Oddin.OddsFeedSdk.Sessions.Abstractions.IOddsFeedSession Build()
-type class Oddin.OddsFeedSdk.AMQP.EventArguments.AliveEventArgs
 type class Oddin.OddsFeedSdk.AMQP.EventArguments.BetCancelEventArgs<T> where T : Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent
 type class Oddin.OddsFeedSdk.AMQP.EventArguments.BetSettlementEventArgs<T> where T : Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent
 type class Oddin.OddsFeedSdk.AMQP.EventArguments.BetStopEventArgs<T> where T : Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent
 type class Oddin.OddsFeedSdk.AMQP.EventArguments.FixtureChangeEventArgs<T> where T : Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent
 type class Oddin.OddsFeedSdk.AMQP.EventArguments.OddsChangeEventArgs<T> where T : Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent
-type class Oddin.OddsFeedSdk.AMQP.EventArguments.RawMessageEventArgs
 type class Oddin.OddsFeedSdk.AMQP.EventArguments.RollbackBetCancelEventArgs<T> where T : Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent
 type class Oddin.OddsFeedSdk.AMQP.EventArguments.RollbackBetSettlementEventArgs<T> where T : Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent
-type class Oddin.OddsFeedSdk.AMQP.EventArguments.SimpleMessageEventArgs<T>
-type class Oddin.OddsFeedSdk.AMQP.EventArguments.SnapshotCompleteEventArgs
-type class Oddin.OddsFeedSdk.AMQP.EventArguments.UnparsableMessageEventArgs
 type class Oddin.OddsFeedSdk.API.Entities.SportFormat
 type class Oddin.OddsFeedSdk.Dispatch.EventArguments.ConnectionExceptionEventArgs
 type class Oddin.OddsFeedSdk.Dispatch.EventArguments.EventRecoveryCompletedEventArgs
 type class Oddin.OddsFeedSdk.Dispatch.EventArguments.FeedCloseEventArgs
 type class Oddin.OddsFeedSdk.Dispatch.EventArguments.ProducerStatusChangeEventArgs
-type class Oddin.OddsFeedSdk.Exceptions.ItemNotFoundException
-type class Oddin.OddsFeedSdk.Exceptions.MappingException
 type class Oddin.OddsFeedSdk.Managers.Recovery.RecoveryInfo
 type class Oddin.OddsFeedSdk.ReplayFeed
 type class abstract Oddin.OddsFeedSdk.Dispatch.DispatcherBase
-type class static Oddin.OddsFeedSdk.AMQP.TopicParsingHelper
-type class static Oddin.OddsFeedSdk.Common.EnumParsingHelper
 type class static Oddin.OddsFeedSdk.Common.MarketDescriptionGroups
-type class static Oddin.OddsFeedSdk.Common.Timestamp
-type enum Oddin.OddsFeedSdk.AMQP.Enums.BetSettlementCertainty : System.Int32
-type enum Oddin.OddsFeedSdk.AMQP.Enums.EventStatus : System.Int32
-type enum Oddin.OddsFeedSdk.AMQP.Enums.FixtureChangeType : System.Int32
-type enum Oddin.OddsFeedSdk.AMQP.Enums.LiveOddsAvailability : System.Int32
-type enum Oddin.OddsFeedSdk.AMQP.Enums.MarketStatus : System.Int32
-type enum Oddin.OddsFeedSdk.AMQP.Enums.OddsDisplayType : System.Int32
-type enum Oddin.OddsFeedSdk.AMQP.Enums.OutcomeResult : System.Int32
-type enum Oddin.OddsFeedSdk.AMQP.Enums.OutcomeType : System.Int32
-type enum Oddin.OddsFeedSdk.AMQP.Enums.VoidFactor : System.Int32
-type enum Oddin.OddsFeedSdk.AMQP.Messages.MessageType : System.Int32
-type enum Oddin.OddsFeedSdk.API.Entities.Abstractions.UnderageStatus : System.Int32
 type enum Oddin.OddsFeedSdk.Managers.Recovery.ProducerDownReason : System.Int32
 type enum Oddin.OddsFeedSdk.Managers.Recovery.ProducerUpReason : System.Int32
-type interface Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IAdditionalProbabilities
-type interface Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IBetCancel<out T> where T : Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent
-type interface Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IBetSettlement<out T> where T : Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent
-type interface Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IBetStop<out T> where T : Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent
-type interface Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IEventMessage<out T> where T : Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent
-type interface Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IFixtureChange<out T> where T : Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent
-type interface Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarket
-type interface Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarketCancel
-type interface Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarketMessage<out T, out T1> where T : Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarket where T1 : Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent
-type interface Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarketMetadata
-type interface Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarketWithOdds
-type interface Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarketWithSettlement
-type interface Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMessage
-type interface Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMessageTimestamp
-type interface Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IOddsChange<out T> where T : Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent
-type interface Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IOutcome
-type interface Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IOutcomeOdds
-type interface Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IOutcomeProbabilities
-type interface Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IOutcomeSettlement
-type interface Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IRollbackBetCancel<out T> where T : Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent
-type interface Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IRollbackBetSettlement<out T> where T : Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent
 type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.IBookmakerDetails
 type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetition
 type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitionStatus
-type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor
 type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.IFixture
 type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.IFixtureChange
 type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.IHero
@@ -613,16 +324,9 @@ type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatchSummary
 type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.INamedValue
 type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.IOutcomeDescription
 type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.IPeriodScore
-type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.IPlayer
-type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer
-type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.IRecoveryInfo
 type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard
 type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.ISpecifier
-type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.ISport
-type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent
-type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportSummary
 type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.ITeamCompetitor
-type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.ITournament
 type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.ITvChannel
 type interface Oddin.OddsFeedSdk.Abstractions.IOddsFeed
 type interface Oddin.OddsFeedSdk.Abstractions.IReplayOddsFeed
