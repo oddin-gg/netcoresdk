@@ -69,6 +69,116 @@ public class FullSnapshotRetryPathsTest
 
     private bool Tenth() => (feed.Clock.GetUtcNow() - Harness.StartAt).Ticks / TimeSpan.TicksPerSecond % 10 == 0;
 
+    /// <summary>
+    /// As <see cref="LadderToFullSnapshot"/>, for the prematch producer alone, whose window is <paramref name="windowMinutes"/>: no
+    /// other producer has a recovery to wait for, so the safety net's conditions hold for it.
+    /// </summary>
+    private IOutbox.Call.Snapshot PrematchLadderToFullSnapshot(int windowMinutes, bool lateWhenStale)
+    {
+        // a session's messages three minutes old are stale for the net (two minutes) and, with the usual maximum
+        // inactivity of twenty seconds, late: its lane keeps a late start that takes the held starts with it. With ten
+        // minutes they are not late, and what the reset asks for again is what the lane holds alone
+        var settings = lateWhenStale ? Harness.Settings() : Harness.Settings(TimeSpan.FromMinutes(10));
+        feed = new Harness(settings, false, windowMinutes);
+        feed.Open(1, MessageInterest.PrematchMessagesOnly);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+        for (int second = 1; second <= 60; second++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(1));
+            if (Tenth())
+            {
+                feed.Alive(Harness.Pre);
+                feed.SessionAlive(1, Harness.Pre);
+            }
+
+            feed.Machine.Tick();
+        }
+
+        // session 2 opens later and takes no snapshot completes: it owes what the recoveries after it send
+        feed.Open(new SessionInfo(2, MessageInterest.PrematchMessagesOnly, false));
+        int asked = feed.Snapshots(Harness.Pre).Count;
+        feed.Alive(Harness.Pre);
+        for (int i = 0; i < 20 && feed.Snapshots(Harness.Pre).Count == asked; i++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(1));
+            feed.Alive(Harness.Pre);
+        }
+
+        if (feed.Snapshots(Harness.Pre).Count > asked)
+        {
+            feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+        }
+
+        feed.Advance(TimeSpan.FromDays(10));
+        feed.Alive(Harness.Pre);
+        var first = feed.LastSnapshot(Harness.Pre);
+        feed.Refuse(first, 404);
+        var full = ReissuedAfter(first);
+        if (windowMinutes > 0)
+        {
+            Assert.NotNull(full.After);
+            feed.Refuse(full, 404);
+            full = ReissuedAfter(full);
+        }
+
+        Assert.Null(full.After);
+        return full;
+    }
+
+    /// <summary>
+    /// Session 1, silent for the ten days, takes messages on time again: what it may have missed meanwhile is asked
+    /// for, and the recovery completes for it, so that no gap of the producer is open.
+    /// </summary>
+    private void SessionOneOnTime()
+    {
+        int asked = feed.Snapshots(Harness.Pre).Count;
+        for (int second = 1; second <= 300 && feed.Snapshots(Harness.Pre).Count == asked; second++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(1));
+            if (Tenth())
+            {
+                feed.Alive(Harness.Pre);
+                feed.SessionAlive(1, Harness.Pre);
+            }
+
+            feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+            feed.Machine.Tick();
+        }
+
+        Assert.True(feed.Snapshots(Harness.Pre).Count > asked, "asked for what session 1 missed");
+        feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+    }
+
+    /// <summary>
+    /// Session 2 takes messages three minutes old, second by second, with the producer's alives, until the safety net
+    /// asks for a recovery or the session lags: the first of them, in seconds, or -1 for neither.
+    /// </summary>
+    private int StaleUntilTheNetActs()
+    {
+        int before = feed.Snapshots(Harness.Pre).Count;
+        for (int second = 1; second <= 300; second++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(1));
+            if (Tenth())
+            {
+                feed.Alive(Harness.Pre);
+                feed.SessionAlive(1, Harness.Pre);
+            }
+
+            feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+            feed.LiveMessage(2, Harness.Pre, TimeSpan.FromMinutes(3));
+            feed.Machine.Tick();
+            if (feed.Snapshots(Harness.Pre).Count > before || feed.Machine.Lagging(2))
+            {
+                return second;
+            }
+        }
+
+        return -1;
+    }
+
     // ---- invariant 3: a retry that must be a full snapshot stays one
 
     /// <summary>
@@ -739,5 +849,56 @@ public class FullSnapshotRetryPathsTest
         Assert.NotEqual(full.RequestId, next.RequestId);
         // the producer's gap carries the full snapshot's 0: asked for as one
         Assert.Null(next.After);
+    }
+
+    /// <summary>
+    /// The full snapshot completed for session 1; session 2, which takes no snapshot completes, may still hold what it
+    /// sent, and is stale: the safety net resets it, and what the recovery after the reset asks for is the full
+    /// snapshot, not a start from the session's checkpoint, which the API may reject: the steps of a rejected start
+    /// were cleared by the completion, so nothing but what the reset carries over says it was one.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AResetOfASessionThatMayHoldACompletedFullSnapshotAsksForAFullSnapshot(bool lateWhenStale)
+    {
+        var full = PrematchLadderToFullSnapshot(0, lateWhenStale);
+        feed.Complete(full, 1);
+        SessionOneOnTime();
+        Assert.True(StaleUntilTheNetActs() > 0, "the net acts");
+        var preflight = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(full.RequestId, preflight.RequestId);
+        Assert.True(preflight.After == null, "the net's recovery before the reset asks for what the reset will: the full snapshot");
+        feed.Accept(preflight);
+        Assert.True(feed.Resets.SequenceEqual(new List<int> { 2 }), "the reset is made");
+        feed.ResetDone();
+        var again = feed.LastSnapshot(Harness.Pre);
+        Assert.True(again.RequestId != preflight.RequestId, "asked for again after the reset");
+        Assert.True(again.After == null, "what session 2 held of the full snapshot is asked for as a full snapshot");
+    }
+
+    /// <summary>
+    /// As above, for a producer with a window that the session's checkpoint lies beyond: the recovery after the reset is
+    /// a full snapshot, which covers any checkpoint, so the session is reset, not left lagging with a reset that
+    /// would drop what no recovery repeats.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ASessionThatMayHoldACompletedFullSnapshotIsResetNotLaggingBeyondTheWindow(bool lateWhenStale)
+    {
+        var full = PrematchLadderToFullSnapshot(60, lateWhenStale);
+        feed.Complete(full, 1);
+        SessionOneOnTime();
+        Assert.True(StaleUntilTheNetActs() > 0, "the net acts");
+        Assert.True(!feed.Machine.Lagging(2), "a full snapshot covers the checkpoint");
+        var preflight = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(full.RequestId, preflight.RequestId);
+        feed.Accept(preflight);
+        Assert.True(feed.Resets.SequenceEqual(new List<int> { 2 }), "the reset is made");
+        feed.ResetDone();
+        var again = feed.LastSnapshot(Harness.Pre);
+        Assert.True(again.RequestId != preflight.RequestId, "asked for again after the reset");
+        Assert.True(again.After == null, "a full snapshot");
     }
 }

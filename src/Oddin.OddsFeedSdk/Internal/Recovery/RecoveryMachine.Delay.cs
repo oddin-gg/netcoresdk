@@ -78,17 +78,22 @@ internal sealed partial class RecoveryMachine
     /// </summary>
     private void ForgetStaleWindows(Track track)
     {
-        // later (recovery-6): track.DisabledNoticed, first
+        bool first = !track.DisabledNoticed;
+        track.DisabledNoticed = true;
         foreach (SessionState session in _sessions.Values)
         {
             Lane? lane = session.Lanes.GetValueOrDefault(track.Id);
             if (lane != null)
             {
-                // later (recovery-6): lane.Above = false
+                lane.Above = false;
                 lane.Age = UnknownAge;
                 // a sample taken before now, still on its way, would put back what is forgotten
                 lane.ForgottenAt = Mono();
-                // later (recovery-6): if first, stopLaggingIfCaughtUp(session, mono())
+                if (first)
+                {
+                    // no sample of the producer will say it caught up, whether its lane was over the limit or not
+                    StopLaggingIfCaughtUp(session, Mono());
+                }
             }
         }
     }
@@ -106,7 +111,7 @@ internal sealed partial class RecoveryMachine
         {
             lane.Age = UnknownAge;
             lane.SampledAt = Math.Max(lane.SampledAt, taken.Mono);
-            // later (recovery-6): lane.Above = false
+            lane.Above = false;
             return;
         }
 
@@ -127,25 +132,35 @@ internal sealed partial class RecoveryMachine
 
         if (track.ActiveRecovery != null
             || HasGaps(track)
-            // later (recovery-6): || session.Pending != null
-            // later (recovery-6): || session.Underway != 0
+            || session.Pending != null
+            || session.Underway != 0
             || taken.Mono <= PausedUntil(track))
         {
             // a recovery's snapshot ahead of a live message makes it old, on every session
-            // later (recovery-6): lane.Above = false
+            lane.Above = false;
             return;
         }
 
         if (age <= Millis(_settings.StaleLimit))
         {
-            // later (recovery-6): lane.Above = false
+            lane.Above = false;
             lane.JudgedAt = Math.Max(lane.JudgedAt, taken.Mono);
-            // later (recovery-6): stopLaggingIfCaughtUp(session, mono)
+            StopLaggingIfCaughtUp(session, mono);
             return;
         }
 
         lane.JudgedAt = taken.Mono;
-        // later (recovery-6): the stale window: lane.Above, lane.AboveSince, trigger(session, track, age, mono)
+        if (!lane.Above || lane.AboveSince <= PausedUntil(track))
+        {
+            // a window that began before the recovery ended, or before the offset was fresh again, does not count that
+            // time
+            lane.Above = true;
+            lane.AboveSince = taken.Mono;
+        }
+        else if (taken.Mono - lane.AboveSince >= Millis(_settings.StaleWindow))
+        {
+            Trigger(session, track, age, mono);
+        }
     }
 
     /// <summary>
@@ -432,7 +447,7 @@ internal sealed partial class RecoveryMachine
         bool alone = open == null || open.OnlyLate;
         long lateFrom = open != null && open.FromLate ? Math.Min(lane.LateFrom, open.LateFrom) : lane.LateFrom;
         // later (recovery-6): netsOwn = open != null && open.PendingReset && open.From <= lane.LateFrom
-        Gap gap = OpenGap(track, open, lane.LateFrom);
+        Gap gap = OpenGap(track, open, lane.LateFrom, false);
         RepeatInto(gap, lane);
         gap.FromLate = true;
         gap.LateFrom = lateFrom;
@@ -478,8 +493,7 @@ internal sealed partial class RecoveryMachine
 
     /// <summary>Whether the session has a bound queue: not lost, not being replaced by a reset.</summary>
     private static bool Bound(SessionState session)
-        // later (recovery-6): && session.Underway == 0
-        => !session.Lost;
+        => !session.Lost && session.Underway == 0;
 
     /// <summary>
     /// Whether a lane of the producer keeps where it was late from: a late start, or a genuine one folded into a gap

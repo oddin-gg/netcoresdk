@@ -12,7 +12,7 @@ namespace Oddin.OddsFeedSdk.Tests.Internal.Recovery;
 /// step of the wall clock, forward or back, must neither fire a deadline nor hold one back, and
 /// the monotonic clock moving past a limit, the wall one standing still, must fire it.
 /// </summary>
-public class RecoveryClockTest
+public partial class RecoveryClockTest
 {
     private static readonly TimeSpan LateBy = TimeSpan.FromSeconds(25);
 

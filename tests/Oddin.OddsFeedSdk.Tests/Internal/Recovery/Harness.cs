@@ -72,6 +72,9 @@ internal sealed class Harness
     /// <summary>The reasons of the safety net's failed requests, in order: which check cancelled a reset.</summary>
     internal readonly List<string> FailureReasons = new();
 
+    /// <summary>The age each reset made was reported with, millis.</summary>
+    internal readonly List<long> ResetAges = new();
+
     /// <summary>How long the net waits before it resets again, millis, as each of those cancels left it.</summary>
     internal readonly List<long> FailureBackoffs = new();
 
@@ -517,9 +520,12 @@ internal sealed class Harness
         public int UndeliveredCompletions() => _harness.CompletionsTold - _harness.CompletionsDelivered;
 
         public void SafetyNetReset(int session, long producerId, long ageMillis)
-            => _harness.Events.Add(string.Create(
+        {
+            _harness.Events.Add(string.Create(
                 CultureInfo.InvariantCulture,
                 $"session {session} reset for producer {producerId}"));
+            _harness.ResetAges.Add(ageMillis);
+        }
 
         public void SafetyNetRequestFailed(int session, long producerId, string reason)
         {

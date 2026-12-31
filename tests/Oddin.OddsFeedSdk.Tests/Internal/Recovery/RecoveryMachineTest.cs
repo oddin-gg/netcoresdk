@@ -342,6 +342,38 @@ public class RecoveryMachineTest
     }
 
     [Fact]
+    public void AMessageStampedNoPositiveTimeIsNoAgeForTheSafetyNet()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        int asked = feed.Snapshots(Harness.Pre).Count;
+        int changes = feed.StatusesOf(Harness.Pre).Count;
+        // the offset is fresh: read as an age, a stamp of 0 is the whole epoch
+        for (int second = 1; second <= 25; second++)
+        {
+            feed.Clock.Advance(TimeSpan.FromSeconds(1));
+            feed.Machine.Processed(
+                1,
+                Harness.Pre,
+                second % 2 == 0 ? 0 : -(long)TimeSpan.FromHours(1).TotalMilliseconds,
+                Stamp.Of(feed.Now()),
+                0);
+            if (second % 10 == 0)
+            {
+                feed.Alive(Harness.Pre);
+                feed.Alive(Harness.Live);
+            }
+
+            feed.Machine.Tick();
+        }
+
+        Assert.True(feed.StatusesOf(Harness.Pre).Count == changes, "no delay, no change");
+        Assert.False(feed.Producers.IsProducerDown(Harness.Pre), "not down");
+        Assert.True(feed.Snapshots(Harness.Pre).Count == asked, "nothing asked for");
+    }
+
+    [Fact]
     public void AMessageTakenBeforeAnAliveDoesNotTakeTheLastMessageTimestampBack()
     {
         feed.Open(1, MessageInterest.AllMessages);

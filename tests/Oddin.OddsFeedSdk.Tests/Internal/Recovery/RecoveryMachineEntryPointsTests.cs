@@ -91,13 +91,9 @@ public class RecoveryMachineEntryPointsTests
         ("ConnectionLostAtClose", new[] { typeof(IDictionary<long, long>) }),
         ("UnhandledAtClose", new[] { typeof(IDictionary<long, long>) }),
         ("Close", Type.EmptyTypes),
-        ("ResetDone", new[] { typeof(int), typeof(long), typeof(bool), typeof(long), typeof(long) }),
-        ("ResetDone", new[] { typeof(int), typeof(long), typeof(bool) }),
         ("DiscardedAtClose", new[] { typeof(long), typeof(long) }),
         ("RecoverEvent", new[] { typeof(long), typeof(URN), typeof(bool), typeof(TaskCompletionSource<long?>) }),
-        ("PendingCompletions", Type.EmptyTypes),
-        ("Lagging", new[] { typeof(int) }),
-        ("ResetBackoffLeft", new[] { typeof(int) })
+        ("PendingCompletions", Type.EmptyTypes)
     };
 
     [Fact]

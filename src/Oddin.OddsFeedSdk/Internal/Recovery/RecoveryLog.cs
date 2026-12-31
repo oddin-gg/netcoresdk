@@ -135,6 +135,33 @@ internal sealed partial class RecoveryLog
     [LoggerMessage(EventId = 11, Level = LogLevel.Information, Message = "Producer {ProducerId} up: {Description}")]
     private static partial void LogProducerUp(ILogger logger, long producerId, string description);
 
+    [LoggerMessage(EventId = 24, Level = LogLevel.Warning, Message = "Session {Session} is {Age} ms behind producer {ProducerId}, with the safety net's {Resets} resets spent: it lags")]
+    internal partial void SessionLagging(int session, long age, long producerId, int resets);
+
+    [LoggerMessage(EventId = 25, Level = LogLevel.Warning, Message = "Session {Session} is {Age} ms behind producer {ProducerId}: the safety net asks for recoveries before it resets")]
+    internal partial void SafetyNetAsks(int session, long age, long producerId);
+
+    [LoggerMessage(EventId = 26, Level = LogLevel.Warning, Message = "The safety net did not reset session {Session}: producer {ProducerId} was disabled since the net asked for its recovery")]
+    internal partial void SafetyNetResetNotMadeDisabled(int session, long producerId);
+
+    [LoggerMessage(EventId = 27, Level = LogLevel.Warning, Message = "Session {Session} is {Age} ms behind producer {StaleProducer}, and its messages of producer {ProducerId} reach back beyond the producer's stateful recovery window of {WindowMinutes} minutes: a reset would drop what no recovery repeats, so it lags")]
+    internal partial void SessionLaggingBeyondWindow(int session, long age, long staleProducer, long producerId, long windowMinutes);
+
+    [LoggerMessage(EventId = 28, Level = LogLevel.Warning, Message = "The safety net did not reset session {Session}: {Explanation}")]
+    internal partial void SafetyNetResetNotMade(int session, string explanation);
+
+    [LoggerMessage(EventId = 29, Level = LogLevel.Warning, Message = "The safety net resets session {Session}, {Age} ms behind producer {ProducerId}")]
+    internal partial void SafetyNetResets(int session, long age, long producerId);
+
+    [LoggerMessage(EventId = 30, Level = LogLevel.Warning, Message = "The safety net's reset of session {Session} was not made")]
+    internal partial void SafetyNetResetNotMadeReport(int session);
+
+    [LoggerMessage(EventId = 31, Level = LogLevel.Information, Message = "Session {Session} caught up")]
+    internal partial void SessionCaughtUp(int session);
+
+    [LoggerMessage(EventId = 32, Level = LogLevel.Warning, Message = "The safety net did not reset session {Session}: recovery {RequestId} of producer {ProducerId} failed, {Reason}")]
+    internal partial void SafetyNetResetNotMadeFailure(int session, long requestId, long producerId, string reason);
+
     /// <summary>The causes as Java's <c>EnumSet.toString</c> writes them.</summary>
     private static string CausesText(SortedSet<StatusCause> causes)
     {

@@ -1434,6 +1434,39 @@ public class RecoveryWindowStartTest
     }
 
     /// <summary>
+    /// The safety net's recovery is refused: the net's reset is not made, its gaps close, and nothing is missing, so
+    /// nothing is asked for again, and the refusal is over with the streak.
+    /// </summary>
+    [Fact]
+    public void ARefusalOfARecoveryWhoseGapsClosedWithItsResetIsOver()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        // messages three minutes old, second by second, with the alives, until the net asks for both producers
+        int before = feed.Calls.Count;
+        for (int second = 1; second <= 300 && feed.Calls.Count == before; second++)
+        {
+            feed.Clock.Advance(TimeSpan.FromSeconds(1));
+            if (second % 10 == 0)
+            {
+                feed.Alive(Harness.Pre);
+                feed.Alive(Harness.Live);
+            }
+
+            feed.LiveMessage(1, Harness.Pre, TimeSpan.FromMinutes(3));
+            feed.Machine.Tick();
+        }
+
+        Assert.True(feed.Calls.Count == before + 2, "the net asked for both producers");
+
+        feed.Refuse(feed.Snapshots(Harness.Pre)[^1]);
+
+        Assert.True(feed.Machine.GapFrom(1, Harness.Pre) == -1, "nothing is missing");
+        Assert.False(feed.Machine.Refused(Harness.Pre), "over with the streak");
+    }
+
+    /// <summary>
     /// The API refuses a recovery, the producer then goes silent for longer than the maximum inactivity, and its next
     /// alive re-arms the recovery: the refusal is over with the failures before it.
     /// </summary>

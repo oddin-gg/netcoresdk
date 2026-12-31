@@ -127,6 +127,9 @@ internal sealed partial class RecoveryMachine
     /// <summary>The number of the last request sent: the order requests were sent in.</summary>
     private long _sentSeq;
 
+    /// <summary>The number of the last reset the safety net set out to make.</summary>
+    private long _resetSeq;
+
     /// <summary>
     /// When a check of the credentials was last asked for, on the monotonic clock; 0 before the first.
     /// The actor skips a check while the last one still runs.
@@ -202,7 +205,7 @@ internal sealed partial class RecoveryMachine
                 var lane = new Lane();
                 if (_started)
                 {
-                    Gap gap = OpenGap(null, RecoveryPoint(track));
+                    Gap gap = OpenGap(null, RecoveryPoint(track), false);
                     lane.LaneGap = gap;
                     lane.Checkpoint = gap.From;
                 }
@@ -248,7 +251,7 @@ internal sealed partial class RecoveryMachine
                 // to wait for, the API's answer decides
                 if (active.Seen.IsSupersetOf(active.Awaited) && (active.Accepted || seenAny))
                 {
-                    Complete(track, active, mono);
+                    Complete(track, active, mono, true);
                 }
             }
             else if (active == null)
@@ -285,7 +288,7 @@ internal sealed partial class RecoveryMachine
             foreach (var entry in session.Lanes)
             {
                 Lane lane = entry.Value;
-                Gap gap = OpenGap(null, Seed(TrackOf(entry.Key)));
+                Gap gap = OpenGap(null, Seed(TrackOf(entry.Key)), false);
                 lane.LaneGap = gap;
                 // the start it got - an initial interval counted back from now, say - is where a
                 // later loss starts too, while the session has processed nothing to move it
@@ -354,13 +357,13 @@ internal sealed partial class RecoveryMachine
         {
             if (track.ActiveRecovery != null)
             {
-                GiveUp(track, mono, "its snapshot went with the connection");
+                GiveUp(track, mono, "its snapshot went with the connection", true);
             }
         }
 
         foreach (SessionState session in _sessions.Values)
         {
-            // later (recovery-6): session.Pending = null
+            session.Pending = null;
             // every queue the session had is gone: the newest the machine was told bound is the last of them
             session.DeadQueueEpoch = Math.Max(session.DeadQueueEpoch, session.QueueEpoch);
             foreach (var entry in session.Lanes)
@@ -415,11 +418,34 @@ internal sealed partial class RecoveryMachine
         }
 
         session.DeadQueueEpoch = Math.Max(session.DeadQueueEpoch, queueEpoch);
-        // later (recovery-6): session.Pending = null
+        session.Pending = null;
         session.Lost = true;
         long mono = Mono();
-        // later (recovery-6): cancel another session's reset that asked for a producer this one receives
+        // another session's reset that asked for a producer this one receives: its recovery cannot be asked for
+        // again until this queue is back, and a reset now would drop the backlog meanwhile. A loss, so no backoff
+        foreach (SessionState other in _sessions.Values)
+        {
+            if (other != session && other.Pending != null && SharesEnabledProducer(session, other))
+            {
+                CancelReset(other, mono, false);
+            }
+        }
+
         QueueLost(session, StatusCause.ChannelLost, mono, 0, queueEpoch);
+    }
+
+    /// <summary>Whether both sessions receive a producer that is enabled.</summary>
+    private bool SharesEnabledProducer(SessionState one, SessionState other)
+    {
+        foreach (long producerId in one.Lanes.Keys)
+        {
+            if (other.Lanes.ContainsKey(producerId) && Enabled(TrackOf(producerId)))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>A loss told without the epoch of the queue lost: it changes no epoch.</summary>
@@ -459,10 +485,74 @@ internal sealed partial class RecoveryMachine
     /// <summary>A bind told without the epoch of the queue bound: it changes no epoch.</summary>
     internal void ChannelReopened(int id) => ChannelReopened(id, 0);
 
+    /// <summary>
+    /// The safety net's reset is made: the session's queue lost what it held, as with a lost
+    /// channel. Every recovery still in flight for a producer of the session was asked for before
+    /// the reset, so part of what it sent went with the old queue, whether the session waited for its
+    /// snapshot complete or not: each is given up, and asked for again in this step.
+    ///
+    /// <para>A reset with the transport stays one through a lost connection or channel: replacing the
+    /// channel late can still drop what the new one holds, so its report counts all the same.</para>
+    /// </summary>
+    /// <param name="id">the session whose reset is reported.</param>
+    /// <param name="number">the reset's own number, so a report of no reset underway changes nothing.</param>
+    /// <param name="replaced">whether the channel was replaced; it was not when the transport could not take the reset at all, and then nothing was dropped.</param>
+    /// <param name="ended">the epoch of the queue the reset closed.</param>
+    /// <param name="queueEpoch">the epoch of the queue the session reads now; <paramref name="ended"/> when nothing was replaced.</param>
     internal void ResetDone(int id, long number, bool replaced, long ended, long queueEpoch)
-        => throw new NotImplementedException();
+    {
+        SessionState? session = _sessions.GetValueOrDefault(id);
+        if (session == null || session.Underway == 0 || session.Underway != number)
+        {
+            return;
+        }
 
-    internal void ResetDone(int id, long number, bool replaced) => throw new NotImplementedException();
+        session.Underway = 0;
+        session.QueueEpoch = Math.Max(session.QueueEpoch, queueEpoch);
+        long mono = Mono();
+        if (replaced)
+        {
+            session.DeadQueueEpoch = Math.Max(session.DeadQueueEpoch, ended);
+            // only a reset made counts against the cap and the backoff
+            ResetsWithinCooldown(session, mono);
+            session.Resets.AddLast(mono);
+            session.NextResetAt = mono + Backoff(_settings.FirstResetBackoff, session.Resets.Count);
+            _counters.IncrementResets();
+            _events.SafetyNetReset(id, session.UnderwayProducer, session.UnderwayAge);
+            if (session.Lagging)
+            {
+                session.Lagging = false;
+                _events.Lagging(id, false);
+            }
+
+            QueueLost(session, StatusCause.SafetyNetReset, mono, session.UnderwaySeq, ended);
+        }
+        else
+        {
+            // nothing was dropped, so the recoveries in flight stay, but the snapshot completes ignored
+            // meanwhile are gone; the net waits as long as after the last reset made, and the backoff does
+            // not grow for one not made
+            _log.SafetyNetResetNotMadeReport(id);
+            foreach (Lane lane in session.Lanes.Values)
+            {
+                if (lane.LaneGap != null && session.ResetMarked.Contains(lane.LaneGap))
+                {
+                    // the queue was not replaced: the gap is no gap of this reset, and a producer enabled now is not
+                    // down for it; one an earlier reset left open stays that reset's
+                    lane.LaneGap.AfterReset = false;
+                }
+            }
+
+            session.NextResetAt =
+                mono + Backoff(_settings.FirstResetBackoff, Math.Max(1, ResetsWithinCooldown(session, mono)));
+            NotSeen(session, mono, 0);
+        }
+
+        // later (recovery-7): releaseDeferred()
+    }
+
+    /// <summary>A reset done, told without epochs: it changes none.</summary>
+    internal void ResetDone(int id, long number, bool replaced) => ResetDone(id, number, replaced, 0, 0);
 
     // ---- the time
 
@@ -475,8 +565,13 @@ internal sealed partial class RecoveryMachine
     /// <summary>As above, as of <paramref name="mono"/>: an alive received since is ahead of it, and no silence.</summary>
     internal void Tick(long mono)
     {
-        // later (recovery-6): cancelResetsWaitingForDisabledProducers(mono)
-        // later (recovery-6): stopLaggingIfCaughtUp for every session
+        CancelResetsWaitingForDisabledProducers(mono);
+        foreach (SessionState session in _sessions.Values)
+        {
+            // an offset that went stale, or a producer disabled, may have taken the last lane that was behind
+            StopLaggingIfCaughtUp(session, mono);
+        }
+
         foreach (Track track in _tracks.Values)
         {
             // disabled, or changed by the client with the machine not told so yet, which it is next
@@ -486,7 +581,7 @@ internal sealed partial class RecoveryMachine
                 continue;
             }
 
-            // later (recovery-6): track.disabledNoticed = false
+            track.DisabledNoticed = false;
             if (track.ActiveRecovery == null)
             {
                 // the gaps went away, with a session that closed or a reset given up, while the producer waited out a
@@ -495,22 +590,33 @@ internal sealed partial class RecoveryMachine
                 ClearRejectionsIfNothingMissing(track);
             }
 
-            // later (recovery-6): downWhileResetting(track)
+            DownWhileResetting(track);
             DownWhileDropped(track);
             Active? active = track.ActiveRecovery;
             if (active != null)
             {
                 if (mono - active.IssuedMono > Millis(_settings.MaxRecoveryTime))
                 {
-                    // later (recovery-6): a reset under way gives it up once done
-                    _counters.IncrementTimedOut();
-                    // a recovery clamped to the window would never ask for what lies between its start and the edge
-                    AskedAgainFrom(track, active);
-                    Failed(track, active, "no snapshot complete within " + JavaDuration(_settings.MaxRecoveryTime));
+                    if (Underway(track))
+                    {
+                        // the reset gives it up once done, and what it lost with the queue is no fault of the request
+                        GiveUp(
+                            track,
+                            mono,
+                            "no snapshot complete within " + JavaDuration(_settings.MaxRecoveryTime) + ", a reset under way",
+                            false);
+                    }
+                    else
+                    {
+                        _counters.IncrementTimedOut();
+                        // a recovery clamped to the window would never ask for what lies between its start and the edge
+                        AskedAgainFrom(track, active);
+                        Failed(track, active, "no snapshot complete within " + JavaDuration(_settings.MaxRecoveryTime));
+                    }
                 }
-                else if (mono - active.HeardAt > Millis(_settings.SnapshotCompleteTimeout))
+                else if (mono - active.HeardAt > Millis(_settings.SnapshotCompleteTimeout) && !Underway(track))
                 {
-                    // later (recovery-6): && !underway(track), a reset underway gives it up once done
+                    // a reset underway gives it up once done; else its snapshot complete is lost
                     _counters.IncrementTimedOut();
                     AskedAgainFrom(track, active);
                     Failed(
@@ -538,7 +644,7 @@ internal sealed partial class RecoveryMachine
 
                     OpenProducerGap(track, track.LastAliveMark);
                     // a producer that went silent while a recovery was in flight may have lost it
-                    GiveUp(track, mono, "the producer sent no alive for " + JavaDuration(_settings.MaxInactivity));
+                    GiveUp(track, mono, "the producer sent no alive for " + JavaDuration(_settings.MaxInactivity), false);
                     MarkDown(track, StatusCause.AliveIntervalViolation);
                 }
 
@@ -606,9 +712,22 @@ internal sealed partial class RecoveryMachine
         return false;
     }
 
-    internal bool Lagging(int id) => throw new NotImplementedException();
+    /// <summary>
+    /// Whether the session is lagging: the safety net's resets are spent, or its messages reach back beyond a
+    /// producer's recovery window, which no reset would repair.
+    /// </summary>
+    internal bool Lagging(int id)
+    {
+        SessionState? session = _sessions.GetValueOrDefault(id);
+        return session != null && session.Lagging;
+    }
 
-    internal long ResetBackoffLeft(int id) => throw new NotImplementedException();
+    /// <summary>How long the net still waits before it resets the session, millis: 0 when nothing holds it back.</summary>
+    internal long ResetBackoffLeft(int id)
+    {
+        SessionState? session = _sessions.GetValueOrDefault(id);
+        return session == null ? 0 : Math.Max(0, session.NextResetAt - Mono());
+    }
 
     /// <summary>The request id of the producer's recovery in flight, or 0 for none.</summary>
     internal long InFlightRecovery(long producerId)

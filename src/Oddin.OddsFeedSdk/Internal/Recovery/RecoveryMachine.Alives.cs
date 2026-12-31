@@ -142,7 +142,7 @@ internal sealed partial class RecoveryMachine
                 long disable = UnrecoveredStart(track, PointAt(track, track.RevisableDisable.Value));
                 if (disable < RecoveryStart(track, active))
                 {
-                    track.ProducerGap = OpenGap(track, track.ProducerGap, disable);
+                    track.ProducerGap = OpenGap(track, track.ProducerGap, disable, false);
                 }
             }
         }
@@ -174,7 +174,7 @@ internal sealed partial class RecoveryMachine
                 OpenProducerGap(track, point);
                 // still unsubscribed after the producer took the request: it lost it, restarting say,
                 // and will send neither the snapshot nor its snapshot complete
-                GiveUp(track, mono, "the producer says unsubscribed since it accepted it");
+                GiveUp(track, mono, "the producer says unsubscribed since it accepted it", false);
                 track.AwaitsAlive = true;
             }
             else

@@ -568,6 +568,78 @@ public class RejectedLadderMutantTest
         Assert.Null(third.After);
     }
 
+    /// <summary>
+    /// Mutant "the safety net's check of the window ignores the full snapshot step": a producer with no window whose
+    /// starts the API rejected twice, with a late start holding the missing work (no gap is open, the count stays),
+    /// asks for a full snapshot next, which covers any checkpoint: its session is reset, not left lagging, and the
+    /// recovery of the reset is the full snapshot.
+    /// </summary>
+    [Fact]
+    public void TheSafetyNetResetsASessionWhoseNextRecoveryIsAFullSnapshot()
+    {
+        feed = new Harness(Harness.Settings(), false, 0);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        feed.LiveMessage(1, Harness.Pre, LateBy);
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        LateFor(TimeSpan.FromSeconds(30));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        var first = feed.LastSnapshot(Harness.Pre);
+        feed.Refuse(first, 404);
+        LateFor(TimeSpan.FromSeconds(10));
+        var second = OnTimeUntilAsked(first);
+        Assert.True(second.After == null, "the first rejection: a full snapshot");
+        feed.Refuse(second, 404);
+        // late again: the gap is held in the late start with the rejection kept, and stays so while the lane takes
+        // nothing
+        LateFor(TimeSpan.FromSeconds(10));
+        Assert.NotNull(feed.Machine.LateFrom(1, Harness.Pre));
+        for (int i = 0; i < 30_240; i++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(10));
+            feed.Alive(Harness.Pre);
+            feed.Alive(Harness.Live);
+        }
+
+        Assert.NotNull(feed.Machine.LateFrom(1, Harness.Pre));
+        int before = feed.Snapshots(Harness.Pre).Count;
+        int callsBefore = feed.Calls.Count;
+        for (int tick = 1; tick <= 180 && feed.Resets.Count == 0 && !feed.Machine.Lagging(1); tick++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(1));
+            if (tick % 10 == 0)
+            {
+                feed.Alive(Harness.Pre);
+                feed.Alive(Harness.Live);
+            }
+
+            feed.LiveMessage(1, Harness.Pre, TimeSpan.FromHours(77));
+        }
+
+        Assert.True(!feed.Machine.Lagging(1), "a full snapshot covers any checkpoint");
+        Assert.True(feed.Snapshots(Harness.Pre).Count > before, "the net asked for the recovery");
+        var preflight = feed.LastSnapshot(Harness.Pre);
+        Assert.True(preflight.After == null, "a full snapshot");
+        // the API accepts what the net asked for, and the second check of the window, at the acceptance, holds too
+        foreach (var call in feed.Calls.Skip(callsBefore).ToList())
+        {
+            if (call is IOutbox.Call.Snapshot)
+            {
+                feed.Accept(call);
+            }
+        }
+
+        Assert.Equal(new List<int> { 1 }, feed.Resets);
+        Assert.False(feed.Machine.Lagging(1));
+        feed.ResetDone();
+        var again = feed.LastSnapshot(Harness.Pre);
+        Assert.True(again.RequestId != preflight.RequestId, "asked for again after the reset");
+        Assert.True(again.After == null, "a full snapshot again");
+    }
+
     /// <summary>The lane is on time, alives come, until the producer asks again.</summary>
     private IOutbox.Call.Snapshot OnTimeUntilAsked(IOutbox.Call.Snapshot previous)
     {
