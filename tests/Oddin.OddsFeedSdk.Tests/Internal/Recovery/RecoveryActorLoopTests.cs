@@ -188,6 +188,64 @@ public class RecoveryActorLoopTests
     }
 
     /// <summary>
+    /// The actor stalls in an essential fact while the alives and the sessions keep coming, on time: the tick that
+    /// follows judges the sessions by the samples that waited, so the stall is no processing delay and asks for
+    /// nothing. The alives that wait beside the samples do not keep them from being read before the tick.
+    /// </summary>
+    [Theory]
+    [InlineData(12)]
+    [InlineData(25)]
+    public async Task AStallInAnEssentialFactIsNoProcessingDelay(int seconds)
+    {
+        var clock = new HarnessClock(false);
+        RecoverySettings settings = Harness.Settings() with { Tick = TimeSpan.FromSeconds(1) };
+        await using var harness = new ActorHarness(settings, clock: clock);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        harness.StartUp();
+        await harness.BothUpAsync(session);
+        void OnTime()
+        {
+            long now = harness.Now();
+            session.Processed(Harness.Pre, now, Stamp.Of(now), 0);
+            session.Processed(Harness.Live, now, Stamp.Of(now), 0);
+        }
+
+        OnTime();
+        await harness.Actor.Barrier().OrHang("the first samples");
+        // the last delivery is some seconds old already
+        clock.Advance(TimeSpan.FromSeconds(9));
+        await harness.Actor.Barrier().OrHang("nine seconds on");
+        int told = harness.Told.Causes.Count;
+        int requests = harness.Requests.Count;
+
+        bool stalled = false;
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (!stalled && fact is Fact.Connection)
+            {
+                stalled = true;
+                clock.Advance(TimeSpan.FromSeconds(seconds));
+                long now = harness.Now();
+                harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+                harness.Actor.Alive(Harness.Live, now, Stamp.Of(now), true);
+                OnTime();
+            }
+        };
+        harness.Actor.Up();
+        await harness.Actor.Barrier().OrHang("the stall over");
+        for (int i = 0; i < 3; i++)
+        {
+            clock.Advance(TimeSpan.FromSeconds(2));
+            OnTime();
+            await harness.Actor.Barrier().OrHang("on time after the stall");
+        }
+
+        Assert.True(stalled);
+        Assert.Equal(told, harness.Told.Causes.Count);
+        Assert.Equal(requests, harness.Requests.Count);
+    }
+
+    /// <summary>
     /// An idle actor wakes by itself for the next tick: nothing else wakes it. The real wait is the 10 ms
     /// the actor sleeps; no assertion depends on it.
     /// </summary>
@@ -1093,6 +1151,37 @@ public class RecoveryActorLoopTests
         Assert.Equal(1, waited);
         Assert.True(reply!.IsCompleted, "answered by the time the close completes");
         Assert.Null(await reply);
+    }
+
+    /// <summary>The close comes between the look at the queue and the take: the sample taken is not handled any more.</summary>
+    [Fact]
+    public async Task ASampleTakenAsTheCloseCameIsNotHandled()
+    {
+        await using var harness = new ActorHarness();
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        harness.StartUp();
+        await harness.BothUpAsync(session);
+
+        var facts = new List<Fact>();
+        harness.Actor.BeforeHandle = fact => facts.Add(fact);
+        int waited = -1;
+        harness.Actor.BeforeSamplePoll = () =>
+        {
+            if (waited == -1)
+            {
+                long now = harness.Now();
+                session.Processed(Harness.Pre, now, Stamp.Of(now), 0);
+                waited = harness.Actor.Pending();
+                _ = harness.Actor.Close();
+            }
+        };
+        harness.Actor.Wake();
+        await harness.Actor.Barrier().OrHang("the closing turn");
+        await harness.Actor.Close().OrHang("the close");
+
+        Assert.Equal(1, waited);
+        Assert.Equal(0, harness.Actor.Pending());
+        Assert.Empty(facts.OfType<Fact.Processed>());
     }
 
     /// <summary>

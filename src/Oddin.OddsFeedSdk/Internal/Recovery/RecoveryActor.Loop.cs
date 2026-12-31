@@ -16,25 +16,6 @@ internal sealed partial class RecoveryActor
                 Interlocked.Increment(ref _turns);
                 _signal.Reset();
                 bool worked = DrainEssential();
-                if (_held != null)
-                {
-                    Fact held = _held;
-                    _held = null;
-                    if (_closed)
-                    {
-                        if (held is Fact.RecoverEvent recover && recover.Reply is not null)
-                        {
-                            Answer(recover.Reply, null);
-                        }
-                    }
-                    else
-                    {
-                        Handle(held);
-                    }
-
-                    worked = true;
-                }
-
                 worked |= DrainLesser(_control, _requestsPerTurn, BeforeRequestPoll);
                 worked |= DrainLesser(_samples, _samplesPerTurn, BeforeSamplePoll);
                 long now = _clock.MonoNanos();
@@ -97,25 +78,20 @@ internal sealed partial class RecoveryActor
     }
 
     /// <summary>
-    /// Takes up to <paramref name="most"/> facts of a lesser queue, yielding to the essential facts:
-    /// nothing posted after an essential fact is handled before it, so a sample from a new channel
-    /// cannot move a checkpoint before the loss of the old one is known. The essential queue is looked
-    /// at after a fact is taken, not only before: whoever posted the essential fact and then this one
-    /// put the essential fact in first, so once this one is taken, that one is there to see.
+    /// Takes up to <paramref name="most"/> facts of a lesser queue, each handled after the essential facts there are
+    /// once it is taken: nothing posted after an essential fact is handled before it, so a sample from a new channel
+    /// cannot move a checkpoint before the loss of the old one is known. Whoever posted the essential fact and then
+    /// this one put the essential fact in first, so once this one is taken, that one is there to see. An essential fact
+    /// never ends the turn of the lesser ones: the tick would judge a session late by the samples left waiting.
     /// </summary>
     /// <param name="queue">The queue to take from.</param>
     /// <param name="most">How many to take at most this turn.</param>
-    /// <param name="beforePoll">A test's hook, run between the look at the essential queue and the take.</param>
+    /// <param name="beforePoll">A test's hook, run before the take.</param>
     private bool DrainLesser(Channel<Fact> queue, int most, Action beforePoll)
     {
         bool took = false;
         for (int i = 0; i < most && !_closed; i++)
         {
-            if (EssentialWaiting())
-            {
-                break;
-            }
-
             beforePoll();
             if (!queue.Reader.TryRead(out Fact? fact))
             {
@@ -123,31 +99,21 @@ internal sealed partial class RecoveryActor
             }
 
             took = true;
-            if (_closed)
+            DrainEssential();
+            // one look at the close decides for the fact
+            if (!_closed)
             {
-                if (fact is Fact.RecoverEvent recover && recover.Reply is not null)
-                {
-                    // taken from the queue the close drains: answered here instead
-                    Answer(recover.Reply, null);
-                }
-
-                break;
+                Handle(fact);
             }
-
-            if (EssentialWaiting())
+            else if (fact is Fact.RecoverEvent recover && recover.Reply is not null)
             {
-                // held while the actor yields: handled right after the essential facts it came behind
-                _held = fact;
-                break;
+                // taken from the queue the close drains: answered here instead
+                Answer(recover.Reply, null);
             }
-
-            Handle(fact);
         }
 
         return took;
     }
-
-    private bool EssentialWaiting() => _essential.Reader.TryPeek(out _);
 
     private void WaitForSignal(long now, long nextTick)
     {

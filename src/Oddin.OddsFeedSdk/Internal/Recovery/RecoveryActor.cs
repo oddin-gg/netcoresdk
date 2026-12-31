@@ -160,9 +160,6 @@ internal sealed partial class RecoveryActor
     /// <summary>The facts whose publishing failed, one line each in a thousand; the rest are debug.</summary>
     private long _publishFailures;
 
-    /// <summary>The sample or request the actor has taken off its queue and not handled: held while it yields to the essential facts.</summary>
-    private Fact? _held;
-
     /// <summary>The tasks of the REST calls and of the cancellations, awaited by <see cref="Close"/>.</summary>
     private readonly Lock _tasksLock = new();
 
@@ -189,7 +186,7 @@ internal sealed partial class RecoveryActor
         set => _beforeHandle = value;
     }
 
-    /// <summary>A test's hook, run before each take from the samples, after the look at the essential facts.</summary>
+    /// <summary>A test's hook, run before each take from the samples.</summary>
     internal Action BeforeSamplePoll
     {
         get => _beforeSamplePoll;
@@ -565,7 +562,7 @@ internal sealed partial class RecoveryActor
     }
 
     /// <summary>
-    /// The actor's end: answers the held event recovery and the waiting ones with null, cancels the
+    /// The actor's end: answers the event recoveries that wait with null, cancels the
     /// calls and marks the loop ended, without waiting for anything.
     /// </summary>
     private void Finish()
@@ -573,13 +570,6 @@ internal sealed partial class RecoveryActor
         try
         {
             // later (recovery-8): handle the essential facts and samples that still wait, and close the machine
-            Fact? held = _held;
-            _held = null;
-            if (held is Fact.RecoverEvent heldRecover && heldRecover.Reply is not null)
-            {
-                Answer(heldRecover.Reply, null);
-            }
-
             while (_control.Reader.TryRead(out Fact? waiting))
             {
                 if (waiting is Fact.RecoverEvent recover && recover.Reply is not null)
