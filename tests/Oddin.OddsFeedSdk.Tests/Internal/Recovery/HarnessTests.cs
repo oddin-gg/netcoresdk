@@ -224,23 +224,26 @@ public class HarnessTests
     [Fact]
     public void RefuseMapsEveryStatus()
     {
-        var startRejected = Assert.IsType<RequestOutcome.StartRejected>(Harness.Refusal(404, true));
+        long atMono = 1_234;
+        var startRejected = Assert.IsType<RequestOutcome.StartRejected>(Harness.Refusal(404, true, atMono));
         Assert.Equal(404, startRejected.HttpStatus);
         Assert.Equal("answered 404", startRejected.Message);
 
-        var notRange = Assert.IsType<RequestOutcome.Failed>(Harness.Refusal(404, false));
+        var notRange = Assert.IsType<RequestOutcome.Failed>(Harness.Refusal(404, false, atMono));
         Assert.Equal(404, notRange.HttpStatus);
 
-        var unauthorized = Assert.IsType<RequestOutcome.CredentialsRejected>(Harness.Refusal(401, false));
+        var unauthorized = Assert.IsType<RequestOutcome.CredentialsRejected>(Harness.Refusal(401, false, atMono));
         Assert.Equal(401, unauthorized.HttpStatus);
-        Assert.IsType<RequestOutcome.CredentialsRejected>(Harness.Refusal(401, true));
+        Assert.Equal(atMono, unauthorized.AtMono);
+        Assert.IsType<RequestOutcome.CredentialsRejected>(Harness.Refusal(401, true, atMono));
 
-        var forbidden = Assert.IsType<RequestOutcome.CredentialsRejected>(Harness.Refusal(403, false));
+        var forbidden = Assert.IsType<RequestOutcome.CredentialsRejected>(Harness.Refusal(403, false, atMono));
         Assert.Equal(403, forbidden.HttpStatus);
+        Assert.Equal(atMono, forbidden.AtMono);
 
         foreach (var status in new[] { 200, 400, 408, 429, 500, 503 })
         {
-            var failed = Assert.IsType<RequestOutcome.Failed>(Harness.Refusal(status, false));
+            var failed = Assert.IsType<RequestOutcome.Failed>(Harness.Refusal(status, false, atMono));
             Assert.Equal(status, failed.HttpStatus);
             Assert.Equal($"answered {status}", failed.Message);
         }

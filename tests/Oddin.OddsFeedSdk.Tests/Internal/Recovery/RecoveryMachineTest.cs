@@ -3204,6 +3204,33 @@ public class RecoveryMachineTest
     }
 
     [Fact]
+    public void AProducerThatNeverRecoveredDoesNotReArmItsSpentCapWhenItsOnlySessionCloses()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        long[] pauses = { 5, 10, 20 };
+        foreach (long pause in pauses)
+        {
+            feed.Refuse(feed.LastSnapshot(Harness.Pre));
+            feed.RunWithAlives(TimeSpan.FromSeconds(pause));
+        }
+
+        feed.Refuse(feed.LastSnapshot(Harness.Pre));
+        Assert.Equal(StatusCause.RecoveryFailed, feed.LastStatus(Harness.Pre)!.Cause);
+        Assert.Equal(4, feed.Snapshots(Harness.Pre).Count);
+
+        feed.Close(1);
+        Assert.True(feed.Producers.IsProducerDown(Harness.Pre));
+        feed.Open(2, MessageInterest.AllMessages);
+        feed.RunWithAlives(TimeSpan.FromMinutes(10) - TimeSpan.FromSeconds(1));
+        Assert.Equal(4, feed.Snapshots(Harness.Pre).Count);
+        Assert.True(feed.Producers.IsProducerDown(Harness.Pre));
+        feed.RunWithAlives(TimeSpan.FromSeconds(1));
+        Assert.Equal(5, feed.Snapshots(Harness.Pre).Count);
+    }
+
+    [Fact]
     public void ARecoveryWhoseSnapshotCompleteIsLostIsAskedForAgainAfterItsDeadline()
     {
         feed.Open(1, MessageInterest.PrematchMessagesOnly);
@@ -3299,6 +3326,65 @@ public class RecoveryMachineTest
         Assert.Equal(0, feed.Counters.TimedOut());
         feed.RunWithAlives(TimeSpan.FromSeconds(1));
         Assert.Equal(1, feed.Counters.TimedOut());
+    }
+
+    [Fact]
+    public void AMessageBetweenTheProducersAndTheSdksTimeOfTheRequestPutsOffTheDeadlineOnlyWhenItIsBeforeTheProducers()
+    {
+        // the producer's clock ahead of the SDK's: a message between the SDK's time of the request and
+        // the producer's is before the producer's, and puts the deadline off
+        var ahead = new Harness();
+        ahead.Open(1, MessageInterest.PrematchMessagesOnly);
+        ahead.Start();
+        long t0 = ahead.Now();
+        const long Lead = 60_000;
+        ahead.Machine.Alive(Harness.Pre, t0 + Lead, t0 + Lead, ahead.FeedClock.Stamp(), true);
+        var recovery = ahead.LastSnapshot(Harness.Pre);
+        ahead.Accept(recovery);
+        long between = t0 + (Lead / 2);
+        for (int minute = 1; minute <= 6; minute++)
+        {
+            RunShifted(ahead, TimeSpan.FromMinutes(1), Lead);
+            ahead.Machine.Processed(1, Harness.Pre, between, Stamp.Of(ahead.Now()), 0);
+        }
+
+        Assert.Equal(0, ahead.Counters.TimedOut());
+        RunShifted(ahead, TimeSpan.FromMinutes(5), Lead);
+        Assert.Equal(0, ahead.Counters.TimedOut());
+        RunShifted(ahead, TimeSpan.FromSeconds(1), Lead);
+        Assert.Equal(1, ahead.Counters.TimedOut());
+
+        // the producer's clock behind the SDK's: a message between the producer's time of the request
+        // and the SDK's is after the producer's, and does not
+        var behind = new Harness();
+        behind.Open(1, MessageInterest.PrematchMessagesOnly);
+        behind.Start();
+        t0 = behind.Now();
+        behind.Machine.Alive(Harness.Pre, t0 - Lead, t0 - Lead, behind.FeedClock.Stamp(), true);
+        recovery = behind.LastSnapshot(Harness.Pre);
+        behind.Accept(recovery);
+        between = t0 - (Lead / 2);
+        RunShifted(behind, TimeSpan.FromMinutes(1), -Lead);
+        behind.Machine.Processed(1, Harness.Pre, between, Stamp.Of(behind.Now()), 0);
+        RunShifted(behind, TimeSpan.FromMinutes(4), -Lead);
+        Assert.Equal(0, behind.Counters.TimedOut());
+        RunShifted(behind, TimeSpan.FromSeconds(1), -Lead);
+        Assert.Equal(1, behind.Counters.TimedOut());
+    }
+
+    /// <summary>Seconds of ticking with an alive every ten seconds, the producer's clock <paramref name="shift"/> off the SDK's.</summary>
+    private static void RunShifted(Harness feed, TimeSpan total, long shift)
+    {
+        var seconds = (long)total.TotalSeconds;
+        for (long second = 1; second <= seconds; second++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(1));
+            if (second % 10 == 0)
+            {
+                long now = feed.Now();
+                feed.Machine.Alive(Harness.Pre, now + shift, now + shift, feed.FeedClock.Stamp(), true);
+            }
+        }
     }
 
     [Fact]
@@ -3815,6 +3901,105 @@ public class RecoveryMachineTest
         Assert.Contains(
             feed.Log.Lines,
             line => line == "INFO Recovery of producer 1 re-armed after the cool-down");
+    }
+
+    [Fact]
+    public void AConnectionLostAndRestoredDuringABackoffKeepsTheFailuresAndTheTime()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        feed.Refuse(feed.LastSnapshot(Harness.Pre));
+        Assert.Equal(1, feed.Counters.Failed());
+
+        feed.Machine.ConnectionDown();
+        feed.Machine.ConnectionUp();
+        Assert.Single(feed.Snapshots(Harness.Pre));
+        feed.Advance(TimeSpan.FromMilliseconds(4_999));
+        Assert.Single(feed.Snapshots(Harness.Pre));
+        feed.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.Equal(2, feed.Snapshots(Harness.Pre).Count);
+
+        // the next failure takes the next step of the backoff
+        feed.Refuse(feed.LastSnapshot(Harness.Pre));
+        Assert.Equal(2, feed.Counters.Failed());
+        feed.Advance(TimeSpan.FromMilliseconds(9_999));
+        Assert.Equal(2, feed.Snapshots(Harness.Pre).Count);
+        feed.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.Equal(3, feed.Snapshots(Harness.Pre).Count);
+    }
+
+    [Fact]
+    public void AConnectionLostAndRestoredDuringTheCoolDownKeepsTheTime()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        long[] pauses = { 5, 10, 20 };
+        foreach (long pause in pauses)
+        {
+            feed.Refuse(feed.LastSnapshot(Harness.Pre));
+            feed.RunWithAlives(TimeSpan.FromSeconds(pause));
+        }
+
+        feed.Refuse(feed.LastSnapshot(Harness.Pre));
+        Assert.Equal(StatusCause.RecoveryFailed, feed.LastStatus(Harness.Pre)!.Cause);
+        Assert.Equal(4, feed.Counters.Failed());
+        Assert.Equal(4, feed.Snapshots(Harness.Pre).Count);
+
+        feed.Machine.ConnectionDown();
+        feed.Machine.ConnectionUp();
+        Assert.Equal(4, feed.Snapshots(Harness.Pre).Count);
+        RunShifted(feed, TimeSpan.FromMinutes(10) - TimeSpan.FromSeconds(1), 0);
+        Assert.Equal(4, feed.Snapshots(Harness.Pre).Count);
+        RunShifted(feed, TimeSpan.FromSeconds(1), 0);
+        Assert.Equal(5, feed.Snapshots(Harness.Pre).Count);
+        Assert.Equal(4, feed.Counters.Failed());
+    }
+
+    [Fact]
+    public void TheCoolDownCountsByTheMonotonicClockWithASplitClockAndAStepOfTheWallClock()
+    {
+        var feed = new Harness(Harness.Settings(), true);
+        feed.Open(1, MessageInterest.PrematchMessagesOnly);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        long[] pauses = { 5, 10, 20 };
+        foreach (long pause in pauses)
+        {
+            feed.Refuse(feed.LastSnapshot(Harness.Pre));
+            feed.RunWithAlives(TimeSpan.FromSeconds(pause));
+        }
+
+        feed.Refuse(feed.LastSnapshot(Harness.Pre));
+        Assert.Equal(StatusCause.RecoveryFailed, feed.LastStatus(Harness.Pre)!.Cause);
+        Assert.Equal(4, feed.Snapshots(Harness.Pre).Count);
+
+        feed.StepWall(TimeSpan.FromHours(1));
+        feed.RunWithAlives(TimeSpan.FromMinutes(10) - TimeSpan.FromSeconds(1));
+        Assert.Equal(4, feed.Snapshots(Harness.Pre).Count);
+        feed.RunWithAlives(TimeSpan.FromSeconds(1));
+        Assert.Equal(5, feed.Snapshots(Harness.Pre).Count);
+    }
+
+    [Fact]
+    public void TheDeadlineOfProgressCountsByTheMonotonicClockWithASplitClockAndAStepOfTheWallClock()
+    {
+        var feed = new Harness(Harness.Settings(), true);
+        feed.Open(1, MessageInterest.PrematchMessagesOnly);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        var recovery = feed.LastSnapshot(Harness.Pre);
+        feed.Accept(recovery);
+        feed.RunWithAlives(TimeSpan.FromMinutes(4));
+        feed.Machine.Processed(1, Harness.Pre, feed.Now(), feed.FeedClock.Stamp(), recovery.RequestId);
+        feed.StepWall(TimeSpan.FromHours(1));
+        feed.RunWithAlives(TimeSpan.FromMinutes(4));
+        Assert.Equal(0, feed.Counters.TimedOut());
+        feed.RunWithAlives(TimeSpan.FromMinutes(1));
+        Assert.Equal(0, feed.Counters.TimedOut());
+        feed.RunWithAlives(TimeSpan.FromSeconds(1));
+        Assert.Equal(1, feed.Counters.TimedOut());
     }
 
     // ---- helpers

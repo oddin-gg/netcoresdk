@@ -10,7 +10,7 @@ public class RequestOutcomeTests
     {
         RequestOutcome accepted = new RequestOutcome.Accepted(202);
         RequestOutcome rejected = new RequestOutcome.StartRejected(404, "range");
-        RequestOutcome credentials = new RequestOutcome.CredentialsRejected(401, "denied");
+        RequestOutcome credentials = new RequestOutcome.CredentialsRejected(401, "denied", 7_000);
         RequestOutcome limited = new RequestOutcome.RateLimited(429, "slow down", 5_000);
         RequestOutcome failed = new RequestOutcome.Failed(503, "unavailable");
 
@@ -25,6 +25,7 @@ public class RequestOutcomeTests
         var credentialsRejected = Assert.IsType<RequestOutcome.CredentialsRejected>(credentials);
         Assert.Equal(401, credentialsRejected.HttpStatus);
         Assert.Equal("denied", credentialsRejected.Message);
+        Assert.Equal(7_000, credentialsRejected.AtMono);
 
         var rateLimited = Assert.IsType<RequestOutcome.RateLimited>(limited);
         Assert.Equal(429, rateLimited.HttpStatus);

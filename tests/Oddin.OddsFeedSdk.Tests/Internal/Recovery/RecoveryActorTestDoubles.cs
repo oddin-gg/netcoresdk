@@ -39,10 +39,17 @@ internal sealed class FakeRequests : IRecoveryRequests
     private readonly Channel<RecordedRequest> _calls = Channel.CreateUnbounded<RecordedRequest>();
     private readonly List<RecordedRequest> _passedOver = new();
     private int _count;
+    private long _lastSuccessAt;
 
     internal Func<IOutbox.Call, CancellationToken, Task<RequestOutcome>>? OnSend { get; set; }
 
     internal int Count => Volatile.Read(ref _count);
+
+    public long LastSuccessAt
+    {
+        get => Interlocked.Read(ref _lastSuccessAt);
+        set => Interlocked.Exchange(ref _lastSuccessAt, value);
+    }
 
     public Task<RequestOutcome> SendAsync(IOutbox.Call call, CancellationToken cancellation)
     {

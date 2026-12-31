@@ -13,8 +13,11 @@ internal abstract record RequestOutcome
     /// <summary>The API rejected the request's start as outside its range.</summary>
     internal sealed record StartRejected(int? HttpStatus, string Message) : RequestOutcome;
 
-    /// <summary>The API refused the credentials; no re-issue until a call succeeds.</summary>
-    internal sealed record CredentialsRejected(int? HttpStatus, string Message) : RequestOutcome;
+    /// <summary>
+    /// The API refused the credentials at <paramref name="AtMono"/> on the monotonic clock, as the
+    /// client saw the answer; no re-issue until a call succeeds.
+    /// </summary>
+    internal sealed record CredentialsRejected(int? HttpStatus, string Message, long AtMono) : RequestOutcome;
 
     /// <summary>The API limited the pace; no re-issue before <paramref name="NotBeforeMono"/>.</summary>
     internal sealed record RateLimited(int? HttpStatus, string Message, long NotBeforeMono) : RequestOutcome;

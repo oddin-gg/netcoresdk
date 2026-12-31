@@ -236,9 +236,11 @@ internal sealed partial class RecoveryMachine
     private static long Millis(TimeSpan duration) => duration.Ticks / TimeSpan.TicksPerMillisecond;
 
     /// <summary>A duration as Java's <c>Duration.toString</c> writes it: zeros at the end of the fraction are dropped.</summary>
-    private static string JavaDuration(TimeSpan duration)
+    private static string JavaDuration(TimeSpan duration) => JavaDuration(Millis(duration));
+
+    /// <summary>As above, from a duration in millis.</summary>
+    private static string JavaDuration(long totalMillis)
     {
-        long totalMillis = Millis(duration);
         long seconds = totalMillis / 1000;
         long millis = totalMillis % 1000;
         long hours = seconds / 3600;

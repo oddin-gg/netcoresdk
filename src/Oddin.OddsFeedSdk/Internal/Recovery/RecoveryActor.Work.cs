@@ -17,6 +17,8 @@ internal sealed partial class RecoveryActor
 
         internal Work(RecoveryActor actor) => _actor = actor;
 
+        public long LastSuccessAt => _actor._requests.LastSuccessAt;
+
         public void Request(IOutbox.Call call)
         {
             // remembered before it goes out, so its snapshot complete, which can only come after, is known
