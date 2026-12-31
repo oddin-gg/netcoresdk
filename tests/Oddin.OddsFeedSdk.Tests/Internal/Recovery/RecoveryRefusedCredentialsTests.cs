@@ -350,6 +350,34 @@ public class RecoveryRefusedCredentialsTests
     }
 
     [Fact]
+    public void TheCapSpentByTheFourthRefusalHoldsPastTheCoolDownUntilASuccess()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        long[] pauses = { 5, 10, 20 };
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            feed.Refuse(feed.LastSnapshot(Harness.Pre), 401);
+            feed.LastSuccessAt = feed.FeedClock.MonoMillis() + 1;
+            feed.RunWithAlives(TimeSpan.FromSeconds(pauses[attempt]));
+        }
+
+        feed.Refuse(feed.LastSnapshot(Harness.Pre), 401);
+        Assert.Equal(4, feed.Snapshots(Harness.Pre).Count);
+        Assert.Equal(StatusCause.RecoveryFailed, feed.LastStatus(Harness.Pre)!.Cause);
+
+        feed.RunWithAlives(TimeSpan.FromMinutes(10));
+        Assert.Equal(4, feed.Snapshots(Harness.Pre).Count);
+        feed.RunWithAlives(TimeSpan.FromMinutes(10));
+        Assert.Equal(4, feed.Snapshots(Harness.Pre).Count);
+
+        feed.LastSuccessAt = feed.FeedClock.MonoMillis();
+        feed.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.Equal(5, feed.Snapshots(Harness.Pre).Count);
+    }
+
+    [Fact]
     public void ALateRefusalOfARecoveryGivenUpHoldsAndCountsAsNoFailure()
     {
         feed.Open(1, MessageInterest.AllMessages);
@@ -371,6 +399,91 @@ public class RecoveryRefusedCredentialsTests
         feed.LastSuccessAt = feed.FeedClock.MonoMillis();
         feed.Advance(TimeSpan.FromMilliseconds(1));
         Assert.Equal(2, feed.Snapshots(Harness.Pre).Count);
+    }
+
+    [Fact]
+    public void ALateRefusalHoldsTheNextRequestAfterA503()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        var first = feed.LastSnapshot(Harness.Pre);
+        feed.Machine.ConnectionDown();
+        feed.Machine.ConnectionUp();
+        var second = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(first.RequestId, second.RequestId);
+
+        feed.Refuse(first, 401);
+        feed.Refuse(second);
+
+        var failure = feed.Log.Lines.Single(
+            line => line.Contains(
+                "Recovery " + second.RequestId + " of producer " + Harness.Pre + " failed, ",
+                StringComparison.Ordinal));
+        Assert.Contains("no other request until a call to the API succeeds", failure);
+        Assert.DoesNotContain("asked for again in", failure);
+
+        feed.RunWithAlives(TimeSpan.FromMinutes(10));
+        Assert.Equal(2, feed.Snapshots(Harness.Pre).Count);
+        feed.LastSuccessAt = feed.FeedClock.MonoMillis();
+        feed.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.Equal(3, feed.Snapshots(Harness.Pre).Count);
+    }
+
+    [Fact]
+    public void ALateRefusalHoldsTheNextRequestAfterATimeout()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        var first = feed.LastSnapshot(Harness.Pre);
+        feed.Machine.ConnectionDown();
+        feed.Machine.ConnectionUp();
+        var second = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(first.RequestId, second.RequestId);
+
+        feed.Refuse(first, 401);
+        feed.RunWithAlives(feed.ConfiguredSettings.SnapshotCompleteTimeout + TimeSpan.FromSeconds(1));
+
+        var failure = feed.Log.Lines.Single(
+            line => line.Contains(
+                "Recovery " + second.RequestId + " of producer " + Harness.Pre + " failed, ",
+                StringComparison.Ordinal));
+        Assert.Contains("no other request until a call to the API succeeds", failure);
+        Assert.DoesNotContain("asked for again in", failure);
+        Assert.Equal(2, feed.Snapshots(Harness.Pre).Count);
+
+        feed.RunWithAlives(TimeSpan.FromMinutes(10));
+        Assert.Equal(2, feed.Snapshots(Harness.Pre).Count);
+        feed.LastSuccessAt = feed.FeedClock.MonoMillis();
+        feed.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.Equal(3, feed.Snapshots(Harness.Pre).Count);
+    }
+
+    [Fact]
+    public void ARateLimitedAnswerDuringTheHoldLogsTheServersTimeThenTheHold()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        var first = feed.LastSnapshot(Harness.Pre);
+        feed.Machine.ConnectionDown();
+        feed.Machine.ConnectionUp();
+        var second = feed.LastSnapshot(Harness.Pre);
+
+        feed.Refuse(first, 401);
+        feed.RateLimit(second, 60_000);
+
+        var failure = feed.Log.Lines.Single(
+            line => line.Contains(
+                "Recovery " + second.RequestId + " of producer " + Harness.Pre + " failed, ",
+                StringComparison.Ordinal));
+        Assert.Contains("no other request within 60000 ms", failure);
+        Assert.Contains("no other request until a call to the API succeeds", failure);
+        Assert.True(
+            failure.IndexOf("no other request within", StringComparison.Ordinal)
+            < failure.IndexOf("no other request until a call to the API succeeds", StringComparison.Ordinal));
+        Assert.DoesNotContain("asked for again in", failure);
     }
 
     [Fact]
@@ -750,6 +863,172 @@ public class RecoveryRefusedCredentialsTests
         Assert.StartsWith("WARN ", failures[3]);
         Assert.Contains("the producer stays down for", failures[3]);
         Assert.Contains("no other request until a call to the API succeeds", failures[3]);
+        Assert.Empty(HoldLines(feed));
+    }
+
+    [Fact]
+    public void ASuccessBetweenTwoReadsDoesNotLogBothTheHoldAndATimeToAskAgain()
+    {
+        long refusedAt = 0;
+        long later = 0;
+        var feed = new Harness(inner => new SuccessBetweenReadsOutbox(inner, () => refusedAt - 1, () => later));
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        refusedAt = feed.FeedClock.MonoMillis();
+        later = refusedAt + 1;
+
+        feed.Refuse(feed.LastSnapshot(Harness.Pre), 401);
+
+        var failure = feed.Log.Lines.Single(
+            line => line.Contains(" failed, ", StringComparison.Ordinal));
+        Assert.Contains("no other request until a call to the API succeeds", failure);
+        Assert.DoesNotContain("asked for again in", failure);
+    }
+
+    [Fact]
+    public void ALateRefusalOfARecoveryGivenUpLogsTheHoldOnce()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        var first = feed.LastSnapshot(Harness.Pre);
+        feed.Machine.ConnectionDown();
+
+        feed.Refuse(first, 401);
+
+        Assert.Equal(new[] { HoldLine(first.RequestId) }, HoldLines(feed));
+        Assert.Contains(
+            feed.Log.Lines,
+            line => line.Contains("answered after it was given up", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ALateRefusalAfterASnapshotCompleteLogsTheHoldOnce()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Open(2, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        var recovery = feed.LastSnapshot(Harness.Pre);
+        feed.Machine.SnapshotComplete(1, Harness.Pre, recovery.RequestId);
+
+        feed.Refuse(recovery, 401);
+
+        Assert.Equal(0, feed.Counters.Failed());
+        Assert.Equal(new[] { HoldLine(recovery.RequestId) }, HoldLines(feed));
+        Assert.Contains(
+            feed.Log.Lines,
+            line => line.Contains("answered after a snapshot complete", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ALateRefusalThatFindsNothingMissingLogsTheHoldOnce()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.Machine.ChannelLost(1);
+        feed.Machine.ChannelReopened(1);
+        var recovery = feed.LastSnapshot(Harness.Pre);
+        feed.Close(1);
+
+        feed.Refuse(recovery, 401);
+
+        Assert.Equal(1, feed.Counters.Failed());
+        Assert.Equal(new[] { HoldLine(recovery.RequestId) }, HoldLines(feed));
+    }
+
+    [Fact]
+    public void ALateRefusalOlderThanTheLastSuccessLogsNoHold()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        var first = feed.LastSnapshot(Harness.Pre);
+        feed.Machine.ConnectionDown();
+        feed.LastSuccessAt = feed.FeedClock.MonoMillis() + 1;
+
+        feed.Refuse(first, 401);
+
+        Assert.Empty(HoldLines(feed));
+        Assert.Contains(
+            feed.Log.Lines,
+            line => line.Contains("answered after it was given up", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ALateRefusalThatDoesNotRaiseTheRefusalThatStandsLogsNoHold()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        var first = feed.LastSnapshot(Harness.Pre);
+        long firstRefusedAt = feed.FeedClock.MonoMillis();
+        feed.Refuse(first, 401);
+        feed.LastSuccessAt = firstRefusedAt + 1;
+        feed.RunWithAlives(TimeSpan.FromSeconds(5));
+        var second = feed.LastSnapshot(Harness.Pre);
+        feed.Refuse(second, 401);
+        Assert.Empty(HoldLines(feed));
+
+        feed.Machine.Answered(
+            Harness.Pre,
+            first.RequestId,
+            new RequestOutcome.CredentialsRejected(401, "answered 401", firstRefusedAt),
+            firstRefusedAt);
+
+        Assert.Empty(HoldLines(feed));
+    }
+
+    private static List<string> HoldLines(Harness harness)
+        => harness.Log.Lines
+            .Where(line => line.Contains("The credentials were refused for recovery ", StringComparison.Ordinal))
+            .ToList();
+
+    private static string HoldLine(long requestId)
+        => "DEBUG The credentials were refused for recovery " + requestId + " of producer " + Harness.Pre
+           + ": no other request until a call to the API succeeds";
+
+    /// <summary>An outbox whose last success is one value at the first read and another afterwards.</summary>
+    private sealed class SuccessBetweenReadsOutbox : IOutbox
+    {
+        private readonly IOutbox _inner;
+        private readonly Func<long> _first;
+        private readonly Func<long> _after;
+        private int _reads;
+
+        internal SuccessBetweenReadsOutbox(IOutbox inner, Func<long> first, Func<long> after)
+        {
+            _inner = inner;
+            _first = first;
+            _after = after;
+        }
+
+        public long LastSuccessAt
+        {
+            get
+            {
+                if (Interlocked.Increment(ref _reads) == 1)
+                {
+                    return _first();
+                }
+
+                return _after();
+            }
+        }
+
+        public void Request(IOutbox.Call call) => _inner.Request(call);
+
+        public void CheckCredentials() => _inner.CheckCredentials();
+
+        public void Cancel(long requestId) => _inner.Cancel(requestId);
+
+        public void Reset(int session, long number) => _inner.Reset(session, number);
+
+        public void Reply(TaskCompletionSource<long?> reply, long? requestId) => _inner.Reply(reply, requestId);
+
+        public void Fail(TaskCompletionSource<long?> reply, Exception failure) => _inner.Fail(reply, failure);
     }
 
     // ---- through the actor

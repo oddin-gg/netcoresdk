@@ -38,6 +38,7 @@ internal sealed partial class RecoveryMachine
             return;
         }
 
+        bool raised = false;
         if (outcome is RequestOutcome.RateLimited limited)
         {
             // whatever became of the request meanwhile, and before Failed, which returns early when nothing is missing
@@ -46,10 +47,12 @@ internal sealed partial class RecoveryMachine
         else if (outcome is RequestOutcome.CredentialsRejected rejected)
         {
             // whatever became of the request meanwhile, and before Failed, which returns early when nothing is missing
+            raised = rejected.AtMono > track.RefusedAt;
             track.RefusedAt = Math.Max(track.RefusedAt, rejected.AtMono);
         }
 
         Active? active = track.ActiveRecovery;
+        bool loggedFailure = false;
         if (active == null || active.RequestId != requestId)
         {
             _log.AnsweredAfterGivenUp(requestId);
@@ -66,7 +69,12 @@ internal sealed partial class RecoveryMachine
         else
         {
             // later (recovery-4): the refusal of the start and the rejected starts
-            Failed(track, active, FailureReason(track, outcome));
+            loggedFailure = Failed(track, active, FailureReason(track, outcome));
+        }
+
+        if (raised && !loggedFailure && Refused(track))
+        {
+            _log.CredentialsRefusedHolds(requestId, producerId);
         }
     }
 
@@ -92,10 +100,6 @@ internal sealed partial class RecoveryMachine
                     CultureInfo.InvariantCulture,
                     $", no other request within {track.NotBefore - mono} ms");
             }
-        }
-        else if (Refused(track))
-        {
-            reason += ", no other request until a call to the API succeeds";
         }
 
         return reason;
@@ -354,9 +358,9 @@ internal sealed partial class RecoveryMachine
     /// The API did not accept the recovery, or it timed out: asked for again after the backoff, or, with
     /// the cap on failures in a row spent, after the cool-down, in neither case before the time the server
     /// allows and, while the credentials are refused, not until a call to the API succeeds; the producer
-    /// stays down meanwhile.
+    /// stays down meanwhile. Whether it logged the failure: it does not when nothing is missing.
     /// </summary>
-    private void Failed(Track track, Active active, string reason)
+    private bool Failed(Track track, Active active, string reason)
     {
         // the tick judges by an earlier time, so the backoff counts from now
         long mono = Mono();
@@ -365,6 +369,12 @@ internal sealed partial class RecoveryMachine
             track.Id,
             new RecoveryInfo(active.After, active.IssuedWall, active.RequestId, _settings.NodeId, false));
         _counters.IncrementFailed();
+        bool refused = Refused(track);
+        if (refused)
+        {
+            reason += ", no other request until a call to the API succeeds";
+        }
+
         // later (recovery-6): cancel a reset the safety net waits for, with the reason
         if (!HasGaps(track))
         {
@@ -372,7 +382,7 @@ internal sealed partial class RecoveryMachine
             track.Failures = 0;
             // later (recovery-4): track.refused = false; clear the rejections
             UpIfNothingMissing(track);
-            return;
+            return false;
         }
 
         track.Failures++;
@@ -388,7 +398,7 @@ internal sealed partial class RecoveryMachine
         {
             track.RetryAt = mono + Backoff(_settings.FirstReissueBackoff, track.Failures);
             // the first failure of a streak is a warning; the rest, until a recovery or a cool-down ends it, are debug
-            if (Refused(track))
+            if (refused)
             {
                 // no request goes out until a call succeeds, so no time to say it is asked for again in
                 if (track.Failures == 1)
@@ -414,6 +424,8 @@ internal sealed partial class RecoveryMachine
                 }
             }
         }
+
+        return true;
     }
 
     /// <summary>
