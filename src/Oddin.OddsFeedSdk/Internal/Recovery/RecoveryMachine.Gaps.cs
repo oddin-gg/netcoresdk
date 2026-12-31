@@ -248,6 +248,32 @@ internal sealed partial class RecoveryMachine
     }
 
     /// <summary>
+    /// Whether a lane keeps a late start that a recovery is yet to ask for: one that is genuine, which the lane asks for
+    /// once it is on time (<c>LateAgain</c>). A gap that went back into the late start (<c>LateFound</c>, a reset
+    /// not made, <c>GiveBackLateStart</c>) is no less missing for that.
+    /// </summary>
+    private static bool HasGenuineLateStart(Track track)
+    {
+        // later (recovery-5): a lane's late start and whether it is genuine
+        return false;
+    }
+
+    /// <summary>
+    /// Ends the steps of a rejected start (<see cref="Track.Rejections"/>) when nothing is missing of the producer any more:
+    /// no gap, no lane's late start that is yet to be asked for, and no recovery in flight. Every place that says so
+    /// asks here, so that a gap held in a late start is as missing as one open. The gap of a reset not made yet, which
+    /// <see cref="HasDownGaps"/> leaves out, needs no check of its own: it lives while the recoveries the reset waits for
+    /// are in flight, and every end of one cancels the reset and closes it.
+    /// </summary>
+    private void ClearRejectionsIfNothingMissing(Track track)
+    {
+        if (track.Rejections > 0 && track.ActiveRecovery == null && !HasDownGaps(track) && !HasGenuineLateStart(track))
+        {
+            track.Rejections = 0;
+        }
+    }
+
+    /// <summary>
     /// Where what the lane's queue may still hold begins: at its checkpoint, or earlier where the
     /// completed recoveries began that the session has not been seen to take, until it has passed what
     /// they owe: see <see cref="Lane.OwedMessages"/>. What the resume point starts from.
@@ -483,11 +509,31 @@ internal sealed partial class RecoveryMachine
     /// window of any other gap of the producer (<see cref="EarliestInWindow"/>): the margin is the cost of a gap older than
     /// the window alone, and a gap that began inside it, a lane's or the producer's, keeps its start beside it.
     /// </para>
+    ///
+    /// <para>
+    /// A start the API rejected (<see cref="Track.RejectedUpTo"/>), and any before it, is treated as one before the window:
+    /// whatever holds it, the gap's own start included, the request asks from the edge instead, or from the earliest
+    /// start inside the window past the rejected one, or from a millisecond past the rejected start where that lies
+    /// later still; so does the request of a producer with no stateful window, until the API has rejected a start of it:
+    /// the producer then asks for a full snapshot (<see cref="AsksFullSnapshot"/>), as its window is not known. After a step
+    /// back of the producer's clock the mark can lie past the producer's now: no request then asks from the mark but
+    /// from the producer's now, as the cap wins over the floor and a start past now asks for nothing
+    /// (<see cref="RejectedFloor"/>).
+    /// </para>
+    ///
+    /// <para>
+    /// A producer whose starts the API rejected twice in a row (<see cref="Track.Rejections"/>) asks for a full snapshot,
+    /// and so does a producer with no stateful window after the first rejection: which loses nothing and asks from no
+    /// start the API can reject, as a start a millisecond past the last may be refused as often as not, and the API
+    /// tells no start it takes. A full snapshot the API rejects too is asked again as any failed request is, at the
+    /// pace of the reissues and the cool-down.
+    /// </para>
     /// </summary>
     private long After(Track track, long oldestGap)
     {
         long after = oldestGap;
         long window = Window(track);
+        long rejected = RejectedFloor(track);
         if (after == 0 || AsksFullSnapshot(track))
         {
             // no start but the one a full snapshot is without
@@ -496,21 +542,20 @@ internal sealed partial class RecoveryMachine
 
         if (window <= 0)
         {
-            // later (recovery-4): the floor of a rejected start
-            return Capped(track, after);
+            // no window to count from, but a start the API rejected is no start to ask from either
+            return Math.Max(Capped(track, after), rejected);
         }
 
         long windowStart = WindowClock(track) - window;
         long edge = windowStart + Edge(window);
-        // the earliest start a request may ask from: the window's start
-        // later (recovery-4): or past the last start the API rejected
-        long floor = windowStart;
+        // the earliest start a request may ask from: the window's start, or past the last start the API rejected
+        long floor = Math.Max(windowStart, rejected);
         if (after < floor)
         {
             // no later than the earliest start inside the window of another gap of the producer, or of a recovery that
-            // a gap asks for again: the edge, a moment on, lies past it, and would skip what the API still holds
-            // later (recovery-4): a start the API rejected is no such start, nor is any before it
-            return Math.Min(edge, EarliestInWindow(track, floor));
+            // a gap asks for again: the edge, a moment on, lies past it, and would skip what the API still holds. A
+            // start the API rejected is no such start, nor is any before it: the edge, or what follows it
+            return Math.Min(Math.Max(edge, floor), EarliestInWindow(track, floor));
         }
 
         // a start of the floor or later stays there: the cap is the producer's now, and the floor of a rejected start
@@ -519,8 +564,17 @@ internal sealed partial class RecoveryMachine
     }
 
     /// <summary>
+    /// The start a request of the producer asks from at the earliest because the API rejected one: a millisecond past
+    /// <see cref="Track.RejectedUpTo"/>, but no later than the producer's now, which a step back of its clock may have moved
+    /// before the mark; 0 for no rejection.
+    /// </summary>
+    private long RejectedFloor(Track track)
+        => track.RejectedUpTo > 0 ? Math.Min(Saturated(track.RejectedUpTo, 1), PointNow(track)) : 0;
+
+    /// <summary>
     /// The earliest start at or after <paramref name="floor"/> of the producer's gap and of its lanes' gaps, and of the
-    /// <see cref="Gap.Asked"/> of those; <see cref="long.MaxValue"/> for none. The floor is the window's start.
+    /// <see cref="Gap.Asked"/> of those; <see cref="long.MaxValue"/> for none. The floor is the window's start, or past a start
+    /// the API rejected, which no holder of a start needs cleaning of.
     /// </summary>
     private long EarliestInWindow(Track track, long floor)
     {
@@ -662,16 +716,19 @@ internal sealed partial class RecoveryMachine
         => offset < 0 && now.Wall > long.MaxValue + offset ? long.MaxValue : now.Wall - offset;
 
     /// <summary>
-    /// Whether the next recovery of the producer is a full snapshot: the client's start was refused as
-    /// too old for the producer's stateful recovery window, or a gap of the producer's or of a lane's
-    /// asks again for a recovery that was one (<see cref="Gap.Asked"/>); the producer's own gap takes
-    /// the starts of a recovery that an unsubscribed alive renumbers it under
-    /// (<see cref="AskedAgainFrom"/>).
+    /// Whether the next recovery of the producer is a full snapshot: the API rejected the starts asked from in a row
+    /// (<see cref="Track.Rejections"/>), the client's start was refused as too old for the producer's stateful recovery
+    /// window (<c>FullSnapshotAtStart</c>), or a gap of the producer's or of a lane's asks again for a
+    /// recovery that was one (<see cref="Gap.Asked"/>); the producer's own gap takes the starts of a recovery that an
+    /// unsubscribed alive renumbers it under (<see cref="AskedAgainFrom"/>), and keeps them when that recovery completes.
     /// </summary>
     private bool AsksFullSnapshot(Track track)
     {
-        // later (recovery-4): the rejections of a start in a row
-        if (_producers.FullSnapshotAtStart(track.Id)
+        int rejections = track.Producer.StatefulRecoveryWindowInMinutes <= 0
+            ? RejectionsBeforeFullSnapshotWithoutWindow
+            : RejectionsBeforeFullSnapshot;
+        if (track.Rejections >= rejections
+            || _producers.FullSnapshotAtStart(track.Id)
             || (track.ProducerGap != null && track.ProducerGap.Asked.FullSnapshot()))
         {
             return true;

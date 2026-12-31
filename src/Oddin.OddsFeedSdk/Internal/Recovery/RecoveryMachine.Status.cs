@@ -89,7 +89,7 @@ internal sealed partial class RecoveryMachine
         {
             // nothing is missing: what failed before does not count against what comes next
             Rearm(track);
-            // later (recovery-4): clear the rejections of a start
+            ClearRejectionsIfNothingMissing(track);
             BringUp(track, StatusCause.RecoveryCompleted);
         }
     }

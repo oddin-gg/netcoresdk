@@ -27,7 +27,14 @@ internal sealed partial class RecoveryMachine
 
     /// <summary>
     /// The outcome of a request of the producer: accepted when <paramref name="outcome"/> is
-    /// <see cref="RequestOutcome.Accepted"/>.
+    /// <see cref="RequestOutcome.Accepted"/>. <see cref="RequestOutcome.StartRejected"/> says the API rejected the request
+    /// itself as one that asks from a start outside its range: it answered with a 404 that says so (any other 404 is
+    /// no such answer), and it would not take a request that asks for the same. It counts for a request of a producer
+    /// that asks from a start. An event recovery is answered before the producers' requests are looked at, and a full
+    /// snapshot asks from no start (0), so neither moves the producer's rejected start. A timeout, a 5xx, a failure
+    /// with no answer, a refusal of the access or of the pace, and a 404 that is not the range answer are not
+    /// rejected: the API may have taken the request, or the failure is no fault of the start, and it may clear. The
+    /// machine knows nothing of the transport, so the actor, which reads what the call failed with, tells.
     /// </summary>
     internal void Answered(long producerId, long requestId, RequestOutcome outcome, long at)
     {
@@ -70,7 +77,17 @@ internal sealed partial class RecoveryMachine
         {
             // its start may lie before the API's window by an alive's delay: the reissues read the latest clock
             track.RequestRefused = true;
-            // later (recovery-4): the rejected start, rejectedUpTo and rejections
+            if (outcome is RequestOutcome.StartRejected)
+            {
+                // the API said no to this start: no request of the producer asks from it or from an earlier one
+                track.RejectedUpTo = Math.Max(track.RejectedUpTo, active.After);
+                if (active.After > 0)
+                {
+                    // a full snapshot is asked from no start, so the API cannot have rejected one
+                    track.Rejections++;
+                }
+            }
+
             loggedFailure = Failed(track, active, FailureReason(track, outcome));
         }
 
@@ -343,7 +360,7 @@ internal sealed partial class RecoveryMachine
         // the API took the request, and a snapshot complete came: that says nothing against the next one
         track.Failures = 0;
         track.RequestRefused = false;
-        // later (recovery-4): track.rejections = 0
+        track.Rejections = 0;
         track.RetryAt = 0;
         track.CapSpentAt = 0;
         bool delivered = !active.TookOut;
@@ -420,7 +437,7 @@ internal sealed partial class RecoveryMachine
             // nothing is missing, so nothing is asked for again, and nothing failed in a row
             track.Failures = 0;
             track.RequestRefused = false;
-            // later (recovery-4): clear the rejections
+            ClearRejectionsIfNothingMissing(track);
             UpIfNothingMissing(track);
             return false;
         }
@@ -499,7 +516,10 @@ internal sealed partial class RecoveryMachine
         Remember(track.EndedList, new Ended(active.RequestId, active.Seq));
     }
 
-    /// <summary>Gives the producer's recovery a new run of reissues.</summary>
+    /// <summary>
+    /// Gives the producer's recovery a new run of reissues. <see cref="Track.Rejections"/> stays: a producer that is silent
+    /// or in its cool-down has not been told by the API that the start it asks from is one it takes.
+    /// </summary>
     private static void Rearm(Track track)
     {
         track.Failures = 0;

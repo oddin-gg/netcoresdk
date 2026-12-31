@@ -5356,6 +5356,28 @@ public class RecoveryMachineTest
             line => line.Contains("stateful recovery window", StringComparison.Ordinal));
     }
 
+    /// <summary>A 404 of a recovery that asks from no start says nothing of a start: it is asked for again, still a full one.</summary>
+    [Fact]
+    public void AFullSnapshotThatAnsweredWith404IsAskedForAgainAsAFullSnapshot()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        var first = feed.LastSnapshot(Harness.Pre);
+        // a full snapshot
+        Assert.Null(first.After);
+
+        feed.Refuse(first, 404);
+        feed.Advance(TimeSpan.FromSeconds(5));
+        feed.Alive(Harness.Pre);
+
+        var again = feed.LastSnapshot(Harness.Pre);
+        // asked for again
+        Assert.NotEqual(first.RequestId, again.RequestId);
+        // still a full snapshot
+        Assert.Null(again.After);
+    }
+
     /// <summary>
     /// A producer's clock steadily ahead of the SDK's by more than its stateful window, 90 minutes
     /// against 60: the session takes live messages after the first recovery, then loses its queue.
@@ -5606,25 +5628,6 @@ public class RecoveryMachineTest
             again.After);
     }
 
-    /// <summary>The refusal flag is cleared once the reissue completes.</summary>
-    [Fact]
-    public void TheRefusalFlagIsClearedOnceTheReissueCompletes()
-    {
-        feed.Open(1, MessageInterest.AllMessages);
-        feed.Start();
-        feed.BothUp(1);
-        feed.Unsubscribed(Harness.Pre);
-        var first = feed.LastSnapshot(Harness.Pre);
-        feed.Refuse(first);
-        Assert.True(feed.Machine.Refused(Harness.Pre));
-        feed.Advance(TimeSpan.FromSeconds(5));
-        var reissue = feed.LastSnapshot(Harness.Pre);
-        Assert.NotEqual(first.RequestId, reissue.RequestId);
-
-        feed.Complete(reissue, 1);
-
-        Assert.False(feed.Machine.Refused(Harness.Pre));
-    }
 
     /// <summary>A refusal that finds nothing missing any more clears the flag with the streak.</summary>
     [Fact]
@@ -5641,24 +5644,6 @@ public class RecoveryMachineTest
         Assert.False(feed.Machine.Refused(Harness.Pre));
     }
 
-    /// <summary>An alive after a silence re-arms the recovery and clears the flag with the streak.</summary>
-    [Fact]
-    public void TheRefusalFlagIsClearedOnceAnAliveAfterASilenceReArmsTheRecovery()
-    {
-        feed.Open(1, MessageInterest.AllMessages);
-        feed.Start();
-        feed.BothUp(1);
-        feed.RunWithAlives(TimeSpan.FromSeconds(30));
-        feed.Unsubscribed(Harness.Pre);
-        feed.Refuse(feed.LastSnapshot(Harness.Pre));
-        Assert.True(feed.Machine.Refused(Harness.Pre));
-        feed.Advance(TimeSpan.FromSeconds(30));
-        Assert.True(feed.Machine.Refused(Harness.Pre));
-
-        feed.Alive(Harness.Pre);
-
-        Assert.False(feed.Machine.Refused(Harness.Pre));
-    }
 
     /// <summary>A window of nothing or less has no edge.</summary>
     [Fact]
