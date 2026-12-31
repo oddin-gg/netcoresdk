@@ -877,6 +877,25 @@ public class ApiClientTests
     }
 
     [Fact]
+    public async Task ARequestThatMayNotBeRepeatedIsNotSentAgainWhenItsSuccessBreaksOff()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        api.Respond(RestTestSupport.Route(ReplayClear), new Reply(200, "<accepted/>").CutOffMidBody());
+        using var transport = RestTestSupport.Transport(
+            RestTestSupport.Settings(api.ApiHost, TimeSpan.FromSeconds(5)),
+            new FakeTimeProvider(Start));
+
+        var clear = await transport
+            .CallAsync(HttpMethod.Post, Pool.Data, ReplayClear, false, needsBody: true, CancellationToken.None)
+            .OrHang("the replay clear");
+
+        Assert.False(clear.Succeeded);
+        Assert.Equal(200, clear.Status);
+        Assert.Equal(1, clear.Attempts);
+        Assert.Single(api.Requests(), r => r.Path == RestTestSupport.Route(ReplayClear));
+    }
+
+    [Fact]
     public async Task ABodyThatStallsIsStillJudgedByItsStatus()
     {
         await using var api = await FakeRestServer.StartAsync();

@@ -230,7 +230,7 @@ internal sealed class RestTransport : IDisposable
             {
                 429 => true,
                 0 or (>= 500 and < 600) => idempotent,
-                _ => success && outcome.Failure is not TooLargeException,
+                _ => success && idempotent && outcome.Failure is not TooLargeException,
             };
             if (cancelled && (again || status == 0))
                 return Ended("waiting for the answer");
