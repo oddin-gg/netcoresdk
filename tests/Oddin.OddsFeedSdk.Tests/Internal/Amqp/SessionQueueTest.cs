@@ -1,0 +1,179 @@
+using Oddin.OddsFeedSdk.Internal.Amqp;
+using Oddin.OddsFeedSdk.Internal.Clock;
+using Oddin.OddsFeedSdk.TestFakes;
+using Xunit;
+
+namespace Oddin.OddsFeedSdk.Tests.Internal.Amqp;
+
+/// <summary>What the session queue takes, turns away and refuses.</summary>
+public class SessionQueueTest
+{
+    [Fact]
+    public void ALateDeliveryOfAReplacedChannelIsTurnedAwayAndCounted()
+    {
+        var queue = new SessionQueue(10);
+        Assert.Equal(Offer.Queued, queue.Offer(Delivery(0)));
+        queue.RemoveEpochsBefore(1);
+        Assert.Equal(0, queue.Size);
+
+        Assert.Equal(Offer.Stale, queue.Offer(Delivery(0)));
+        Assert.Equal(0, queue.Size);
+        Assert.Equal(1, queue.Stale);
+        Assert.Equal(0, queue.Overflowed);
+        Assert.Equal(Offer.Queued, queue.Offer(Delivery(1)));
+    }
+
+    [Fact]
+    public void TheDeliveriesAReplacementTakesOutAndTurnsAwayAreEpochDiscards()
+    {
+        var queue = new SessionQueue(10);
+        queue.Offer(Delivery(0));
+        queue.Offer(Delivery(0));
+        queue.Offer(Delivery(1));
+        queue.RemoveEpochsBefore(1);
+        Assert.Equal(2, queue.EpochDiscards);
+        Assert.Equal(1, queue.Size);
+
+        queue.Offer(Delivery(0));
+        Assert.Equal(3, queue.EpochDiscards);
+        queue.Offer(Delivery(1));
+        queue.RemoveEpochsBefore(1);
+        Assert.Equal(3, queue.EpochDiscards);
+    }
+
+    [Fact]
+    public void AClosedQueueDropsWhatItHeldAndTurnsAwayWhatComesLate()
+    {
+        var queue = new SessionQueue(10);
+        queue.Offer(Delivery(0));
+        queue.Offer(Delivery(0));
+        queue.Close();
+        Assert.Equal(0, queue.Size);
+        Assert.Equal(Offer.Closed, queue.Offer(Delivery(0)));
+        Assert.Equal(0, queue.Size);
+        Assert.Equal(0, queue.EpochDiscards);
+        Assert.Equal(0, queue.Overflowed);
+    }
+
+    [Fact]
+    public void AnOlderEpochDoesNotLetOlderDeliveriesBackIn()
+    {
+        var queue = new SessionQueue(10);
+        queue.RemoveEpochsBefore(3);
+        queue.RemoveEpochsBefore(1);
+        Assert.Equal(Offer.Stale, queue.Offer(Delivery(2)));
+        Assert.Equal(Offer.Queued, queue.Offer(Delivery(3)));
+    }
+
+    [Fact]
+    public void AFullQueueRefusesWithoutWaiting()
+    {
+        var queue = new SessionQueue(1);
+        Assert.Equal(Offer.Queued, queue.Offer(Delivery(0)));
+        Assert.Equal(Offer.Full, queue.Offer(Delivery(0)));
+        Assert.Equal(1, queue.Overflowed);
+        Assert.Equal(0, queue.Stale);
+        Assert.True(queue.TryTake(out _));
+        Assert.False(queue.TryTake(out _));
+    }
+
+    /// <summary>I1: the first refusal breaks the epoch; room coming back does not let the epoch in again.</summary>
+    [Fact]
+    public void ABreakRefusesTheRestOfTheEpochEvenWhenRoomComesBack()
+    {
+        var queue = new SessionQueue(1);
+        Assert.Equal(Offer.Queued, queue.Offer(Delivery(0)));
+        Assert.Equal(Offer.Full, queue.Offer(Delivery(0)));
+        Assert.True(queue.TryTake(out _));
+        Assert.Equal(Offer.Broken, queue.Offer(Delivery(0)));
+        Assert.Equal(0, queue.Size);
+        Assert.Equal(1, queue.Overflowed);
+        Assert.Equal(Offer.Queued, queue.Offer(Delivery(1)));
+    }
+
+    [Fact]
+    public void BreakRefusesTheEpochFromTheNextDeliveryOn()
+    {
+        var queue = new SessionQueue(10);
+        queue.Break(0);
+        Assert.Equal(Offer.Broken, queue.Offer(Delivery(0)));
+        Assert.Equal(Offer.Queued, queue.Offer(Delivery(1)));
+    }
+
+    [Fact]
+    public void TheAliveQueueDoesNotBreakAndDropsWhatItCannotHold()
+    {
+        var queue = new SessionQueue(1, maxBytes: 5, breaks: false);
+        Assert.Equal(Offer.Queued, queue.Offer(Delivery(0, size: 3)));
+        Assert.Equal(Offer.Full, queue.Offer(Delivery(0, size: 3)));
+        Assert.Equal(1, queue.Overflowed);
+        Assert.True(queue.TryTake(out _));
+        Assert.Equal(Offer.Queued, queue.Offer(Delivery(0, size: 3)));
+        Assert.Equal(Offer.Full, queue.Offer(Delivery(0, size: 6)));
+        Assert.Equal(2, queue.Overflowed);
+        Assert.Equal(1, queue.Size);
+        queue.Break(0);
+        Assert.True(queue.TryTake(out _));
+        Assert.Equal(Offer.Queued, queue.Offer(Delivery(1, size: 1)));
+    }
+
+    [Fact]
+    public void AByteLimitRefusesADeliveryThatWouldExceedIt()
+    {
+        var queue = new SessionQueue(10, maxBytes: 5);
+        Assert.Equal(Offer.Queued, queue.Offer(Delivery(0, size: 3)));
+        Assert.Equal(Offer.Full, queue.Offer(Delivery(0, size: 3)));
+        Assert.Equal(Offer.Broken, queue.Offer(Delivery(0, size: 1)));
+        Assert.Equal(1, queue.Size);
+    }
+
+    [Fact]
+    public void AByteLimitAdmitsExactlyTheLimitAndRefusesOneMore()
+    {
+        var queue = new SessionQueue(10, maxBytes: 5);
+        Assert.Equal(Offer.Queued, queue.Offer(Delivery(0, size: 3)));
+        Assert.Equal(Offer.Queued, queue.Offer(Delivery(0, size: 2)));
+        Assert.Equal(Offer.Full, queue.Offer(Delivery(0, size: 1)));
+        Assert.Equal(2, queue.Size);
+    }
+
+    [Fact]
+    public void DroppedCountsOnlyWhatAReplacementTookOutAndNotWhatCameLate()
+    {
+        var queue = new SessionQueue(10);
+        queue.Offer(Delivery(0));
+        queue.Offer(Delivery(0));
+        queue.RemoveEpochsBefore(1);
+        Assert.Equal(2, queue.Removed);
+        queue.Offer(Delivery(0));
+        Assert.Equal(2, queue.Removed);
+        Assert.Equal(1, queue.Stale);
+        Assert.Equal(3, queue.EpochDiscards);
+    }
+
+    [Fact]
+    public async Task TakeWaitsForADeliveryAndReturnsNullOnClose()
+    {
+        var queue = new SessionQueue(10);
+        Task<RawDelivery?> waiting = Task.Run(queue.Take);
+        queue.Offer(Delivery(0));
+        RawDelivery? taken = await waiting.OrHang("the taken delivery");
+        Assert.NotNull(taken);
+        Assert.Equal(0, taken!.Epoch);
+
+        Task<RawDelivery?> closing = Task.Run(queue.Take);
+        queue.Close();
+        Assert.Null(await closing.OrHang("the take ended by the close"));
+    }
+
+    private static RawDelivery Delivery(long epoch, int size = 0) =>
+        new(
+            size == 0 ? [] : new byte[size],
+            size,
+            "hi.-.live.alive.-.-.-.-",
+            null,
+            1,
+            epoch,
+            new Stamp(0, 1),
+            null);
+}

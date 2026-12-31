@@ -1,0 +1,1060 @@
+using System.Globalization;
+using Oddin.OddsFeedSdk.Internal.Amqp;
+
+namespace Oddin.OddsFeedSdk.Tests.Internal.Amqp;
+
+internal enum StepOutcome
+{
+    Pass,
+    Fail,
+    ApplyThenFail,
+    AnswerWithoutApply,
+    Hold,
+}
+
+internal enum Loss
+{
+    None,
+    Channel,
+    Consumer,
+    Connection,
+}
+
+/// <summary>What one step of the fake broker does.</summary>
+internal sealed class StepScript
+{
+    internal StepOutcome Outcome { get; init; } = StepOutcome.Pass;
+
+    internal bool HonorCancellation { get; init; } = true;
+
+    internal BrokerException? Error { get; init; }
+
+    internal Loss LossAfter { get; init; } = Loss.None;
+
+    internal static StepScript Pass => new();
+
+    internal static StepScript Fail(BrokerException? error = null) =>
+        new() { Outcome = StepOutcome.Fail, Error = error };
+
+    internal static StepScript ApplyThenFail(BrokerException? error = null) =>
+        new() { Outcome = StepOutcome.ApplyThenFail, Error = error };
+
+    internal static StepScript AnswerWithoutApply => new() { Outcome = StepOutcome.AnswerWithoutApply };
+
+    internal static StepScript Hold(bool honorCancellation = true) =>
+        new() { Outcome = StepOutcome.Hold, HonorCancellation = honorCancellation };
+
+    internal static StepScript Never() => Hold(honorCancellation: false);
+
+    internal StepScript Then(Loss loss) =>
+        new() { Outcome = Outcome, HonorCancellation = HonorCancellation, Error = Error, LossAfter = loss };
+}
+
+internal sealed record FakeStep(string Name, int? Connection, int? Channel, string? Detail);
+
+/// <summary>Marks a step completed when its method returns or throws.</summary>
+internal readonly struct StepScope : IDisposable
+{
+    private readonly FakeBroker _broker;
+    private readonly string _step;
+
+    internal StepScope(FakeBroker broker, string step)
+    {
+        _broker = broker;
+        _step = step;
+    }
+
+    public void Dispose() => _broker.StepCompleted(_step);
+}
+
+/// <summary>
+/// An implementation of the broker port scripted per step: fail, apply and then fail, answer without
+/// applying, hold until released, lose the channel, the consumer or the connection. It records every step
+/// with its connection and channel in order, and counts the connections and channels open at once.
+/// </summary>
+internal sealed class FakeBroker : IBrokerConnector
+{
+    internal const string ConnectStep = "connect";
+    internal const string OpenChannelStep = "open-channel";
+    internal const string DeleteQueueStep = "delete-queue";
+    internal const string DeclareStep = "declare";
+    internal const string BindStep = "bind";
+    internal const string QosStep = "qos";
+    internal const string ConsumeStep = "consume";
+    internal const string AckStep = "ack";
+    internal const string CloseChannelStep = "close-channel";
+    internal const string CloseConnectionStep = "close-connection";
+    internal const string CutStep = "cut";
+
+    private readonly object _gate = new();
+    private readonly Dictionary<string, Queue<StepScript>> _scripts = new(StringComparer.Ordinal);
+    private readonly List<FakeStep> _steps = [];
+    private readonly Dictionary<string, int> _stepCounts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _completedCounts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<(int Count, TaskCompletionSource Signal)>> _stepWaiters =
+        new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<(int Count, TaskCompletionSource Signal)>> _completedWaiters =
+        new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<TaskCompletionSource>> _held = new(StringComparer.Ordinal);
+    private readonly List<FakeBrokerConnection> _connections = [];
+    private readonly List<FakeBrokerChannel> _channels = [];
+    private readonly HashSet<FakeBrokerConnection> _openConnections = [];
+    private readonly HashSet<FakeBrokerChannel> _openChannels = [];
+    private readonly Dictionary<string, FakeBrokerChannel> _queues = new(StringComparer.Ordinal);
+    private int _nextConnectionId;
+    private int _nextChannelId;
+    private int _nextQueueId;
+    private int _maxOpenConnections;
+    private int _maxOpenChannels;
+
+    internal static BrokerException BrokerError(
+        string reason = "the broker refused the step",
+        Failure kind = Failure.Network,
+        int code = 0,
+        bool timedOut = false,
+        bool connectionLost = false,
+        Exception? inner = null) =>
+        new(new BrokerFailure(kind, code, reason, inner), timedOut, connectionLost);
+
+    internal static BrokerException DefaultError() => BrokerError();
+
+    internal CancellationToken ConnectToken { get; private set; }
+
+    internal IReadOnlyList<FakeStep> Steps
+    {
+        get
+        {
+            lock (_gate)
+                return [.. _steps];
+        }
+    }
+
+    internal IReadOnlyList<FakeBrokerConnection> Connections
+    {
+        get
+        {
+            lock (_gate)
+                return [.. _connections];
+        }
+    }
+
+    internal IReadOnlyList<FakeBrokerChannel> Channels
+    {
+        get
+        {
+            lock (_gate)
+                return [.. _channels];
+        }
+    }
+
+    internal int OpenConnections
+    {
+        get
+        {
+            lock (_gate)
+                return _openConnections.Count;
+        }
+    }
+
+    internal int MaxOpenConnections
+    {
+        get
+        {
+            lock (_gate)
+                return _maxOpenConnections;
+        }
+    }
+
+    internal int OpenChannels
+    {
+        get
+        {
+            lock (_gate)
+                return _openChannels.Count;
+        }
+    }
+
+    internal int MaxOpenChannels
+    {
+        get
+        {
+            lock (_gate)
+                return _maxOpenChannels;
+        }
+    }
+
+    internal IReadOnlyList<string> Queues
+    {
+        get
+        {
+            lock (_gate)
+                return [.. _queues.Keys];
+        }
+    }
+
+    internal void Script(string step, params StepScript[] scripts)
+    {
+        lock (_gate)
+        {
+            if (!_scripts.TryGetValue(step, out Queue<StepScript>? queue))
+            {
+                queue = new Queue<StepScript>();
+                _scripts[step] = queue;
+            }
+
+            foreach (StepScript script in scripts)
+                queue.Enqueue(script);
+        }
+    }
+
+    internal int StepCount(string step)
+    {
+        lock (_gate)
+            return _stepCounts.GetValueOrDefault(step);
+    }
+
+    internal int CompletedCount(string step)
+    {
+        lock (_gate)
+            return _completedCounts.GetValueOrDefault(step);
+    }
+
+    internal Task WhenStepCountAsync(string step, int count)
+    {
+        lock (_gate)
+        {
+            if (_stepCounts.GetValueOrDefault(step) >= count)
+                return Task.CompletedTask;
+            var signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (!_stepWaiters.TryGetValue(step, out List<(int Count, TaskCompletionSource Signal)>? waiters))
+            {
+                waiters = [];
+                _stepWaiters[step] = waiters;
+            }
+
+            waiters.Add((count, signal));
+            return signal.Task;
+        }
+    }
+
+    internal Task WhenCompletedCountAsync(string step, int count)
+    {
+        lock (_gate)
+        {
+            if (_completedCounts.GetValueOrDefault(step) >= count)
+                return Task.CompletedTask;
+            var signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (!_completedWaiters.TryGetValue(step, out List<(int Count, TaskCompletionSource Signal)>? waiters))
+            {
+                waiters = [];
+                _completedWaiters[step] = waiters;
+            }
+
+            waiters.Add((count, signal));
+            return signal.Task;
+        }
+    }
+
+    internal void StepCompleted(string step)
+    {
+        lock (_gate)
+        {
+            int count = _completedCounts.GetValueOrDefault(step) + 1;
+            _completedCounts[step] = count;
+            if (_completedWaiters.TryGetValue(step, out List<(int Count, TaskCompletionSource Signal)>? waiters))
+            {
+                for (int i = waiters.Count - 1; i >= 0; i--)
+                {
+                    if (waiters[i].Count <= count)
+                    {
+                        waiters[i].Signal.TrySetResult();
+                        waiters.RemoveAt(i);
+                    }
+                }
+            }
+        }
+    }
+
+    internal void Release(string step)
+    {
+        List<TaskCompletionSource> held;
+        lock (_gate)
+        {
+            if (!_held.TryGetValue(step, out List<TaskCompletionSource>? list) || list.Count == 0)
+                return;
+            held = [.. list];
+            list.Clear();
+        }
+
+        foreach (TaskCompletionSource signal in held)
+            signal.TrySetResult();
+    }
+
+    public async Task<IBrokerConnection> ConnectAsync(
+        string virtualHost,
+        IConnectionListener listener,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(virtualHost);
+        ArgumentNullException.ThrowIfNull(listener);
+        ConnectToken = cancellationToken;
+        cancellationToken.ThrowIfCancellationRequested();
+        int connectionId;
+        lock (_gate)
+            connectionId = ++_nextConnectionId;
+        Record(ConnectStep, connectionId, null, virtualHost);
+        using var scope = new StepScope(this, ConnectStep);
+        StepScript script = NextScript(ConnectStep);
+        if (script.Outcome == StepOutcome.Hold)
+            await HoldAsync(ConnectStep, script.HonorCancellation, cancellationToken).ConfigureAwait(false);
+        if (script.Outcome is StepOutcome.Fail or StepOutcome.ApplyThenFail)
+        {
+            if (script.Outcome == StepOutcome.ApplyThenFail)
+            {
+                var applied = new FakeBrokerConnection(this, connectionId, listener, usable: true);
+                ConnectionCreated(applied, open: true);
+                applied.CloseQuietly();
+            }
+
+            throw script.Error ?? DefaultError();
+        }
+
+        var connection = new FakeBrokerConnection(
+            this,
+            connectionId,
+            listener,
+            usable: script.Outcome != StepOutcome.AnswerWithoutApply);
+        ConnectionCreated(connection, open: connection.Usable);
+        if (connection.Usable && script.LossAfter != Loss.None)
+            connection.LoseConnection();
+        return connection;
+    }
+
+    internal StepScript NextScript(string step)
+    {
+        lock (_gate)
+        {
+            if (_scripts.TryGetValue(step, out Queue<StepScript>? queue) && queue.Count > 0)
+                return queue.Dequeue();
+            return StepScript.Pass;
+        }
+    }
+
+    internal async Task HoldAsync(string step, bool honorCancellation, CancellationToken token)
+    {
+        var signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_gate)
+        {
+            if (!_held.TryGetValue(step, out List<TaskCompletionSource>? list))
+            {
+                list = [];
+                _held[step] = list;
+            }
+
+            list.Add(signal);
+        }
+
+        try
+        {
+            if (honorCancellation)
+                await signal.Task.WaitAsync(token).ConfigureAwait(false);
+            else
+                await signal.Task.ConfigureAwait(false);
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                if (_held.TryGetValue(step, out List<TaskCompletionSource>? list))
+                    list.Remove(signal);
+            }
+        }
+    }
+
+    internal void Record(string step, int? connection, int? channel, string? detail = null)
+    {
+        lock (_gate)
+        {
+            _steps.Add(new FakeStep(step, connection, channel, detail));
+            int count = _stepCounts.GetValueOrDefault(step) + 1;
+            _stepCounts[step] = count;
+            if (_stepWaiters.TryGetValue(step, out List<(int Count, TaskCompletionSource Signal)>? waiters))
+            {
+                for (int i = waiters.Count - 1; i >= 0; i--)
+                {
+                    if (waiters[i].Count <= count)
+                    {
+                        waiters[i].Signal.TrySetResult();
+                        waiters.RemoveAt(i);
+                    }
+                }
+            }
+        }
+    }
+
+    internal int NextChannelId()
+    {
+        lock (_gate)
+            return ++_nextChannelId;
+    }
+
+    internal string NextQueueName()
+    {
+        lock (_gate)
+            return "q-" + (++_nextQueueId).ToString(CultureInfo.InvariantCulture);
+    }
+
+    internal void ConnectionCreated(FakeBrokerConnection connection, bool open)
+    {
+        lock (_gate)
+        {
+            _connections.Add(connection);
+            if (open && _openConnections.Add(connection) && _openConnections.Count > _maxOpenConnections)
+                _maxOpenConnections = _openConnections.Count;
+        }
+    }
+
+    internal void ConnectionClosed(FakeBrokerConnection connection)
+    {
+        lock (_gate)
+        {
+            _openConnections.Remove(connection);
+            var removed = new List<string>();
+            foreach ((string name, FakeBrokerChannel owner) in _queues)
+            {
+                if (ReferenceEquals(owner.Connection, connection))
+                    removed.Add(name);
+            }
+
+            foreach (string name in removed)
+                _queues.Remove(name);
+        }
+    }
+
+    internal void ChannelCreated(FakeBrokerChannel channel, bool open)
+    {
+        lock (_gate)
+        {
+            _channels.Add(channel);
+            if (open && _openChannels.Add(channel) && _openChannels.Count > _maxOpenChannels)
+                _maxOpenChannels = _openChannels.Count;
+        }
+    }
+
+    internal void ChannelClosed(FakeBrokerChannel channel)
+    {
+        lock (_gate)
+            _openChannels.Remove(channel);
+    }
+
+    internal void QueueDeclared(string name, FakeBrokerChannel owner)
+    {
+        lock (_gate)
+            _queues[name] = owner;
+    }
+
+    internal void QueueDeleted(string name)
+    {
+        lock (_gate)
+            _queues.Remove(name);
+    }
+
+    internal bool QueueExists(string name)
+    {
+        lock (_gate)
+            return _queues.ContainsKey(name);
+    }
+}
+
+internal sealed class FakeBrokerConnection : IBrokerConnection
+{
+    private readonly object _gate = new();
+    private readonly FakeBroker _broker;
+    private readonly IConnectionListener _listener;
+    private readonly List<FakeBrokerChannel> _channels = [];
+    private bool _closed;
+    private bool _lost;
+    private Task<CloseReport>? _closeTask;
+
+    internal FakeBrokerConnection(FakeBroker broker, int id, IConnectionListener listener, bool usable)
+    {
+        _broker = broker;
+        Id = id;
+        _listener = listener;
+        Usable = usable;
+    }
+
+    internal int Id { get; }
+
+    internal bool Usable { get; }
+
+    internal bool IsGone
+    {
+        get
+        {
+            lock (_gate)
+                return _closed || _lost;
+        }
+    }
+
+    public async Task<IBrokerChannel> OpenChannelAsync(IChannelListener listener, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(listener);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!Usable)
+            throw FakeBroker.BrokerError("the connection does not exist", connectionLost: true);
+        int channelId = _broker.NextChannelId();
+        _broker.Record(FakeBroker.OpenChannelStep, Id, channelId);
+        using var scope = new StepScope(_broker, FakeBroker.OpenChannelStep);
+        StepScript script = _broker.NextScript(FakeBroker.OpenChannelStep);
+        if (script.Outcome == StepOutcome.Hold)
+            await _broker.HoldAsync(FakeBroker.OpenChannelStep, script.HonorCancellation, cancellationToken)
+                .ConfigureAwait(false);
+        if (IsGone)
+            throw FakeBroker.BrokerError("the connection was lost", connectionLost: true);
+        if (script.Outcome == StepOutcome.Fail)
+            throw script.Error ?? FakeBroker.DefaultError();
+        if (script.Outcome == StepOutcome.AnswerWithoutApply)
+        {
+            var unregistered = new FakeBrokerChannel(_broker, this, channelId, listener, usable: false);
+            _broker.ChannelCreated(unregistered, open: false);
+            return unregistered;
+        }
+
+        var channel = new FakeBrokerChannel(_broker, this, channelId, listener, usable: true);
+        lock (_gate)
+        {
+            if (_closed || _lost)
+                throw FakeBroker.BrokerError("the connection was lost", connectionLost: true);
+            _channels.Add(channel);
+        }
+
+        _broker.ChannelCreated(channel, open: true);
+        if (script.LossAfter != Loss.None)
+            ApplyLoss(channel, script.LossAfter);
+        if (script.Outcome == StepOutcome.ApplyThenFail)
+            throw script.Error ?? FakeBroker.DefaultError();
+        return channel;
+    }
+
+    public void Cut()
+    {
+        _broker.Record(FakeBroker.CutStep, Id, null);
+        List<FakeBrokerChannel> channels;
+        lock (_gate)
+        {
+            if (_closed || _lost)
+                return;
+            _closed = true;
+            channels = [.. _channels];
+            _channels.Clear();
+        }
+
+        foreach (FakeBrokerChannel channel in channels)
+            channel.CloseFromSdk();
+        _broker.ConnectionClosed(this);
+    }
+
+    public Task<CloseReport> CloseAsync()
+    {
+        TaskCompletionSource<CloseReport>? start = null;
+        Task<CloseReport> task;
+        lock (_gate)
+        {
+            if (_closeTask is null)
+            {
+                start = new TaskCompletionSource<CloseReport>(TaskCreationOptions.RunContinuationsAsynchronously);
+                _closeTask = start.Task;
+            }
+
+            task = _closeTask;
+        }
+
+        if (start is not null)
+            _ = RunCloseAsync(start);
+        return task;
+    }
+
+    internal void LoseConnection()
+    {
+        List<FakeBrokerChannel> channels;
+        lock (_gate)
+        {
+            if (_closed || _lost)
+                return;
+            _lost = true;
+            channels = [.. _channels];
+            _channels.Clear();
+        }
+
+        _broker.ConnectionClosed(this);
+        _listener.Lost(FakeBroker.BrokerError("the connection was lost", connectionLost: true).Failure);
+        foreach (FakeBrokerChannel channel in channels)
+            channel.LoseFromConnection();
+    }
+
+    internal void CloseQuietly()
+    {
+        List<FakeBrokerChannel> channels;
+        lock (_gate)
+        {
+            if (_closed || _lost)
+                return;
+            _closed = true;
+            channels = [.. _channels];
+            _channels.Clear();
+        }
+
+        foreach (FakeBrokerChannel channel in channels)
+            channel.CloseFromSdk();
+        _broker.ConnectionClosed(this);
+    }
+
+    private async Task RunCloseAsync(TaskCompletionSource<CloseReport> completion)
+    {
+        _broker.Record(FakeBroker.CloseConnectionStep, Id, null);
+        using var scope = new StepScope(_broker, FakeBroker.CloseConnectionStep);
+        StepScript script = _broker.NextScript(FakeBroker.CloseConnectionStep);
+        if (script.Outcome == StepOutcome.Hold)
+            await _broker.HoldAsync(FakeBroker.CloseConnectionStep, script.HonorCancellation, CancellationToken.None)
+                .ConfigureAwait(false);
+        List<FakeBrokerChannel> channels;
+        lock (_gate)
+        {
+            _closed = true;
+            channels = [.. _channels];
+            _channels.Clear();
+        }
+
+        foreach (FakeBrokerChannel channel in channels)
+            channel.CloseFromSdk();
+        _broker.ConnectionClosed(this);
+        completion.TrySetResult(script.Outcome == StepOutcome.Fail
+            ? new CloseReport(false, false)
+            : new CloseReport(true, true));
+    }
+
+    private static void ApplyLoss(FakeBrokerChannel channel, Loss loss)
+    {
+        switch (loss)
+        {
+            case Loss.Channel:
+                channel.LoseChannel();
+                break;
+            case Loss.Consumer:
+                channel.CancelConsumer();
+                break;
+            case Loss.Connection:
+                channel.Connection.LoseConnection();
+                break;
+        }
+    }
+}
+
+internal sealed class FakeBrokerChannel : IBrokerChannel
+{
+    private readonly object _gate = new();
+    private readonly FakeBroker _broker;
+    private readonly IChannelListener _listener;
+    private readonly bool _usable;
+    private readonly List<string> _bindings = [];
+    private readonly List<string> _ownedQueues = [];
+    private readonly List<ulong> _acks = [];
+    private bool _closed;
+    private bool _lost;
+    private bool _consuming;
+    private bool _autoAck;
+    private ushort? _prefetch;
+    private Task? _closeTask;
+
+    internal FakeBrokerChannel(FakeBroker broker, FakeBrokerConnection connection, int id, IChannelListener listener, bool usable)
+    {
+        _broker = broker;
+        Connection = connection;
+        Id = id;
+        _listener = listener;
+        _usable = usable;
+    }
+
+    internal int Id { get; }
+
+    internal FakeBrokerConnection Connection { get; }
+
+    internal bool IsOpen
+    {
+        get
+        {
+            lock (_gate)
+                return !_closed && !_lost;
+        }
+    }
+
+    internal bool Consuming
+    {
+        get
+        {
+            lock (_gate)
+                return _consuming;
+        }
+    }
+
+    internal bool AutoAck
+    {
+        get
+        {
+            lock (_gate)
+                return _autoAck;
+        }
+    }
+
+    internal ushort? Prefetch
+    {
+        get
+        {
+            lock (_gate)
+                return _prefetch;
+        }
+    }
+
+    internal IReadOnlyList<string> Bindings
+    {
+        get
+        {
+            lock (_gate)
+                return [.. _bindings];
+        }
+    }
+
+    internal IReadOnlyList<ulong> Acks
+    {
+        get
+        {
+            lock (_gate)
+                return [.. _acks];
+        }
+    }
+
+    public async Task<string> DeclareQueueAsync(CancellationToken cancellationToken)
+    {
+        using StepScope scope = new(_broker, FakeBroker.DeclareStep);
+        StepScript script = await BeginAsync(FakeBroker.DeclareStep, null, cancellationToken).ConfigureAwait(false);
+        if (script.Outcome == StepOutcome.Fail)
+            throw script.Error ?? FakeBroker.DefaultError();
+        EnsureUsable();
+        string name = _broker.NextQueueName();
+        if (script.Outcome == StepOutcome.AnswerWithoutApply)
+        {
+            ApplyLoss(script.LossAfter);
+            return name;
+        }
+
+        lock (_gate)
+            _ownedQueues.Add(name);
+        _broker.QueueDeclared(name, this);
+        if (script.Outcome == StepOutcome.ApplyThenFail)
+        {
+            ApplyLoss(script.LossAfter);
+            throw script.Error ?? FakeBroker.DefaultError();
+        }
+
+        ApplyLoss(script.LossAfter);
+        return name;
+    }
+
+    public async Task BindQueueAsync(
+        string queue,
+        string exchange,
+        string routingKey,
+        CancellationToken cancellationToken)
+    {
+        using StepScope scope = new(_broker, FakeBroker.BindStep);
+        StepScript script = await BeginAsync(FakeBroker.BindStep, routingKey, cancellationToken).ConfigureAwait(false);
+        if (script.Outcome == StepOutcome.Fail)
+            throw script.Error ?? FakeBroker.DefaultError();
+        EnsureUsable();
+        if (!_broker.QueueExists(queue))
+            throw FakeBroker.BrokerError("404 NOT_FOUND - no queue '" + queue + "'", code: 404);
+        if (script.Outcome == StepOutcome.AnswerWithoutApply)
+        {
+            ApplyLoss(script.LossAfter);
+            return;
+        }
+
+        lock (_gate)
+            _bindings.Add(routingKey);
+        if (script.Outcome == StepOutcome.ApplyThenFail)
+        {
+            ApplyLoss(script.LossAfter);
+            throw script.Error ?? FakeBroker.DefaultError();
+        }
+
+        ApplyLoss(script.LossAfter);
+    }
+
+    public async Task QosAsync(ushort prefetch, CancellationToken cancellationToken)
+    {
+        using StepScope scope = new(_broker, FakeBroker.QosStep);
+        StepScript script = await BeginAsync(
+            FakeBroker.QosStep,
+            prefetch.ToString(CultureInfo.InvariantCulture),
+            cancellationToken).ConfigureAwait(false);
+        if (script.Outcome == StepOutcome.Fail)
+            throw script.Error ?? FakeBroker.DefaultError();
+        EnsureUsable();
+        if (script.Outcome == StepOutcome.AnswerWithoutApply)
+        {
+            ApplyLoss(script.LossAfter);
+            return;
+        }
+
+        lock (_gate)
+            _prefetch = prefetch;
+        if (script.Outcome == StepOutcome.ApplyThenFail)
+        {
+            ApplyLoss(script.LossAfter);
+            throw script.Error ?? FakeBroker.DefaultError();
+        }
+
+        ApplyLoss(script.LossAfter);
+    }
+
+    public async Task ConsumeAsync(string queue, bool autoAck, CancellationToken cancellationToken)
+    {
+        using StepScope scope = new(_broker, FakeBroker.ConsumeStep);
+        StepScript script = await BeginAsync(FakeBroker.ConsumeStep, queue, cancellationToken).ConfigureAwait(false);
+        if (script.Outcome == StepOutcome.Fail)
+            throw script.Error ?? FakeBroker.DefaultError();
+        EnsureUsable();
+        if (!_broker.QueueExists(queue))
+            throw FakeBroker.BrokerError("404 NOT_FOUND - no queue '" + queue + "'", code: 404);
+        if (script.Outcome == StepOutcome.AnswerWithoutApply)
+        {
+            ApplyLoss(script.LossAfter);
+            return;
+        }
+
+        lock (_gate)
+        {
+            _consuming = true;
+            _autoAck = autoAck;
+        }
+
+        if (script.Outcome == StepOutcome.ApplyThenFail)
+        {
+            ApplyLoss(script.LossAfter);
+            throw script.Error ?? FakeBroker.DefaultError();
+        }
+
+        ApplyLoss(script.LossAfter);
+    }
+
+    public async Task AckAsync(ulong deliveryTag, CancellationToken cancellationToken)
+    {
+        using StepScope scope = new(_broker, FakeBroker.AckStep);
+        StepScript script = await BeginAsync(
+            FakeBroker.AckStep,
+            deliveryTag.ToString(CultureInfo.InvariantCulture),
+            cancellationToken).ConfigureAwait(false);
+        if (script.Outcome == StepOutcome.Fail)
+            throw script.Error ?? FakeBroker.DefaultError();
+        EnsureUsable();
+        if (script.Outcome == StepOutcome.AnswerWithoutApply)
+        {
+            ApplyLoss(script.LossAfter);
+            return;
+        }
+
+        lock (_gate)
+            _acks.Add(deliveryTag);
+        if (script.Outcome == StepOutcome.ApplyThenFail)
+        {
+            ApplyLoss(script.LossAfter);
+            throw script.Error ?? FakeBroker.DefaultError();
+        }
+
+        ApplyLoss(script.LossAfter);
+    }
+
+    public async Task DeleteQueueAsync(string queue, CancellationToken cancellationToken)
+    {
+        using StepScope scope = new(_broker, FakeBroker.DeleteQueueStep);
+        StepScript script = await BeginAsync(FakeBroker.DeleteQueueStep, queue, cancellationToken).ConfigureAwait(false);
+        if (script.Outcome == StepOutcome.Fail)
+            throw script.Error ?? FakeBroker.DefaultError();
+        EnsureUsable();
+        if (script.Outcome == StepOutcome.AnswerWithoutApply)
+        {
+            ApplyLoss(script.LossAfter);
+            return;
+        }
+
+        _broker.QueueDeleted(queue);
+        lock (_gate)
+            _ownedQueues.Remove(queue);
+        if (script.Outcome == StepOutcome.ApplyThenFail)
+        {
+            ApplyLoss(script.LossAfter);
+            throw script.Error ?? FakeBroker.DefaultError();
+        }
+
+        ApplyLoss(script.LossAfter);
+    }
+
+    public Task CloseAsync()
+    {
+        TaskCompletionSource? start = null;
+        Task task;
+        lock (_gate)
+        {
+            if (_closeTask is null)
+            {
+                start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _closeTask = start.Task;
+            }
+
+            task = _closeTask;
+        }
+
+        if (start is not null)
+            _ = RunCloseAsync(start);
+        return task;
+    }
+
+    internal void Deliver(
+        ulong deliveryTag,
+        string routingKey,
+        byte[] body,
+        string? contentEncoding = null,
+        long? sentAt = null)
+    {
+        var delivery = new BrokerDelivery(deliveryTag, routingKey, contentEncoding, sentAt, body);
+        _listener.Delivered(in delivery);
+    }
+
+    internal void LoseChannel()
+    {
+        lock (_gate)
+        {
+            if (_lost || _closed)
+                return;
+            _lost = true;
+            _consuming = false;
+        }
+
+        RemoveOwnedQueues();
+        _broker.ChannelClosed(this);
+        _listener.Lost(FakeBroker.BrokerError("the channel was closed by the broker").Failure);
+    }
+
+    internal void CancelConsumer()
+    {
+        lock (_gate)
+        {
+            if (_lost || _closed)
+                return;
+            _consuming = false;
+        }
+
+        RemoveOwnedQueues();
+        _listener.Lost(FakeBroker.BrokerError("the broker cancelled the consumer").Failure);
+    }
+
+    internal void LoseFromConnection()
+    {
+        lock (_gate)
+        {
+            if (_lost || _closed)
+                return;
+            _lost = true;
+            _consuming = false;
+        }
+
+        RemoveOwnedQueues();
+        _broker.ChannelClosed(this);
+        _listener.Lost(FakeBroker.BrokerError("the connection was lost", connectionLost: true).Failure);
+    }
+
+    internal void CloseFromSdk()
+    {
+        lock (_gate)
+        {
+            if (_closed)
+                return;
+            _closed = true;
+            _consuming = false;
+        }
+
+        RemoveOwnedQueues();
+        _broker.ChannelClosed(this);
+    }
+
+    private async Task<StepScript> BeginAsync(string step, string? detail, CancellationToken token)
+    {
+        _broker.Record(step, Connection.Id, Id, detail);
+        StepScript script = _broker.NextScript(step);
+        if (script.Outcome == StepOutcome.Hold)
+            await _broker.HoldAsync(step, script.HonorCancellation, token).ConfigureAwait(false);
+        return script;
+    }
+
+    private void EnsureUsable()
+    {
+        if (Connection.IsGone)
+            throw FakeBroker.BrokerError("the connection was lost", connectionLost: true);
+        lock (_gate)
+        {
+            if (_lost || _closed)
+                throw FakeBroker.BrokerError("the channel was closed", connectionLost: Connection.IsGone);
+        }
+
+        if (!_usable)
+            throw FakeBroker.BrokerError("the channel does not exist");
+    }
+
+    private void ApplyLoss(Loss loss)
+    {
+        switch (loss)
+        {
+            case Loss.Channel:
+                LoseChannel();
+                break;
+            case Loss.Consumer:
+                CancelConsumer();
+                break;
+            case Loss.Connection:
+                Connection.LoseConnection();
+                break;
+        }
+    }
+
+    private void RemoveOwnedQueues()
+    {
+        List<string> queues;
+        lock (_gate)
+        {
+            queues = [.. _ownedQueues];
+            _ownedQueues.Clear();
+        }
+
+        foreach (string queue in queues)
+            _broker.QueueDeleted(queue);
+    }
+
+    private async Task RunCloseAsync(TaskCompletionSource completion)
+    {
+        _broker.Record(FakeBroker.CloseChannelStep, Connection.Id, Id);
+        using var scope = new StepScope(_broker, FakeBroker.CloseChannelStep);
+        StepScript script = _broker.NextScript(FakeBroker.CloseChannelStep);
+        if (script.Outcome == StepOutcome.Hold)
+            await _broker.HoldAsync(FakeBroker.CloseChannelStep, script.HonorCancellation, CancellationToken.None)
+                .ConfigureAwait(false);
+        if (script.Outcome == StepOutcome.Fail)
+        {
+            completion.TrySetException(script.Error ?? FakeBroker.DefaultError());
+            return;
+        }
+
+        CloseFromSdk();
+        completion.TrySetResult();
+    }
+}

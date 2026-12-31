@@ -826,6 +826,7 @@ public class BrokerPortTest : ScenarioTest
             heartbeat ?? TimeSpan.FromSeconds(10),
             stepLimit ?? TimeSpan.FromSeconds(10),
             maxMessageSize,
+            200,
             closeGrace ?? TimeSpan.FromSeconds(1),
             closeLimit ?? TimeSpan.FromSeconds(8));
     }

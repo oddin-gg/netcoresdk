@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Oddin.OddsFeedSdk.TestFakes;
 
@@ -49,11 +50,19 @@ public sealed class BrokerSpace : IAsyncDisposable
         string? node = null,
         bool lowPriority = false,
         string? contentEncoding = null) =>
-        PublishAsync(message, node, lowPriority, expectRouted: true, contentEncoding);
+        PublishCoreAsync(message, node, lowPriority, expectRouted: true, contentEncoding, stamp: true);
+
+    /// <summary>Publishes a message as it is, without a stamp of the clock, for a test of its size.</summary>
+    public Task PublishAsIsAsync(
+        string message,
+        string? node = null,
+        bool lowPriority = false,
+        string? contentEncoding = null) =>
+        PublishCoreAsync(message, node, lowPriority, expectRouted: true, contentEncoding, stamp: false);
 
     /// <summary>Publishes a message that nobody is to get; throws when a queue takes it.</summary>
     public Task PublishUnroutedAsync(string message, string? node = null, bool lowPriority = false) =>
-        PublishAsync(message, node, lowPriority, expectRouted: false, contentEncoding: null);
+        PublishCoreAsync(message, node, lowPriority, expectRouted: false, contentEncoding: null, stamp: true);
 
     /// <summary>Stops the relay forwarding in both directions without closing its connections.</summary>
     internal void PauseForwarding() => _relay.PauseForwarding();
@@ -178,6 +187,97 @@ public sealed class BrokerSpace : IAsyncDisposable
             + "\">>)), amqqueue:get_pid(Q) end");
     }
 
+    /// <summary>The one queue of this test that holds a message, ready or unacknowledged.</summary>
+    internal async Task<string> QueueWithMessageAsync()
+    {
+        var result = await _broker.ExecAsync(
+            ["rabbitmqctl", "list_queues", "--quiet", "--no-table-headers", "-p", VirtualHost, "name", "messages"]);
+        if (result.ExitCode != 0)
+            throw new InvalidOperationException(
+                $"rabbitmqctl list_queues failed with {result.ExitCode}: {result.Stdout} {result.Stderr}");
+        var names = new List<string>();
+        foreach (string line in result.Stdout.Split('\n'))
+        {
+            string trimmed = line.Trim();
+            if (trimmed.Length == 0)
+                continue;
+            int tab = trimmed.LastIndexOf('\t');
+            if (tab < 0)
+                continue;
+            long messages = long.Parse(trimmed[(tab + 1)..].Trim(), CultureInfo.InvariantCulture);
+            if (messages > 0)
+                names.Add(trimmed[..tab].Trim());
+        }
+
+        if (names.Count != 1)
+            throw new InvalidOperationException(
+                $"expected one queue with a message, found {names.Count}: {string.Join(", ", names)}");
+        return names[0];
+    }
+
+    /// <summary>The deliveries the client queues handed out and did not have acknowledged, all together.</summary>
+    public async Task<long> UnacknowledgedAsync()
+    {
+        var result = await _broker.ExecAsync(
+            ["rabbitmqctl", "list_queues", "--quiet", "--no-table-headers", "-p", VirtualHost, "name", "messages_unacknowledged"]);
+        if (result.ExitCode != 0)
+            throw new InvalidOperationException(
+                $"rabbitmqctl list_queues failed with {result.ExitCode}: {result.Stdout} {result.Stderr}");
+        long total = 0;
+        foreach (string line in result.Stdout.Split('\n'))
+        {
+            string trimmed = line.Trim();
+            if (!trimmed.StartsWith("amq.gen-", StringComparison.Ordinal))
+                continue;
+            int tab = trimmed.LastIndexOf('\t');
+            if (tab < 0)
+                continue;
+            total += long.Parse(trimmed[(tab + 1)..].Trim(), CultureInfo.InvariantCulture);
+        }
+
+        return total;
+    }
+
+    /// <summary>The client properties of the connections the broker has open, as rabbitmqctl prints them.</summary>
+    public async Task<IReadOnlyList<string>> ConnectionPropertiesAsync()
+    {
+        var result = await _broker.ExecAsync(
+            ["rabbitmqctl", "list_connections", "--quiet", "--no-table-headers", "name", "client_properties"]);
+        if (result.ExitCode != 0)
+            throw new InvalidOperationException(
+                $"rabbitmqctl list_connections failed with {result.ExitCode}: {result.Stdout} {result.Stderr}");
+        return [.. result.Stdout.Split('\n').Select(line => line.Trim()).Where(line => line.Length > 0)];
+    }
+
+    /// <summary>The connections of this test the broker has open.</summary>
+    public async Task<int> OpenConnectionsAsync()
+    {
+        var result = await _broker.ExecAsync(
+            ["rabbitmqctl", "list_connections", "--quiet", "--no-table-headers", "name", "vhost"]);
+        if (result.ExitCode != 0)
+            throw new InvalidOperationException(
+                $"rabbitmqctl list_connections failed with {result.ExitCode}: {result.Stdout} {result.Stderr}");
+        return result.Stdout.Split('\n').Count(line =>
+        {
+            string trimmed = line.Trim();
+            if (trimmed.Length == 0)
+                return false;
+            int tab = trimmed.LastIndexOf('\t');
+            return tab >= 0 && trimmed[(tab + 1)..].Trim() == VirtualHost;
+        });
+    }
+
+    /// <summary>Waits until the broker has no connection of this test open.</summary>
+    public async Task WaitNoConnectionsAsync()
+    {
+        while (await OpenConnectionsAsync() > 0)
+        {
+#pragma warning disable RS0030 // The broker lives in real time, not by the clock a test may move.
+            await Task.Delay(TimeSpan.FromMilliseconds(10), TimeProvider.System);
+#pragma warning restore RS0030
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
@@ -246,16 +346,17 @@ public sealed class BrokerSpace : IAsyncDisposable
         }
     }
 
-    private async Task PublishAsync(
+    private async Task PublishCoreAsync(
         string message,
         string? node,
         bool lowPriority,
         bool expectRouted,
-        string? contentEncoding)
+        string? contentEncoding,
+        bool stamp)
     {
         ArgumentNullException.ThrowIfNull(message);
         var now = _clock.GetUtcNow();
-        var stamped = FeedMessages.Stamped(message, now.ToUnixTimeMilliseconds(), TimeSpan.Zero);
+        var stamped = stamp ? FeedMessages.Stamped(message, now.ToUnixTimeMilliseconds(), TimeSpan.Zero) : message;
         var routingKey = FeedMessages.RoutingKey(stamped, node ?? "-", lowPriority);
         var path = $"api/exchanges/{Uri.EscapeDataString(VirtualHost)}/{Exchange}/publish";
         var properties = new Dictionary<string, object>
