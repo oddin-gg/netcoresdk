@@ -125,6 +125,7 @@ public class RepeatForAnotherSessionTest
             {
                 var call = feed.Snapshots(Harness.Pre)[seen++];
                 starts.Add(call.After!.Value);
+                Assert.True(starts.Count <= seconds, "each completed recovery asks for another one at once");
                 drainedFrom = WindowStart();
                 Second(sessions, None);
                 Done(call, sessions);
