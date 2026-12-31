@@ -35,4 +35,15 @@ public class EnumParsingHelperTest
 
         Assert.Contains("is not an enum", exception.Message);
     }
+
+    [Fact]
+    public void AnEnumBasedOnByteThrows()
+    {
+        Assert.Throws<ArgumentException>(() => EnumParsingHelper.GetEnumFromInt<ByteEnum>(1));
+    }
+
+    private enum ByteEnum : byte
+    {
+        A = 1,
+    }
 }

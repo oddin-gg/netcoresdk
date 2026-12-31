@@ -93,7 +93,10 @@ public class FeedGoldenTest
                 }
 
                 var lenient = FeedDecoder.Decode(body);
-                Assert.True(type.IsInstanceOfType(lenient), name + ": lenient decoded to " + lenient?.GetType().Name);
+                Assert.True(type.IsInstanceOfType(lenient), name + ": lenient decoded to " + lenient.GetType().Name);
+                var differences = new List<string>();
+                XmlFixtures.CompareWrittenBack(fixture, lenient, serializer, name, differences);
+                Assert.True(differences.Count == 0, string.Join(Environment.NewLine, differences));
                 decoded.Add(name);
             }
         }

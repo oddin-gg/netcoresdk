@@ -36,6 +36,7 @@ public class TimestampTest
         Assert.Equal(0L, Timestamp.FromSeconds(0));
         Assert.Equal(1000L, Timestamp.FromSeconds(1));
         Assert.Equal(-2000L, Timestamp.FromSeconds(-2));
+        Assert.Equal(3_000_000_000L, Timestamp.FromSeconds(3_000_000));
     }
 
     [Fact]
@@ -44,6 +45,8 @@ public class TimestampTest
         Assert.Equal(0L, Timestamp.FromMinutes(0));
         Assert.Equal(60000L, Timestamp.FromMinutes(1));
         Assert.Equal(120000L, Timestamp.FromMinutes(2));
+        Assert.Equal(2_400_000_000L, Timestamp.FromMinutes(40_000));
+        Assert.Equal(128_849_018_820_000L, Timestamp.FromMinutes(int.MaxValue));
     }
 
     [Fact]

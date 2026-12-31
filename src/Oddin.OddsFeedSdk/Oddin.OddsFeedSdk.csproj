@@ -108,6 +108,7 @@
     <InternalsVisibleTo Include="Oddin.OddsFeedSdk.Tests" />
     <InternalsVisibleTo Include="Oddin.OddsFeedSdk.ScenarioTests" />
     <InternalsVisibleTo Include="Oddin.OddsFeedSdk.TimingTests" />
+    <InternalsVisibleTo Include="Oddin.OddsFeedSdk.CompatibilityTests" />
   </ItemGroup>
 
 </Project>

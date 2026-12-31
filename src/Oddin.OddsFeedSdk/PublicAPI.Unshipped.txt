@@ -1492,6 +1492,16 @@ Oddin.OddsFeedSdk.AMQP.Enums.VoidFactor
 Oddin.OddsFeedSdk.AMQP.Enums.VoidFactor.Half = 0 -> Oddin.OddsFeedSdk.AMQP.Enums.VoidFactor
 Oddin.OddsFeedSdk.AMQP.Enums.VoidFactor.One = 1 -> Oddin.OddsFeedSdk.AMQP.Enums.VoidFactor
 Oddin.OddsFeedSdk.AMQP.EventArguments.AliveEventArgs
+Oddin.OddsFeedSdk.AMQP.EventArguments.BetCancelEventArgs<T>
+Oddin.OddsFeedSdk.AMQP.EventArguments.BetCancelEventArgs<T>.GetBetCancel(System.Globalization.CultureInfo? culture = null) -> Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IBetCancel<T>!
+Oddin.OddsFeedSdk.AMQP.EventArguments.BetSettlementEventArgs<T>
+Oddin.OddsFeedSdk.AMQP.EventArguments.BetSettlementEventArgs<T>.GetBetSettlement(System.Globalization.CultureInfo? culture = null) -> Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IBetSettlement<T>!
+Oddin.OddsFeedSdk.AMQP.EventArguments.BetStopEventArgs<T>
+Oddin.OddsFeedSdk.AMQP.EventArguments.BetStopEventArgs<T>.GetBetStop(System.Globalization.CultureInfo? culture = null) -> Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IBetStop<T>!
+Oddin.OddsFeedSdk.AMQP.EventArguments.FixtureChangeEventArgs<T>
+Oddin.OddsFeedSdk.AMQP.EventArguments.FixtureChangeEventArgs<T>.GetFixtureChange(System.Globalization.CultureInfo? culture = null) -> Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IFixtureChange<T>!
+Oddin.OddsFeedSdk.AMQP.EventArguments.OddsChangeEventArgs<T>
+Oddin.OddsFeedSdk.AMQP.EventArguments.OddsChangeEventArgs<T>.GetOddsChange(System.Globalization.CultureInfo? culture = null) -> Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IOddsChange<T>!
 Oddin.OddsFeedSdk.AMQP.EventArguments.RawMessageEventArgs
 Oddin.OddsFeedSdk.AMQP.EventArguments.RawMessageEventArgs.EventId.get -> string!
 Oddin.OddsFeedSdk.AMQP.EventArguments.RawMessageEventArgs.GetRawMessage() -> string?
@@ -1500,6 +1510,10 @@ Oddin.OddsFeedSdk.AMQP.EventArguments.RawMessageEventArgs.MessageRoutingKey.get 
 Oddin.OddsFeedSdk.AMQP.EventArguments.RawMessageEventArgs.MessageType.get -> Oddin.OddsFeedSdk.AMQP.Messages.MessageType
 Oddin.OddsFeedSdk.AMQP.EventArguments.RawMessageEventArgs.Producer.get -> string!
 Oddin.OddsFeedSdk.AMQP.EventArguments.RawMessageEventArgs.RawMessageEventArgs(Oddin.OddsFeedSdk.AMQP.Messages.MessageType messageType, Oddin.OddsFeedSdk.Sessions.MessageInterest! messageInterest, string! messageRoutingKey, string! producer, string! eventId, byte[]? rawMessage) -> void
+Oddin.OddsFeedSdk.AMQP.EventArguments.RollbackBetCancelEventArgs<T>
+Oddin.OddsFeedSdk.AMQP.EventArguments.RollbackBetCancelEventArgs<T>.GetRollbackBetCancel(System.Globalization.CultureInfo? culture = null) -> Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IRollbackBetCancel<T>!
+Oddin.OddsFeedSdk.AMQP.EventArguments.RollbackBetSettlementEventArgs<T>
+Oddin.OddsFeedSdk.AMQP.EventArguments.RollbackBetSettlementEventArgs<T>.GetRollbackBetSettlement(System.Globalization.CultureInfo? culture = null) -> Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IRollbackBetSettlement<T>!
 Oddin.OddsFeedSdk.AMQP.EventArguments.SimpleMessageEventArgs<T>
 Oddin.OddsFeedSdk.AMQP.EventArguments.SimpleMessageEventArgs<T>.FeedMessage.get -> T
 Oddin.OddsFeedSdk.AMQP.EventArguments.SimpleMessageEventArgs<T>.RawMessage.get -> byte[]?

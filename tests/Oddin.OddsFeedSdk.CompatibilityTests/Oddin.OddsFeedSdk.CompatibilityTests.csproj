@@ -18,6 +18,7 @@
     <None Include="Clients/ReadmeClient.cs" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Api/not-yet-there.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Api/accepted-differences.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../vendor/oddsfeedschema/test/fixtures/**/*.xml" Link="oddsfeedschema/test/fixtures/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <Target Name="CopyBaselineDll" AfterTargets="Build">

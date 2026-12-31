@@ -466,11 +466,15 @@ public class FeedDecoderTest
     [Fact]
     public void InvalidUtf8IsRefused()
     {
-        var body = Encoding.UTF8.GetBytes("<alive product=\"")
-            .Concat(new byte[] { 0xFF })
-            .Concat(Encoding.UTF8.GetBytes("\" timestamp=\"1\" subscribed=\"1\"/>"))
-            .ToArray();
-        var failure = Assert.Throws<DecodeException>(() => FeedDecoder.Decode(body));
+        static byte[] Body(params byte[] inTheId) =>
+        [
+            .. Encoding.UTF8.GetBytes("<odds_change product=\"1\" timestamp=\"1\" event_id=\"od:match:"),
+            .. inTheId,
+            .. Encoding.UTF8.GetBytes("\"/>"),
+        ];
+
+        Assert.Equal("od:match:\u00e9", ((odds_change)FeedDecoder.Decode(Body(0xC3, 0xA9))).event_id);
+        var failure = Assert.Throws<DecodeException>(() => FeedDecoder.Decode(Body(0xFF)));
         Assert.Contains("not a well-formed feed message", failure.Message, StringComparison.Ordinal);
     }
 
@@ -495,25 +499,56 @@ public class FeedDecoderTest
     }
 
     [Fact]
-    public void PrepareFromManyThreadsGivesOneSerializerPerClass()
+    public void TheFirstUseFromManyThreadsCreatesTheSerializersOnceAndDecodes()
     {
+        var created = 0;
+        var serializers = new FeedSerializers(() =>
+        {
+            Interlocked.Increment(ref created);
+            return FeedSerializers.CreateAll();
+        });
         var roots = Classes.Keys.ToArray();
         const int threads = 16;
         using var start = new Barrier(threads);
         var seen = new XmlSerializer[threads][];
+        var decoded = new object[threads];
         var workers = Enumerable.Range(0, threads).Select(thread => new Thread(() =>
         {
             start.SignalAndWait();
-            FeedDecoder.Prepare();
-            seen[thread] = [.. roots.Select(FeedDecoder.SerializerFor)];
+            if (thread % 2 == 0)
+                serializers.Prepare();
+            decoded[thread] = FeedDecoder.Decode(Bytes(Alive), serializers);
+            seen[thread] = [.. roots.Select(serializers.For)];
         })).ToList();
         foreach (var worker in workers)
             worker.Start();
         foreach (var worker in workers)
             worker.Join();
 
+        Assert.Equal(1, created);
+        Assert.All(decoded, message => Assert.Equal(1777832981632L, Assert.IsType<alive>(message).timestamp));
         Assert.Equal(roots.Length, seen[0].Distinct().Count());
-        Assert.All(seen, serializers => Assert.Equal(seen[0], serializers));
+        Assert.All(seen, each => Assert.Equal(seen[0], each));
+    }
+
+    [Fact]
+    public void WithoutMemoryTheOneMessageIsRefusedAndTheNextOneDecodes()
+    {
+        var calls = 0;
+        var serializers = new FeedSerializers(() =>
+        {
+#pragma warning disable CA2201
+            if (++calls == 1)
+                throw new OutOfMemoryException("a text of its own");
+#pragma warning restore CA2201
+            return FeedSerializers.CreateAll();
+        });
+
+        var refused = Assert.Throws<DecodeException>(() => FeedDecoder.Decode(Bytes(Alive), serializers));
+        Assert.Equal("message could not be decoded: System.OutOfMemoryException", refused.Message);
+        Assert.IsType<alive>(FeedDecoder.Decode(Bytes(Alive), serializers));
+        Assert.IsType<alive>(FeedDecoder.Decode(Bytes(Alive), serializers));
+        Assert.Equal(2, calls);
     }
 
     [Fact]
