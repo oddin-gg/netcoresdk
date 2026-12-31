@@ -54,6 +54,7 @@ public class TopicParsingHelperTests
     [InlineData("hi.pre.-.not_a_type.42.-.123.-", MessageType.UNKNOWN)]
     [InlineData("hi.pre.-..42.-.123.-", MessageType.UNKNOWN)]
     [InlineData("hi.pre.-.99.42.-.123.-", (MessageType)99)]
+    [InlineData("hi.pre.-.99999999999.42.-.123.-", MessageType.UNKNOWN)]
     public void GetMessageTypeReadsTheTypeSection(string topic, MessageType expected)
     {
         Assert.Equal(expected, TopicParsingHelper.GetMessageType(topic));

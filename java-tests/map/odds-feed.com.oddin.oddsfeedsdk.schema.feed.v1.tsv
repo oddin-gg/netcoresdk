@@ -1,1 +1,3 @@
-odds-feed:com.oddin.oddsfeedsdk.schema.feed.v1	part	feed-3
+odds-feed:com.oddin.oddsfeedsdk.schema.feed.v1.FeedEnumsAllocationTest#aLookupAllocatesNothing	difference	the generated model has plain ints, not enum lookups, so there is no allocation-free lookup to test
+odds-feed:com.oddin.oddsfeedsdk.schema.feed.v1.FeedEnumsAllocationTest#aLookupOfTheNumberAsDecodedAllocatesNothing	difference	the generated model has plain ints, not enum lookups, so there is no allocation-free lookup to test
+odds-feed:com.oddin.oddsfeedsdk.schema.feed.v1.FeedEnumsAllocationTest#aNumberAsDecodedIsItsConstantNullForNoneAndUnknownWithoutOne	difference	the generated model has plain ints, not enum lookups, so there is no lookup returning a constant

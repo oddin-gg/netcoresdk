@@ -69,10 +69,21 @@ public class MessageBodyTests
         var max = gzipped.Length - 1;
         Assert.True(plain.Length <= max, "inflated it would fit");
 
-        var refused = MessageBody.Read(gzipped, "gzip", max);
+        var inflated = 0;
+        byte[] Decode(byte[] body, int limit)
+        {
+            inflated++;
+            return plain;
+        }
+
+        var refused = MessageBody.Read(gzipped, "gzip", max, Decode);
         Assert.Null(refused.Body);
         Assert.Equal(gzipped.Length, refused.Size);
         Assert.Null(refused.Refusal);
+        Assert.Equal(0, inflated);
+
+        Assert.Same(plain, MessageBody.Read(gzipped, "gzip", gzipped.Length, Decode).Body);
+        Assert.Equal(1, inflated);
     }
 
     [Theory]

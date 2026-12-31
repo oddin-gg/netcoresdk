@@ -23,5 +23,5 @@ public static class Timestamp
     public static long FromSeconds(int seconds) => seconds * 1000L;
 
     /// <summary>Converts minutes to milliseconds.</summary>
-    public static long FromMinutes(int minutes) => minutes * 60 * 1000L;
+    public static long FromMinutes(int minutes) => minutes * 60_000L;
 }

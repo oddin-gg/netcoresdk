@@ -5,7 +5,7 @@ docs	open	documentation, upgrade guide and examples
 feed-1	finished	configuration, builder and logging
 feed-10	open	soak client, load and stress runs
 feed-2	finished	REST client with retry, limits and permits
-feed-3	open	decoding of feed messages and the public message types
+feed-3	finished	decoding of feed messages and the public message types
 feed-4	open	connection, channels and reconnect
 feed-5	open	sessions, dispatch and global events
 feed-6	open	bounded caches with single-flight loads

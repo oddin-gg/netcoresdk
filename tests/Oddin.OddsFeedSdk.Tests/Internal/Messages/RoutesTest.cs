@@ -29,6 +29,12 @@ public class RoutesTest
         Assert.Equal(
             new URN("od:match:7"),
             Routes.Parse("hi.-.live.bet_stop.-.od:match.7.42").EventId);
+        Assert.Equal(
+            new URN("od:match:7"),
+            Routes.Parse("hi.-.live.bet_stop.-.od:match.7.-42").EventId);
+        Assert.Equal(
+            new URN("od:Match_2:7"),
+            Routes.Parse("hi.-.live.bet_stop.-.od:Match_2.7.-").EventId);
     }
 
     [Fact]

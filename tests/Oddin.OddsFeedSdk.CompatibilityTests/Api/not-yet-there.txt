@@ -1,20 +1,6 @@
 # Public API lines of 1.1.39 that 2.0 does not have yet.
 # When you add a public type or member, delete its lines here.
 # A line whose member exists in 2.0 in another shape belongs in accepted-differences.txt as a changed line.
-Oddin.OddsFeedSdk.AMQP.EventArguments.BetCancelEventArgs<T> : System.EventArgs
-Oddin.OddsFeedSdk.AMQP.EventArguments.BetCancelEventArgs<T> method Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IBetCancel<T> GetBetCancel(System.Globalization.CultureInfo culture = null)
-Oddin.OddsFeedSdk.AMQP.EventArguments.BetSettlementEventArgs<T> : System.EventArgs
-Oddin.OddsFeedSdk.AMQP.EventArguments.BetSettlementEventArgs<T> method Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IBetSettlement<T> GetBetSettlement(System.Globalization.CultureInfo culture = null)
-Oddin.OddsFeedSdk.AMQP.EventArguments.BetStopEventArgs<T> : System.EventArgs
-Oddin.OddsFeedSdk.AMQP.EventArguments.BetStopEventArgs<T> method Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IBetStop<T> GetBetStop(System.Globalization.CultureInfo culture = null)
-Oddin.OddsFeedSdk.AMQP.EventArguments.FixtureChangeEventArgs<T> : System.EventArgs
-Oddin.OddsFeedSdk.AMQP.EventArguments.FixtureChangeEventArgs<T> method Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IFixtureChange<T> GetFixtureChange(System.Globalization.CultureInfo culture = null)
-Oddin.OddsFeedSdk.AMQP.EventArguments.OddsChangeEventArgs<T> : System.EventArgs
-Oddin.OddsFeedSdk.AMQP.EventArguments.OddsChangeEventArgs<T> method Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IOddsChange<T> GetOddsChange(System.Globalization.CultureInfo culture = null)
-Oddin.OddsFeedSdk.AMQP.EventArguments.RollbackBetCancelEventArgs<T> : System.EventArgs
-Oddin.OddsFeedSdk.AMQP.EventArguments.RollbackBetCancelEventArgs<T> method Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IRollbackBetCancel<T> GetRollbackBetCancel(System.Globalization.CultureInfo culture = null)
-Oddin.OddsFeedSdk.AMQP.EventArguments.RollbackBetSettlementEventArgs<T> : System.EventArgs
-Oddin.OddsFeedSdk.AMQP.EventArguments.RollbackBetSettlementEventArgs<T> method Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IRollbackBetSettlement<T> GetRollbackBetSettlement(System.Globalization.CultureInfo culture = null)
 Oddin.OddsFeedSdk.API.Abstractions.IApiClient method abstract Oddin.OddsFeedSdk.API.Entities.Abstractions.IBookmakerDetails GetBookmakerDetails()
 Oddin.OddsFeedSdk.API.Abstractions.IApiClient method abstract System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer> GetProducers()
 Oddin.OddsFeedSdk.API.Abstractions.IApiClient method abstract System.Threading.Tasks.Task<Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatchSummary> GetMatchSummaryAsync(Oddin.OddsFeedSdk.Common.URN sportEventId, System.Globalization.CultureInfo culture = null)
@@ -291,13 +277,6 @@ Oddin.OddsFeedSdk.Sessions.Abstractions.IOddsFeedSession property abstract Oddin
 Oddin.OddsFeedSdk.Sessions.Abstractions.IOddsFeedSession property abstract System.String Name get
 Oddin.OddsFeedSdk.Sessions.Abstractions.IOddsFeedSessionBuilder method abstract Oddin.OddsFeedSdk.Sessions.Abstractions.ISessionBuilder SetMessageInterest(Oddin.OddsFeedSdk.Sessions.MessageInterest messageInterest)
 Oddin.OddsFeedSdk.Sessions.Abstractions.ISessionBuilder method abstract Oddin.OddsFeedSdk.Sessions.Abstractions.IOddsFeedSession Build()
-type class Oddin.OddsFeedSdk.AMQP.EventArguments.BetCancelEventArgs<T> where T : Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent
-type class Oddin.OddsFeedSdk.AMQP.EventArguments.BetSettlementEventArgs<T> where T : Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent
-type class Oddin.OddsFeedSdk.AMQP.EventArguments.BetStopEventArgs<T> where T : Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent
-type class Oddin.OddsFeedSdk.AMQP.EventArguments.FixtureChangeEventArgs<T> where T : Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent
-type class Oddin.OddsFeedSdk.AMQP.EventArguments.OddsChangeEventArgs<T> where T : Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent
-type class Oddin.OddsFeedSdk.AMQP.EventArguments.RollbackBetCancelEventArgs<T> where T : Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent
-type class Oddin.OddsFeedSdk.AMQP.EventArguments.RollbackBetSettlementEventArgs<T> where T : Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent
 type class Oddin.OddsFeedSdk.API.Entities.SportFormat
 type class Oddin.OddsFeedSdk.Dispatch.EventArguments.ConnectionExceptionEventArgs
 type class Oddin.OddsFeedSdk.Dispatch.EventArguments.EventRecoveryCompletedEventArgs
