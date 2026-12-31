@@ -214,6 +214,70 @@ public class RejectedLadderBreakerTest
         Assert.False(feed.Producers.IsProducerDown(Harness.Pre));
     }
 
+    /// <summary>
+    /// A step back of the wall clock only (the monotonic clock keeps going) after the first rejection: the reissue is
+    /// a full snapshot, from no start, so it asks nothing of the producer's clock.
+    /// </summary>
+    [Fact]
+    public void AWallClockStepBackAfterTheFirstRejection()
+    {
+        var feed = Quiet(0, true);
+        var r1 = feed.LastSnapshot(Harness.Pre);
+        Assert.NotNull(r1.After);
+        feed.Refuse(r1, 404);
+        feed.StepWall(TimeSpan.FromHours(-5));
+        feed.Alive(Harness.Pre);
+        for (int i = 0; i < 40 && feed.LastSnapshot(Harness.Pre).RequestId == r1.RequestId; i++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(5));
+            feed.Alive(Harness.Pre);
+        }
+
+        var r2 = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(r1.RequestId, r2.RequestId);
+        Assert.Null(r2.After);
+        feed.Refuse(r2, 404);
+        var r3 = Reissued(feed, r2, 10);
+        Assert.Null(r3.After);
+    }
+
+    /// <summary>A rejected start does not push a legitimate start of a later, unrelated gap of a window producer.</summary>
+    [Fact]
+    public void AnOldRejectionDoesNotMoveALaterStartOfAWindowProducer()
+    {
+        var refused = LostAfter(5, 1, true);
+        var first = refused.LastSnapshot(Harness.Pre);
+        refused.Refuse(first, 404);
+        var second = Reissued(refused, first, 5);
+        refused.Complete(second, 1);
+        var plain = LostAfter(5, 1, true);
+        plain.Advance(TimeSpan.FromSeconds(5));
+        plain.Alive(Harness.Pre);
+        var plainFirst = plain.LastSnapshot(Harness.Pre);
+        plain.Complete(plainFirst, 1);
+        // the wall clock steps back 30 minutes, the monotonic clock goes on: the next gap starts before the rejected
+        // start's time
+        foreach (var f in new[] { refused, plain })
+        {
+            f.StepWall(TimeSpan.FromMinutes(-30));
+            f.Alive(Harness.Pre);
+            f.Advance(TimeSpan.FromSeconds(10));
+            f.Alive(Harness.Pre);
+            f.Machine.SessionAlive(1, Harness.Pre, f.Now(), f.FeedClock.Stamp(), true);
+            f.Advance(TimeSpan.FromSeconds(10));
+            f.Machine.ChannelLost(1);
+            f.Machine.ChannelReopened(1);
+        }
+
+        var a = refused.LastSnapshot(Harness.Pre);
+        var b = plain.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(second.RequestId, a.RequestId);
+        Assert.NotEqual(plainFirst.RequestId, b.RequestId);
+        Assert.NotNull(a.After);
+        Assert.NotNull(b.After);
+        Assert.Equal(refused.Now() - Ms(a), plain.Now() - Ms(b));
+    }
+
     private static Harness LostAfter(int tens, int minutes) => LostAfter(tens, minutes, false);
 
     private static Harness LostAfter(int tens, int minutes, bool split)

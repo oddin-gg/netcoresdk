@@ -230,6 +230,28 @@ public class RecoveryServerTimeTests
         Assert.Equal(3, feed.Snapshots(Harness.Pre).Count);
     }
 
+    [Theory]
+    [InlineData(3_600_000L)]
+    [InlineData(-3_600_000L)]
+    public void TheServerTimeCountsOnTheMonotonicClockWhateverTheWallClockStepped(long step)
+    {
+        var split = new Harness(Harness.Settings(TimeSpan.FromMinutes(5)), true);
+        split.Open(1, MessageInterest.AllMessages);
+        split.Start();
+        split.Alive(Harness.Pre);
+        split.RateLimit(split.LastSnapshot(Harness.Pre), 60_000);
+        Assert.Contains(
+            split.Log.Lines,
+            line => line.Contains("no other request within 60000 ms", StringComparison.Ordinal));
+
+        split.StepWall(TimeSpan.FromMilliseconds(step));
+        Assert.Single(split.Snapshots(Harness.Pre));
+        split.AdvanceMono(TimeSpan.FromMilliseconds(59_999));
+        Assert.Single(split.Snapshots(Harness.Pre));
+        split.AdvanceMono(TimeSpan.FromMilliseconds(1));
+        Assert.Equal(2, split.Snapshots(Harness.Pre).Count);
+    }
+
     [Fact]
     public void TheServerTimeCountsByTheMonotonicClockWithASplitClockAndAStepOfTheWallClock()
     {

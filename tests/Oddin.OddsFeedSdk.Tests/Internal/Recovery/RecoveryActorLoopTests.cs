@@ -1613,45 +1613,4 @@ public class RecoveryActorLoopTests
         public void Lagging(int session, bool lagging) => throw new InvalidOperationException("listener");
     }
 
-    /// <summary>A clock that can fail on the next read of the current thread, or on every read once broken.</summary>
-    private sealed class FailingTimeProvider : TimeProvider
-    {
-        private readonly TimeProvider _inner;
-        private int _armedThreadId = -1;
-
-        internal FailingTimeProvider(TimeProvider inner) => _inner = inner;
-
-        internal volatile bool Broken;
-
-        internal TaskCompletionSource Thrown { get; } =
-            new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        internal void FailNextOnCurrentThread()
-            => Volatile.Write(ref _armedThreadId, Environment.CurrentManagedThreadId);
-
-        public override DateTimeOffset GetUtcNow()
-        {
-            if (Broken)
-            {
-                Thrown.TrySetResult();
-                throw new InvalidOperationException("a broken ticker");
-            }
-
-            int armed = Volatile.Read(ref _armedThreadId);
-            if (armed == Environment.CurrentManagedThreadId
-                && Interlocked.CompareExchange(ref _armedThreadId, -1, armed) == armed)
-            {
-                throw new InvalidOperationException("a clock that fails once");
-            }
-
-            return _inner.GetUtcNow();
-        }
-
-        public override long GetTimestamp() => _inner.GetTimestamp();
-
-        public override long TimestampFrequency => _inner.TimestampFrequency;
-
-        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
-            => _inner.CreateTimer(callback, state, dueTime, period);
-    }
 }
