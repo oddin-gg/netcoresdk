@@ -1,6 +1,7 @@
 using System.Net;
 using System.Security.Authentication;
 using Microsoft.Extensions.Time.Testing;
+using Oddin.OddsFeedSdk.Internal.Logging;
 using Oddin.OddsFeedSdk.Internal.Rest;
 using Oddin.OddsFeedSdk.TestFakes;
 using Xunit;
@@ -991,6 +992,45 @@ public class RestTransportTests
             Assert.Equal(0, untouched.Calls);
             Assert.DoesNotContain("s3cr3t", result.ToString(), StringComparison.Ordinal);
             Assert.DoesNotContain("s3cr3t", result.Failure!.ToString(), StringComparison.Ordinal);
+        }
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task AFailureThatQuotesTheTokenIsToldAndLoggedWithoutIt(bool afterTheStatus, bool encoded)
+    {
+        const string token = "s3cr3t/token+value";
+        var quoted = encoded ? Uri.EscapeDataString(token) : token;
+        var handler = new StubHandler((_, _) => afterTheStatus
+            ? Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)
+            {
+                Content = new StreamContent(new BrokenStream("the proxy refused " + quoted)),
+            })
+            : Task.FromException<HttpResponseMessage>(new HttpRequestException("the proxy refused " + quoted)));
+        var logs = new RecordingLoggerFactory();
+        using var transport = RestTestSupport.TransportWith(
+            RestTestSupport.Settings("api.invalid", accessToken: token, apiCallLogging: true),
+            handler,
+            loggerFactory: logs);
+
+        var result = await transport
+            .CallAsync(HttpMethod.Post, Pool.Data, "/replay/play", false, false, CancellationToken.None)
+            .OrHang("the failed call");
+
+        var line = Assert.Single(logs.Lines);
+        Assert.Equal(
+            afterTheStatus
+                ? "answered 404, then System.IO.IOException: the proxy refused " + TokenMask.Token
+                : "System.Net.Http.HttpRequestException: the proxy refused " + TokenMask.Token,
+            result.Why);
+        Assert.EndsWith("failed: " + result.Why, line.Text, StringComparison.Ordinal);
+        foreach (var text in new[] { result.Why, result.ToString(), line.Text })
+        {
+            Assert.DoesNotContain("s3cr3t", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("value", text, StringComparison.Ordinal);
         }
     }
 

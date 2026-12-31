@@ -487,6 +487,19 @@ internal sealed class CountingStream : Stream
     public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 }
 
+/// <summary>A stream whose first read fails with the given message.</summary>
+internal sealed class BrokenStream : MemoryStream
+{
+    private readonly string _message;
+
+    internal BrokenStream(string message) => _message = message;
+
+    public override bool CanSeek => false;
+
+    public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+        ValueTask.FromException<int>(new IOException(_message));
+}
+
 /// <summary>A stream that starts reading, then waits for the release or the cancellation.</summary>
 internal sealed class BlockingStream : Stream
 {
