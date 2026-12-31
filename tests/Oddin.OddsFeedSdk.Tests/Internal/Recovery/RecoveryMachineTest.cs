@@ -2441,6 +2441,58 @@ public class RecoveryMachineTest
     }
 
     [Fact]
+    public void ASilenceOfAProducerNeverSubscribedAsksFromTheFirstAlive()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        long firstAlive = feed.Now();
+        feed.Unsubscribed(Harness.Pre);
+        feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+        // the last alive before the silence is not the first one
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        feed.Unsubscribed(Harness.Pre);
+        feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+        Assert.False(feed.LastStatus(Harness.Pre)!.Down);
+
+        for (int second = 0; second < 21; second++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(1));
+        }
+
+        Assert.Equal(StatusCause.AliveIntervalViolation, feed.LastStatus(Harness.Pre)!.Cause);
+        // no recovery without an alive
+        Assert.Equal(2, feed.Snapshots(Harness.Pre).Count);
+
+        feed.Alive(Harness.Pre);
+        Assert.Equal(3, feed.Snapshots(Harness.Pre).Count);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(firstAlive), feed.LastSnapshot(Harness.Pre).After);
+    }
+
+    [Fact]
+    public void AnUnsubscribedAliveStampedBeforeTheFirstAsksFromItsOwnStamp()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        long earlier = feed.Now() - 5_000;
+        feed.Unsubscribed(Harness.Pre);
+        feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        feed.Unsubscribed(Harness.Pre);
+        feed.Accept(feed.LastSnapshot(Harness.Pre));
+
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        feed.Machine.Alive(Harness.Pre, earlier, feed.FeedClock.Stamp(), false);
+        // given up, the next alive asks
+        Assert.Equal(2, feed.Snapshots(Harness.Pre).Count);
+        // the clock this alive shows is past both, so it caps neither
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        feed.Unsubscribed(Harness.Pre);
+
+        Assert.Equal(3, feed.Snapshots(Harness.Pre).Count);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(earlier), feed.LastSnapshot(Harness.Pre).After);
+    }
+
+    [Fact]
     public void AnAliveStampedNextToNothingHidesNoLaterLossOfTheSubscription()
     {
         feed.Open(1, MessageInterest.AllMessages);
@@ -2460,6 +2512,41 @@ public class RecoveryMachineTest
 
         Assert.Equal(2, feed.Snapshots(Harness.Pre).Count);
         Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(again), feed.LastSnapshot(Harness.Pre).After);
+    }
+
+    [Fact]
+    public void AnUnsubscribedAliveAsksFromTheSubscribedAliveNotTheFirst()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Unsubscribed(Harness.Pre);
+        feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        long subscribed = feed.Now();
+        feed.Alive(Harness.Pre);
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        feed.Unsubscribed(Harness.Pre);
+
+        Assert.Equal(2, feed.Snapshots(Harness.Pre).Count);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(subscribed), feed.LastSnapshot(Harness.Pre).After);
+    }
+
+    [Fact]
+    public void ASilenceWithNoAliveHandledOpensNoGap()
+    {
+        long from = feed.Now() - 600_000;
+        feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, from);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        for (int second = 0; second < 21; second++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(1));
+        }
+
+        feed.Alive(Harness.Pre);
+
+        Assert.Single(feed.Snapshots(Harness.Pre));
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(from), feed.LastSnapshot(Harness.Pre).After);
     }
 
     [Fact]

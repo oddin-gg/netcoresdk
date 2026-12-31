@@ -1,4 +1,4 @@
-# commit 5262f156fd3b4be52f59f988028590700a42e78a
+# commit e9a21caf5053d26707bbd3f30f502355b2024249
 # scenario open-and-first-recovery
 == two sessions open
 == start and connection up
