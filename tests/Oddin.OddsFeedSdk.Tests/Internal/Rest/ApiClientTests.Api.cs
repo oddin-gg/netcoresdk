@@ -19,6 +19,17 @@ public partial class ApiClientTests
     private static ApiClient Client(RestTransport transport, FeedSettings settings) =>
         new(new ApiReader(transport, settings, new LastSuccess()), settings);
 
+    /// <summary>
+    /// For the tests that say nothing about time: with the real clock an unexpected retry ends the call,
+    /// with a clock that stands still it would wait for ever.
+    /// </summary>
+    private static RestTransport Transport(FeedSettings settings)
+    {
+#pragma warning disable RS0030 // The clock only ends a call that would hang; no assertion depends on it.
+        return RestTestSupport.Transport(settings, TimeProvider.System);
+#pragma warning restore RS0030
+    }
+
     private static string Wire(RecordedRequest request) =>
         request.Method + " " + request.Path + (request.Query is null ? string.Empty : "?" + request.Query);
 
@@ -27,7 +38,7 @@ public partial class ApiClientTests
     {
         await using var api = await FakeRestServer.StartAsync();
         var settings = RestTestSupport.Settings(api.ApiHost);
-        using var transport = RestTestSupport.Transport(settings);
+        using var transport = Transport(settings);
         var client = Client(transport, settings);
 
         await client.GetWhoAmIAsync(CancellationToken.None);
@@ -78,7 +89,7 @@ public partial class ApiClientTests
     {
         await using var api = await FakeRestServer.StartAsync();
         var settings = RestTestSupport.Settings(api.ApiHost);
-        using var transport = RestTestSupport.Transport(settings);
+        using var transport = Transport(settings);
         var client = Client(transport, settings);
 
         var heroes = await client.GetHeroesAsync(CancellationToken.None);
@@ -98,7 +109,7 @@ public partial class ApiClientTests
     {
         await using var api = await FakeRestServer.StartAsync();
         var settings = RestTestSupport.Settings(api.ApiHost);
-        using var transport = RestTestSupport.Transport(settings);
+        using var transport = Transport(settings);
         var client = Client(transport, settings);
 
         await client.PostEventRecoveryRequest("pre", Match, 11, 7);
@@ -109,6 +120,7 @@ public partial class ApiClientTests
         await client.DeleteReplayEvent(Match, 7);
         await client.PostReplayStart(7, 10, 500, true, "1", false);
         await client.PostReplayStart(7);
+        await client.PostReplayStart(null, null, 500, false, null, true);
         await client.PostReplayStop(7);
         await client.PostReplayClear(7);
 
@@ -123,6 +135,7 @@ public partial class ApiClientTests
                 "POST /v1/replay/play?node_id=7&speed=10&max_delay=500&use_replay_timestamp=true"
                 + "&run_parallel=false&product=1",
                 "POST /v1/replay/play?node_id=7",
+                "POST /v1/replay/play?max_delay=500&use_replay_timestamp=false&run_parallel=true",
                 "POST /v1/replay/stop?node_id=7",
                 "POST /v1/replay/clear?node_id=7",
             ],
@@ -139,11 +152,78 @@ public partial class ApiClientTests
     }
 
     [Fact]
+    public async Task AnIdStaysOnePathSegmentInEveryCallThatTakesOne()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        var settings = RestTestSupport.Settings(api.ApiHost);
+        using var transport = Transport(settings);
+        var client = Client(transport, settings);
+        var id = new URN("od", "a/b?node_id=9#%2F", 1);
+
+        await client.PutReplayEvent(id, 7);
+        await client.DeleteReplayEvent(id, 7);
+        await client.PostEventRecoveryRequest("pre", id, 11, 7);
+        await client.PostEventStatefulRecoveryRequest("live", id, 12, 7);
+        client.GetFixture(id, En);
+        client.GetMatchSummary(id, En);
+        await client.GetMatchSummaryAsync(id, En, CancellationToken.None);
+        client.GetTournaments(id, En);
+        client.GetTournament(id, En);
+        client.GetCompetitorProfile(id, En);
+        client.GetCompetitorProfileWithPlayers(id, En);
+        client.GetPlayerProfile(id, En);
+
+        const string segment = "od:a%2Fb%3Fnode_id=9%23%252F:1";
+        Assert.Equal(
+            [
+                "PUT /v1/replay/events/" + segment + "?node_id=7",
+                "DELETE /v1/replay/events/" + segment + "?node_id=7",
+                "POST /v1/pre/odds/events/" + segment + "/initiate_request?request_id=11&node_id=7",
+                "POST /v1/live/stateful_messages/events/" + segment + "/initiate_request?request_id=12&node_id=7",
+                "GET /v1/sports/en/sport_events/" + segment + "/fixture",
+                "GET /v1/sports/en/sport_events/" + segment + "/summary",
+                "GET /v1/sports/en/sport_events/" + segment + "/summary",
+                "GET /v1/sports/en/sports/" + segment + "/tournaments",
+                "GET /v1/sports/en/tournaments/" + segment + "/info",
+                "GET /v1/sports/en/competitors/" + segment + "/profile",
+                "GET /v1/sports/en/competitors/" + segment + "/profile",
+                "GET /v1/sports/en/players/" + segment + "/profile",
+            ],
+            api.Requests().Select(request => request.Method + " " + request.RawTarget));
+    }
+
+    [Fact]
+    public async Task ACancelledInternalReadSendsNothing()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        var settings = RestTestSupport.Settings(api.ApiHost);
+        using var transport = Transport(settings);
+        var client = Client(transport, settings);
+        using var cancellation = new CancellationTokenSource();
+        await cancellation.CancelAsync();
+
+        Func<Task>[] calls =
+        [
+            () => client.GetWhoAmIAsync(cancellation.Token),
+            () => client.GetProducersAsync(cancellation.Token),
+            () => client.GetHeroesAsync(cancellation.Token),
+            () => client.GetMatchSummaryAsync(Match, En, cancellation.Token),
+        ];
+        foreach (var call in calls)
+        {
+            var failure = await Assert.ThrowsAnyAsync<OperationCanceledException>(call);
+            Assert.Equal(cancellation.Token, failure.CancellationToken);
+        }
+
+        Assert.Empty(api.Requests());
+    }
+
+    [Fact]
     public async Task TheInternalMembersReadTheirPaths()
     {
         await using var api = await FakeRestServer.StartAsync();
         var settings = RestTestSupport.Settings(api.ApiHost);
-        using var transport = RestTestSupport.Transport(settings);
+        using var transport = Transport(settings);
         var client = Client(transport, settings);
 
         await client.GetWhoAmIAsync(CancellationToken.None);
@@ -166,7 +246,7 @@ public partial class ApiClientTests
     {
         await using var api = await FakeRestServer.StartAsync();
         var settings = RestTestSupport.Settings(api.ApiHost);
-        using var transport = RestTestSupport.Transport(settings);
+        using var transport = Transport(settings);
         var client = Client(transport, settings);
         var unsupported = CultureInfo.GetCultureInfo("en-US");
         var expected = $"Provided culture: {unsupported.DisplayName} is not supported! Supported cultures are: "
@@ -214,7 +294,7 @@ public partial class ApiClientTests
     {
         await using var api = await FakeRestServer.StartAsync();
         var settings = RestTestSupport.Settings(api.ApiHost) with { DefaultLocale = CultureInfo.GetCultureInfo("de") };
-        using var transport = RestTestSupport.Transport(settings);
+        using var transport = Transport(settings);
         var client = Client(transport, settings);
 
         await client.GetSports(null);
@@ -246,7 +326,7 @@ public partial class ApiClientTests
     {
         await using var api = await FakeRestServer.StartAsync();
         var settings = RestTestSupport.Settings(api.ApiHost);
-        using var transport = RestTestSupport.Transport(settings);
+        using var transport = Transport(settings);
         var client = Client(transport, settings);
 
         (string ParamName, Action<ApiClient> Call)[] sync =
@@ -295,7 +375,7 @@ public partial class ApiClientTests
     {
         await using var api = await FakeRestServer.StartAsync();
         var settings = RestTestSupport.Settings(api.ApiHost);
-        using var transport = RestTestSupport.Transport(settings);
+        using var transport = Transport(settings);
         var client = Client(transport, settings);
 
         (string ParamName, Func<Task> Call)[] calls =
@@ -324,7 +404,7 @@ public partial class ApiClientTests
 
         await using var api = await FakeRestServer.StartAsync();
         var settings = RestTestSupport.Settings(api.ApiHost);
-        using var transport = RestTestSupport.Transport(settings);
+        using var transport = Transport(settings);
         var client = Client(transport, settings);
 
         await client.PostReplayStart(7, null, null, null, "a&b=c+d|e f", null);
@@ -349,7 +429,7 @@ public partial class ApiClientTests
     {
         await using var api = await FakeRestServer.StartAsync();
         var withNode = RestTestSupport.Settings(api.ApiHost, nodeId: 7);
-        using (var transport = RestTestSupport.Transport(withNode))
+        using (var transport = Transport(withNode))
         {
             var client = Client(transport, withNode);
             await client.GetStatusOfReplay();
@@ -388,7 +468,7 @@ public partial class ApiClientTests
             api.Requests().Select(request => request.RawTarget));
 
         var withoutNode = RestTestSupport.Settings(api.ApiHost, nodeId: null);
-        using (var transport = RestTestSupport.Transport(withoutNode))
+        using (var transport = Transport(withoutNode))
         {
             var client = Client(transport, withoutNode);
             await client.GetStatusOfReplay();
@@ -405,7 +485,7 @@ public partial class ApiClientTests
     {
         await using var api = await FakeRestServer.StartAsync();
         var settings = RestTestSupport.Settings(api.ApiHost);
-        using var transport = RestTestSupport.Transport(settings);
+        using var transport = Transport(settings);
         var client = Client(transport, settings);
 
         var competitor = client.GetCompetitorProfile(new URN("od:competitor:47214"), En);
@@ -426,7 +506,7 @@ public partial class ApiClientTests
     {
         await using var api = await FakeRestServer.StartAsync();
         var settings = RestTestSupport.Settings(api.ApiHost);
-        using var transport = RestTestSupport.Transport(settings);
+        using var transport = Transport(settings);
         var last = new LastSuccess();
         var client = new ApiClient(new ApiReader(transport, settings, last), settings);
         const string competitorBody = "<competitor_profile><players/></competitor_profile>";
@@ -453,6 +533,11 @@ public partial class ApiClientTests
         Assert.Equal(playerBody, player.Response);
         Assert.Equal(0, last.AtMono);
 
+        var whole = client.GetCompetitorProfileWithPlayers(new URN("od:competitor:3"), En);
+        Assert.Null(whole.competitor);
+        Assert.NotNull(whole.players);
+        Assert.True(last.AtMono > 0);
+
         api.Respond(
             "/v1/sports/en/competitors/od:competitor:3/profile",
             new Reply(200, Fixtures.Read("rest/competitor/competitor_profile.xml")));
@@ -465,7 +550,7 @@ public partial class ApiClientTests
     {
         await using var api = await FakeRestServer.StartAsync();
         var settings = RestTestSupport.Settings(api.ApiHost, accessToken: "competitors");
-        using var transport = RestTestSupport.Transport(settings);
+        using var transport = Transport(settings);
         var client = Client(transport, settings);
         api.Respond(
             "/v1/sports/en/competitors/od:competitor:3/profile",
@@ -497,13 +582,13 @@ public partial class ApiClientTests
             {
                 api.Respond(path, new Reply(status, status == 202 ? string.Empty : Refused));
                 var settings = RestTestSupport.Settings(api.ApiHost);
-                using var transport = RestTestSupport.Transport(settings);
+                using var transport = Transport(settings);
                 Assert.Equal((HttpStatusCode)status, await call(Client(transport, settings)));
             }
 
             api.Respond(path, new Reply(403, Refused).CutOffMidBody());
             var cutSettings = RestTestSupport.Settings(api.ApiHost);
-            using (var cutTransport = RestTestSupport.Transport(cutSettings))
+            using (var cutTransport = Transport(cutSettings))
                 Assert.Equal(HttpStatusCode.Forbidden, await call(Client(cutTransport, cutSettings)));
 
             api.Respond(path, new Reply(500, string.Empty));
@@ -550,11 +635,11 @@ public partial class ApiClientTests
         {
             api.Respond(path, new Reply(202, string.Empty));
             var settings = RestTestSupport.Settings(api.ApiHost);
-            using (var transport = RestTestSupport.Transport(settings))
+            using (var transport = Transport(settings))
                 Assert.True(await call(Client(transport, settings)));
 
             api.Respond(path, new Reply(400, string.Empty));
-            using (var transport = RestTestSupport.Transport(settings))
+            using (var transport = Transport(settings))
             {
                 var failure = await Assert.ThrowsAsync<CommunicationException>(() => call(Client(transport, settings)));
                 Assert.Equal(HttpStatusCode.BadRequest, failure.ResponseCode);
@@ -567,7 +652,7 @@ public partial class ApiClientTests
     {
         await using var api = await FakeRestServer.StartAsync();
         var settings = RestTestSupport.Settings(api.ApiHost);
-        using var transport = RestTestSupport.Transport(settings);
+        using var transport = Transport(settings);
         var client = Client(transport, settings);
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Exception? failure = null;
@@ -760,8 +845,9 @@ public partial class ApiClientTests
     [InlineData("th-TH")]
     public async Task AMachineCultureWithAnotherCalendarAndDigitsChangesNothingOnTheWire(string name)
     {
-        var culture = CultureInfo.GetCultureInfo(name);
-        Assert.NotEqual(typeof(GregorianCalendar), culture.DateTimeFormat.Calendar.GetType());
+        // Which calendar a culture starts with depends on the culture data of the machine.
+        var culture = new CultureInfo(name);
+        culture.DateTimeFormat.Calendar = culture.OptionalCalendars.First(calendar => calendar is not GregorianCalendar);
         var original = CultureInfo.CurrentCulture;
         var originalUi = CultureInfo.CurrentUICulture;
         CultureInfo.CurrentCulture = culture;
@@ -770,7 +856,7 @@ public partial class ApiClientTests
         {
             await using var api = await FakeRestServer.StartAsync();
             var settings = RestTestSupport.Settings(api.ApiHost);
-            using var transport = RestTestSupport.Transport(settings);
+            using var transport = Transport(settings);
             var client = Client(transport, settings);
 
             client.GetSchedule(-1, 100, En);

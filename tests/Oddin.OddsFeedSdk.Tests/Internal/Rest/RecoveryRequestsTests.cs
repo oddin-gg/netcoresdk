@@ -727,9 +727,17 @@ public class RecoveryRequestsTests
         var nodeRequests = new RecoveryRequests(nodeTransport, withNode, new LastSuccess(), NullLoggerFactory.Instance);
         Assert.IsType<RequestOutcome.Accepted>(await nodeRequests.SendAsync(
             Snapshot(9, "pre", DateTimeOffset.FromUnixTimeMilliseconds(1000)), CancellationToken.None).OrHang("the request"));
+        Assert.IsType<RequestOutcome.Accepted>(await nodeRequests.SendAsync(
+            Event(10, "pre", "od:match:1"), CancellationToken.None).OrHang("the request"));
+        Assert.IsType<RequestOutcome.Accepted>(await nodeRequests.SendAsync(
+            Event(11, "live", "od:match:1", stateful: true), CancellationToken.None).OrHang("the request"));
         Assert.Equal(
-            "/v1/pre/recovery/initiate_request?request_id=9&node_id=7&after=1000",
-            api.Requests()[^1].RawTarget);
+            [
+                "/v1/pre/recovery/initiate_request?request_id=9&node_id=7&after=1000",
+                "/v1/pre/odds/events/od:match:1/initiate_request?request_id=10&node_id=7",
+                "/v1/live/stateful_messages/events/od:match:1/initiate_request?request_id=11&node_id=7",
+            ],
+            api.Requests().Skip(4).Select(request => request.RawTarget));
     }
 
     [Fact]
