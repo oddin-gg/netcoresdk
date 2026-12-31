@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -177,6 +178,8 @@ public class FeedLoggerFactoryTest : IDisposable
         session.SnapshotComplete(1, 1000);
         actor.Up();
         await actor.Barrier().OrHang("the actor handles the next facts");
+        Assert.True(actor.Running());
+        Assert.Equal(2, actor.Counters().UnknownCompletions());
         Assert.Equal(0, factory.Failed);
 
         gate.Release();
@@ -744,13 +747,92 @@ public class FeedLoggerFactoryTest : IDisposable
             cancellation).OrHang("the log calls return");
 
         gate.Release();
-        await _client.WaitForLinesAsync(1 + capacity, "the drained lines");
+        await factory.Drained.OrHang("the log thread's end, with no close from outside");
         Assert.NotNull(inside);
         Assert.True(insideCompleted);
-        Task close = factory.CloseAsync(TimeSpan.FromSeconds(5));
-        await close.OrHang("the close after the drain");
         Assert.Equal(1 + capacity, _client.History.Count);
         Assert.Equal(0, factory.Dropped);
+
+        logger.Warning("after the close");
+        Assert.Equal(1, factory.Dropped);
+        await factory.CloseAsync(TimeSpan.FromSeconds(5)).OrHang("the close after the drain");
+        Assert.Equal(1 + capacity, _client.History.Count);
+    }
+
+    [Fact]
+    public async Task CloseFromInsideTheClientLoggerReturnsAtOnceAlsoWhileAnotherCloseWaits()
+    {
+        FeedLoggerFactory factory = Create();
+        ILogger logger = factory.CreateLogger("test");
+        using var gate = new Gate();
+        var cancellation = TestContext.Current.CancellationToken;
+        Task? outside = null;
+        bool insideCompleted = false;
+        bool outsideCompleted = true;
+        _client.OnLog = (call, category, level) =>
+        {
+            if (call == 1)
+            {
+                gate.Enter(cancellation);
+                insideCompleted = factory.CloseAsync(TimeSpan.FromSeconds(30)).IsCompleted;
+                outsideCompleted = outside!.IsCompleted;
+            }
+        };
+
+        logger.Warning("blocking");
+        await gate.Entered.OrHang("the log thread in the client's logger");
+        logger.Warning("queued");
+        outside = factory.CloseAsync(TimeSpan.FromSeconds(30));
+        gate.Release();
+
+        await outside.OrHang("the close from outside");
+        Assert.True(insideCompleted);
+        Assert.False(outsideCompleted);
+        Assert.Equal("blocking, queued", string.Join(", ", _client.History.Select(line => line.Text)));
+        Assert.Equal(0, factory.Dropped);
+    }
+
+    [Fact]
+    public async Task WhatTheClientLeavesSetReachesNeitherALossReportNorTheNextCreateLogger()
+    {
+        var ambient = new AsyncLocal<string?>();
+        var seen = new ConcurrentQueue<string>();
+        FeedLoggerFactory factory = Create(capacity: 1);
+        ILogger logger = factory.CreateLogger("test");
+        var cancellation = TestContext.Current.CancellationToken;
+        Gate? held = null;
+        _client.OnCreate = category =>
+        {
+            seen.Enqueue(ambient.Value ?? "nothing");
+            ambient.Value = "left by CreateLogger";
+        };
+        _client.OnLog = (call, category, level) =>
+        {
+            if (category == ReportCategory)
+            {
+                seen.Enqueue(ambient.Value ?? "nothing");
+                ambient.Value = "left by a report";
+                return;
+            }
+
+            Interlocked.Exchange(ref held, null)?.Enter(cancellation);
+        };
+
+        for (int round = 1; round <= 2; round++)
+        {
+            using var gate = new Gate();
+            Volatile.Write(ref held, gate);
+            logger.Warning("blocking");
+            await gate.Entered.OrHang("the log thread in the client's logger");
+            logger.Warning("queued");
+            logger.Warning("dropped");
+            gate.Release();
+            await _client.WaitForLinesAsync(3 * round, "the lines and the loss report");
+        }
+
+        await factory.CloseAsync(TimeSpan.FromSeconds(5)).OrHang("the close");
+        // two categories created, two reports
+        Assert.Equal("nothing, nothing, nothing, nothing", string.Join(", ", seen));
     }
 
     [Fact]
@@ -961,6 +1043,33 @@ public class FeedLoggerFactoryTest : IDisposable
         Assert.Equal(LogLevel.Warning, report.Level);
         Assert.Equal(1L, Assert.IsType<long>(ValueOf(report, "Dropped")));
         Assert.Contains("1", report.Text);
+        await factory.CloseAsync(TimeSpan.FromSeconds(5)).OrHang("the close");
+    }
+
+    [Fact]
+    public async Task ALossReportAfterAFailedStartCountsEveryLineThatWasQueued()
+    {
+        int starts = 0;
+        ILogger? logger = null;
+        FeedLoggerFactory factory = Create(start: thread =>
+        {
+            if (Interlocked.Increment(ref starts) == 1)
+            {
+                logger!.Warning("second");
+                logger!.Warning("third");
+                throw new InvalidOperationException("start");
+            }
+
+            thread.UnsafeStart();
+        });
+        logger = factory.CreateLogger("test");
+        logger.Warning("first");
+        Assert.Equal(3, factory.Dropped);
+
+        logger.Warning("kept");
+        await _client.WaitForLinesAsync(2, "the kept line and the loss report");
+        Assert.Equal("kept", _client.History[0].Text);
+        Assert.Equal(3L, ValueOf(_client.History[1], "Dropped"));
         await factory.CloseAsync(TimeSpan.FromSeconds(5)).OrHang("the close");
     }
 
