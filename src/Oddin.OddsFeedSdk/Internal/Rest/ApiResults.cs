@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Logging;
 
 namespace Oddin.OddsFeedSdk.Internal.Rest;
@@ -178,25 +179,35 @@ internal sealed class ApiResults : IDisposable
 
     private void Run()
     {
-        while (true)
+        while (DeliverNext())
         {
-            Entry? entry;
-            lock (_state.Gate)
-            {
-                while (_state.Queue.Count == 0 && !_state.Closed)
-                    Monitor.Wait(_state.Gate);
-                entry = _state.Closed ? null : _state.Queue.Dequeue();
-            }
-
-            if (entry is null)
-                break;
-            Deliver(entry);
-            lock (_state.Gate)
-                _state.HeldBytes -= entry.Bytes;
         }
 
         CompleteSubscribers();
         _ended.TrySetResult();
+    }
+
+    /// <summary>
+    /// Waits for one result and delivers it; false once the stream is closed. A method of its own, so
+    /// that the thread does not keep the last result while it waits for the next one.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool DeliverNext()
+    {
+        Entry entry;
+        lock (_state.Gate)
+        {
+            while (_state.Queue.Count == 0 && !_state.Closed)
+                Monitor.Wait(_state.Gate);
+            if (_state.Closed)
+                return false;
+            entry = _state.Queue.Dequeue();
+        }
+
+        Deliver(entry);
+        lock (_state.Gate)
+            _state.HeldBytes -= entry.Bytes;
+        return true;
     }
 
     private void Deliver(Entry entry)
