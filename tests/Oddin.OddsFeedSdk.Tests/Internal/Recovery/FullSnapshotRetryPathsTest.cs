@@ -901,4 +901,42 @@ public class FullSnapshotRetryPathsTest
         Assert.True(again.RequestId != preflight.RequestId, "asked for again after the reset");
         Assert.True(again.After == null, "a full snapshot");
     }
+
+    /// <summary>
+    /// As above, for a lane whose late start alone keeps the full snapshot: the lane turned late while it was owed it
+    /// (messages 100 s old, late for the net's limit of 20 s, not stale for its two minutes), and went on taking such
+    /// messages until their stamps passed what the recovery sent, so that nothing it holds is owed any more. It is
+    /// stale then, its checkpoint beyond a window of a minute: the late start's full snapshot is what makes the reset
+    /// safe, and the lane is reset, not left lagging.
+    /// </summary>
+    [Fact]
+    public void ASessionWhoseLateStartAloneKeepsTheFullSnapshotIsResetNotLaggingBeyondTheWindow()
+    {
+        var full = PrematchLadderToFullSnapshot(1, true);
+        feed.Complete(full, 1);
+        SessionOneOnTime();
+        for (int second = 1; second <= 1_500; second++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(1));
+            if (Tenth())
+            {
+                feed.Alive(Harness.Pre);
+                feed.SessionAlive(1, Harness.Pre);
+            }
+
+            feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+            feed.LiveMessage(2, Harness.Pre, TimeSpan.FromSeconds(100));
+            feed.Machine.Tick();
+        }
+
+        Assert.NotNull(feed.Machine.LateFrom(2, Harness.Pre));
+        Assert.False(feed.Machine.Lagging(2), "not stale yet");
+        Assert.Empty(feed.Resets);
+        Assert.True(StaleUntilTheNetActs() > 0, "the net acts");
+        Assert.False(feed.Machine.Lagging(2), "the late start's full snapshot covers the checkpoint");
+        var preflight = feed.LastSnapshot(Harness.Pre);
+        Assert.Null(preflight.After);
+        feed.Accept(preflight);
+        Assert.Equal(new List<int> { 2 }, feed.Resets);
+    }
 }

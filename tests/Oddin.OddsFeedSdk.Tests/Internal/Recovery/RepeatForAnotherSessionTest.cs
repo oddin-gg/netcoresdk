@@ -713,4 +713,43 @@ public class RepeatForAnotherSessionTest
         // used up by the recovery from the edge
         Assert.Null(feed.Machine.LateRepeat(1, Harness.Pre));
     }
+
+    /// <summary>The safety net resets session 1 while session 2 is late: session 2 keeps X through both recoveries.</summary>
+    [Fact]
+    public void ASafetyNetResetOfAnotherSessionLeavesXToTheLateOne()
+    {
+        AllHaveX(1, 2);
+        int before = feed.Calls.Count;
+        for (int i = 1; i <= 600 && feed.Calls.Count == before; i++)
+        {
+            feed.Clock.Advance(TimeSpan.FromSeconds(1));
+            if (i % 10 == 0)
+            {
+                feed.Alive(Harness.Pre);
+                feed.Alive(Harness.Live);
+            }
+
+            feed.LiveMessage(1, Harness.Pre, TimeSpan.FromMinutes(3));
+            feed.LiveMessage(2, Harness.Pre, LateBy);
+            feed.Machine.Tick();
+        }
+
+        var preflight = feed.Calls.GetRange(before, feed.Calls.Count - before);
+        Assert.NotEmpty(preflight);
+        preflight.ForEach(feed.Accept);
+        Assert.Equal(new List<int> { 1 }, feed.Resets);
+        int asked = feed.Calls.Count;
+        feed.ResetDone();
+        feed.Alive(Harness.Pre);
+        feed.Alive(Harness.Live);
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        foreach (var call in feed.Calls.GetRange(asked, feed.Calls.Count - asked))
+        {
+            Seconds(3, One, Two);
+            Done(call, 1, 2);
+        }
+
+        Assert.Equal<long?>(x, feed.Machine.LateRepeat(2, Harness.Pre));
+        Assert.Equal(1, Drain(300, 1, 2).Count(s => s == At(x)));
+    }
 }

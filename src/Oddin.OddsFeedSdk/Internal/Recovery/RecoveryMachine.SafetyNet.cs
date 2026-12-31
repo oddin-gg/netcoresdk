@@ -511,10 +511,31 @@ internal sealed partial class RecoveryMachine
                 lane.Above = false;
                 if (gap.FromLate)
                 {
-                    // later (recovery-6): GiveBackLateStart(TrackOf(entry.Key), lane, gap)
+                    GiveBackLateStart(TrackOf(entry.Key), lane, gap);
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// A genuine late start the lane folded into the net's gap (<see cref="LateAgain"/>) is evidence of its own, which a
+    /// reset not made does not take back. While the net's recovery that covers it is in flight - a snapshot complete
+    /// of it cancelled the reset, say - it stays that recovery's gap, which its completion closes; else it goes back
+    /// into the lane's late start, the earliest kept, asked for as any once the lane is on time (the lane may be late
+    /// again meanwhile, and a gap would go out into its backlog).
+    /// </summary>
+    private static void GiveBackLateStart(Track track, Lane lane, Gap gap)
+    {
+        if (Covered(track, gap))
+        {
+            gap.PendingReset = false;
+            gap.OnlyLate = true;
+            lane.LaneGap = gap;
+            return;
+        }
+
+        lane.LateAsked = lane.LateAsked.With(gap.Asked);
+        LateFound(track, lane, gap.LateFrom, gap.Repeat, HeldAsked(lane), lane.LateAt, true);
     }
 
     /// <summary>

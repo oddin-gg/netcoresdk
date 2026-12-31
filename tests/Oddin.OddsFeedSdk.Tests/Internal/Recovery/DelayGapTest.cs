@@ -451,6 +451,20 @@ public class DelayGapTest
         Assert.True(Snapshots() == before + 1, "asked once a delivery is on time");
     }
 
+    /// <summary>What the session took of the queue being replaced by a reset is no quiet spell of the new one.</summary>
+    [Fact]
+    public void AQuietLaneWhileAResetIsUnderWayKeepsNoStart()
+    {
+        feed = Harness.UpWith(MessageInterest.AllMessages);
+        // messages three minutes old until the net asks for both producers, and resets
+        StaleUntilAsked();
+        feed.Accept(Last());
+        feed.Accept(feed.LastSnapshot(Harness.Live));
+        Assert.Equal(new List<int> { 1 }, feed.Resets);
+        QuietFor(TimeSpan.FromSeconds(25));
+        Assert.False(KeepsLateStart(1), "no start for a queue being replaced");
+    }
+
     // ---- where the late start is taken
 
     /// <summary>
@@ -1951,5 +1965,440 @@ public class DelayGapTest
         feed.Producers.SetProducerState(Harness.Pre, true);
         feed.Advance(TimeSpan.FromMilliseconds(10));
         Assert.False(feed.Machine.Delayed(Harness.Pre));
+    }
+
+    // ---- the safety net
+
+    /// <summary>The design's numbers, with a safety net that resets a session 40 s behind for 20 s.</summary>
+    private static RecoverySettings EagerNet()
+        => Harness.Settings() with
+        {
+            StaleLimit = TimeSpan.FromSeconds(40),
+            StaleWindow = TimeSpan.FromSeconds(20)
+        };
+
+    /// <summary>The net's recovery that is refused leaves what the lane kept.</summary>
+    [Fact]
+    public void TheNetsRecoveryRefusedKeepsTheLateStart()
+    {
+        feed = Harness.UpWith(MessageInterest.AllMessages);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        feed.LiveMessage(1, Harness.Pre, LateBy);
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        long from = LateFrom(1);
+        StaleUntilAsked();
+        feed.Refuse(Last());
+        Assert.Equal(from, LateFrom(1));
+    }
+
+    /// <summary>Messages three minutes old, second by second, with the alives, until the net asks for both producers.</summary>
+    private void StaleUntilAsked()
+    {
+        int before = feed.Calls.Count;
+        for (int second = 1; second <= 300 && feed.Calls.Count == before; second++)
+        {
+            feed.Clock.Advance(TimeSpan.FromSeconds(1));
+            AlivesOnTheTenth();
+            feed.LiveMessage(1, Harness.Pre, TimeSpan.FromMinutes(3));
+            feed.Machine.Tick();
+        }
+
+        Assert.True(feed.Calls.Count == before + 2, "the net asked");
+    }
+
+    /// <summary>A late lane does not stop the net; the net's recoveries start where the lane was late from.</summary>
+    [Fact]
+    public void ALateLaneDoesNotStopTheNetAndTheNetStartsAtTheLateStart()
+    {
+        feed = Harness.UpWith(MessageInterest.AllMessages);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        feed.LiveMessage(1, Harness.Pre, LateBy);
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        long from = LateFrom(1);
+        LateFor(TimeSpan.FromSeconds(40));
+        StaleUntilAsked();
+        var preflight = Last();
+        Assert.Equal(At(from), preflight.After);
+        Assert.True(from < feed.Machine.Checkpoint(1, Harness.Pre));
+        feed.Accept(preflight);
+        feed.Accept(feed.LastSnapshot(Harness.Live));
+        Assert.Equal(new List<int> { 1 }, feed.Resets);
+        Assert.False(KeepsLateStart(1), "the reset used the start up");
+        Assert.Equal(from, feed.Machine.GapFrom(1, Harness.Pre));
+        feed.ResetDone();
+        var follow = Last();
+        Assert.Equal(At(from), follow.After);
+        Assert.NotEqual(preflight.RequestId, follow.RequestId);
+    }
+
+    /// <summary>
+    /// A session on time again with a genuine late start, waiting for the interval, when the net, stale on producer 2,
+    /// asks for both producers before its reset: the late start goes into the net's gap, which stays the net's.
+    /// </summary>
+    private long NetTakesInTheLateStart()
+    {
+        var eager = new Harness(EagerNet());
+        eager.Open(1, MessageInterest.AllMessages);
+        eager.Start();
+        eager.BothUp(1);
+        LateLane(eager);
+        feed.Advance(TimeSpan.FromSeconds(1));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        feed.Complete(Last(), 1);
+        // late again, and on time again inside the interval: the start is kept, genuine
+        feed.RunWithAlives(TimeSpan.FromSeconds(25));
+        feed.LiveMessage(1, Harness.Pre, LateBy);
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        long from = LateFrom(1);
+        int before = feed.Calls.Count;
+        for (int second = 1; second <= 300 && feed.Calls.Count == before; second++)
+        {
+            feed.Clock.Advance(TimeSpan.FromSeconds(1));
+            AlivesOnTheTenth();
+            feed.LiveMessage(1, Harness.Live, TimeSpan.FromMinutes(3));
+            feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+            feed.Machine.Tick();
+        }
+
+        Assert.True(feed.Calls.Count == before + 2, "the net asked");
+        Assert.True(feed.Machine.DelayNotBefore(Harness.Pre) > Mono(), "inside the interval");
+        Assert.False(KeepsLateStart(1), "the late start went into the net's gap");
+        Assert.True(feed.Machine.DelayGap(1, Harness.Pre));
+        return from;
+    }
+
+    /// <summary>
+    /// The net checks its reset against where the reset's own drop starts, the session's checkpoint, not against a late
+    /// start before it: what the queue's limit may have dropped from there is gone, or was delivered, whether the reset
+    /// is made or not. A lane late since inside the margin of a 60-minute window's edge, or since before the edge, its
+    /// checkpoint well inside, falls behind: the net resets it, and the recovery after the reset starts at the late
+    /// start, clamped to the window and then the window edge's margin past its start, a minute in a window this long
+    /// (<see cref="RecoveryMachine.Edge"/>).
+    /// </summary>
+    [Theory]
+    [InlineData(52)]
+    [InlineData(63)]
+    public void ALateStartNearTheWindowsEdgeDoesNotStopTheReset(int lateMinutes)
+    {
+        feed = new Harness(Harness.Settings(), false, 60);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        // on time for ten minutes, then late, by less than the net's limit, for lateMinutes
+        for (int second = 1; second <= 600; second++)
+        {
+            Second(TimeSpan.FromSeconds(1));
+        }
+
+        long from = feed.Machine.Checkpoint(1, Harness.Pre);
+        for (int second = 1; second <= lateMinutes * 60; second++)
+        {
+            Second(LateBy);
+        }
+
+        Assert.Equal(from, LateFrom(1));
+        Assert.True(
+            feed.Now() - from > (long)TimeSpan.FromMinutes(50).TotalMilliseconds,
+            "the late start inside the margin, or before the edge");
+        // then three minutes behind, until the net asks
+        int before = feed.Calls.Count;
+        for (int second = 1; second <= 300 && feed.Calls.Count == before; second++)
+        {
+            Second(TimeSpan.FromMinutes(3));
+        }
+
+        Assert.True(feed.Calls.Count == before + 2, "the net asked");
+        Assert.False(feed.Machine.Lagging(1));
+        feed.Accept(Last());
+        feed.Accept(feed.LastSnapshot(Harness.Live));
+        Assert.Equal(new List<int> { 1 }, feed.Resets);
+        feed.ResetDone();
+        long windowStart = feed.Now() - (long)TimeSpan.FromMinutes(60).TotalMilliseconds;
+        long clamped = windowStart + RecoveryMachine.Edge((long)TimeSpan.FromMinutes(60).TotalMilliseconds);
+        Assert.Equal(At(Math.Max(from, clamped)), Last().After);
+    }
+
+    /// <summary>One second: producer 1's message <paramref name="agedBy"/> old, producer 2's on time, and the alives every ten.</summary>
+    private void Second(TimeSpan agedBy)
+    {
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        AlivesOnTheTenth();
+        feed.LiveMessage(1, Harness.Pre, agedBy);
+        feed.LiveMessage(1, Harness.Live, TimeSpan.FromSeconds(1));
+        feed.Machine.Tick();
+    }
+
+    /// <summary>
+    /// A reset handed to the transport is a loss of the session's queue: every lane's gap starts where that lane was
+    /// late from, also the lane of a producer the client has disabled, which the net asked nothing for.
+    /// </summary>
+    [Fact]
+    public void AResetTakesTheLateStartOfADisabledProducersLaneIntoItsGap()
+    {
+        long from = LateLane();
+        LateFor(TimeSpan.FromSeconds(30));
+        feed.Producers.SetProducerState(Harness.Pre, false);
+        int before = feed.Calls.Count;
+        for (int second = 1; second <= 300 && feed.Calls.Count == before; second++)
+        {
+            feed.Clock.Advance(TimeSpan.FromSeconds(1));
+            AlivesOnTheTenth();
+            feed.LiveMessage(1, Harness.Live, TimeSpan.FromMinutes(3));
+            feed.Machine.Tick();
+        }
+
+        Assert.True(feed.Calls.Count == before + 1, "the net asked for producer 2 only");
+        feed.Accept(feed.LastSnapshot(Harness.Live));
+        Assert.Equal(new List<int> { 1 }, feed.Resets);
+        Assert.Equal(from, feed.Machine.GapFrom(1, Harness.Pre));
+        Assert.False(KeepsLateStart(1));
+    }
+
+    /// <summary>The late start folded into the net's gap leaves the gap the net's: the reset is made.</summary>
+    [Fact]
+    public void ALateStartFoldedIntoTheNetsGapLeavesTheResetToBeMade()
+    {
+        long from = NetTakesInTheLateStart();
+        var preflight = Last();
+        Assert.Equal(At(from), preflight.After);
+        feed.Accept(preflight);
+        feed.Accept(feed.LastSnapshot(Harness.Live));
+        Assert.Equal(new List<int> { 1 }, feed.Resets);
+    }
+
+    /// <summary>A reset not made gives the genuine late start it took in back to the lane, which asks for it once on time.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AResetNotMadeGivesBackTheGenuineLateStartItTookIn(bool byALostChannel)
+    {
+        long from = NetTakesInTheLateStart();
+        var preflight = Last();
+        if (byALostChannel)
+        {
+            feed.Open(2, MessageInterest.AllMessages);
+            feed.Machine.ChannelLost(2);
+        }
+
+        int before = Snapshots();
+        feed.Refuse(preflight);
+        Assert.Empty(feed.Resets);
+        bool kept = (feed.Machine.GenuinelyLate(1, Harness.Pre) && LateFrom(1) <= from)
+                    || (feed.Machine.DelayGap(1, Harness.Pre) && feed.Machine.GapFrom(1, Harness.Pre) <= from);
+        Assert.True(kept, "the genuine late start is the lane's again");
+        Assert.True(Down());
+        if (byALostChannel)
+        {
+            feed.Machine.ChannelReopened(2);
+        }
+
+        for (int second = 0; second < 120; second++)
+        {
+            feed.Clock.Advance(TimeSpan.FromSeconds(1));
+            AlivesOnTheTenth();
+            feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+            feed.LiveMessage(1, Harness.Live, TimeSpan.FromSeconds(1));
+            feed.Machine.Tick();
+        }
+
+        Assert.Contains(
+            feed.Snapshots(Harness.Pre).Skip(before),
+            call => call.After != null
+                    && call.After.Value <= At(from));
+    }
+
+    /// <summary>
+    /// As above, with a start to ask from once more beside the late start: the queue was lost, and the recovery from
+    /// there completed while the session was late. The net's gap takes it in and gives it back.
+    /// </summary>
+    [Fact]
+    public void AResetNotMadeGivesBackTheStartToRepeatItTookIn()
+    {
+        var eager = new Harness(EagerNet());
+        eager.Open(1, MessageInterest.AllMessages);
+        eager.Start();
+        eager.BothUp(1);
+        LateLane(eager);
+        feed.Advance(TimeSpan.FromSeconds(1));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        feed.Complete(Last(), 1);
+        // inside the interval the late start waits: the queue is lost, and the session late as its recovery completes
+        feed.Advance(TimeSpan.FromSeconds(1));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        long lostAt = feed.Machine.Checkpoint(1, Harness.Pre);
+        feed.Machine.ChannelLost(1);
+        feed.Machine.ChannelReopened(1);
+        feed.Alive(Harness.Pre);
+        feed.Alive(Harness.Live);
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        Assert.Equal(At(lostAt), Last().After);
+        feed.RunWithAlives(TimeSpan.FromSeconds(2));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        feed.LiveMessage(1, Harness.Pre, LateBy);
+        feed.Complete(feed.LastSnapshot(Harness.Live), 1);
+        feed.Complete(Last(), 1);
+        Assert.Equal<long?>(lostAt, feed.Machine.LateRepeat(1, Harness.Pre));
+
+        int before = feed.Calls.Count;
+        for (int second = 1; second <= 300 && feed.Calls.Count == before; second++)
+        {
+            feed.Clock.Advance(TimeSpan.FromSeconds(1));
+            AlivesOnTheTenth();
+            feed.LiveMessage(1, Harness.Live, TimeSpan.FromMinutes(3));
+            feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+            feed.Machine.Tick();
+        }
+
+        Assert.True(feed.Calls.Count == before + 2, "the net asked");
+        Assert.False(KeepsLateStart(1), "the late start went into the net's gap");
+        Assert.True(feed.Machine.DelayGap(1, Harness.Pre));
+        Assert.Equal(At(lostAt), Last().After);
+
+        var preflight = Last();
+        feed.Refuse(preflight);
+        Assert.Empty(feed.Resets);
+        Assert.Equal<long?>(lostAt, feed.Machine.LateRepeat(1, Harness.Pre));
+    }
+
+    /// <summary>A reset not made while the lane is late again: the start goes back into the late start, nothing is asked.</summary>
+    [Fact]
+    public void AResetNotMadeWhileTheLaneIsLateAgainAsksNothing()
+    {
+        long from = NetTakesInTheLateStart();
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        feed.LiveMessage(1, Harness.Pre, LateBy);
+        feed.Refuse(Last());
+        int before = Snapshots();
+        // past the backoff, an alive may ask before the next tick
+        feed.Clock.Advance(TimeSpan.FromSeconds(6));
+        feed.Alive(Harness.Pre);
+        Assert.True(Snapshots() == before, "nothing asked into the backlog");
+        Assert.True(feed.Machine.GenuinelyLate(1, Harness.Pre));
+        Assert.True(LateFrom(1) <= from);
+    }
+
+    /// <summary>
+    /// A reset not made for a refused start of the net's recovery, the lane late again: the genuine late start goes back
+    /// into the lane and holds the missing work, so the first rejection is not forgotten with the reset. The lane's
+    /// recovery once it is on time is the second request, and when the API rejects that too, the third is a full
+    /// snapshot: a count cleared with the reset would ask from a start once more.
+    /// </summary>
+    [Fact]
+    public void ARejectedStartOfTheNetsRecoveryKeepsItsStepWhenTheResetIsNotMadeAndTheLateStartGoesBack()
+    {
+        long from = NetTakesInTheLateStart();
+        var preflight = Last();
+        Assert.True(preflight.After!.Value <= At(from));
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        feed.LiveMessage(1, Harness.Pre, LateBy);
+        feed.Refuse(preflight, 404);
+        Assert.Empty(feed.Resets);
+        Assert.True(feed.Machine.GenuinelyLate(1, Harness.Pre), "the late start is the lane's again");
+        // on time again: the lane asks for what it may have missed, from a start
+        var second = OnTimeUntilAsked(preflight);
+        Assert.NotNull(second.After);
+        feed.Refuse(second, 404);
+        var third = OnTimeUntilAsked(second);
+        Assert.Null(third.After);
+    }
+
+    /// <summary>The lane takes messages on time and the producer sends alives, until a recovery after <paramref name="previous"/> is asked.</summary>
+    private IOutbox.Call.Snapshot OnTimeUntilAsked(IOutbox.Call.Snapshot previous)
+    {
+        for (int second = 0; second < 300 && Last().RequestId == previous.RequestId; second++)
+        {
+            feed.Clock.Advance(TimeSpan.FromSeconds(1));
+            AlivesOnTheTenth();
+            feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+            feed.LiveMessage(1, Harness.Live, TimeSpan.FromSeconds(1));
+            feed.Machine.Tick();
+        }
+
+        Assert.NotEqual(previous.RequestId, Last().RequestId);
+        return Last();
+    }
+
+    /// <summary>
+    /// The net's recovery that took in a genuine late start, whose snapshot complete the session takes before the reset
+    /// is made: it cancels the reset, the recovery completes, and it covered the start. Nothing more is asked for it.
+    /// </summary>
+    [Fact]
+    public void TheNetsRecoveryCompletedAfterItsSnapshotCompleteCancelledTheResetCoversTheLateStart()
+    {
+        long from = NetTakesInTheLateStart();
+        var preflight = Last();
+        Assert.True(preflight.After!.Value <= At(from));
+        feed.Accept(preflight);
+        feed.Machine.SnapshotComplete(1, Harness.Pre, preflight.RequestId);
+        Assert.Empty(feed.Resets);
+        Assert.Equal(0, feed.Machine.InFlightRecovery(Harness.Pre));
+        Assert.False(KeepsLateStart(1));
+        Assert.Equal(-1, feed.Machine.GapFrom(1, Harness.Pre));
+        for (int second = 0; second < 120; second++)
+        {
+            feed.Clock.Advance(TimeSpan.FromSeconds(1));
+            AlivesOnTheTenth();
+            feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+            feed.LiveMessage(1, Harness.Live, TimeSpan.FromSeconds(1));
+            feed.Machine.Tick();
+        }
+
+        Assert.Equal(preflight.RequestId, Last().RequestId);
+    }
+
+    /// <summary>
+    /// While the net's recovery that covers the late start it took in is in flight - a snapshot complete of it cancelled
+    /// the reset - the late start stays that recovery's gap, which its completion closes.
+    /// </summary>
+    [Fact]
+    public void ASnapshotCompleteCancellingTheResetLeavesTheLateStartWithTheRecoveryThatCoversIt()
+    {
+        feed = new Harness(EagerNet());
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Open(2, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1, 2);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        feed.LiveMessage(1, Harness.Pre, LateBy);
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        // the delay recovery of the late lane completes for both sessions
+        feed.Advance(TimeSpan.FromSeconds(1));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+        feed.LiveMessage(2, Harness.Pre, TimeSpan.FromSeconds(1));
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        feed.Complete(Last(), 1, 2);
+        // late again, and on time again inside the interval: the start is kept, genuine
+        feed.RunWithAlives(TimeSpan.FromSeconds(25));
+        feed.LiveMessage(1, Harness.Pre, LateBy);
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        long from = LateFrom(1);
+        int before = feed.Calls.Count;
+        for (int second = 1; second <= 300 && feed.Calls.Count == before; second++)
+        {
+            feed.Clock.Advance(TimeSpan.FromSeconds(1));
+            AlivesOnTheTenth();
+            feed.LiveMessage(1, Harness.Live, TimeSpan.FromMinutes(3));
+            feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+            feed.LiveMessage(2, Harness.Pre, TimeSpan.FromSeconds(1));
+            feed.Machine.Tick();
+        }
+
+        Assert.True(feed.Calls.Count == before + 2, "the net asked");
+        Assert.False(KeepsLateStart(1), "the late start went into the net's gap");
+        Assert.True(feed.Machine.DelayGap(1, Harness.Pre));
+        var preflight = Last();
+        feed.Accept(preflight);
+        // session 1's snapshot complete cancels the reset; session 2 still awaits the recovery
+        feed.Machine.SnapshotComplete(1, Harness.Pre, preflight.RequestId);
+        Assert.Empty(feed.Resets);
+        Assert.NotEqual(0, feed.Machine.InFlightRecovery(Harness.Pre));
+        Assert.True(feed.Machine.DelayGapOnly(1, Harness.Pre));
+        Assert.Equal(from, feed.Machine.GapFrom(1, Harness.Pre));
+        Assert.True(Down());
+        feed.Machine.SnapshotComplete(2, Harness.Pre, preflight.RequestId);
+        Assert.Equal(-1, feed.Machine.GapFrom(1, Harness.Pre));
+        Assert.False(Down());
     }
 }
