@@ -3,8 +3,8 @@ using System.Collections;
 namespace Oddin.OddsFeedSdk.Internal.Logging;
 
 /// <summary>
-/// The state of a queued line as the client's logger sees it: the SDK's own values, the last one
-/// <c>{OriginalFormat}</c>, and the text the formatter gave.
+/// The state of a queued line as the client's logger sees it: the values of the state the formatter
+/// got, and the text the formatter gave.
 /// </summary>
 internal sealed class LogState : IReadOnlyList<KeyValuePair<string, object?>>
 {

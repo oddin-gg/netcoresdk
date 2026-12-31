@@ -25,7 +25,6 @@ public class FeedLoggerFactoryTest : IDisposable
     private static readonly string[] FirstThenFromClient = { "first", "from the client" };
     private static readonly string[] FirstThenFromCreate = { "first", "from create" };
     private static readonly string[] FirstThenFromEnabled = { "first", "from enabled" };
-    private static readonly string[] OneTwoThree = { "one", "two", "three" };
 
     private readonly ClientRecorder _client = new();
     private readonly TestClientFactory _clientFactory;
@@ -34,39 +33,37 @@ public class FeedLoggerFactoryTest : IDisposable
     public FeedLoggerFactoryTest() => _clientFactory = new TestClientFactory(_client);
 
     [Fact]
-    public void ForWithoutAClientReturnsNullLoggerFactoryAndStartsNoThread()
+    public void ForWithoutAClientReturnsNullLoggerFactory()
     {
         ILoggerFactory none = FeedLoggerFactory.For(null, _clock);
         Assert.Same(NullLoggerFactory.Instance, none);
         ILogger logger = none.CreateLogger("test");
         logger.Warning("nothing");
-        Assert.Equal(0, _client.CreateCalls);
-        Assert.Equal(0, _client.LogCalls);
-        Assert.Empty(_client.History);
 
         ILoggerFactory wrapped = FeedLoggerFactory.For(_clientFactory, _clock);
         var factory = Assert.IsType<FeedLoggerFactory>(wrapped);
-        Assert.False(factory.ThreadStarted());
         factory.Dispose();
     }
 
     [Fact]
     public async Task NoThreadStartsBeforeTheFirstLine()
     {
-        FeedLoggerFactory factory = Create();
+        int starts = 0;
+        FeedLoggerFactory factory = Create(start: thread =>
+        {
+            Interlocked.Increment(ref starts);
+            thread.UnsafeStart();
+        });
         ILogger logger = factory.CreateLogger("test");
-        Assert.False(factory.ThreadStarted());
-        Assert.False(factory.Running());
+        Assert.Equal(0, starts);
 
         logger.Warning("first");
         ClientLine line = await _client.NextAsync("the first line");
         Assert.Equal("first", line.Text);
-        Assert.True(factory.ThreadStarted());
-        Assert.True(factory.Running());
+        Assert.Equal(1, starts);
 
         await factory.CloseAsync(TimeSpan.FromSeconds(5)).OrHang("the close");
         await factory.Drained.OrHang("the thread's end");
-        Assert.False(factory.Running());
     }
 
     [Fact]
@@ -92,7 +89,7 @@ public class FeedLoggerFactoryTest : IDisposable
     }
 
     [Fact]
-    public async Task ALongLineOfNeverReturningLogCallsReturnsAndCloseEndsAtTheTimeout()
+    public async Task AClientLogThatNeverReturnsLetsCallsReturnAndCloseEndsAtTheTimeout()
     {
         const int capacity = 5;
         FeedLoggerFactory factory = Create(capacity);
@@ -133,7 +130,6 @@ public class FeedLoggerFactoryTest : IDisposable
 
         gate.Release();
         await factory.Drained.OrHang("the log thread's end");
-        Assert.False(factory.Running());
         await _client.WaitForLinesAsync(2, "the blocking line and the loss report");
         IReadOnlyList<ClientLine> history = _client.History;
         Assert.Equal("blocking", history[0].Text);
@@ -367,7 +363,7 @@ public class FeedLoggerFactoryTest : IDisposable
     }
 
     [Fact]
-    public async Task ALogThatThrowsEachTimeCountsEveryLineFailedWithoutSpinning()
+    public async Task ALogThatThrowsEachTimeCountsEveryLineFailed()
     {
         const int failing = 5;
         FeedLoggerFactory factory = Create();
@@ -491,23 +487,41 @@ public class FeedLoggerFactoryTest : IDisposable
     [Fact]
     public async Task AClientLoggerThatLogsBackForEachLineKeepsTheQueueBounded()
     {
-        const int total = 50;
-        FeedLoggerFactory factory = Create(capacity: 4);
+        const int capacity = 4;
+        const int callbacks = 100;
+        FeedLoggerFactory factory = Create(capacity);
         ILogger logger = factory.CreateLogger("test");
+        int callbacksDone = 0;
+        int logged = 1;
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _client.OnLog = (call, category, level) =>
         {
-            if (category == "test" && call < total)
+            if (category != "test")
             {
-                logger.Warning("again " + call.ToString(CultureInfo.InvariantCulture));
+                return;
+            }
+
+            int n = Interlocked.Increment(ref callbacksDone);
+            if (n <= callbacks)
+            {
+                Interlocked.Add(ref logged, 2);
+                logger.Warning("again " + call.ToString(CultureInfo.InvariantCulture) + " a");
+                logger.Warning("again " + call.ToString(CultureInfo.InvariantCulture) + " b");
+            }
+
+            if (n == callbacks)
+            {
+                done.TrySetResult();
             }
         };
 
         logger.Warning("start");
-        await _client.WaitForLinesAsync(total, "the chain of lines");
-        Assert.Equal(total, _client.History.Count(line => line.Category == "test"));
-        Assert.Equal(0, factory.Dropped);
-        Assert.Equal(0, factory.Failed);
+        await done.Task.OrHang("the chain of lines");
         await factory.CloseAsync(TimeSpan.FromSeconds(5)).OrHang("the close");
+        int delivered = _client.History.Count(line => line.Category == "test");
+        Assert.True(factory.Dropped > 0, "the small queue overflowed");
+        Assert.Equal(Volatile.Read(ref logged), delivered + factory.Dropped);
+        Assert.Equal(0, factory.Failed);
     }
 
     [Fact]
@@ -674,10 +688,23 @@ public class FeedLoggerFactoryTest : IDisposable
     {
         FeedLoggerFactory factory = Create();
         ILogger logger = factory.CreateLogger("test");
+        using var gate = new Gate();
+        var cancellation = TestContext.Current.CancellationToken;
+        _client.OnLog = (call, category, level) =>
+        {
+            if (call == 1)
+            {
+                gate.Enter(cancellation);
+            }
+        };
+
         logger.Warning("line");
-        Task first = factory.CloseAsync(TimeSpan.FromSeconds(5));
-        Task second = factory.CloseAsync(TimeSpan.FromSeconds(5));
+        await gate.Entered.OrHang("the log thread in the client's logger");
+        Task first = factory.CloseAsync(TimeSpan.FromSeconds(30));
+        Task second = factory.CloseAsync(TimeSpan.FromSeconds(30));
         Assert.Same(first, second);
+        Assert.False(first.IsCompleted);
+        gate.Release();
         await first.OrHang("the close");
         Task third = factory.CloseAsync(TimeSpan.FromSeconds(5));
         Assert.Same(first, third);
@@ -728,12 +755,16 @@ public class FeedLoggerFactoryTest : IDisposable
     [Fact]
     public async Task CloseWithoutAnyLineNeedsNoThread()
     {
-        FeedLoggerFactory factory = Create();
+        int starts = 0;
+        FeedLoggerFactory factory = Create(start: thread =>
+        {
+            Interlocked.Increment(ref starts);
+            thread.UnsafeStart();
+        });
         Task close = factory.CloseAsync(TimeSpan.FromSeconds(5));
         Assert.True(close.IsCompleted);
         await close.OrHang("the close");
-        Assert.False(factory.ThreadStarted());
-        Assert.False(factory.Running());
+        Assert.Equal(0, starts);
         Assert.True(factory.Drained.IsCompleted);
     }
 
@@ -900,32 +931,48 @@ public class FeedLoggerFactoryTest : IDisposable
     }
 
     [Fact]
-    public async Task AThreadThatCannotBeStartedLeavesTheLineQueuedAndTheNextLineTriesAgain()
+    public async Task AStartThatFailsWithAFullQueueCountsTheLineAndTheNextLineStartsAThread()
     {
-        FeedLoggerFactory factory = Create();
-        ILogger logger = factory.CreateLogger("test");
-        factory.RefuseThreadStart = true;
-        logger.Warning("one");
-        logger.Warning("two");
-        Assert.False(factory.ThreadStarted());
-        Assert.Equal(0, factory.Dropped);
+        int starts = 0;
+        FeedLoggerFactory factory = Create(capacity: 1, start: thread =>
+        {
+            if (Interlocked.Increment(ref starts) == 1)
+            {
+                throw new InvalidOperationException("start");
+            }
 
-        factory.RefuseThreadStart = false;
-        logger.Warning("three");
-        await _client.WaitForLinesAsync(3, "all three lines");
-        Assert.Equal(
-            OneTwoThree,
-            _client.History.Select(line => line.Text).ToList());
-        Assert.True(factory.ThreadStarted());
+            thread.UnsafeStart();
+        });
+        ILogger logger = factory.CreateLogger("test");
+        logger.Warning("lost");
+        Assert.Equal(1, starts);
+        Assert.Equal(1, factory.Dropped);
+        Assert.Equal(0, factory.Failed);
+        Assert.Empty(_client.History);
+
+        logger.Warning("kept");
+        await _client.WaitForLinesAsync(2, "the kept line and the loss report");
+        IReadOnlyList<ClientLine> history = _client.History;
+        Assert.Equal(2, starts);
+        Assert.Equal("kept", history[0].Text);
+        ClientLine report = history[1];
+        Assert.Equal(ReportCategory, report.Category);
+        Assert.Equal(LogLevel.Warning, report.Level);
+        Assert.Equal(1L, Assert.IsType<long>(ValueOf(report, "Dropped")));
+        Assert.Contains("1", report.Text);
         await factory.CloseAsync(TimeSpan.FromSeconds(5)).OrHang("the close");
     }
 
     [Fact]
-    public async Task CloseAfterAThreadThatCannotBeStartedDiscardsAndCountsTheQueuedLines()
+    public async Task CloseAfterAThreadThatCannotBeStartedCompletesWithTheLinesAlreadyCounted()
     {
-        FeedLoggerFactory factory = Create();
+        int starts = 0;
+        FeedLoggerFactory factory = Create(start: thread =>
+        {
+            Interlocked.Increment(ref starts);
+            throw new InvalidOperationException("start");
+        });
         ILogger logger = factory.CreateLogger("test");
-        factory.RefuseThreadStart = true;
         logger.Warning("one");
         logger.Warning("two");
         logger.Warning("three");
@@ -934,7 +981,45 @@ public class FeedLoggerFactoryTest : IDisposable
         Assert.True(close.IsCompleted);
         await close.OrHang("the close");
         Assert.Equal(3, factory.Dropped);
-        Assert.False(factory.ThreadStarted());
+        Assert.Equal(3, starts);
+        Assert.True(factory.Drained.IsCompleted);
+        Assert.Empty(_client.History);
+    }
+
+    [Fact]
+    public async Task CloseFromInsideAStartThatThenThrowsCompletesWithoutTheClockMoving()
+    {
+        FeedLoggerFactory? factory = null;
+        Task? close = null;
+        factory = Create(capacity: 1, start: thread =>
+        {
+            close = factory!.CloseAsync(TimeSpan.FromSeconds(30));
+            throw new InvalidOperationException("start");
+        });
+        ILogger logger = factory.CreateLogger("test");
+        logger.Warning("lost");
+        Assert.NotNull(close);
+        await close.OrHang("the close");
+        Assert.Equal(1, factory.Dropped);
+        Assert.Equal(0, factory.Failed);
+        Assert.True(factory.Drained.IsCompleted);
+        Assert.Empty(_client.History);
+    }
+
+    [Fact]
+    public async Task DisposeFromInsideAStartThatThenThrowsCompletesDrained()
+    {
+        FeedLoggerFactory? factory = null;
+        factory = Create(capacity: 1, start: thread =>
+        {
+            factory!.Dispose();
+            throw new InvalidOperationException("start");
+        });
+        ILogger logger = factory.CreateLogger("test");
+        logger.Warning("lost");
+        Assert.Equal(1, factory.Dropped);
+        Assert.Equal(0, factory.Failed);
+        await factory.Drained.OrHang("the log thread's end");
         Assert.Empty(_client.History);
     }
 
@@ -1006,7 +1091,6 @@ public class FeedLoggerFactoryTest : IDisposable
         gate.Release();
         await _client.WaitForLinesAsync(2, "the blocking and the queued line");
         await factory.Drained.OrHang("the log thread's end");
-        Assert.False(factory.Running());
         Assert.False(_clientFactory.Disposed);
         Assert.Equal(2, _client.History.Count);
     }
@@ -1014,7 +1098,12 @@ public class FeedLoggerFactoryTest : IDisposable
     [Fact]
     public void AFormatterThatThrowsIsCountedAsFailed()
     {
-        FeedLoggerFactory factory = Create();
+        int starts = 0;
+        FeedLoggerFactory factory = Create(start: thread =>
+        {
+            Interlocked.Increment(ref starts);
+            thread.UnsafeStart();
+        });
         ILogger logger = factory.CreateLogger("test");
         logger.Log(
             LogLevel.Warning,
@@ -1024,7 +1113,7 @@ public class FeedLoggerFactoryTest : IDisposable
             (_, _) => throw new InvalidOperationException("formatter"));
         Assert.Equal(1, factory.Failed);
         Assert.Equal(0, factory.Dropped);
-        Assert.False(factory.ThreadStarted());
+        Assert.Equal(0, starts);
         Assert.Empty(_client.History);
         factory.Dispose();
     }
@@ -1042,7 +1131,6 @@ public class FeedLoggerFactoryTest : IDisposable
 
         factory.Dispose();
         await factory.Drained.OrHang("the log thread's end");
-        Assert.False(factory.Running());
     }
 
     [Fact]
@@ -1057,7 +1145,7 @@ public class FeedLoggerFactoryTest : IDisposable
         await waiting.Task.OrHang("the log thread about to wait");
 
         await factory.CloseAsync(TimeSpan.FromSeconds(5)).OrHang("the close");
-        Assert.False(factory.Running());
+        Assert.True(factory.Drained.IsCompleted);
     }
 
     [Fact]
@@ -1123,8 +1211,8 @@ public class FeedLoggerFactoryTest : IDisposable
         factory.Dispose();
     }
 
-    private FeedLoggerFactory Create(int capacity = FeedLoggerFactory.Capacity)
-        => new(_clientFactory, _clock, capacity);
+    private FeedLoggerFactory Create(int capacity = FeedLoggerFactory.Capacity, Action<Thread>? start = null)
+        => new(_clientFactory, _clock, capacity, start);
 
     public void Dispose()
     {

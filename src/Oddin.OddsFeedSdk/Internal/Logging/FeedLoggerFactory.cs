@@ -7,7 +7,10 @@ namespace Oddin.OddsFeedSdk.Internal.Logging;
 /// <summary>
 /// The queue in front of the client's logger: a call of the SDK to its logger returns in bounded
 /// time and never throws, whatever the client's factory and logger do. One background thread hands
-/// the queued lines to the client's logger, in the order of the calls.
+/// the queued lines to the client's logger, in the order of the calls. The formatter and the state
+/// are the SDK's own and run on the calling thread; the categories are the SDK's own fixed names.
+/// The one line already taken by the log thread is with the client and is not counted at a close
+/// that times out.
 /// </summary>
 internal sealed class FeedLoggerFactory : ILoggerFactory
 {
@@ -27,12 +30,13 @@ internal sealed class FeedLoggerFactory : ILoggerFactory
     private readonly ConcurrentDictionary<string, FeedLogger> _loggers = new();
     private readonly Queue<QueuedLine> _queue = new();
     private readonly object _gate = new();
-    private readonly Thread _thread;
+    private readonly Action<Thread> _start;
     private readonly TaskCompletionSource _drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>The client's loggers by category; the log thread only.</summary>
     private readonly Dictionary<string, ILogger> _clientLoggers = new();
 
+    private Thread? _thread;
     private bool _closed;
     private bool _running;
     private long _dropped;
@@ -40,17 +44,17 @@ internal sealed class FeedLoggerFactory : ILoggerFactory
     private long _unreported;
     private Task? _closeTask;
 
-    internal FeedLoggerFactory(ILoggerFactory client, TimeProvider time, int capacity = Capacity)
+    internal FeedLoggerFactory(
+        ILoggerFactory client,
+        TimeProvider time,
+        int capacity = Capacity,
+        Action<Thread>? start = null)
     {
         _client = client;
         _time = time;
         _capacity = capacity;
         _lowerCapacity = capacity - (capacity / ReservedDivisor);
-        _thread = new Thread(Run)
-        {
-            IsBackground = true,
-            Name = "oddsfeed-log"
-        };
+        _start = start ?? (thread => thread.UnsafeStart());
     }
 
     /// <summary>The factory for the client's factory, or <see cref="NullLoggerFactory.Instance"/> for none.</summary>
@@ -81,19 +85,10 @@ internal sealed class FeedLoggerFactory : ILoggerFactory
         }
     }
 
-    /// <summary>Whether the log thread was ever started, for a test.</summary>
-    internal bool ThreadStarted() => (_thread.ThreadState & ThreadState.Unstarted) == 0;
-
-    /// <summary>Whether the log thread is alive, for a test.</summary>
-    internal bool Running() => _thread.IsAlive && !_drained.Task.IsCompleted;
-
-    /// <summary>Completes when the log thread has ended, for a test.</summary>
+    /// <summary>Completes when no line will be handled any more.</summary>
 #pragma warning disable VSTHRD003 // A test awaits the thread's end; the task is completed by the log thread, not by the caller.
     internal Task Drained => _drained.Task;
 #pragma warning restore VSTHRD003
-
-    /// <summary>A test's switch to make the thread start fail, as an out-of-memory error would.</summary>
-    internal bool RefuseThreadStart { get; set; }
 
     /// <summary>A test's hook, run just before the log thread waits for a line.</summary>
     internal Action? BeforeWait { get; set; }
@@ -122,10 +117,11 @@ internal sealed class FeedLoggerFactory : ILoggerFactory
     /// </summary>
     internal Task CloseAsync(TimeSpan timeout)
     {
-        bool onLogThread = Thread.CurrentThread == _thread;
+        bool onLogThread;
         Task task;
         lock (_gate)
         {
+            onLogThread = Thread.CurrentThread == _thread;
             if (_closeTask is null)
             {
                 _closed = true;
@@ -207,19 +203,33 @@ internal sealed class FeedLoggerFactory : ILoggerFactory
     {
         try
         {
-            if (RefuseThreadStart)
+            var thread = new Thread(Run)
             {
-                throw new InvalidOperationException("a test refused the thread start");
+                IsBackground = true,
+                Name = "oddsfeed-log"
+            };
+            lock (_gate)
+            {
+                _thread = thread;
             }
 
-            _thread.UnsafeStart();
+            _start(thread);
         }
         catch (Exception)
         {
-            // the line stays queued; the next line tries again
             lock (_gate)
             {
                 _running = false;
+                long discarded = _queue.Count;
+                DiscardQueued();
+                if (_closed)
+                {
+                    _drained.TrySetResult();
+                }
+                else
+                {
+                    _unreported += discarded;
+                }
             }
         }
     }
@@ -257,14 +267,9 @@ internal sealed class FeedLoggerFactory : ILoggerFactory
         try
         {
             ILogger clientLogger = ClientLogger(line.Category);
-            if (!clientLogger.IsEnabled(line.Level))
-            {
-                return;
-            }
-
             if (line.Context is null)
             {
-                Write(clientLogger, line);
+                WriteIfEnabled(clientLogger, line);
             }
             else
             {
@@ -273,7 +278,7 @@ internal sealed class FeedLoggerFactory : ILoggerFactory
                     static state =>
                     {
                         var args = (WriteArgs)state!;
-                        Write(args.Logger, args.Line);
+                        WriteIfEnabled(args.Logger, args.Line);
                     },
                     new WriteArgs(clientLogger, line));
             }
@@ -285,6 +290,16 @@ internal sealed class FeedLoggerFactory : ILoggerFactory
                 _failed++;
             }
         }
+    }
+
+    private static void WriteIfEnabled(ILogger logger, QueuedLine line)
+    {
+        if (!logger.IsEnabled(line.Level))
+        {
+            return;
+        }
+
+        Write(logger, line);
     }
 
     private static void Write(ILogger logger, QueuedLine line)
