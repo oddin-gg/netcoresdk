@@ -64,10 +64,11 @@ public partial class ApiClientTests
     }
 
     [Fact]
-    public async Task TheCultureIsPublishedAsItWasGiven()
+    public async Task TheResolvedCultureIsPublishedAndNoneForTheMarketDescriptions()
     {
         await using var api = await FakeRestServer.StartAsync();
-        var settings = RestTestSupport.Settings(api.ApiHost) with { DefaultLocale = CultureInfo.GetCultureInfo("de") };
+        var german = CultureInfo.GetCultureInfo("de");
+        var settings = RestTestSupport.Settings(api.ApiHost) with { DefaultLocale = german };
         using var transport = Transport(settings);
         using var results = new ApiResults(NullLoggerFactory.Instance);
         var client = Client(transport, settings, results);
@@ -83,7 +84,7 @@ public partial class ApiClientTests
         await observer.WaitForCountAsync(6).OrHang("the results");
 
         var cultures = observer.Items.Select(result => result.Culture).ToArray();
-        Assert.Equal([null, null, En, null, En, null], cultures);
+        Assert.Equal([german, german, En, null, null, null], cultures);
         subscription.Dispose();
         results.Dispose();
         await results.Ended.OrHang("the stream end");
@@ -231,12 +232,12 @@ public partial class ApiClientTests
     }
 
     [Fact]
-    public async Task TheBodyBytesAreCountedAsTheyWereRead()
+    public async Task TheBodyBytesAreCountedAsTheyWereReadAndTheTextHasNoByteOrderMark()
     {
         await using var api = await FakeRestServer.StartAsync();
         const string body = "<void_reasons response_code=\"OK\">"
             + "<void_reason id=\"1\" name=\"NOT_PLAYED\" description=\"Mätch\"/></void_reasons>";
-        api.Respond("/v1/descriptions/void_reasons", new Reply(200, body));
+        api.Respond("/v1/descriptions/void_reasons", new Reply(200, "\uFEFF" + body));
         var settings = RestTestSupport.Settings(api.ApiHost);
         using var transport = Transport(settings);
         using var results = new ApiResults(NullLoggerFactory.Instance);
@@ -250,7 +251,7 @@ public partial class ApiClientTests
         var result = Assert.IsType<RequestResult<void_reasons>>(observer.Items[0]);
         Assert.Equal(body, result.RawData);
         Assert.NotEqual(result.RawData.Length, result.BodyBytes);
-        Assert.Equal(System.Text.Encoding.UTF8.GetByteCount(body), result.BodyBytes);
+        Assert.Equal(System.Text.Encoding.UTF8.GetByteCount("\uFEFF" + body), result.BodyBytes);
         subscription.Dispose();
         results.Dispose();
         await results.Ended.OrHang("the stream end");
@@ -268,10 +269,10 @@ public partial class ApiClientTests
             },
             typeof(sportTournaments), En, Fixtures.Read("rest/sport_tournaments/sport_tournaments.xml"),
             HttpStatusCode.OK),
-        new("GetMarketDescriptionsAsync", c => c.GetMarketDescriptionsAsync(En), typeof(market_descriptions), En,
+        new("GetMarketDescriptionsAsync", c => c.GetMarketDescriptionsAsync(En), typeof(market_descriptions), null,
             Fixtures.Read("rest/markets/market_descriptions.xml"), HttpStatusCode.OK),
         new("GetMarketDescriptionsWithDynamicOutcomesAsync",
-            c => c.GetMarketDescriptionsWithDynamicOutcomesAsync(534, "v1", En), typeof(market_descriptions), En,
+            c => c.GetMarketDescriptionsWithDynamicOutcomesAsync(534, "v1", En), typeof(market_descriptions), null,
             Fixtures.Read("rest/markets/market_descriptions.xml"), HttpStatusCode.OK),
         new("PostEventRecoveryRequest", c => c.PostEventRecoveryRequest("pre", Match, 1, 7), typeof(object), null,
             string.Empty, HttpStatusCode.Accepted),

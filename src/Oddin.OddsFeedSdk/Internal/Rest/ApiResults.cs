@@ -5,7 +5,8 @@ namespace Oddin.OddsFeedSdk.Internal.Rest;
 /// <summary>
 /// The hot stream of the results of the successful API calls. One queue and one background thread
 /// for the whole stream, started by the first subscription. Publishing never waits for an observer
-/// and never runs one; a slow or throwing observer holds neither the API call nor the others.
+/// and never runs one, so no observer holds an API call. An observer that throws does not stop the
+/// others; one that is slow delays them, and one that never returns ends the stream for all.
 /// </summary>
 internal sealed class ApiResults : IDisposable
 {
