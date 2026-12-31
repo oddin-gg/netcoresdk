@@ -37,13 +37,20 @@ internal sealed record RecordedRequest(IOutbox.Call Call, string? Thread)
 internal sealed class FakeRequests : IRecoveryRequests
 {
     private readonly Channel<RecordedRequest> _calls = Channel.CreateUnbounded<RecordedRequest>();
+    private readonly Channel<CancellationToken> _checks = Channel.CreateUnbounded<CancellationToken>();
     private readonly List<RecordedRequest> _passedOver = new();
     private int _count;
+    private int _checkCount;
     private long _lastSuccessAt;
 
     internal Func<IOutbox.Call, CancellationToken, Task<RequestOutcome>>? OnSend { get; set; }
 
+    /// <summary>Run on the worker of each check of the credentials; its task is the call's result.</summary>
+    internal Func<CancellationToken, Task>? OnCheck { get; set; }
+
     internal int Count => Volatile.Read(ref _count);
+
+    internal int CheckCount => Volatile.Read(ref _checkCount);
 
     public long LastSuccessAt
     {
@@ -62,6 +69,21 @@ internal sealed class FakeRequests : IRecoveryRequests
 
         return Task.FromResult<RequestOutcome>(new RequestOutcome.Accepted(null));
     }
+
+    public Task CheckCredentialsAsync(CancellationToken cancellation)
+    {
+        Interlocked.Increment(ref _checkCount);
+        _checks.Writer.TryWrite(cancellation);
+        if (OnCheck != null)
+        {
+            return OnCheck(cancellation);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Completes with the token of the next check of the credentials, as it starts.</summary>
+    internal Task<CancellationToken> NextCheckAsync() => _checks.Reader.ReadAsync().AsTask();
 
     internal Task<RecordedRequest> NextAsync() => _calls.Reader.ReadAsync().AsTask();
 

@@ -2,7 +2,8 @@ namespace Oddin.OddsFeedSdk.Internal.Recovery;
 
 /// <summary>
 /// Sends the recovery requests to the REST API. The actor starts each call on a worker, never on
-/// its own thread, and waits for none of them: the answer comes back as a fact.
+/// its own thread, and waits for none of them: the answer comes back as a fact, and the outcome of
+/// a check of the credentials only as <see cref="LastSuccessAt"/>.
 /// </summary>
 /// <remarks>
 /// An implementation must honour the cancellation token: a cancelled call ends, and gives back the
@@ -29,4 +30,10 @@ internal interface IRecoveryRequests
     /// an answer, is <see cref="RequestOutcome.Failed"/>.
     /// </summary>
     Task<RequestOutcome> SendAsync(IOutbox.Call call, CancellationToken cancellation);
+
+    /// <summary>
+    /// One who-am-I call, never from a cache. Its only result is <see cref="LastSuccessAt"/>. The
+    /// rules of the remarks hold for it too: it honours the token and has a deadline of its own.
+    /// </summary>
+    Task CheckCredentialsAsync(CancellationToken cancellation);
 }

@@ -13,6 +13,9 @@ internal sealed partial class RecoveryActor
         /// </summary>
         private readonly ConcurrentDictionary<long, CancellationTokenSource> _calls = new();
 
+        /// <summary>The check of the credentials still running, or null; guarded by the actor's task lock.</summary>
+        private CancellationTokenSource? _check;
+
         private readonly RecoveryActor _actor;
 
         internal Work(RecoveryActor actor) => _actor = actor;
@@ -68,6 +71,32 @@ internal sealed partial class RecoveryActor
             }
         }
 
+        /// <summary>
+        /// One who-am-I call on a worker, at most one at a time; it has no request id, so it is in
+        /// none of the request sets. A failure is logged and ends there.
+        /// </summary>
+        public void CheckCredentials()
+        {
+            lock (_actor._tasksLock)
+            {
+                if (_actor._closed || _check != null)
+                {
+                    return;
+                }
+
+                var cancellation = new CancellationTokenSource();
+                CancellationToken token = cancellation.Token;
+                _check = cancellation;
+                Task task = Task.Run(() => CheckAsync(token));
+                _actor._tasks.Add(task);
+                _ = task.ContinueWith(
+                    _actor.TaskEnded,
+                    CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+            }
+        }
+
         /// <summary>Cancels every call still in flight, as the actor ends.</summary>
         internal void CancelAll()
         {
@@ -83,6 +112,48 @@ internal sealed partial class RecoveryActor
             foreach (var cancellation in calls)
             {
                 _actor.TrackTask(cancellation.CancelAsync());
+            }
+
+            CancellationTokenSource? check;
+            lock (_actor._tasksLock)
+            {
+                check = _check;
+                _check = null;
+            }
+
+            if (check != null)
+            {
+                _actor.TrackTask(check.CancelAsync());
+            }
+        }
+
+        /// <summary>On a worker: one who-am-I call; its only result is the time of the last success.</summary>
+        private async Task CheckAsync(CancellationToken token)
+        {
+            Exception? failure = null;
+            try
+            {
+                await _actor._requests.CheckCredentialsAsync(token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                // cancelled as the actor ends: says nothing
+            }
+            catch (Exception e)
+            {
+                failure = e;
+            }
+            finally
+            {
+                lock (_actor._tasksLock)
+                {
+                    _check = null;
+                }
+            }
+
+            if (failure != null)
+            {
+                _actor._log.CredentialsCheckFailed(failure);
             }
         }
 

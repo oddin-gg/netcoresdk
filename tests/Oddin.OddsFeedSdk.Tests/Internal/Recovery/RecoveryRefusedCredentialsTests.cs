@@ -9,7 +9,7 @@ namespace Oddin.OddsFeedSdk.Tests.Internal.Recovery;
 /// <summary>
 /// Refused credentials: after an answer that refuses them, no recovery request of the producer goes
 /// out until a call of the REST API succeeds later than the refusal, whatever else happens to the
-/// producer.
+/// producer. Meanwhile the SDK checks the credentials once per cool-down.
 /// </summary>
 public class RecoveryRefusedCredentialsTests
 {
@@ -425,6 +425,297 @@ public class RecoveryRefusedCredentialsTests
         Assert.Equal(2, feed.Snapshots(Harness.Pre).Count);
     }
 
+    // ---- the check of the credentials
+
+    [Fact]
+    public void TheCheckRunsOneCoolDownAfterTheRefusalAndThenOncePerCoolDown()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        long refusedAt = feed.FeedClock.MonoMillis();
+        feed.Refuse(feed.LastSnapshot(Harness.Pre), 401);
+
+        feed.RunWithAlives(TimeSpan.FromMinutes(10) - TimeSpan.FromSeconds(1));
+        feed.Advance(TimeSpan.FromMilliseconds(999));
+        Assert.Equal(0, feed.Checks);
+        feed.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.Equal(1, feed.Checks);
+        Assert.Equal(new[] { refusedAt + 600_000 }, feed.CheckTimes);
+
+        feed.RunWithAlives(TimeSpan.FromMinutes(10) - TimeSpan.FromSeconds(1));
+        feed.Advance(TimeSpan.FromMilliseconds(999));
+        Assert.Equal(1, feed.Checks);
+        feed.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.Equal(2, feed.Checks);
+        Assert.Equal(new[] { refusedAt + 600_000, refusedAt + 1_200_000 }, feed.CheckTimes);
+    }
+
+    [Fact]
+    public void NoCheckRunsBeforeTheFeedStarts()
+    {
+        var early = new Harness();
+        early.Machine.Answered(
+            Harness.Pre,
+            1,
+            new RequestOutcome.CredentialsRejected(401, "answered 401", early.FeedClock.MonoMillis()),
+            early.FeedClock.MonoMillis());
+        early.Advance(TimeSpan.FromMinutes(10));
+        Assert.Equal(0, early.Checks);
+    }
+
+    [Fact]
+    public void TheCheckCountsItsNextCoolDownFromWhenItRanNotFromTheTicksOwnTime()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        long refusedAt = feed.FeedClock.MonoMillis();
+        feed.Refuse(feed.LastSnapshot(Harness.Pre), 401);
+
+        // the clock is past the cool-down, the tick judges by a time exactly at it
+        feed.RunWithAlives(TimeSpan.FromMinutes(10) - TimeSpan.FromSeconds(1));
+        feed.Clock.Advance(TimeSpan.FromSeconds(6));
+        feed.Alive(Harness.Pre);
+        feed.Machine.Tick(refusedAt + 600_000);
+        Assert.Equal(1, feed.Checks);
+        Assert.Equal(new[] { refusedAt + 605_000 }, feed.CheckTimes);
+
+        // the next check is a cool-down after it ran, not after the tick's own time
+        feed.Clock.Advance(TimeSpan.FromMinutes(10) - TimeSpan.FromSeconds(5));
+        feed.Alive(Harness.Pre);
+        feed.Machine.Tick(refusedAt + 1_200_000);
+        Assert.Equal(1, feed.Checks);
+        feed.Advance(TimeSpan.FromSeconds(5));
+        Assert.Equal(2, feed.Checks);
+    }
+
+    [Fact]
+    public void OneCheckCoversTwoRefusedProducersCountedFromTheOlder()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        long firstRefusedAt = feed.FeedClock.MonoMillis();
+        feed.Refuse(feed.LastSnapshot(Harness.Pre), 401);
+        feed.Advance(TimeSpan.FromSeconds(1));
+        feed.Alive(Harness.Live);
+        long secondRefusedAt = feed.FeedClock.MonoMillis();
+        feed.Refuse(feed.LastSnapshot(Harness.Live), 401);
+        Assert.True(secondRefusedAt > firstRefusedAt);
+
+        feed.RunWithAlives(TimeSpan.FromMinutes(10) - TimeSpan.FromSeconds(2));
+        feed.Advance(TimeSpan.FromMilliseconds(999));
+        Assert.Equal(0, feed.Checks);
+        feed.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.Equal(1, feed.Checks);
+        Assert.Equal(new[] { firstRefusedAt + 600_000 }, feed.CheckTimes);
+
+        feed.RunWithAlives(TimeSpan.FromMinutes(10) - TimeSpan.FromSeconds(1));
+        feed.Advance(TimeSpan.FromMilliseconds(999));
+        Assert.Equal(1, feed.Checks);
+        feed.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.Equal(2, feed.Checks);
+        Assert.Equal(new[] { firstRefusedAt + 600_000, firstRefusedAt + 1_200_000 }, feed.CheckTimes);
+    }
+
+    [Fact]
+    public void NoCheckRunsAfterASuccess()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        feed.Refuse(feed.LastSnapshot(Harness.Pre), 401);
+        feed.LastSuccessAt = feed.FeedClock.MonoMillis() + 1;
+
+        feed.RunWithAlives(TimeSpan.FromMinutes(25));
+        Assert.Equal(0, feed.Checks);
+    }
+
+    [Fact]
+    public void NoCheckRunsForAFailureThatIsNoRefusal()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        feed.Refuse(feed.LastSnapshot(Harness.Pre));
+
+        feed.RunWithAlives(TimeSpan.FromMinutes(25));
+        Assert.Equal(0, feed.Checks);
+    }
+
+    [Fact]
+    public void NoCheckRunsForARefusedProducerDisabledInTheList()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        feed.Refuse(feed.LastSnapshot(Harness.Pre), 401);
+        feed.HoldChanges();
+        feed.Producers.SetProducerState(Harness.Pre, false);
+
+        feed.RunWithAlives(TimeSpan.FromMinutes(25));
+        Assert.Equal(0, feed.Checks);
+    }
+
+    [Fact]
+    public void NoCheckRunsWhileTheFeedIsDisconnectedAndOneRunsOnceItIsBack()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        feed.Refuse(feed.LastSnapshot(Harness.Pre), 401);
+        feed.Machine.ConnectionDown();
+
+        feed.RunWithAlives(TimeSpan.FromMinutes(25));
+        Assert.Equal(0, feed.Checks);
+
+        feed.Machine.ConnectionUp();
+        feed.Alive(Harness.Pre);
+        feed.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(1, feed.Checks);
+        Assert.Single(feed.Snapshots(Harness.Pre));
+
+        feed.LastSuccessAt = feed.FeedClock.MonoMillis();
+        feed.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.Equal(2, feed.Snapshots(Harness.Pre).Count);
+    }
+
+    [Fact]
+    public void NoCheckRunsForARefusedProducerThatIsSilent()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        feed.Refuse(feed.LastSnapshot(Harness.Pre), 401);
+
+        feed.Advance(TimeSpan.FromMinutes(10));
+        Assert.Equal(0, feed.Checks);
+        feed.Advance(TimeSpan.FromMinutes(15));
+        Assert.Equal(0, feed.Checks);
+    }
+
+    [Fact]
+    public void NoCheckRunsForARefusedProducerThatMissesNothing()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Open(2, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        var recovery = feed.LastSnapshot(Harness.Pre);
+        feed.Machine.SnapshotComplete(1, Harness.Pre, recovery.RequestId);
+
+        feed.Refuse(recovery, 401);
+        feed.Machine.SnapshotComplete(2, Harness.Pre, recovery.RequestId);
+        Assert.Equal(1, feed.Counters.Completed());
+
+        feed.RunWithAlives(TimeSpan.FromMinutes(25));
+        Assert.Equal(0, feed.Checks);
+
+        feed.Open(3, MessageInterest.AllMessages);
+        feed.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.Equal(1, feed.Checks);
+        Assert.Single(feed.Snapshots(Harness.Pre));
+    }
+
+    [Fact]
+    public void NoCheckRunsBeforeTheTimeTheServerAllows()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        var first = feed.LastSnapshot(Harness.Pre);
+        feed.Machine.ConnectionDown();
+        feed.Machine.ConnectionUp();
+        var second = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(first.RequestId, second.RequestId);
+
+        // a late rate-limited answer of the first, with the server's time 20 minutes ahead
+        feed.RateLimit(first, 1_200_000);
+        long refusedAt = feed.FeedClock.MonoMillis();
+        feed.Refuse(second, 401);
+
+        feed.RunWithAlives(TimeSpan.FromMinutes(20) - TimeSpan.FromSeconds(1));
+        feed.Advance(TimeSpan.FromMilliseconds(999));
+        Assert.Equal(0, feed.Checks);
+        feed.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.Equal(1, feed.Checks);
+        Assert.Equal(new[] { refusedAt + 1_200_000 }, feed.CheckTimes);
+    }
+
+    [Fact]
+    public void NoCheckRunsWhileARecoveryIsInFlight()
+    {
+        var inFlight = new Harness(Harness.Settings(TimeSpan.FromMinutes(360), TimeSpan.FromMinutes(30)));
+        inFlight.Open(1, MessageInterest.AllMessages);
+        inFlight.Open(2, MessageInterest.AllMessages);
+        inFlight.Start();
+        inFlight.Alive(Harness.Pre);
+        var recovery = inFlight.LastSnapshot(Harness.Pre);
+        inFlight.Machine.SnapshotComplete(1, Harness.Pre, recovery.RequestId);
+        inFlight.Refuse(recovery, 401);
+        Assert.Equal(recovery.RequestId, inFlight.Machine.InFlightRecovery(Harness.Pre));
+
+        inFlight.RunWithAlives(TimeSpan.FromMinutes(25));
+        Assert.Equal(0, inFlight.Checks);
+    }
+
+    [Fact]
+    public void NoCheckRunsForAProducerWhoseRefusalWasReleasedEvenIfEnabledBetweenTwoReadings()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        var first = feed.LastSnapshot(Harness.Pre);
+        feed.Machine.ConnectionDown();
+        feed.Machine.ConnectionUp();
+        var second = feed.LastSnapshot(Harness.Pre);
+
+        // the server's time holds the request until the cool-down, the success releases the refusal
+        feed.RateLimit(first, 600_000);
+        long refusedAt = feed.FeedClock.MonoMillis();
+        feed.Refuse(second, 401);
+        feed.LastSuccessAt = refusedAt + 1;
+
+        feed.RunWithAlives(TimeSpan.FromMinutes(10) - TimeSpan.FromSeconds(1));
+        feed.Advance(TimeSpan.FromMilliseconds(999));
+        Assert.Equal(0, feed.Checks);
+
+        // the producer reads disabled in the tick's pass and enabled at the check of the credentials
+        int reads = 0;
+        feed.Machine.EnabledView = id => id != Harness.Pre || ++reads > 1;
+        feed.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.Equal(0, feed.Checks);
+    }
+
+    [Fact]
+    public void AfterACheckThatBroughtASuccessANewRefusalStartsANewFullCoolDown()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        long firstRefusedAt = feed.FeedClock.MonoMillis();
+        feed.Refuse(feed.LastSnapshot(Harness.Pre), 401);
+        feed.RunWithAlives(TimeSpan.FromMinutes(10));
+        Assert.Equal(1, feed.Checks);
+        Assert.Equal(new[] { firstRefusedAt + 600_000 }, feed.CheckTimes);
+
+        // the check succeeded: the next tick asks again
+        feed.LastSuccessAt = feed.FeedClock.MonoMillis();
+        feed.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.Equal(2, feed.Snapshots(Harness.Pre).Count);
+        long secondRefusedAt = feed.FeedClock.MonoMillis();
+        feed.Refuse(feed.LastSnapshot(Harness.Pre), 401);
+        Assert.True(secondRefusedAt > firstRefusedAt + 600_000);
+
+        feed.RunWithAlives(TimeSpan.FromMinutes(10) - TimeSpan.FromSeconds(1));
+        feed.Advance(TimeSpan.FromMilliseconds(999));
+        Assert.Equal(1, feed.Checks);
+        feed.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.Equal(2, feed.Checks);
+        Assert.Equal(new[] { firstRefusedAt + 600_000, secondRefusedAt + 600_000 }, feed.CheckTimes);
+    }
+
     // ---- the log
 
     [Fact]
@@ -511,5 +802,210 @@ public class RecoveryRefusedCredentialsTests
         harness.Actor.Wake();
         await harness.Requests.NextAsync().OrHang("the request after the success");
         Assert.Equal(2, harness.Actor.Counters().Requested());
+    }
+
+    [Fact]
+    public async Task TheActorChecksTheCredentialsAtTheCoolDownOnAWorkerAndAsksAgainOnceItSucceeds()
+    {
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(ActorSettings(), clock: clock);
+        await RefusedByTheActorAsync(harness);
+
+        string? checkThread = null;
+        var checkedDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Requests.OnCheck = _ =>
+        {
+            checkThread = Thread.CurrentThread.Name;
+            harness.Requests.LastSuccessAt = harness.FeedClock.MonoMillis();
+            checkedDone.TrySetResult();
+            return Task.CompletedTask;
+        };
+        clock.Advance(TimeSpan.FromSeconds(29));
+        harness.Actor.Wake();
+        await harness.Actor.Barrier().OrHang("the tick before the cool-down");
+        Assert.Equal(0, harness.Requests.CheckCount);
+        Assert.Equal(1, harness.Actor.Counters().Requested());
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        harness.Actor.Wake();
+        await harness.Requests.NextCheckAsync().OrHang("the check at the cool-down");
+        await checkedDone.Task.OrHang("the check done");
+        Assert.NotEqual("oddsfeed-recovery", checkThread);
+        Assert.Equal(1, harness.Requests.CheckCount);
+        Assert.Equal(1, harness.Requests.Count);
+        Assert.Equal(1, harness.Actor.Counters().Requested());
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        harness.Actor.Wake();
+        await harness.Requests.NextAsync().OrHang("the request after the success");
+        Assert.Equal(2, harness.Requests.Count);
+        Assert.Equal(2, harness.Actor.Counters().Requested());
+        await harness.Actor.Close().OrHang("the actor's close");
+        Assert.Equal(1, harness.Requests.CheckCount);
+    }
+
+    [Fact]
+    public async Task ACheckThatThrowsDoesNotStopTheActorAndTheNextComesACoolDownLater()
+    {
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(ActorSettings(), clock: clock);
+        await RefusedByTheActorAsync(harness);
+
+        var logged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Log.OnLine = line =>
+        {
+            if (line.Contains("The check of the credentials failed", StringComparison.Ordinal))
+            {
+                logged.TrySetResult();
+            }
+        };
+        harness.Requests.OnCheck = _ => throw new InvalidOperationException("synchronous");
+        clock.Advance(TimeSpan.FromSeconds(30));
+        harness.Actor.Wake();
+        await harness.Requests.NextCheckAsync().OrHang("the check that throws synchronously");
+        await logged.Task.OrHang("the synchronous failure logged");
+        Assert.True(harness.Actor.Running());
+        Assert.Null(harness.Actor.EndedBy());
+        Assert.Equal(1, harness.Requests.CheckCount);
+        Assert.Contains(
+            harness.Log.Lines,
+            line => line.StartsWith("DEBUG ", StringComparison.Ordinal)
+                    && line.Contains("The check of the credentials failed", StringComparison.Ordinal));
+
+        clock.Advance(TimeSpan.FromSeconds(29));
+        harness.Actor.Wake();
+        await harness.Actor.Barrier().OrHang("the tick before the next cool-down");
+        Assert.Equal(1, harness.Requests.CheckCount);
+        Assert.Equal(1, harness.Actor.Counters().Requested());
+
+        var loggedAgain = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Log.OnLine = line =>
+        {
+            if (line.Contains("The check of the credentials failed", StringComparison.Ordinal))
+            {
+                loggedAgain.TrySetResult();
+            }
+        };
+        harness.Requests.OnCheck = async _ =>
+        {
+            await Task.Yield();
+            throw new InvalidOperationException("asynchronous");
+        };
+        clock.Advance(TimeSpan.FromSeconds(1));
+        harness.Actor.Wake();
+        await harness.Requests.NextCheckAsync().OrHang("the check that throws asynchronously");
+        await loggedAgain.Task.OrHang("the asynchronous failure logged");
+        Assert.Equal(2, harness.Requests.CheckCount);
+        Assert.True(harness.Actor.Running());
+        Assert.Null(harness.Actor.EndedBy());
+
+        // a cancellation of the call's own, with the actor's token not cancelled, is a failure too
+        var loggedForeign = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Log.OnLine = line =>
+        {
+            if (line.Contains("The check of the credentials failed", StringComparison.Ordinal))
+            {
+                loggedForeign.TrySetResult();
+            }
+        };
+        harness.Requests.OnCheck = _ => throw new OperationCanceledException("not cancelled");
+        clock.Advance(TimeSpan.FromSeconds(30));
+        harness.Actor.Wake();
+        await harness.Requests.NextCheckAsync().OrHang("the check that throws a cancellation of its own");
+        await loggedForeign.Task.OrHang("the foreign cancellation logged");
+        Assert.Equal(3, harness.Requests.CheckCount);
+        Assert.True(harness.Actor.Running());
+        await harness.Actor.Close().OrHang("the actor's close");
+        Assert.Equal(3, harness.Requests.CheckCount);
+        Assert.Equal(1, harness.Actor.Counters().Requested());
+    }
+
+    [Fact]
+    public async Task ACheckStillRunningWhenTheNextIsDueIsNotStartedAgain()
+    {
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(ActorSettings(), clock: clock);
+        await RefusedByTheActorAsync(harness);
+
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Requests.OnCheck = _ => release.Task;
+        clock.Advance(TimeSpan.FromSeconds(30));
+        harness.Actor.Wake();
+        await harness.Requests.NextCheckAsync().OrHang("the first check");
+        Assert.Equal(1, harness.Requests.CheckCount);
+
+        clock.Advance(TimeSpan.FromSeconds(30));
+        harness.Actor.Wake();
+        await harness.Actor.Barrier().OrHang("the tick at the next cool-down");
+        release.TrySetResult();
+        await harness.Actor.Close().OrHang("the actor's close");
+        Assert.Equal(1, harness.Requests.CheckCount);
+        Assert.Equal(1, harness.Actor.Counters().Requested());
+    }
+
+    [Fact]
+    public async Task ACheckDueAsTheActorClosesIsNotStarted()
+    {
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(ActorSettings(), clock: clock);
+        await RefusedByTheActorAsync(harness);
+
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim(false);
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.Tick)
+            {
+                entered.TrySetResult();
+                release.Wait(cancellation);
+            }
+        };
+        clock.Advance(TimeSpan.FromSeconds(30));
+        harness.Actor.Wake();
+        await entered.Task.OrHang("the tick held");
+        Task closing = harness.Actor.Close();
+        release.Set();
+        await closing.OrHang("the actor's close");
+        Assert.Equal(0, harness.Requests.CheckCount);
+        Assert.Equal(1, harness.Actor.Counters().Requested());
+    }
+
+    [Fact]
+    public async Task ClosingTheActorCancelsARunningCheckAndTheCloseEnds()
+    {
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(ActorSettings(), clock: clock);
+        await RefusedByTheActorAsync(harness);
+
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Requests.OnCheck = async cancellation =>
+        {
+            started.TrySetResult();
+            var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var registration = cancellation.Register(() => tcs.TrySetCanceled(cancellation));
+            try
+            {
+                await tcs.Task;
+            }
+            catch (OperationCanceledException)
+            {
+                cancelled.TrySetResult();
+                throw;
+            }
+        };
+        clock.Advance(TimeSpan.FromSeconds(30));
+        harness.Actor.Wake();
+        await harness.Requests.NextCheckAsync().OrHang("the check");
+        await started.Task.OrHang("the check started");
+
+        await harness.Actor.Close().OrHang("the actor's close");
+        await cancelled.Task.OrHang("the check cancelled");
+        Assert.False(harness.Actor.Running());
+        Assert.Equal(1, harness.Actor.Counters().Requested());
+        Assert.DoesNotContain(
+            harness.Log.Lines,
+            line => line.Contains("The check of the credentials failed", StringComparison.Ordinal));
     }
 }

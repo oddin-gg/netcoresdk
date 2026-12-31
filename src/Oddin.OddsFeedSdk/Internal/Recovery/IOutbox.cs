@@ -17,6 +17,12 @@ internal interface IOutbox
     void Request(Call call);
 
     /// <summary>
+    /// Asks for one who-am-I call on a worker, at most one at a time. Nothing comes back to the
+    /// machine: the call's only result is <see cref="LastSuccessAt"/>.
+    /// </summary>
+    void CheckCredentials();
+
+    /// <summary>
     /// The machine no longer tracks this request, so its call ends without sending again. Does
     /// nothing for a call that ended, or for an id it never sent.
     /// </summary>

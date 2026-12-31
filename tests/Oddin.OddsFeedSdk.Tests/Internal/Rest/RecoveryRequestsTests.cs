@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Oddin.OddsFeedSdk.Common;
+using Oddin.OddsFeedSdk.Exceptions;
 using Oddin.OddsFeedSdk.Internal.Logging;
 using Oddin.OddsFeedSdk.Internal.Recovery;
 using Oddin.OddsFeedSdk.Internal.Rest;
@@ -20,6 +21,7 @@ public class RecoveryRequestsTests
     private const string EventOdds = "/pre/odds/events/od:match:1/initiate_request";
     private const string EventOdds2 = "/pre/odds/events/od:match:2/initiate_request";
     private const string Summary = "/sports/en/sport_events/od:match:1/summary";
+    private const string Whoami = "/users/whoami";
 
     [Fact]
     public async Task AFourOhFourThatGivesTheRangeAnswerIsRejected()
@@ -783,6 +785,179 @@ public class RecoveryRequestsTests
             "Failed to post data: POST https://api.invalid/v1/" + TokenMask.Token
             + "/recovery/initiate_request?request_id=1&node_id=7: answered 400",
             Assert.IsType<RequestOutcome.Failed>(outcome).Message);
+    }
+
+    [Fact]
+    public async Task AnOkCheckRecordsTheEndOfTheAttemptAndEachCheckSendsItsOwnRequest()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        api.RespondWith(request =>
+        {
+            if (request.Method == "GET" && request.Path == RestTestSupport.Route(Whoami))
+            {
+                entered.TrySetResult();
+                return new Reply(200, Fixtures.Read("rest/whoami/bookmaker_details.xml")).After(release.Task);
+            }
+
+            return null;
+        });
+        var clock = new FakeTimeProvider(Start);
+        var settings = RestTestSupport.Settings(api.ApiHost);
+        using var transport = RestTestSupport.Transport(settings, clock);
+        var last = new LastSuccess();
+        var requests = new RecoveryRequests(transport, settings, last, NullLoggerFactory.Instance);
+
+        var call = requests.CheckCredentialsAsync(CancellationToken.None);
+        await entered.Task.OrHang("the who-am-I request");
+        clock.Advance(TimeSpan.FromSeconds(5));
+        release.TrySetResult();
+        await call.OrHang("the check");
+
+        Assert.Equal(Start.ToUnixTimeMilliseconds() + 5000, last.AtMono);
+        Assert.Equal(last.AtMono, requests.LastSuccessAt);
+        var first = Assert.Single(api.Requests());
+        Assert.Equal("GET", first.Method);
+        Assert.Equal("/v1/users/whoami", first.Path);
+
+        await requests.CheckCredentialsAsync(CancellationToken.None).OrHang("the second check");
+        var recorded = api.Requests();
+        Assert.Equal(2, recorded.Count);
+        Assert.All(recorded, request =>
+        {
+            Assert.Equal("GET", request.Method);
+            Assert.Equal("/v1/users/whoami", request.Path);
+        });
+    }
+
+    [Theory]
+    [InlineData(401, "")]
+    [InlineData(403, "")]
+    [InlineData(404, "")]
+    [InlineData(200, "<bookmaker_details response_code=\"FORBIDDEN\"/>")]
+    [InlineData(200, "<bookmaker_details")]
+    public async Task AFailedCheckLeavesLastSuccessAsItWas(int status, string body)
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        api.Respond(RestTestSupport.Route(Whoami), new Reply(status, body));
+        var settings = RestTestSupport.Settings(api.ApiHost);
+        using var transport = RestTestSupport.Transport(settings, new FakeTimeProvider(Start));
+        var last = new LastSuccess();
+        long before = Start.ToUnixTimeMilliseconds() - 5_000;
+        last.Record(before);
+        var requests = new RecoveryRequests(transport, settings, last, NullLoggerFactory.Instance);
+
+        await Assert.ThrowsAsync<CommunicationException>(
+            () => requests.CheckCredentialsAsync(CancellationToken.None).OrHang("the failed check"));
+
+        Assert.Equal(before, last.AtMono);
+        Assert.Equal(before, requests.LastSuccessAt);
+    }
+
+    [Fact]
+    public async Task ACancelledCheckEndsWithTheCallersTokenAndFreesBothProducerPermits()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var never = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var bothHeld = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var held = 0;
+        var handler = new StubHandler(async (request, cancellation) =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/whoami", StringComparison.Ordinal))
+            {
+                entered.TrySetResult();
+                return await never.Task.WaitAsync(cancellation);
+            }
+
+            if (Interlocked.Increment(ref held) == 2)
+                bothHeld.TrySetResult();
+            await release.Task;
+            return Response(200, new ByteArrayContent([]));
+        });
+        var clock = new FakeTimeProvider(Start);
+        var settings = RestTestSupport.Settings("api.invalid", TimeSpan.FromSeconds(10), restConcurrencyLimit: 1);
+        using var transport = RestTestSupport.TransportWith(settings, handler, clock);
+        var requests = new RecoveryRequests(transport, settings, new LastSuccess(), NullLoggerFactory.Instance);
+        using var cancellation = new CancellationTokenSource();
+
+        var check = requests.CheckCredentialsAsync(cancellation.Token);
+        await entered.Task.OrHang("the who-am-I request");
+        await cancellation.CancelAsync();
+
+        var failure = await Assert.ThrowsAsync<OperationCanceledException>(
+            () => check.OrHang("the cancelled check"));
+        Assert.Equal(cancellation.Token, failure.CancellationToken);
+
+        var first = transport.CallAsync(HttpMethod.Get, Pool.Producer, Summary, true, true, CancellationToken.None);
+        var second = transport.CallAsync(HttpMethod.Get, Pool.Producer, Summary, true, true, CancellationToken.None);
+        await bothHeld.Task.OrHang("the two calls on the wire");
+        release.TrySetResult();
+        Assert.True((await first.OrHang("the first call")).Succeeded);
+        Assert.True((await second.OrHang("the second call")).Succeeded);
+    }
+
+    [Fact]
+    public async Task ACheckThatNeverGetsAnAnswerEndsAtItsDeadline()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        api.Respond(RestTestSupport.Route(Whoami), new Reply(200, string.Empty).NeverComes());
+        var clock = new FakeTimeProvider(Start);
+        var settings = RestTestSupport.Settings(api.ApiHost, TimeSpan.FromMilliseconds(800));
+        using var transport = RestTestSupport.Transport(settings, clock);
+        var last = new LastSuccess();
+        var requests = new RecoveryRequests(transport, settings, last, NullLoggerFactory.Instance);
+
+        var call = requests.CheckCredentialsAsync(CancellationToken.None);
+        await api.AwaitRequestAsync("GET", RestTestSupport.Route(Whoami));
+        clock.Advance(TimeSpan.FromMilliseconds(800));
+
+        await Assert.ThrowsAsync<CommunicationException>(
+            () => call.OrHang("the timed out check"));
+        Assert.Equal(0, last.AtMono);
+    }
+
+    [Fact]
+    public async Task ACheckTakesThePermitsOfTheProducerPoolOnly()
+    {
+        var never = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var bothHeld = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var held = 0;
+        var handler = new StubHandler((request, _) =>
+        {
+            if (!request.RequestUri!.AbsolutePath.EndsWith("/whoami", StringComparison.Ordinal))
+                return Task.FromResult(Response(200, new ByteArrayContent([])));
+            if (Interlocked.Increment(ref held) == 2)
+                bothHeld.TrySetResult();
+            return never.Task;
+        });
+        var clock = new FakeTimeProvider(Start);
+        var settings = RestTestSupport.Settings("api.invalid", TimeSpan.FromSeconds(10), restConcurrencyLimit: 1);
+        using var transport = RestTestSupport.TransportWith(settings, handler, clock);
+        var requests = new RecoveryRequests(transport, settings, new LastSuccess(), NullLoggerFactory.Instance);
+
+        var first = requests.CheckCredentialsAsync(CancellationToken.None);
+        var second = requests.CheckCredentialsAsync(CancellationToken.None);
+        await bothHeld.Task.OrHang("the two checks on the wire");
+        foreach (var pool in Enum.GetValues<Pool>().Where(pool => pool != Pool.Producer))
+        {
+            var free = await transport
+                .CallAsync(HttpMethod.Get, pool, Summary, true, true, CancellationToken.None)
+                .OrHang("a call of the pool " + pool);
+            Assert.True(free.Succeeded);
+        }
+
+        var sent = handler.Calls;
+        var third = requests.CheckCredentialsAsync(CancellationToken.None);
+        var waiting = transport.CallAsync(HttpMethod.Get, Pool.Producer, Summary, true, true, CancellationToken.None);
+        clock.Advance(TimeSpan.FromSeconds(10));
+
+        await Assert.ThrowsAsync<CommunicationException>(() => third.OrHang("the third check"));
+        Assert.Equal(0, (await waiting.OrHang("the other call of the pool")).Status);
+        Assert.Equal(sent, handler.Calls);
+        await Assert.ThrowsAsync<CommunicationException>(() => first.OrHang("the first check"));
+        await Assert.ThrowsAsync<CommunicationException>(() => second.OrHang("the second check"));
     }
 
     private static RecoveryRequests Requests(FakeRestServer api, out RestTransport transport)
