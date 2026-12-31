@@ -116,7 +116,10 @@ internal sealed partial class RecoveryMachine
                     lane.LaneGap = gap;
                     lane.DisabledFrom = NotDisabled;
                     lane.DisabledAsked = Starts.None;
-                    // later (recovery-5): a genuine late start joins the enable's gap
+                    if (lane.LateSet && lane.Genuine)
+                    {
+                        LateIntoEnableGap(lane);
+                    }
                 }
             }
         }
@@ -305,7 +308,7 @@ internal sealed partial class RecoveryMachine
     /// <summary>Asks for a recovery when the producer misses something and nothing holds the request back.</summary>
     private void MaybeRequest(Track track, long mono)
     {
-        if (HasGaps(track) && CanRequest(track, mono))
+        if (HasGaps(track) && CanRequest(track, mono) && !DelayHeld(track, mono))
         {
             if (track.CapSpentAt != 0)
             {
@@ -313,7 +316,6 @@ internal sealed partial class RecoveryMachine
                 Rearm(track);
             }
 
-            // later (recovery-5): the delay interval and a late lane hold the request back
             // its deadlines run from now, also when a tick judges by an earlier time
             Request(track, Mono());
         }
@@ -345,7 +347,25 @@ internal sealed partial class RecoveryMachine
     {
         // later (recovery-6): downWhileResetting(track)
         DownWhileDropped(track);
-        // later (recovery-5): a lane on time again hands its late start to the recovery
+        foreach (SessionState session in _sessions.Values)
+        {
+            Lane? lane = session.Lanes.GetValueOrDefault(track.Id);
+            if (lane != null && OnTimeAgain(track, lane, mono))
+            {
+                // a recovery goes out for another reason: it covers what the lane's lateness may have dropped too,
+                // the lane being on time on evidence; a start that is not genuine is dropped, as the delay check
+                // drops it
+                if (lane.Genuine)
+                {
+                    LateAgain(track, lane);
+                }
+                else
+                {
+                    DropLateStart(lane);
+                }
+            }
+        }
+
         long wall = Wall();
         long gapStart = OldestGap(track);
         // a DateTimeOffset ends with the year 9999: a producer's clock past it still gets its request out
@@ -369,7 +389,18 @@ internal sealed partial class RecoveryMachine
             PointNow(track),
             _gapSeq,
             Awaited(track));
-        // later (recovery-5): the late lane's repeat and the delay interval
+        foreach (SessionState session in _sessions.Values)
+        {
+            Lane? lane = session.Lanes.GetValueOrDefault(track.Id);
+            // later (recovery-5): a late lane's repeat, repeatStart, and repeatedFor
+            if (lane != null && lane.LaneGap != null && lane.LaneGap.FromLate && lane.LaneGap.Seq <= active.Covers)
+            {
+                // at most one recovery of what lateness may have dropped in the interval from when it goes out,
+                // whatever becomes of it
+                track.DelayNotBefore = mono + DelayRecoveryEvery * Millis(_settings.MaxInactivity);
+            }
+        }
+
         active.Causes.Add(track.Cause);
         track.ActiveRecovery = active;
         track.LastRequestId = requestId;

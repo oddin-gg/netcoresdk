@@ -5718,6 +5718,148 @@ public class RecoveryMachineTest
         return first;
     }
 
+    // ---- the processing delay
+
+    [Fact]
+    public void ASessionThatProcessesLateTakesTheProducerDownAndOnTimeAgainAsksForWhatItMayHaveMissed()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(25));
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        var late = feed.LastStatus(Harness.Pre)!;
+        Assert.Equal(StatusCause.ProcessingDelay, late.Cause);
+        Assert.Equal(ProducerStatusReason.DownProcessingQueueDelayViolation, late.Reason());
+        Assert.True(late.Delayed);
+        Assert.False(feed.Producers.IsProducerDown(Harness.Live));
+        Assert.Single(feed.Snapshots(Harness.Pre));
+
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        // nothing is asked while the session is late; on time again, a recovery from where it began to be late
+        Assert.Equal(2, feed.Snapshots(Harness.Pre).Count);
+        var onTime = feed.LastStatus(Harness.Pre)!;
+        Assert.True(onTime.Down);
+        Assert.Equal(StatusCause.ProcessingDelay, onTime.Cause);
+        Assert.False(onTime.Delayed);
+        feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+        var back = feed.LastStatus(Harness.Pre)!;
+        Assert.False(back.Down);
+        Assert.Equal(StatusCause.RecoveryCompleted, back.Cause);
+        Assert.Equal(ProducerStatusReason.UpReturnedFromInactivity, back.Reason());
+        Assert.False(back.Delayed);
+    }
+
+    [Fact]
+    public void ASessionThatTakesNothingWhileAlivesFlowIsLate()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        // alives on the alive channel only: the session's own queue does not move
+        for (int second = 1; second <= 21; second++)
+        {
+            feed.Clock.Advance(TimeSpan.FromSeconds(1));
+            if (second % 10 == 0)
+            {
+                feed.Alive(Harness.Pre);
+                feed.Alive(Harness.Live);
+            }
+
+            feed.Machine.Tick();
+        }
+
+        Assert.Equal(StatusCause.ProcessingDelay, feed.LastStatus(Harness.Pre)!.Cause);
+        // a producer the session has taken nothing of yet
+        Assert.False(feed.Producers.IsProducerDown(Harness.Live));
+    }
+
+    [Fact]
+    public void AProducerDownForAProcessingDelayIsDownForARecoveryALowPrioritySessionDiscardedUntilItsRetryCompletes()
+    {
+        var split = SplitFeed();
+        split.BothUp(1);
+        var recovered = split.LastSnapshot(Harness.Live);
+        // session 1 takes live's messages a minute late: down for the delay
+        for (int second = 1; second <= 5; second++)
+        {
+            split.Clock.Advance(TimeSpan.FromSeconds(1));
+            split.LiveMessage(1, Harness.Live, TimeSpan.FromMinutes(1));
+            split.Machine.Tick();
+        }
+
+        Assert.Equal(StatusCause.ProcessingDelay, split.LastStatus(Harness.Live)!.Cause);
+
+        split.Machine.RecoveryDiscarded(2, Harness.Live, recovered.RequestId);
+        Assert.Equal(StatusCause.RecoveryDiscarded, split.LastStatus(Harness.Live)!.Cause);
+        var again = split.LastSnapshot(Harness.Live);
+        Assert.NotEqual(recovered.RequestId, again.RequestId);
+
+        // on time again: the delay is over, the discarded recovery is not
+        split.LiveMessage(1, Harness.Live, TimeSpan.Zero);
+        split.Advance(TimeSpan.FromSeconds(1));
+        Assert.True(split.Producers.IsProducerDown(Harness.Live));
+        split.Complete(again, 1);
+        // and what session 1's queue may have dropped while it was late is asked for once the retry is done
+        var delay = split.LastSnapshot(Harness.Live);
+        Assert.NotEqual(again.RequestId, delay.RequestId);
+        Assert.True(split.Producers.IsProducerDown(Harness.Live));
+        split.Complete(delay, 1);
+        Assert.False(split.Producers.IsProducerDown(Harness.Live));
+    }
+
+    [Fact]
+    public void ARecoveryThatCompletesWhileASessionProcessesTheProducerLateKeepsItDownForThat()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.Unsubscribed(Harness.Pre);
+        var recovery = feed.LastSnapshot(Harness.Pre);
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(25));
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        feed.Complete(recovery, 1);
+        var late = feed.LastStatus(Harness.Pre)!;
+        // recovered, but processed late
+        Assert.True(late.Down);
+        Assert.Equal(StatusCause.ProcessingDelay, late.Cause);
+        Assert.DoesNotContain(
+            feed.StatusesOf(Harness.Pre),
+            change => change.Cause == StatusCause.RecoveryCompleted);
+
+        // on time again: what the queue may have dropped while the session was late is asked for, and the
+        // producer is up once that completes
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        var delay = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(recovery.RequestId, delay.RequestId);
+        Assert.Equal(StatusCause.ProcessingDelay, feed.LastStatus(Harness.Pre)!.Cause);
+        feed.Complete(delay, 1);
+        Assert.Equal(StatusCause.RecoveryCompleted, feed.LastStatus(Harness.Pre)!.Cause);
+    }
+
+    [Fact]
+    public void AProducerLateAtItsFirstRecoveryIsUpForItsFirstRecoveryOnceOnTime()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        var first = feed.LastSnapshot(Harness.Pre);
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(25));
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        feed.Complete(first, 1);
+        Assert.Equal(StatusCause.ProcessingDelay, feed.LastStatus(Harness.Pre)!.Cause);
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        // up once the recovery of what the queue may have dropped while the session was late completes
+        feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+        Assert.Equal(
+            new[] { StatusCause.FirstRecoveryCompleted },
+            feed.StatusesOf(Harness.Pre).Where(change => !change.Down).Select(change => change.Cause).ToArray());
+    }
+
     // ---- the stateful recovery window
 
     [Fact]

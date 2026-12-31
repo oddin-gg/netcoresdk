@@ -100,6 +100,46 @@ public class PublishedFullSnapshotOwedTest
         Assert.NotNull(feed.TimestampForRecovery(Harness.Pre));
     }
 
+    /// <summary>
+    /// A genuine late start keeps the full snapshot its lane may have lost to the queue's limit: a restart from the
+    /// published point must ask for a full snapshot while that late start is kept.
+    /// </summary>
+    [Fact]
+    public void AGenuineLateStartThatKeptAFullSnapshotPublishesAFullSnapshot()
+    {
+        var full = LadderToFullSnapshot(new Harness(Harness.Settings(), false, 0), true);
+        feed.Accept(full);
+        feed.Machine.SnapshotComplete(1, Harness.Pre, full.RequestId);
+        Assert.Null(feed.TimestampForRecovery(Harness.Pre));
+
+        feed.Clock.Advance(TimeSpan.FromSeconds(60));
+        feed.Alive(Harness.Pre);
+        feed.LiveMessage(2, Harness.Pre, TimeSpan.FromSeconds(30));
+        // session 2's lane is late, genuinely
+        Assert.NotNull(feed.Machine.LateFrom(2, Harness.Pre));
+        // the late start kept the full snapshot
+        Assert.Null(feed.TimestampForRecovery(Harness.Pre));
+    }
+
+    /// <summary>
+    /// A producer disabled while its lane kept a full snapshot: a restart from the published point must ask for a
+    /// full snapshot while it is disabled, even once the lane no longer holds the completed snapshot's messages.
+    /// </summary>
+    [Fact]
+    public void ADisabledProducerWhoseLaneKeptAFullSnapshotPublishesAFullSnapshot()
+    {
+        var full = LadderToFullSnapshot(new Harness(Harness.Settings(), false, 0), true);
+        feed.Accept(full);
+        feed.Machine.SnapshotComplete(1, Harness.Pre, full.RequestId);
+        Assert.Null(feed.TimestampForRecovery(Harness.Pre));
+
+        feed.Producers.SetProducerState(Harness.Pre, false);
+        feed.Clock.Advance(TimeSpan.FromMinutes(3));
+        feed.LiveMessage(2, Harness.Pre, TimeSpan.Zero);
+        // the disabled lane kept the full snapshot
+        Assert.Null(feed.TimestampForRecovery(Harness.Pre));
+    }
+
     [Fact]
     public void AFullSnapshotOwedAfterRejectionsPublishesAFullSnapshotAndTimesAgainOnceItCompletes()
     {

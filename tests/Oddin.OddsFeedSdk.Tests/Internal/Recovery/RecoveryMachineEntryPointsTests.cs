@@ -99,13 +99,7 @@ public class RecoveryMachineEntryPointsTests
         ("Lagging", new[] { typeof(int) }),
         ("ResetBackoffLeft", new[] { typeof(int) }),
         ("GapRepeat", new[] { typeof(int), typeof(long) }),
-        ("LateRepeat", new[] { typeof(int), typeof(long) }),
-        ("GenuinelyLate", new[] { typeof(int), typeof(long) }),
-        ("DelayGapOnly", new[] { typeof(int), typeof(long) }),
-        ("DelayGap", new[] { typeof(int), typeof(long) }),
-        ("Delayed", new[] { typeof(long) }),
-        ("DelayNotBefore", new[] { typeof(long) }),
-        ("ReplayEpisodes", new[] { typeof(int) })
+        ("LateRepeat", new[] { typeof(int), typeof(long) })
     };
 
     [Fact]

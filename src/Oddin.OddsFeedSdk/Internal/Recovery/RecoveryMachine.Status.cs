@@ -30,8 +30,7 @@ internal sealed partial class RecoveryMachine
         track.Cause = cause;
         _producers.SetDown(track.Id, true);
         _log.ProducerDown(track.Id, cause);
-        // later (recovery-5): the delayed flag
-        Tell(track, new ProducerStatusChange(track.Id, true, false, cause, Wall()), publicChange);
+        Tell(track, new ProducerStatusChange(track.Id, true, track.Delayed, cause, Wall()), publicChange);
     }
 
     /// <summary>
@@ -51,15 +50,14 @@ internal sealed partial class RecoveryMachine
         track.Cause = cause;
         _producers.SetDown(track.Id, false);
         _log.ProducerUp(track.Id, cause);
-        // later (recovery-5): the delayed flag
-        Tell(track, new ProducerStatusChange(track.Id, false, false, cause, Wall()), true);
+        Tell(track, new ProducerStatusChange(track.Id, false, track.Delayed, cause, Wall()), true);
     }
 
     /// <summary>A status change: the cause-level event always, the public one when the flag or reason changed.</summary>
     private void Tell(Track track, ProducerStatusChange change, bool publicChange)
     {
         track.Told = true;
-        // later (recovery-5): track.toldDelayed = change.Delayed
+        track.ToldDelayed = change.Delayed;
         if (publicChange)
         {
             _producers.StatusTold(
@@ -70,11 +68,22 @@ internal sealed partial class RecoveryMachine
         _events.ProducerCause(change);
     }
 
-    /// <summary>Nothing is missing any more: the producer is up.</summary>
+    /// <summary>
+    /// Nothing is missing any more: the producer is up, unless a session processes it late, or keeps where it was
+    /// late from (a late delivery since the last tick, a clock offset that lapsed), which holds it down for that until
+    /// the session is on time again and what its queue may have lost is recovered. Every way up but the delay
+    /// check's own, which reads the same, comes through here.
+    /// </summary>
     private void BringUp(Track track, StatusCause cause)
     {
-        // later (recovery-5): a late session holds the producer down for its delay
-        MarkUp(track, cause);
+        if (track.Delayed || AnyLateStart(track))
+        {
+            MarkDown(track, StatusCause.ProcessingDelay);
+        }
+        else
+        {
+            MarkUp(track, cause);
+        }
     }
 
     /// <summary>A producer down only for gaps that went away with a closed session comes back.</summary>

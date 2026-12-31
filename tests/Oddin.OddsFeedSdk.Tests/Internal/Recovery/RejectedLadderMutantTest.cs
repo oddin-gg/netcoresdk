@@ -1,3 +1,4 @@
+using Oddin.OddsFeedSdk.Internal.Clock;
 using Oddin.OddsFeedSdk.Internal.Recovery;
 using Oddin.OddsFeedSdk.Sessions;
 using Xunit;
@@ -8,7 +9,27 @@ namespace Oddin.OddsFeedSdk.Tests.Internal.Recovery;
 /// <summary>Mutants of the ladder that the other tests of the steps of a rejected start did not tell apart.</summary>
 public class RejectedLadderMutantTest
 {
+    private static readonly TimeSpan LateBy = TimeSpan.FromSeconds(25);
+
     private Harness feed = new();
+
+    private bool Tenth() => (feed.Clock.GetUtcNow() - Harness.StartAt).Ticks / TimeSpan.TicksPerSecond % 10 == 0;
+
+    private void LateFor(TimeSpan d)
+    {
+        for (long second = 0; second < d.TotalSeconds; second++)
+        {
+            feed.Clock.Advance(TimeSpan.FromSeconds(1));
+            if (Tenth())
+            {
+                feed.Alive(Harness.Pre);
+                feed.Alive(Harness.Live);
+            }
+
+            feed.LiveMessage(1, Harness.Pre, LateBy);
+            feed.Machine.Tick();
+        }
+    }
 
     private IOutbox.Call.Snapshot ReissuedAfter(IOutbox.Call.Snapshot previous)
     {
@@ -314,5 +335,324 @@ public class RejectedLadderMutantTest
         var next = ReissuedAfter(start);
         // the first rejection of a start: a full snapshot
         Assert.Null(next.After);
+    }
+
+    /// <summary>
+    /// Mutant "no clear in the nothing-missing branch": a delay recovery of a producer that is down for the processing
+    /// delay is rejected, and nothing is missing when the answer comes (the session closed): the producer stays down for
+    /// that cause, so no re-arm clears the count. The next gap, ten days old, must ask from its own start.
+    /// </summary>
+    private IOutbox.Call.Snapshot NextGapAfterADelayRecovery(bool rejected)
+    {
+        feed = new Harness(Harness.Settings(), false, 0);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        feed.LiveMessage(1, Harness.Pre, LateBy);
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        LateFor(TimeSpan.FromSeconds(30));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        var delay = feed.LastSnapshot(Harness.Pre);
+        if (rejected)
+        {
+            feed.Close(1);
+            feed.Refuse(delay, 404);
+        }
+        else
+        {
+            feed.Close(1);
+            feed.Complete(delay);
+        }
+
+        feed.Open(2, MessageInterest.AllMessages);
+        feed.Alive(Harness.Pre);
+        feed.SessionAlive(2, Harness.Pre);
+        feed.Advance(TimeSpan.FromDays(10));
+        feed.Alive(Harness.Pre);
+        return feed.LastSnapshot(Harness.Pre);
+    }
+
+    [Fact]
+    public void NothingMissingBranchWhileDownForTheProcessingDelay()
+    {
+        var rejected = NextGapAfterADelayRecovery(true);
+        long rejectedAge = rejected.After == null
+            ? -1
+            : feed.Now() - rejected.After.Value.ToUnixTimeMilliseconds();
+        var control = NextGapAfterADelayRecovery(false);
+        long controlAge = control.After == null
+            ? -1
+            : feed.Now() - control.After.Value.ToUnixTimeMilliseconds();
+        // the same start as when nothing was rejected
+        Assert.Equal(controlAge, rejectedAge);
+    }
+
+    /// <summary>
+    /// The count must also be gone when the gaps go away while the producer waits out a backoff (no request in flight):
+    /// a session closes after a rejection, the producer is down for the processing delay, so no re-arm follows.
+    /// </summary>
+    private IOutbox.Call.Snapshot NextGapAfterAClosingInTheBackoff(bool rejected)
+    {
+        feed = new Harness(Harness.Settings(), false, 0);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        feed.LiveMessage(1, Harness.Pre, LateBy);
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        LateFor(TimeSpan.FromSeconds(30));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        var delay = feed.LastSnapshot(Harness.Pre);
+        if (rejected)
+        {
+            feed.Refuse(delay, 404);
+        }
+        else
+        {
+            feed.Complete(delay, 1);
+        }
+
+        feed.Close(1);
+        feed.Advance(TimeSpan.FromSeconds(30));
+        feed.Open(2, MessageInterest.AllMessages);
+        feed.Alive(Harness.Pre);
+        feed.SessionAlive(2, Harness.Pre);
+        feed.Advance(TimeSpan.FromDays(10));
+        feed.Alive(Harness.Pre);
+        return feed.LastSnapshot(Harness.Pre);
+    }
+
+    [Fact]
+    public void ASessionClosingInTheBackoffAfterARejectionLeavesNoSteps()
+    {
+        var rejected = NextGapAfterAClosingInTheBackoff(true);
+        long rejectedAge =
+            rejected.After == null ? -1 : feed.Now() - rejected.After.Value.ToUnixTimeMilliseconds();
+        var control = NextGapAfterAClosingInTheBackoff(false);
+        long controlAge =
+            control.After == null ? -1 : feed.Now() - control.After.Value.ToUnixTimeMilliseconds();
+        // the same start as when nothing was rejected
+        Assert.Equal(controlAge, rejectedAge);
+    }
+
+    /// <summary>
+    /// Mutant "no clear in the nothing-missing branch", without a silence (which re-arms): the delay recovery is
+    /// rejected after the only session closed, the producer is down for the processing delay (no re-arm by coming
+    /// up), then a new session's lane loses its queue: its request is rejected once, the next is a start again.
+    /// </summary>
+    [Fact]
+    public void ARejectionThatEndsTheStreakWithNothingMissingLeavesNoStepsToTheNextGap()
+    {
+        feed = new Harness(Harness.Settings(), false, 0);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        feed.LiveMessage(1, Harness.Pre, LateBy);
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        LateFor(TimeSpan.FromSeconds(30));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        var delay = feed.LastSnapshot(Harness.Pre);
+        feed.Close(1);
+        feed.Refuse(delay, 404);
+        feed.Advance(TimeSpan.FromSeconds(10));
+        feed.Alive(Harness.Pre);
+        feed.Open(2, MessageInterest.AllMessages);
+        feed.SessionAlive(2, Harness.Pre);
+        feed.Advance(TimeSpan.FromSeconds(10));
+        feed.Alive(Harness.Pre);
+        feed.LiveMessage(2, Harness.Pre, TimeSpan.Zero);
+        feed.Machine.ChannelLost(2);
+        feed.Machine.ChannelReopened(2);
+        var x = feed.LastSnapshot(Harness.Pre);
+        if (x.RequestId == delay.RequestId)
+        {
+            x = ReissuedAfter(delay);
+        }
+
+        Assert.NotEqual(delay.RequestId, x.RequestId);
+        // from a start
+        Assert.NotNull(x.After);
+        feed.Refuse(x, 404);
+        var y = ReissuedAfter(x);
+        Assert.NotEqual(x.RequestId, y.RequestId);
+        // the first rejection of this gap: a full snapshot
+        Assert.Null(y.After);
+    }
+
+    /// <summary>
+    /// The only session closes while the producer waits out the backoff of a rejection (no request in flight, so no
+    /// answer comes to clear the count) and the producer is down for the processing delay (no re-arm by coming up): the
+    /// next gap's first rejection is followed by a full snapshot, as the steps were cleared.
+    /// </summary>
+    [Fact]
+    public void ASessionClosingInTheBackoffOfARejectionLeavesNoStepsToTheNextGap()
+    {
+        feed = new Harness(Harness.Settings(), false, 0);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        feed.LiveMessage(1, Harness.Pre, LateBy);
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        LateFor(TimeSpan.FromSeconds(30));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        var delay = feed.LastSnapshot(Harness.Pre);
+        feed.Refuse(delay, 404);
+        feed.Close(1);
+        feed.Advance(TimeSpan.FromSeconds(10));
+        feed.Alive(Harness.Pre);
+        feed.Open(2, MessageInterest.AllMessages);
+        feed.SessionAlive(2, Harness.Pre);
+        feed.Advance(TimeSpan.FromSeconds(10));
+        feed.Alive(Harness.Pre);
+        feed.LiveMessage(2, Harness.Pre, TimeSpan.Zero);
+        feed.Machine.ChannelLost(2);
+        feed.Machine.ChannelReopened(2);
+        var x = feed.LastSnapshot(Harness.Pre);
+        if (x.RequestId == delay.RequestId)
+        {
+            x = ReissuedAfter(delay);
+        }
+
+        Assert.NotEqual(delay.RequestId, x.RequestId);
+        // from a start
+        Assert.NotNull(x.After);
+        feed.Refuse(x, 404);
+        var y = ReissuedAfter(x);
+        Assert.NotEqual(x.RequestId, y.RequestId);
+        // the first rejection of this gap: a full snapshot
+        Assert.Null(y.After);
+    }
+
+    /// <summary>
+    /// A delay recovery is rejected, and the lane is found late again while the producer waits out the backoff: the
+    /// gap goes back into the lane's late start, so no gap is open at the tick that follows, though the work is still
+    /// to do. The count must stay: the lane on time again reopens the gap, whose request is a full snapshot after the
+    /// first rejection.
+    /// </summary>
+    [Fact]
+    public void ALateStartHoldingTheMissingWorkKeepsTheStepsOfARejectedStart()
+    {
+        feed = new Harness(Harness.Settings(), false, 0);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        feed.LiveMessage(1, Harness.Pre, LateBy);
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        LateFor(TimeSpan.FromSeconds(30));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        var first = feed.LastSnapshot(Harness.Pre);
+        feed.Refuse(first, 404);
+        // late again: the open gap goes into the late start; a tick follows, with nothing in flight and no gap open
+        LateFor(TimeSpan.FromSeconds(10));
+        // the gap is held in the late start
+        Assert.NotNull(feed.Machine.LateFrom(1, Harness.Pre));
+        var second = OnTimeUntilAsked(first);
+        // the first rejection: a full snapshot
+        Assert.Null(second.After);
+        feed.Refuse(second, 404);
+        var third = OnTimeUntilAsked(second);
+        // a full snapshot again: a rejected full snapshot counts no step
+        Assert.Null(third.After);
+    }
+
+    /// <summary>The lane is on time, alives come, until the producer asks again.</summary>
+    private IOutbox.Call.Snapshot OnTimeUntilAsked(IOutbox.Call.Snapshot previous)
+    {
+        for (int i = 0; i < 60 && feed.LastSnapshot(Harness.Pre).RequestId == previous.RequestId; i++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(5));
+            feed.Alive(Harness.Pre);
+            feed.Alive(Harness.Live);
+            feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+        }
+
+        var next = feed.LastSnapshot(Harness.Pre);
+        // asked for again
+        Assert.NotEqual(previous.RequestId, next.RequestId);
+        return next;
+    }
+
+    /// <summary>Session <paramref name="session"/> takes one replayed message of <paramref name="requestId"/> now, and is done with it a second later.</summary>
+    private void Replayed(int session, long requestId)
+    {
+        Stamp taken = feed.FeedClock.Stamp();
+        long generated = feed.Now() - (long)TimeSpan.FromHours(1).TotalMilliseconds;
+        feed.Machine.Processed(
+            session,
+            Harness.Pre,
+            generated,
+            generated,
+            taken,
+            RecoveryMachine.NewestQueue,
+            requestId,
+            taken.Mono + 1_000);
+    }
+
+    /// <summary>
+    /// Mutant "the check of a late start leaves out whether it is genuine": session 2's lane keeps a late start that the
+    /// replay of the rejected request explains, which asks for nothing once the lane is on time, so it holds no steps.
+    /// Session 1, whose lane's gap the request asked for, closes; the tick that follows ends the steps, and the next
+    /// gap's first rejection is followed by a start.
+    /// </summary>
+    [Fact]
+    public void ALateStartThatReplayExplainsHoldsNoStepsOfARejectedStart()
+    {
+        feed = new Harness(Harness.Settings(), false, 0);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Open(2, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1, 2);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        feed.Machine.ChannelLost(1);
+        feed.Machine.ChannelReopened(1);
+        var first = feed.LastSnapshot(Harness.Pre);
+        long queued = feed.Now();
+        for (int second = 0; second < 60; second++)
+        {
+            Replayed(2, first.RequestId);
+            feed.Clock.Advance(TimeSpan.FromSeconds(1));
+            if (Tenth())
+            {
+                feed.Alive(Harness.Pre);
+                feed.Alive(Harness.Live);
+                feed.SessionAlive(1, Harness.Pre);
+            }
+
+            feed.Machine.Tick();
+        }
+
+        feed.Refuse(first, 404);
+        for (int i = 0; i < 3; i++)
+        {
+            feed.Clock.Advance(TimeSpan.FromSeconds(1));
+            feed.Machine.Processed(2, Harness.Pre, queued + (feed.Now() - queued) / 4, feed.FeedClock.Stamp(), 0);
+        }
+
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        // a late start
+        Assert.NotNull(feed.Machine.LateFrom(2, Harness.Pre));
+        // the replay explains the wait
+        Assert.False(feed.Machine.GenuinelyLate(2, Harness.Pre));
+        feed.Close(1);
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+
+        // the producer's own gap, asked for once the backoff is over
+        feed.Unsubscribed(Harness.Pre);
+        var x = ReissuedAfter(first);
+        // a start
+        Assert.NotNull(x.After);
+        feed.Refuse(x, 404);
+        var y = ReissuedAfter(x);
+        // the first rejection of this gap: a full snapshot
+        Assert.Null(y.After);
     }
 }

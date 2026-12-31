@@ -31,7 +31,12 @@ internal sealed partial class RecoveryMachine
         long done)
     {
         SessionState? session = _sessions.GetValueOrDefault(id);
-        // later (recovery-5): the session's replay time, from done
+        if (session != null)
+        {
+            // whatever its producer and its queue: the session spent the time on it
+            session.Replayed.Message(taken.Mono, requestId != 0, done);
+        }
+
         Track? track = Known(producerId);
         Lane? lane = session == null || track == null ? null : session.Lanes.GetValueOrDefault(producerId);
         if (session == null || track == null || lane == null)
@@ -70,12 +75,16 @@ internal sealed partial class RecoveryMachine
         Heard(track, id, generatedAt, requestId);
         if (requestId == 0)
         {
-            // later (recovery-5): the late delivery's start, read before the checkpoint moves
+            // before the checkpoint moves: what the queue may have lost lies after where it held from before this
+            // delivery
+            long from = StartAt(lane, taken.Mono);
+            // later (recovery-5): the start to repeat, repeatAt
+            Starts asked = HeldAsked(lane);
             Took(lane, generatedAt, markAt, taken);
             if (current)
             {
-                // later (recovery-5): observeLate
-                // later (recovery-6): sample
+                ObserveLate(session, lane, track, generatedAt, taken, from, asked);
+                Sample(session, lane, track, generatedAt, taken);
             }
         }
     }
@@ -127,7 +136,10 @@ internal sealed partial class RecoveryMachine
         Settle(session, taken.Mono);
         Sampled(track, generatedAt, taken);
         Heard(track, id, generatedAt, 0);
-        // later (recovery-5): the late delivery's start, read before the checkpoint moves
+        // before the checkpoint moves, as for a message
+        long from = StartAt(lane, taken.Mono);
+        // later (recovery-5): the start to repeat, repeatAt
+        Starts asked = HeldAsked(lane);
         if (subscribed)
         {
             Took(lane, generatedAt, markAt, taken);
@@ -135,8 +147,8 @@ internal sealed partial class RecoveryMachine
 
         if (current)
         {
-            // later (recovery-5): observeLate
-            // later (recovery-6): sample
+            ObserveLate(session, lane, track, generatedAt, taken, from, asked);
+            Sample(session, lane, track, generatedAt, taken);
         }
     }
 

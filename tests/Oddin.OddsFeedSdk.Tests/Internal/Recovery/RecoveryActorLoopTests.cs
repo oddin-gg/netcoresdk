@@ -131,7 +131,8 @@ public class RecoveryActorLoopTests
         release.Set();
         await harness.Actor.Barrier().OrHang("the facts handled");
 
-        Assert.False(harness.Producers.IsProducerDown(Harness.Pre));
+        // the session took nothing for 21 s: down for the processing delay, not for silence
+        Assert.Contains(harness.Told.Causes, change => change.Cause == StatusCause.ProcessingDelay);
         Assert.DoesNotContain(harness.Told.Causes, change => change.Cause == StatusCause.AliveIntervalViolation);
         int aliveAt = facts.FindIndex(fact => fact is Fact.Alives);
         int tickAt = facts.FindIndex(fact => fact is Fact.Tick);
@@ -171,6 +172,9 @@ public class RecoveryActorLoopTests
                 long now = harness.Now();
                 harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
                 harness.Actor.Alive(Harness.Live, now, Stamp.Of(now), true);
+                // the session keeps working while the actor stalls: the stall is no processing delay either
+                session.Processed(Harness.Pre, now, Stamp.Of(now), 0);
+                session.Processed(Harness.Live, now, Stamp.Of(now), 0);
             }
         };
         long start = harness.Now();

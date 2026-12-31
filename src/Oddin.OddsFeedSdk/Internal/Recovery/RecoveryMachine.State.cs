@@ -15,6 +15,7 @@ internal sealed partial class RecoveryMachine
         internal readonly ImmutableHashSet<ProducerScope> Scopes;
         internal bool Down = true;
         internal StatusCause Cause = StatusCause.Starting;
+        internal bool Delayed;
         internal bool EverRecovered;
         /// <summary>Whether it has been reported up since the feed opened.</summary>
         internal bool ReportedUp;
@@ -130,8 +131,11 @@ internal sealed partial class RecoveryMachine
         internal long OffsetFreshAt;
         /// <summary>Recoveries failed in a row.</summary>
         internal int Failures;
-        /// <summary>Whether a status of the producer was told.</summary>
+        /// <summary>Whether a status of the producer was told; <see cref="ToldDelayed"/> the delayed flag the last one carried.</summary>
         internal bool Told;
+
+        internal bool ToldDelayed;
+
         internal long RetryAt;
         /// <summary>When the cap was spent, 0 while it is not.</summary>
         internal long CapSpentAt;
@@ -140,6 +144,12 @@ internal sealed partial class RecoveryMachine
         /// Only ever raised, and nothing clears it: it passes by itself. It holds only its own producer.
         /// </summary>
         internal long NotBefore;
+        /// <summary>
+        /// The monotonic time before which no recovery of what a lane's lateness may have dropped goes out: one at
+        /// most per <see cref="DelayRecoveryEvery"/> maximum inactivities, from when the last went out, whatever became of
+        /// it. 0 for none.
+        /// </summary>
+        internal long DelayNotBefore;
         /// <summary>
         /// The newest <c>AtMono</c> of the answers that refused the credentials, on the monotonic
         /// clock; 0 for none. Only ever raised, and nothing clears it: not by <c>Rearm</c>, not by
@@ -197,6 +207,8 @@ internal sealed partial class RecoveryMachine
         /// </summary>
         internal long QueueEpoch;
         internal long DeadQueueEpoch;
+        /// <summary>The time it spent on replayed messages: what excuses a late delivery for the part of its wait it explains.</summary>
+        internal readonly ReplayTime Replayed = new();
         /// <summary>
         /// The newest take, on the monotonic clock, up to which the machine has handled every delivery the
         /// session took: see <see cref="Settle"/>.
@@ -264,6 +276,10 @@ internal sealed partial class RecoveryMachine
         /// again asks for nothing more. See <see cref="ForgottenDiscarded"/>.
         /// </summary>
         internal readonly LinkedList<long> ForgottenDiscards = new();
+        /// <summary>The last sample's age, or <see cref="UnknownAge"/>.</summary>
+        internal long Age = UnknownAge;
+        /// <summary>The newest take time, on the monotonic clock, a sample of the lane was judged at; 0 for none.</summary>
+        internal long SampledAt;
         /// <summary>
         /// When the session last took a message or an alive of the producer from its current queue,
         /// monotonic; 0 before the first, and again once that queue is lost.
@@ -282,6 +298,40 @@ internal sealed partial class RecoveryMachine
         /// and the lane has taken something after it: a quiet lane starts at the checkpoint of its last take.
         /// </summary>
         internal readonly List<Jump> Jumps = new();
+        /// <summary>
+        /// Whether <see cref="LateFrom"/> is set: where the lane's queue may have lost messages to a queue length limit
+        /// while it was late - where it held from before the first delivery it took late, a live message or an alive
+        /// older than the maximum inactivity, or that a quiet lane on a bound queue held from at its last take. The
+        /// earliest is kept. No gap is open for it, and nothing is asked, until the lane is on time again, on the
+        /// evidence of a sample.
+        /// </summary>
+        internal bool LateSet;
+
+        /// <summary>Where the lane's queue may have lost messages while it was late: its own start, never a carried one.</summary>
+        internal long LateFrom;
+        /// <summary>
+        /// What each recovery asked from whose messages the lane's queue may have held while it was late, and a queue
+        /// length limit may have dropped with the rest: see <see cref="Gap.Asked"/>. Kept with <see cref="LateFrom"/>, and
+        /// cleared with it.
+        /// </summary>
+        internal Starts LateAsked = Starts.None;
+        /// <summary>
+        /// Whether a delivery of the spell waited longer than the limit with the time the session spent on replayed
+        /// messages taken out, or a quiet spell outlasted the limit so: the queue was behind on its own, and may have
+        /// dropped what a recovery from <see cref="LateFrom"/> brings back. Without it every late delivery of the spell
+        /// was explained by replay traffic, and the start is dropped once the lane is on time again. Cleared only with
+        /// the start, when the start goes into a gap or with the queue.
+        /// </summary>
+        internal bool Genuine;
+        /// <summary>
+        /// When, on the monotonic clock, the lane was last found late: an on-time sample taken after it is the
+        /// evidence that it is on time again, one taken before it is not.
+        /// </summary>
+        internal long LateAt;
+        /// <summary>When the newest sample the stale window was judged by was taken, monotonic; 0 before the first.</summary>
+        internal long JudgedAt;
+        /// <summary>When the lane's stale state was last forgotten, because its producer was disabled; 0 for never.</summary>
+        internal long ForgottenAt;
     }
 
     /// <summary>What a session misses of a producer, from <see cref="From"/>, 0 for everything.</summary>
@@ -299,6 +349,21 @@ internal sealed partial class RecoveryMachine
         /// start of what is outstanding, as the resume point published counts from it.
         /// </summary>
         internal Starts Asked = Starts.None;
+        /// <summary>
+        /// Whether a lane that was late and is on time again opened it, or joined it: the recovery that covers it
+        /// recovers what a queue length limit may have dropped while the lane was late, from <see cref="LateFrom"/>, the
+        /// earliest late start it took.
+        /// </summary>
+        internal bool FromLate;
+
+        internal long LateFrom;
+        /// <summary>
+        /// Whether nothing but a lane that was late and is on time again opened it: a lane that turns late again
+        /// before it is asked for takes it back, its start into the late start and its repeat into the lane's, since a
+        /// recovery sent into the renewed backlog could be cut from the queue with it. A gap joined with any other is
+        /// not, and is asked for as it is.
+        /// </summary>
+        internal bool OnlyLate;
 
         internal Gap(long from, long seq)
         {

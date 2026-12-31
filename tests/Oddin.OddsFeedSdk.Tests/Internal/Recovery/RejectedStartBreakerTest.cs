@@ -363,6 +363,41 @@ public class RejectedStartBreakerTest
             after.After);
     }
 
+    /// <summary>
+    /// As above, and session 2's lane, which still owes the rejected start, is found late while the request from it is
+    /// out: the lane keeps the start as part of its late start, which the lane's gap takes when it is on time again.
+    /// The API rejects the request (404) before that: the reissue must not ask from it.
+    /// </summary>
+    [Fact]
+    public void AStartTheApiRejectedIsNotAskedAgainFromTheLateStartOfALaneThatOwedIt()
+    {
+        var split = new Harness(Harness.Settings(), false, 60);
+        var clamped = ClampedRecoveryLowPriorityMayHold(split);
+        split.Complete(clamped, 1);
+        split.Advance(TimeSpan.FromSeconds(2));
+        split.LiveMessage(2, Harness.Pre, TimeSpan.Zero);
+        split.Machine.ChannelLost(2);
+        split.Machine.ChannelReopened(2);
+        var second = split.LastSnapshot(Harness.Pre);
+        // from where the completed one asked
+        Assert.Equal(clamped.After, second.After);
+        split.LiveMessage(2, Harness.Pre, TimeSpan.FromSeconds(25));
+        split.Advance(TimeSpan.FromMilliseconds(10));
+        // session 2's lane is late
+        Assert.NotNull(split.Machine.LateFrom(2, Harness.Pre));
+
+        split.Refuse(second, 404);
+        split.LiveMessage(2, Harness.Pre, TimeSpan.Zero);
+        split.Advance(TimeSpan.FromSeconds(10));
+        split.Alive(Harness.Pre);
+
+        var third = split.LastSnapshot(Harness.Pre);
+        // asked for again
+        Assert.NotEqual(second.RequestId, third.RequestId);
+        // not from the rejected start
+        Assert.True(third.After!.Value > RequireStart(second));
+    }
+
     private static DateTimeOffset RequireStart(IOutbox.Call.Snapshot call)
     {
         Assert.NotNull(call.After);

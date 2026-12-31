@@ -507,8 +507,10 @@ public class RejectedStartConvergenceTest
 
         long t0 = split.Now();
         long gap = t0 - (long)TimeSpan.FromMinutes(65).TotalMilliseconds;
-        // session 2's checkpoint lies between the start the clock will step back to and the one the first request asks from
-        split.Machine.Processed(2, Harness.Pre, gap, gap, Stamp.Of(t0), 0);
+        // session 2's checkpoint lies between the start the clock will step back to and the one the first request asks
+        // from; the delivery is of a queue the machine knows gone, so it moves the checkpoint but is no sample and sets
+        // no late start
+        split.Machine.Processed(2, Harness.Pre, gap, gap, Stamp.Of(t0), 0, 0);
         split.Machine.SessionAlive(1, Harness.Pre, t0, Stamp.Of(t0), false);
         split.Machine.ChannelLost(1);
         split.Machine.ChannelReopened(1);

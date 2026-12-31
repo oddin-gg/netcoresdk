@@ -1477,4 +1477,36 @@ public class DisabledPeriodTest
 
         Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(atDisable), feed.LastSnapshot(Harness.Live).After);
     }
+
+    /// <summary>
+    /// After a disable longer than the inactivity limit the session has taken nothing of the producer since before
+    /// it, and the alives say the producer sends: its silence counts from the enable, so it is not late for what it
+    /// dropped, and the recovery of the disabled time brings the producer up, not down for a processing delay.
+    /// </summary>
+    [Fact]
+    public void ASessionIsNotLateForWhatItDroppedWhileTheProducerWasDisabled()
+    {
+        UpWithACheckpoint();
+        feed.Producers.SetProducerState(Harness.Live, false);
+        for (int second = 1; second <= 60; second++)
+        {
+            feed.Clock.Advance(TimeSpan.FromSeconds(1));
+            if (second % 10 == 0)
+            {
+                feed.Alive(Harness.Pre);
+                feed.SessionAlive(1, Harness.Pre);
+            }
+
+            feed.Machine.Tick();
+        }
+
+        feed.Producers.SetProducerState(Harness.Live, true);
+        feed.Alive(Harness.Live);
+        var recovery = feed.LastSnapshot(Harness.Live);
+        feed.Advance(TimeSpan.FromSeconds(1));
+
+        feed.Complete(recovery, 1);
+        Assert.False(feed.Producers.IsProducerDown(Harness.Live));
+        Assert.DoesNotContain(feed.StatusesOf(Harness.Live), change => change.Cause == StatusCause.ProcessingDelay);
+    }
 }
