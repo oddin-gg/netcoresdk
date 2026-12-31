@@ -1711,7 +1711,7 @@ public class ApiClientTests
 
         var outcome = await requests.SendAsync(
             Snapshot(1, DateTimeOffset.FromUnixTimeMilliseconds(1000)),
-            CancellationToken.None);
+            CancellationToken.None).OrHang("the request");
 
         var failed = Assert.IsType<RequestOutcome.Failed>(outcome);
         Assert.Equal(400, failed.HttpStatus);
@@ -1733,7 +1733,7 @@ public class ApiClientTests
 
         var outcome = await requests.SendAsync(
             Snapshot(1, DateTimeOffset.FromUnixTimeMilliseconds(1000)),
-            CancellationToken.None);
+            CancellationToken.None).OrHang("the request");
 
         var failed = Assert.IsType<RequestOutcome.Failed>(outcome);
         Assert.Equal(404, failed.HttpStatus);
@@ -1752,7 +1752,7 @@ public class ApiClientTests
 
         var outcome = await requests.SendAsync(
             Snapshot(1, DateTimeOffset.FromUnixTimeMilliseconds(1000)),
-            CancellationToken.None);
+            CancellationToken.None).OrHang("the request");
 
         var rejected = Assert.IsType<RequestOutcome.StartRejected>(outcome);
         Assert.Equal(404, rejected.HttpStatus);
