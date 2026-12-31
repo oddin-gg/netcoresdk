@@ -357,9 +357,10 @@ internal sealed partial class RecoveryMachine
         internal bool FromLate;
 
         internal long LateFrom;
+
         /// <summary>
         /// Whether nothing but a lane that was late and is on time again opened it: a lane that turns late again
-        /// before it is asked for takes it back, its start into the late start and its repeat into the lane's, since a
+        /// before it is asked for takes it back, its start into the late start (later (recovery-5): and its repeat into the lane's), since a
         /// recovery sent into the renewed backlog could be cut from the queue with it. A gap joined with any other is
         /// not, and is asked for as it is.
         /// </summary>

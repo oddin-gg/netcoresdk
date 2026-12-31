@@ -988,6 +988,7 @@ internal sealed partial class RecoveryMachine
     /// </summary>
     private static void AddJump(Lane lane, long at)
     {
+        // later (recovery-5): the jump's repeat
         List<Jump> jumps = lane.Jumps;
         jumps.Add(new Jump(at, lane.Checkpoint));
         if (jumps.Count > MaxJumps)

@@ -338,7 +338,7 @@ internal sealed partial class RecoveryMachine
     /// to them asks for them again from no later than the earliest still inside the window, as a lost queue's. The
     /// caller reads it with <paramref name="from"/>, before a delivery moves the lane's stamp, which ends what the lane may hold.
     ///
-    /// <para>Late while a recovery of the producer's own gap is in flight, it repeats from no later than that gap: what
+    /// <para>later (recovery-5): late while a recovery of the producer's own gap is in flight, it repeats from no later than that gap: what
     /// the recovery sent may have been dropped, whether the lane is on time again or loses its queue before the
     /// completion. Not a lane whose queue was lost since the request: the recovery sent nothing to the new one.</para>
     /// </summary>

@@ -31,6 +31,7 @@ public class ReplayTimeTest
     public void OneReplayedMessageCountsNoMoreThanASecond()
     {
         replayed.Message(10_000, true, 70_000);
+        Assert.Equal(1_000L, ReplayTime.MaxSpan);
         Assert.Equal(ReplayTime.MaxSpan, replayed.Within(0, 100_000));
     }
 

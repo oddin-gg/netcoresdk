@@ -636,6 +636,7 @@ internal sealed partial class RecoveryMachine
         return lane == null || lane.LaneGap == null ? -1 : lane.LaneGap.From;
     }
 
+    // later (recovery-5)
     internal long GapRepeat(int id, long producerId) => throw new NotImplementedException();
 
     /// <summary>Whether the session's gap of the producer stands for a recovery it discarded; false for no gap.</summary>
@@ -656,6 +657,7 @@ internal sealed partial class RecoveryMachine
         return lane == null || !lane.LateSet ? null : lane.LateFrom;
     }
 
+    // later (recovery-5)
     internal long? LateRepeat(int id, long producerId) => throw new NotImplementedException();
 
     /// <summary>Whether the session's lane of the producer keeps a late start that is genuine: see <see cref="Lane.Genuine"/>.</summary>

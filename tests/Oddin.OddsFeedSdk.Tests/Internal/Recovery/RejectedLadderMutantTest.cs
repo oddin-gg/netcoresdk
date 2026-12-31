@@ -385,6 +385,8 @@ public class RejectedLadderMutantTest
         long controlAge = control.After == null
             ? -1
             : feed.Now() - control.After.Value.ToUnixTimeMilliseconds();
+        Assert.NotNull(rejected.After);
+        Assert.NotNull(control.After);
         // the same start as when nothing was rejected
         Assert.Equal(controlAge, rejectedAge);
     }
@@ -434,6 +436,8 @@ public class RejectedLadderMutantTest
         var control = NextGapAfterAClosingInTheBackoff(false);
         long controlAge =
             control.After == null ? -1 : feed.Now() - control.After.Value.ToUnixTimeMilliseconds();
+        Assert.NotNull(rejected.After);
+        Assert.NotNull(control.After);
         // the same start as when nothing was rejected
         Assert.Equal(controlAge, rejectedAge);
     }
@@ -441,7 +445,7 @@ public class RejectedLadderMutantTest
     /// <summary>
     /// Mutant "no clear in the nothing-missing branch", without a silence (which re-arms): the delay recovery is
     /// rejected after the only session closed, the producer is down for the processing delay (no re-arm by coming
-    /// up), then a new session's lane loses its queue: its request is rejected once, the next is a start again.
+    /// up), then a new session's lane loses its queue: its request is rejected once, the next is a full snapshot.
     /// </summary>
     [Fact]
     public void ARejectionThatEndsTheStreakWithNothingMissingLeavesNoStepsToTheNextGap()
@@ -601,7 +605,7 @@ public class RejectedLadderMutantTest
     /// Mutant "the check of a late start leaves out whether it is genuine": session 2's lane keeps a late start that the
     /// replay of the rejected request explains, which asks for nothing once the lane is on time, so it holds no steps.
     /// Session 1, whose lane's gap the request asked for, closes; the tick that follows ends the steps, and the next
-    /// gap's first rejection is followed by a start.
+    /// gap's first rejection is followed by a full snapshot.
     /// </summary>
     [Fact]
     public void ALateStartThatReplayExplainsHoldsNoStepsOfARejectedStart()
