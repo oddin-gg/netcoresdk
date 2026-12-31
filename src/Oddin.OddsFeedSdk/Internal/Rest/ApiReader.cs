@@ -93,7 +93,8 @@ internal sealed class ApiReader
 
     /// <summary>
     /// Sends a request without a body and gives the status of any answer: a refusal, and one whose rest was cut
-    /// short by a cancellation or the close. Throws only when no status came.
+    /// short by a cancellation or the close. Throws when the last request that was sent got no status; an
+    /// earlier refusal says nothing then, as the repeated request may have been carried out.
     /// </summary>
     internal async Task<int> SendForStatusAsync(
         HttpMethod method,

@@ -664,6 +664,27 @@ public class ApiReaderTests
     }
 
     [Fact]
+    public async Task SendForStatusWhoseRepeatGotNoAnswerThrows()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        api.Respond(
+            RestTestSupport.Route(ReplayStop),
+            new Reply(429, "slow down"),
+            new Reply(200, string.Empty).ClosesBeforeStatus());
+        var clock = new TimerCountingClock(Start);
+        var settings = RestTestSupport.Settings(api.ApiHost);
+        using var transport = RestTestSupport.Transport(settings, clock);
+        var reader = new ApiReader(transport, settings, new LastSuccess());
+
+        var call = reader.SendForStatusAsync(HttpMethod.Post, Pool.Data, ReplayStop, false, CancellationToken.None);
+        clock.Advance(await clock.WaitForTimerAsync(1).OrHang("the pause"));
+
+        var failure = await Assert.ThrowsAsync<CommunicationException>(() => call.OrHang("the repeated call"));
+        Assert.Equal((HttpStatusCode)0, failure.ResponseCode);
+        Assert.Equal(2, api.Requests().Count);
+    }
+
+    [Fact]
     public async Task AnErrorResponseGivesAPostFailureItsMessage()
     {
         await using var api = await FakeRestServer.StartAsync();
