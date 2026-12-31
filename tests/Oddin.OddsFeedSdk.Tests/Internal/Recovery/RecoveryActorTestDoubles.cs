@@ -197,6 +197,14 @@ internal sealed class Told : IRecoveryEvents
     public void Lagging(int session, bool lagging)
         => AddOther($"session {session}{(lagging ? " lagging" : " caught up")}");
 
+    /// <summary>Drops the causes told so far, so the next one read is one told from now on.</summary>
+    internal void ForgetCauses()
+    {
+        while (_causes.Reader.TryRead(out _))
+        {
+        }
+    }
+
     internal Task<ProducerStatusChange> NextCauseAsync() => _causes.Reader.ReadAsync().AsTask();
 
     /// <summary>Completes with the producer's cause once its last cause is the given down flag.</summary>
