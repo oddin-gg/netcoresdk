@@ -45,8 +45,24 @@ public class CompatibilityTests
         "rollback_bet_settlement",
     ];
 
+    // 1.1.39 casts the odds to decimal, which .NET 11 does exactly and .NET 10 with 15 digits. 2.0 rounds itself.
+    private static readonly AcceptedDifference[] AcceptedFromNet11 =
+    [
+        new(
+            "own/odds_change_american_odds_just_above_one.Markets[0].OutcomeOdds[0].GetOdds(American)",
+            "-4.503599627371131E+17",
+            "null",
+            "American odds are computed from 15 digits on every runtime"),
+        new(
+            "own/odds_change_american_odds_just_below_two.Markets[0].OutcomeOdds[0].GetOdds(American)",
+            "-100.00000000000003",
+            "100",
+            "American odds are computed from 15 digits on every runtime"),
+    ];
+
     private static readonly AcceptedDifference[] Accepted =
     [
+        .. Environment.Version.Major >= 11 ? AcceptedFromNet11 : [],
         new(
             "odds_change/odds_change_markets_only.xml.Markets[1].OutcomeOdds[0].GetOdds(American)",
             "100",

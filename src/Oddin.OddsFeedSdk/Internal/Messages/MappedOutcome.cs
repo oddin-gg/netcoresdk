@@ -75,19 +75,25 @@ internal sealed class MappedOutcomeOdds : MappedOutcome, IOutcomeOdds
             return null;
         try
         {
-            // The conversion rounds, so which side of 1 and of 2 the odds are on is read from its result.
-            var exact = (decimal)odds;
-            if (exact <= 1)
+            // The rounding can move the odds onto 1 or 2, so the side is read from its result.
+            var rounded = RoundTo15Digits(odds);
+            if (rounded <= 1)
                 return null;
-            return exact >= 2
-                ? (double)((exact - 1) * 100)
-                : (double)(-100 / (exact - 1));
+            return rounded >= 2
+                ? (double)((rounded - 1) * 100)
+                : (double)(-100 / (rounded - 1));
         }
         catch (OverflowException)
         {
             return odds >= 2 ? (odds - 1) * 100 : -100 / (odds - 1);
         }
     }
+
+    // What the cast from double to decimal does up to .NET 10 for a number of at most 15 digits. From .NET 11 on it is exact, so 2.3 is
+    // 2.29999999999999982236431605997495353221893310546875 and its American odds 129.99999999999997 instead of 130.
+    // Without zeros at the end, as there: they would change the last bit of the conversion back.
+    private static decimal RoundTo15Digits(double value) =>
+        decimal.Parse(value.ToString("G15", CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture);
 }
 
 internal sealed class MappedOutcomeSettlement : MappedOutcome, IOutcomeSettlement
