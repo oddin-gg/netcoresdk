@@ -25,7 +25,7 @@ public class BrokerFaultTest : ScenarioTest
         };
         await using var consumer = await BrokerClient.ConsumeAsync(connection).OrHang("the consumer");
 
-        Broker.CutConnections();
+        await Broker.CutConnectionsAsync().OrHang("cutting the connections");
         var shutdown = await down.Task.OrHang("the cut connection");
 
         Assert.NotEqual(ShutdownInitiator.Peer, shutdown.Initiator);
@@ -92,6 +92,39 @@ public class BrokerFaultTest : ScenarioTest
         await Broker.PublishAsync(BrokerClient.EventMessage("od:match:11")).OrHang("publishing");
         var received = await second.NextAsync("the message on the second channel");
         Assert.Equal("od:match:11", BrokerClient.EventIdOf(received.Body));
+    }
+
+    [Fact]
+    public Task AFaultReturnsOnlyOnceItsQueueIsGoneWhenTheChannelIsClosed() =>
+        AFaultReturnsOnlyOnceItsQueueIsGone(
+            (broker, queue) => broker.CloseChannelAsync(queue),
+            (broker, queue) => broker.HoldChannelAsync(queue));
+
+    // rabbitmqctl itself waits for a held queue here, so this one does not notice a missing wait.
+    [Fact]
+    public Task AFaultReturnsOnlyOnceItsQueueIsGoneWhenTheConnectionsAreClosed() =>
+        AFaultReturnsOnlyOnceItsQueueIsGone(
+            (broker, _) => broker.CloseConnectionsAsync(),
+            (broker, queue) => broker.HoldQueueAsync(queue));
+
+    [Fact]
+    public Task AFaultReturnsOnlyOnceItsQueueIsGoneWhenTheConnectionsAreCut() =>
+        AFaultReturnsOnlyOnceItsQueueIsGone(
+            (broker, _) => broker.CutConnectionsAsync(),
+            (broker, queue) => broker.HoldQueueAsync(queue));
+
+    private async Task AFaultReturnsOnlyOnceItsQueueIsGone(
+        Func<BrokerSpace, string, Task> fault,
+        Func<BrokerSpace, string, Task> hold)
+    {
+        await using var connection = await BrokerClient.ConnectAsync(Broker).OrHang("the connection");
+        await using var consumer = await BrokerClient.ConsumeAsync(connection).OrHang("the consumer");
+
+        await hold(Broker, consumer.Queue).OrHang("holding the queue");
+        await fault(Broker, consumer.Queue).OrHang("the fault");
+
+        // Throws when the broker refuses the publish or when the ended queue still takes it.
+        await Broker.PublishUnroutedAsync(BrokerClient.EventMessage("od:match:14")).OrHang("the unrouted publish");
     }
 
     private static TaskCompletionSource<ShutdownEventArgs> Down() =>

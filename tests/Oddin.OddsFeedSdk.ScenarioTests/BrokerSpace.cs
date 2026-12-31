@@ -39,7 +39,11 @@ public sealed class BrokerSpace : IAsyncDisposable
 
     public int Port => _relay.Port;
 
-    /// <summary>Publishes a message with the stamp of the clock; throws when no queue takes it.</summary>
+    /// <summary>
+    /// Publishes a message with the stamp of the clock; throws when no queue takes it.
+    /// A test that closes a channel or a connection itself has to wait for its queue to be gone before it
+    /// publishes, because the broker refuses a publish in between.
+    /// </summary>
     public Task PublishAsync(string message, string? node = null) =>
         PublishAsync(message, node, expectRouted: true);
 
@@ -47,20 +51,38 @@ public sealed class BrokerSpace : IAsyncDisposable
     public Task PublishUnroutedAsync(string message, string? node = null) =>
         PublishAsync(message, node, expectRouted: false);
 
-    /// <summary>Resets the connections of this test, without a goodbye from the broker.</summary>
-    public void CutConnections() => _relay.Cut();
+    /// <summary>
+    /// Resets the connections of this test, without a goodbye from the broker.
+    /// Returns once their queues are gone.
+    /// </summary>
+    public async Task CutConnectionsAsync()
+    {
+        var queues = await ListQueuesAsync();
+        _relay.Cut();
+        foreach (var queue in queues)
+            await WaitUntilGoneAsync(queue);
+    }
 
-    /// <summary>The broker closes the connections of this test in order (320).</summary>
+    /// <summary>
+    /// The broker closes the connections of this test in order (320).
+    /// Returns once their queues are gone.
+    /// </summary>
     public async Task CloseConnectionsAsync()
     {
+        var queues = await ListQueuesAsync();
         var result = await _broker.ExecAsync(
             ["rabbitmqctl", "close_all_connections", "--vhost", VirtualHost, "closed by the fake broker"]);
         if (result.ExitCode != 0)
             throw new InvalidOperationException(
                 $"rabbitmqctl close_all_connections failed with {result.ExitCode}: {result.Stdout} {result.Stderr}");
+        foreach (var queue in queues)
+            await WaitUntilGoneAsync(queue);
     }
 
-    /// <summary>The broker closes the channel that consumes from the queue (406); its connection stays.</summary>
+    /// <summary>
+    /// The broker closes the channel that consumes from the queue (406); its connection stays.
+    /// Returns once the queue is gone.
+    /// </summary>
     public async Task CloseChannelAsync(string queue)
     {
         ArgumentNullException.ThrowIfNull(queue);
@@ -77,6 +99,43 @@ public sealed class BrokerSpace : IAsyncDisposable
                 $"rabbitmqctl eval failed with {result.ExitCode} closing {queue}: {result.Stdout} {result.Stderr}");
         if (!result.Stdout.Contains("closed", StringComparison.Ordinal))
             throw new InvalidOperationException($"no channel consumes from {queue}: {result.Stdout} {result.Stderr}");
+        await WaitUntilGoneAsync(queue);
+    }
+
+    /// <summary>
+    /// Suspends the channel that consumes from the queue and resumes it a second after a fault reaches it,
+    /// so that the queue ends late and a test does not depend on luck.
+    /// </summary>
+    internal Task HoldChannelAsync(string queue)
+    {
+        ArgumentNullException.ThrowIfNull(queue);
+        // The queue's own process is left alone: closing the channel asks the queue for its channel,
+        // which would release the queue before the fault comes.
+        return HoldProcessAsync(
+            queue,
+            "hd([ChPid || C <- rabbit_amqqueue:consumers_all(<<\""
+            + VirtualHost
+            + "\">>), {_, ChPid} <- [lists:keyfind(channel_pid,1,C)],"
+            + " {_, {resource,_,_,Name}} <- [lists:keyfind(queue_name,1,C)], Name =:= <<\""
+            + queue
+            + "\">>])");
+    }
+
+    /// <summary>
+    /// Suspends the queue's own process and resumes it a second after a fault reaches it,
+    /// so that the queue ends late and a test does not depend on luck.
+    /// </summary>
+    internal Task HoldQueueAsync(string queue)
+    {
+        ArgumentNullException.ThrowIfNull(queue);
+        // A cut connection ends the queue without its channel, so the queue's own process is held instead.
+        return HoldProcessAsync(
+            queue,
+            "begin {ok, Q} = rabbit_amqqueue:lookup(rabbit_misc:r(<<\""
+            + VirtualHost
+            + "\">>, queue, <<\""
+            + queue
+            + "\">>)), amqqueue:get_pid(Q) end");
     }
 
     public async ValueTask DisposeAsync()
@@ -105,6 +164,46 @@ public sealed class BrokerSpace : IAsyncDisposable
         _broker.ForgetToken(Token);
         if (errors.Count > 0)
             throw new AggregateException("disposing the broker space failed", errors);
+    }
+
+    private async Task HoldProcessAsync(string queue, string process)
+    {
+        var script =
+            "Pid = " + process + ", sys:suspend(Pid), spawn(fun Loop() ->"
+            + " case process_info(Pid, message_queue_len) of"
+            + " {message_queue_len, 0} -> timer:sleep(10), Loop();"
+            + " _ -> timer:sleep(1000), sys:resume(Pid) end end), held.";
+        var result = await _broker.ExecAsync(["rabbitmqctl", "eval", script]);
+        if (result.ExitCode != 0 || !result.Stdout.Contains("held", StringComparison.Ordinal))
+            throw new InvalidOperationException(
+                $"rabbitmqctl eval failed with {result.ExitCode} holding {queue}: {result.Stdout} {result.Stderr}");
+    }
+
+    private async Task<List<string>> ListQueuesAsync()
+    {
+        var path = $"api/queues/{Uri.EscapeDataString(VirtualHost)}?disable_stats=true&columns=name";
+        var (status, body) = await _broker.SendAsync(HttpMethod.Get, path);
+        if (status != 200)
+            throw new InvalidOperationException($"GET {path} answered {status} {body}");
+        using var document = JsonDocument.Parse(body);
+        return [.. document.RootElement.EnumerateArray().Select(queue => queue.GetProperty("name").GetString()!)];
+    }
+
+    // The broker ends a queue's process before it removes the queue's record, and refuses a publish in between.
+    private async Task WaitUntilGoneAsync(string queue)
+    {
+        var path = $"api/queues/{Uri.EscapeDataString(VirtualHost)}/{Uri.EscapeDataString(queue)}?disable_stats=true";
+        while (true)
+        {
+            var (status, body) = await _broker.SendAsync(HttpMethod.Get, path);
+            if (status == 404)
+                return;
+            if (status != 200)
+                throw new InvalidOperationException($"GET {path} answered {status} {body}");
+#pragma warning disable RS0030 // The broker lives in real time, not by the clock a test may move.
+            await Task.Delay(TimeSpan.FromMilliseconds(10), TimeProvider.System);
+#pragma warning restore RS0030
+        }
     }
 
     private async Task PublishAsync(string message, string? node, bool expectRouted)
