@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Runtime.CompilerServices;
 using Oddin.OddsFeedSdk.API.Abstractions;
 using Oddin.OddsFeedSdk.API.Models;
 using Oddin.OddsFeedSdk.Common;
@@ -10,8 +11,8 @@ namespace Oddin.OddsFeedSdk.Internal.Rest;
 /// <summary>
 /// Every endpoint the SDK calls, with the paths, parameters and pools of the Java SDK, over an
 /// <see cref="ApiReader"/>. Recovery requests carry a request id the API deduplicates on, so they are
-/// retried like reads. Replay control is not: repeating a play or a clear after the API had done it
-/// would do it twice.
+/// retried like reads. Replay control is repeated only after a 429, which did nothing: repeating a play
+/// or a clear after the API had done it would do it twice.
 /// </summary>
 internal sealed class ApiClient : IApiClient
 {
@@ -69,7 +70,7 @@ internal sealed class ApiClient : IApiClient
         string marketVariant,
         CultureInfo? desiredCulture = null)
     {
-        ArgumentNullException.ThrowIfNull(marketVariant);
+        ThrowIfNotASegment(marketVariant);
         var language = Language(desiredCulture);
         var path = "/descriptions/" + language + "/markets/"
             + marketTypeId.ToString(CultureInfo.InvariantCulture)
@@ -84,7 +85,7 @@ internal sealed class ApiClient : IApiClient
         long requestId,
         int? nodeId)
     {
-        ArgumentNullException.ThrowIfNull(producerName);
+        ThrowIfNotASegment(producerName);
         ArgumentNullException.ThrowIfNull(sportEventId);
         var status = await _reader.SendForStatusAsync(
             HttpMethod.Post,
@@ -105,7 +106,7 @@ internal sealed class ApiClient : IApiClient
         long requestId,
         int? nodeId)
     {
-        ArgumentNullException.ThrowIfNull(producerName);
+        ThrowIfNotASegment(producerName);
         ArgumentNullException.ThrowIfNull(sportEventId);
         var status = await _reader.SendForStatusAsync(
             HttpMethod.Post,
@@ -122,7 +123,7 @@ internal sealed class ApiClient : IApiClient
         int? nodeId,
         long timestamp = default)
     {
-        ArgumentNullException.ThrowIfNull(producerName);
+        ThrowIfNotASegment(producerName);
         var path = ApiPath.SnapshotRecoveryPath(
             producerName,
             requestId,
@@ -335,6 +336,19 @@ internal sealed class ApiClient : IApiClient
         var language = Language(culture);
         return await _reader.GetAsync<fixtureChangesEndpoint>(
             Pool.Data, "/sports/" + language + "/fixtures/changes", CancellationToken.None).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// <see cref="Uri"/> takes <c>.</c> and <c>..</c> out of a path, also when they are percent-encoded:
+    /// the request would go to another endpoint.
+    /// </summary>
+    private static void ThrowIfNotASegment(
+        string value,
+        [CallerArgumentExpression(nameof(value))] string? paramName = null)
+    {
+        ArgumentNullException.ThrowIfNull(value, paramName);
+        if (value is "." or "..")
+            throw new ArgumentException("\"" + value + "\" cannot be a part of a path.", paramName);
     }
 
     private string Language(CultureInfo? culture)
