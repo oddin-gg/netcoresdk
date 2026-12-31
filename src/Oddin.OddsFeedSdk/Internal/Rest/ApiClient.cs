@@ -36,7 +36,7 @@ internal sealed class ApiClient : IApiClient
         var (result, decoded) = await _reader
             .ReadWithResultAsync<producers>(Pool.Producer, "/descriptions/producers", cancellation)
             .ConfigureAwait(false);
-        Publish(result, decoded, null);
+        Publish(result, decoded);
         return decoded;
     }
 
@@ -45,7 +45,7 @@ internal sealed class ApiClient : IApiClient
         var (result, decoded) = await _reader
             .ReadWithResultAsync<bookmakerDetail>(Pool.Producer, "/users/whoami", cancellation)
             .ConfigureAwait(false);
-        Publish(result, decoded, null);
+        Publish(result, decoded);
         return decoded;
     }
 
@@ -54,7 +54,7 @@ internal sealed class ApiClient : IApiClient
         var (result, decoded) = await _reader
             .ReadWithResultAsync<heroes>(Pool.Catalog, "/descriptions/heroes", cancellation)
             .ConfigureAwait(false);
-        Publish(result, decoded, null);
+        Publish(result, decoded);
         return decoded;
     }
 
@@ -69,7 +69,7 @@ internal sealed class ApiClient : IApiClient
         var (result, decoded) = await _reader
             .ReadWithResultAsync<matchSummaryEndpoint>(Pool.Data, path, cancellation)
             .ConfigureAwait(false);
-        Publish(result, decoded, culture);
+        PublishLocalized(result, decoded, culture);
         return decoded;
     }
 
@@ -79,7 +79,7 @@ internal sealed class ApiClient : IApiClient
         var (result, decoded) = await _reader
             .ReadWithResultAsync<sportsEndpoint>(Pool.Catalog, "/sports/" + language + "/sports", CancellationToken.None)
             .ConfigureAwait(false);
-        Publish(result, decoded, culture);
+        PublishLocalized(result, decoded, culture);
         return decoded;
     }
 
@@ -92,7 +92,7 @@ internal sealed class ApiClient : IApiClient
         var language = Language(culture);
         var (result, decoded) = await _reader.ReadWithResultAsync<market_descriptions>(
             Pool.Catalog, "/descriptions/" + language + "/markets", CancellationToken.None).ConfigureAwait(false);
-        Publish(result, decoded, culture);
+        Publish(result, decoded);
         return decoded;
     }
 
@@ -108,7 +108,7 @@ internal sealed class ApiClient : IApiClient
             + "/variants/" + ApiPath.Segment(marketVariant);
         var (result, decoded) = await _reader.ReadWithResultAsync<market_descriptions>(Pool.Catalog, path, CancellationToken.None)
             .ConfigureAwait(false);
-        Publish(result, decoded, desiredCulture);
+        Publish(result, decoded);
         return decoded;
     }
 
@@ -134,7 +134,7 @@ internal sealed class ApiClient : IApiClient
     {
         var (result, decoded) = await _reader.ReadWithResultAsync<void_reasons>(
             Pool.Catalog, "/descriptions/void_reasons", CancellationToken.None).ConfigureAwait(false);
-        Publish(result, decoded, null);
+        Publish(result, decoded);
         return decoded;
     }
 
@@ -235,7 +235,7 @@ internal sealed class ApiClient : IApiClient
         var (result, decoded) = await _reader
             .ReadWithResultAsync<replayEndpoint>(Pool.Data, path, CancellationToken.None)
             .ConfigureAwait(false);
-        Publish(result, decoded, null);
+        Publish(result, decoded);
         return decoded;
     }
 
@@ -269,7 +269,7 @@ internal sealed class ApiClient : IApiClient
         var (result, decoded) = await _reader
             .ReadWithResultAsync<replayStatusEndpoint>(Pool.Data, path, CancellationToken.None)
             .ConfigureAwait(false);
-        Publish(result, decoded, null);
+        Publish(result, decoded);
         return decoded;
     }
 
@@ -305,7 +305,7 @@ internal sealed class ApiClient : IApiClient
         var (result, decoded) = await _reader
             .ReadWithResultAsync<sportTournaments>(Pool.Data, path, CancellationToken.None)
             .ConfigureAwait(false);
-        Publish(result, decoded, culture);
+        PublishLocalized(result, decoded, culture);
         return decoded;
     }
 
@@ -317,7 +317,7 @@ internal sealed class ApiClient : IApiClient
         var (result, decoded) = await _reader
             .ReadWithResultAsync<tournamentInfo>(Pool.Data, path, CancellationToken.None)
             .ConfigureAwait(false);
-        Publish(result, decoded, culture);
+        PublishLocalized(result, decoded, culture);
         return decoded;
     }
 
@@ -334,7 +334,7 @@ internal sealed class ApiClient : IApiClient
                 "competitor",
                 CancellationToken.None)
             .ConfigureAwait(false);
-        Publish(result, decoded, culture);
+        PublishLocalized(result, decoded, culture);
         return selected;
     }
 
@@ -346,7 +346,7 @@ internal sealed class ApiClient : IApiClient
         var (result, decoded) = await _reader
             .ReadWithResultAsync<competitorProfileEndpoint>(Pool.Data, path, CancellationToken.None)
             .ConfigureAwait(false);
-        Publish(result, decoded, culture);
+        PublishLocalized(result, decoded, culture);
         return decoded;
     }
 
@@ -363,7 +363,7 @@ internal sealed class ApiClient : IApiClient
                 "player",
                 CancellationToken.None)
             .ConfigureAwait(false);
-        Publish(result, decoded, culture);
+        PublishLocalized(result, decoded, culture);
         return selected;
     }
 
@@ -375,7 +375,7 @@ internal sealed class ApiClient : IApiClient
         var (result, decoded) = await _reader
             .ReadWithResultAsync<fixturesEndpoint>(Pool.Data, path, CancellationToken.None)
             .ConfigureAwait(false);
-        Publish(result, decoded, culture);
+        PublishLocalized(result, decoded, culture);
         return decoded;
     }
 
@@ -384,7 +384,7 @@ internal sealed class ApiClient : IApiClient
         var language = Language(culture);
         var (result, decoded) = await _reader.ReadWithResultAsync<match_status_descriptions>(
             Pool.Catalog, "/descriptions/" + language + "/match_status", CancellationToken.None).ConfigureAwait(false);
-        Publish(result, decoded, culture);
+        PublishLocalized(result, decoded, culture);
         return decoded;
     }
 
@@ -394,7 +394,7 @@ internal sealed class ApiClient : IApiClient
         var (result, decoded) = await _reader.ReadWithResultAsync<scheduleEndpoint>(
             Pool.Data, "/sports/" + language + "/schedules/live/schedule", CancellationToken.None)
             .ConfigureAwait(false);
-        Publish(result, decoded, culture);
+        PublishLocalized(result, decoded, culture);
         return decoded;
     }
 
@@ -405,7 +405,7 @@ internal sealed class ApiClient : IApiClient
         var (result, decoded) = await _reader.ReadWithResultAsync<scheduleEndpoint>(
             Pool.Data, "/sports/" + language + "/schedules/" + date + "/schedule", CancellationToken.None)
             .ConfigureAwait(false);
-        Publish(result, decoded, culture);
+        PublishLocalized(result, decoded, culture);
         return decoded;
     }
 
@@ -418,7 +418,7 @@ internal sealed class ApiClient : IApiClient
         var (result, decoded) = await _reader.ReadWithResultAsync<scheduleEndpoint>(
             Pool.Data, "/sports/" + language + "/schedules/pre/schedule" + query, CancellationToken.None)
             .ConfigureAwait(false);
-        Publish(result, decoded, culture);
+        PublishLocalized(result, decoded, culture);
         return decoded;
     }
 
@@ -427,35 +427,40 @@ internal sealed class ApiClient : IApiClient
         var language = Language(culture);
         var (result, decoded) = await _reader.ReadWithResultAsync<fixtureChangesEndpoint>(
             Pool.Data, "/sports/" + language + "/fixtures/changes", CancellationToken.None).ConfigureAwait(false);
-        Publish(result, decoded, culture);
+        PublishLocalized(result, decoded, culture);
         return decoded;
     }
 
-    private void Publish<TData>(RestResult result, TData data, CultureInfo? culture)
+    /// <summary>The language of the request goes with the result, also when the call left it to the default.</summary>
+    private void PublishLocalized<TData>(RestResult result, TData data, CultureInfo? culture)
+        where TData : class =>
+        PublishResult(result, data, culture ?? _settings.DefaultLocale);
+
+    /// <summary>A result without a language; the market descriptions never carried theirs either.</summary>
+    private void Publish<TData>(RestResult result, TData data)
+        where TData : class =>
+        PublishResult(result, data, null);
+
+    private void PublishNoData(RestResult result) => PublishResult<object>(result, null, null);
+
+    private void PublishResult<TData>(RestResult result, TData? data, CultureInfo? culture)
         where TData : class
     {
         if (!_results.HasSubscribers)
             return;
-        var rawData = Encoding.UTF8.GetString(result.Body);
         _results.Publish(RequestResult<TData>.Success(
             data,
             (HttpStatusCode)result.Status,
-            rawData,
+            Text(result.Body),
             culture,
             result.Body.Length));
     }
 
-    private void PublishNoData(RestResult result)
+    /// <summary>The body as text, without the byte order mark it may start with.</summary>
+    private static string Text(byte[] body)
     {
-        if (!_results.HasSubscribers)
-            return;
-        var rawData = Encoding.UTF8.GetString(result.Body);
-        _results.Publish(RequestResult<object>.Success(
-            null,
-            (HttpStatusCode)result.Status,
-            rawData,
-            null,
-            result.Body.Length));
+        using var reader = new StreamReader(new MemoryStream(body, writable: false), Encoding.UTF8);
+        return reader.ReadToEnd();
     }
 
     /// <summary>
