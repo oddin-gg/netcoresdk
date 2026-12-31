@@ -1,4 +1,4 @@
-# commit 5262f156fd3b4be52f59f988028590700a42e78a
+# commit e9a21caf5053d26707bbd3f30f502355b2024249
 # scenario lost-snapshot-complete
 == one session open and connected
 == alives of both producers

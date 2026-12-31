@@ -1,4 +1,4 @@
-# commit 5262f156fd3b4be52f59f988028590700a42e78a
+# commit e9a21caf5053d26707bbd3f30f502355b2024249
 class	benchmarks:com.oddin.oddsfeed.benchmarks.BudgetTest	4584bfa636f6
 test	benchmarks:com.oddin.oddsfeed.benchmarks.BudgetTest#noTimeBudgetIsUnderTheFloor	1	-	f1c1c92c149e
 test	benchmarks:com.oddin.oddsfeed.benchmarks.BudgetTest#theDecoderStaysWithinItsBudget	1	-	becf382c7ac3
@@ -2004,6 +2004,8 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineTest#aSess
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineTest#aSessionsLostChannelGivesUpTheEventRecoveriesWaitingForIt	1	-	93c6abfb2505
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineTest#aSessionsLostChannelRecoversFromItsCheckpointAndGivesUpARecoveryWaitingForIt	1	-	a17a102aa190
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineTest#aSessionsOwnMessageOrAliveIsASampleOfTheProducersClockThatTheMarkCountsFrom	1	-	ac93c6ac93a5
+test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineTest#aSilenceOfAProducerNeverSubscribedAsksFromTheFirstAlive	1	-	ba88fc786b51
+test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineTest#aSilenceWithNoAliveHandledOpensNoGap	1	-	d59ebd1199a8
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineTest#aSingleSessionThatLosesItsQueueAfterItsMarkerAsksFromItsCheckpointAsBefore	1	-	d7f606795f59
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineTest#aSnapshotCompleteAfterAnEventRecoveryWasGivenUpIsCountedAndIgnored	1	-	08c5b272f019
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineTest#aSnapshotCompleteAfterTheDiscardOfASessionThatClosedAtShutdownCompletesNoRecoveryAndBringsNoProducerUp	1	-	3cee1a3f68ed
@@ -2032,6 +2034,7 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineTest#anAli
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineTest#anAliveStampedAheadOfItsProducerMovesNeitherTheCheckpointNorTheResumePointPastTheRequest	1	-	5f70f51ffd66
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineTest#anAliveStampedAheadOfItsProducerMovesTheSafePointOnlyToTheMarkItIsGiven	1	-	05281f119264
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineTest#anAliveStampedBeforeTheProducerClockSteppedBackQueuedAheadOfTheRecoveryDoesNotPassTheMark	1	-	c950bb441f16
+test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineTest#anAliveStampedNextToNothingHidesNoLaterLossOfTheSubscription	1	-	65476b66c4de
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineTest#anAliveWithoutAPositiveTimestampMovesNeitherTheResumePointNorTheRecovery	1	-	43ff6e2352e0
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineTest#anAwaitedSessionsDiscardOfARecoveryClampedToTheWindowAsksAgainFromWhereItAsked	1	-	36f1203efe20
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineTest#anEarlierAliveOfASlotToldAfterTheFirstAliveLowersNoCheckpoint	1	-	56b455eeaf16
@@ -2064,9 +2067,12 @@ test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineTest#anEve
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineTest#anEventRecoveryWhoseSnapshotCompleteCameBeforeTheApiAnswerAndWasDiscardedStillAnswersItsCaller	1	-	6869c02f83c5
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineTest#anEventRecoveryWhoseSnapshotWasDiscardedWhileTheProducerWasDisabledEndsAsFailedAndIsNotReportedCompleted	1	-	8557a707662b
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineTest#anEventRecoverysSnapshotCompleteBeforeTheApisAnswerSettlesItsCallerWithTheId	1	-	67860ac43bfc
+test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineTest#anUnsubscribedAliveAfterACompletedRecoveryAsksFromTheFirstAlive	1	-	eeb239440f65
+test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineTest#anUnsubscribedAliveAsksFromTheSubscribedAliveNotTheFirst	1	-	893e0100268a
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineTest#anUnsubscribedAliveBeforeTheProducerTookTheRecoveryJoinsItAndAsksForOneMoreAfterIt	1	-	eaeb8bea50ab
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineTest#anUnsubscribedAliveReceivedBeforeTheApisAnswerAndHandledAfterItJoinsTheRecovery	1	-	a3d3cc349307
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineTest#anUnsubscribedAliveRecoversFromTheLastSubscribedOneEvenWithSessionsBehind	1	-	6611e2d06ef9
+test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineTest#anUnsubscribedAliveStampedBeforeTheFirstAsksFromItsOwnStamp	1	-	ad173e84e72f
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineTest#atShutdownTheResumePointKeepsWhereTheRecoveryBeganAndADiscardOfAnEarlierOneTakesItFurtherBack	1	-	f226365409e7
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineTest#causesSharingAPublicReasonRaiseOnePublicEventAndACauseEventEach	1	-	dc5e463c51ad
 test	odds-feed:com.oddin.oddsfeedsdk.internal.recovery.RecoveryMachineTest#closingAnswersEveryoneStillWaitingWithNull	1	-	1896188994f3
