@@ -1,9 +1,11 @@
 using System.Globalization;
 using System.Reflection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Oddin.OddsFeedSdk.Internal;
 using Oddin.OddsFeedSdk.Internal.Clock;
+using Oddin.OddsFeedSdk.Internal.Configuration;
 using Oddin.OddsFeedSdk.Internal.Recovery;
 using Oddin.OddsFeedSdk.Internal.Rest;
 using Oddin.OddsFeedSdk.TestFakes;
@@ -1505,6 +1507,78 @@ public class ApiClientTests
         Assert.Contains("not done within 2000 ms, before it could try again", result.Why, StringComparison.Ordinal);
         Assert.Single(api.Requests());
     }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("Bad Request")]
+    [InlineData("Supported is only 3 day range")]
+    public async Task AFourHundredOfARecoveryIsNotRejected(string body)
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        api.Respond(RestTestSupport.Route(ProducerRecovery), new Reply(400, body));
+        var settings = RestTestSupport.Settings(api.ApiHost);
+        using var transport = RestTestSupport.Transport(settings);
+        var requests = Requests(transport, settings);
+
+        var outcome = await requests.SendAsync(
+            Snapshot(1, DateTimeOffset.FromUnixTimeMilliseconds(1000)),
+            CancellationToken.None);
+
+        var failed = Assert.IsType<RequestOutcome.Failed>(outcome);
+        Assert.Equal(400, failed.HttpStatus);
+        Assert.Contains("answered 400", failed.Message, StringComparison.Ordinal);
+        Assert.Single(api.Requests());
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("Not Found")]
+    [InlineData("<error><message>The match was not found</message></error>")]
+    public async Task AFourOhFourThatIsNotTheRangeAnswerIsNotRejected(string body)
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        api.Respond(RestTestSupport.Route(ProducerRecovery), new Reply(404, body));
+        var settings = RestTestSupport.Settings(api.ApiHost);
+        using var transport = RestTestSupport.Transport(settings);
+        var requests = Requests(transport, settings);
+
+        var outcome = await requests.SendAsync(
+            Snapshot(1, DateTimeOffset.FromUnixTimeMilliseconds(1000)),
+            CancellationToken.None);
+
+        var failed = Assert.IsType<RequestOutcome.Failed>(outcome);
+        Assert.Equal(404, failed.HttpStatus);
+        Assert.Contains("answered 404", failed.Message, StringComparison.Ordinal);
+        Assert.Single(api.Requests());
+    }
+
+    [Fact]
+    public async Task ARecoveryFromAStartTheApiRejectsFailsAsRejected()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        api.Respond(RestTestSupport.Route(ProducerRecovery), new Reply(404, "Supported is only 3 day range"));
+        var settings = RestTestSupport.Settings(api.ApiHost);
+        using var transport = RestTestSupport.Transport(settings);
+        var requests = Requests(transport, settings);
+
+        var outcome = await requests.SendAsync(
+            Snapshot(1, DateTimeOffset.FromUnixTimeMilliseconds(1000)),
+            CancellationToken.None);
+
+        var rejected = Assert.IsType<RequestOutcome.StartRejected>(outcome);
+        Assert.Equal(404, rejected.HttpStatus);
+        Assert.Single(api.Requests());
+    }
+
+    private static RecoveryRequests Requests(
+        RestTransport transport,
+        FeedSettings settings,
+        LastSuccess? last = null,
+        ILoggerFactory? logs = null) =>
+        new(transport, settings, last ?? new LastSuccess(), logs ?? NullLoggerFactory.Instance);
+
+    private static IOutbox.Call.Snapshot Snapshot(long requestId, DateTimeOffset? after = null) =>
+        new(1, "pre", requestId, after);
 
     private static string HttpDate(long seconds) =>
         (Start + TimeSpan.FromSeconds(seconds)).ToUniversalTime().ToString("r", CultureInfo.InvariantCulture);
