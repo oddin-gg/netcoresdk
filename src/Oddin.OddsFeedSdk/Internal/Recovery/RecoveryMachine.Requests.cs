@@ -94,7 +94,12 @@ internal sealed partial class RecoveryMachine
     {
         if (HasGaps(track) && CanRequest(track, mono))
         {
-            // later (recovery-3): re-arm after the cool-down of a spent cap
+            if (track.CapSpentAt != 0)
+            {
+                _log.ReArmedAfterCooldown(track.Id);
+                Rearm(track);
+            }
+
             // later (recovery-5): the delay interval and a late lane hold the request back
             // its deadlines run from now, also when a tick judges by an earlier time
             Request(track, Mono());
@@ -107,7 +112,6 @@ internal sealed partial class RecoveryMachine
     /// <summary>Whether nothing else holds a request of the producer back, as it will not once the recovery it has ends.</summary>
     private bool Askable(Track track, long mono)
     {
-        // later (recovery-3): the cool-down of a spent cap
         return _started
                && _connected
                && EnabledAsHeard(track)
@@ -115,7 +119,9 @@ internal sealed partial class RecoveryMachine
                && AliveRecent(track, mono)
                && !track.AwaitsAlive
                && !AwaitsChannel(track)
-               && mono >= track.RetryAt;
+               && mono >= track.RetryAt
+               && (track.CapSpentAt == 0
+                   || mono - track.CapSpentAt >= Millis(_settings.Cooldown));
     }
 
     private void Request(Track track, long mono)
@@ -247,7 +253,7 @@ internal sealed partial class RecoveryMachine
         track.Failures = 0;
         // later (recovery-4): track.refused = false; track.rejections = 0
         track.RetryAt = 0;
-        // later (recovery-3): track.capSpentAt = 0
+        track.CapSpentAt = 0;
         bool delivered = !active.TookOut;
         if (!delivered)
         {
@@ -318,16 +324,25 @@ internal sealed partial class RecoveryMachine
         }
 
         track.Failures++;
-        // later (recovery-3): the cap on failures and the cool-down
-        track.RetryAt = mono + Backoff(_settings.FirstReissueBackoff, track.Failures);
-        // the first failure of a streak is a warning; the rest, until a recovery ends it, are debug
-        if (track.Failures == 1)
+        if (track.Failures > _settings.Reissues)
         {
-            _log.FailedWarn(active.RequestId, track.Id, reason, track.RetryAt - mono);
+            track.CapSpentAt = mono;
+            _log.FailedCapSpent(
+                active.RequestId, track.Id, reason, track.Failures, JavaDuration(_settings.Cooldown));
+            MarkDown(track, StatusCause.RecoveryFailed);
         }
         else
         {
-            _log.FailedDebug(active.RequestId, track.Id, reason, track.RetryAt - mono);
+            track.RetryAt = mono + Backoff(_settings.FirstReissueBackoff, track.Failures);
+            // the first failure of a streak is a warning; the rest, until a recovery or a cool-down ends it, are debug
+            if (track.Failures == 1)
+            {
+                _log.FailedWarn(active.RequestId, track.Id, reason, track.RetryAt - mono);
+            }
+            else
+            {
+                _log.FailedDebug(active.RequestId, track.Id, reason, track.RetryAt - mono);
+            }
         }
     }
 
@@ -367,7 +382,7 @@ internal sealed partial class RecoveryMachine
     {
         track.Failures = 0;
         // later (recovery-4): track.refused = false
-        // later (recovery-3): track.capSpentAt = 0
+        track.CapSpentAt = 0;
         track.RetryAt = 0;
     }
 
