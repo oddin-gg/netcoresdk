@@ -1,0 +1,379 @@
+using System.Collections.Concurrent;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace Oddin.OddsFeedSdk.Internal.Logging;
+
+/// <summary>
+/// The queue in front of the client's logger: a call of the SDK to its logger returns in bounded
+/// time and never throws, whatever the client's factory and logger do. One background thread hands
+/// the queued lines to the client's logger, in the order of the calls.
+/// </summary>
+internal sealed class FeedLoggerFactory : ILoggerFactory
+{
+    /// <summary>The capacity of the queue.</summary>
+    internal const int Capacity = 10_000;
+
+    /// <summary>The category of the line that reports lost lines.</summary>
+    private const string ReportCategory = "Oddin.OddsFeedSdk";
+
+    /// <summary>The last tenth of the queue is reserved for Warning and above.</summary>
+    private const int ReservedDivisor = 10;
+
+    private readonly ILoggerFactory _client;
+    private readonly TimeProvider _time;
+    private readonly int _capacity;
+    private readonly int _lowerCapacity;
+    private readonly ConcurrentDictionary<string, FeedLogger> _loggers = new();
+    private readonly Queue<QueuedLine> _queue = new();
+    private readonly object _gate = new();
+    private readonly Thread _thread;
+    private readonly TaskCompletionSource _drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>The client's loggers by category; the log thread only.</summary>
+    private readonly Dictionary<string, ILogger> _clientLoggers = new();
+
+    private bool _closed;
+    private bool _running;
+    private long _dropped;
+    private long _failed;
+    private long _unreported;
+    private Task? _closeTask;
+
+    internal FeedLoggerFactory(ILoggerFactory client, TimeProvider time, int capacity = Capacity)
+    {
+        _client = client;
+        _time = time;
+        _capacity = capacity;
+        _lowerCapacity = capacity - (capacity / ReservedDivisor);
+        _thread = new Thread(Run)
+        {
+            IsBackground = true,
+            Name = "oddsfeed-log"
+        };
+    }
+
+    /// <summary>The factory for the client's factory, or <see cref="NullLoggerFactory.Instance"/> for none.</summary>
+    internal static ILoggerFactory For(ILoggerFactory? client, TimeProvider time)
+        => client is null ? NullLoggerFactory.Instance : new FeedLoggerFactory(client, time);
+
+    /// <summary>The lines dropped because the queue was full or the factory was closed.</summary>
+    internal long Dropped
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _dropped;
+            }
+        }
+    }
+
+    /// <summary>The lines lost because the formatter or the client's logger threw.</summary>
+    internal long Failed
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _failed;
+            }
+        }
+    }
+
+    /// <summary>Whether the log thread was ever started, for a test.</summary>
+    internal bool ThreadStarted() => (_thread.ThreadState & ThreadState.Unstarted) == 0;
+
+    /// <summary>Whether the log thread is alive, for a test.</summary>
+    internal bool Running() => _thread.IsAlive && !_drained.Task.IsCompleted;
+
+    /// <summary>Completes when the log thread has ended, for a test.</summary>
+#pragma warning disable VSTHRD003 // A test awaits the thread's end; the task is completed by the log thread, not by the caller.
+    internal Task Drained => _drained.Task;
+#pragma warning restore VSTHRD003
+
+    /// <summary>A test's switch to make the thread start fail, as an out-of-memory error would.</summary>
+    internal bool RefuseThreadStart { get; set; }
+
+    /// <summary>A test's hook, run just before the log thread waits for a line.</summary>
+    internal Action? BeforeWait { get; set; }
+
+    public ILogger CreateLogger(string categoryName)
+        => _loggers.GetOrAdd(categoryName, name => new FeedLogger(this, name));
+
+    public void AddProvider(ILoggerProvider provider)
+        => throw new NotSupportedException("The SDK's logger factory does not accept providers.");
+
+    /// <summary>Sets the factory closed and wakes the log thread, without waiting for it.</summary>
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            _closed = true;
+            Monitor.PulseAll(_gate);
+        }
+    }
+
+    /// <summary>
+    /// Closes the factory: the log thread drains the queue and ends. The returned task completes when
+    /// the thread has ended, or at <paramref name="timeout"/> when the client's logger holds it; then
+    /// the rest of the queue is discarded and counted. Called on the log thread it returns completed
+    /// at once. A later call returns the same task.
+    /// </summary>
+    internal Task CloseAsync(TimeSpan timeout)
+    {
+        bool onLogThread = Thread.CurrentThread == _thread;
+        Task task;
+        lock (_gate)
+        {
+            if (_closeTask is null)
+            {
+                _closed = true;
+                Monitor.PulseAll(_gate);
+                if (!_running)
+                {
+                    DiscardQueued();
+                    _drained.TrySetResult();
+                }
+
+                _closeTask = WaitForDrainAsync(timeout);
+            }
+
+            task = _closeTask;
+        }
+
+        return onLogThread ? Task.CompletedTask : task;
+    }
+
+    internal void Log<TState>(
+        string category,
+        LogLevel level,
+        EventId eventId,
+        TState state,
+        Exception? exception,
+        Func<TState, Exception?, string> formatter)
+    {
+        LogState payload;
+        try
+        {
+            string text = formatter(state, exception);
+            payload = LogState.Copy(state, text);
+        }
+        catch (Exception)
+        {
+            lock (_gate)
+            {
+                _failed++;
+            }
+
+            return;
+        }
+
+        ExecutionContext? context = ExecutionContext.Capture();
+        var line = new QueuedLine(category, level, eventId, exception, payload, context);
+        bool start = false;
+        lock (_gate)
+        {
+            if (_closed || _queue.Count >= Limit(level))
+            {
+                _dropped++;
+                if (!_closed)
+                {
+                    _unreported++;
+                }
+
+                return;
+            }
+
+            _queue.Enqueue(line);
+            if (!_running)
+            {
+                _running = true;
+                start = true;
+            }
+
+            Monitor.Pulse(_gate);
+        }
+
+        if (start)
+        {
+            StartThread();
+        }
+    }
+
+    private int Limit(LogLevel level) => level < LogLevel.Warning ? _lowerCapacity : _capacity;
+
+    private void StartThread()
+    {
+        try
+        {
+            if (RefuseThreadStart)
+            {
+                throw new InvalidOperationException("a test refused the thread start");
+            }
+
+            _thread.UnsafeStart();
+        }
+        catch (Exception)
+        {
+            // the line stays queued; the next line tries again
+            lock (_gate)
+            {
+                _running = false;
+            }
+        }
+    }
+
+    private void Run()
+    {
+        while (true)
+        {
+            QueuedLine line;
+            lock (_gate)
+            {
+                while (_queue.Count == 0 && !_closed)
+                {
+                    BeforeWait?.Invoke();
+                    Monitor.Wait(_gate);
+                }
+
+                if (_queue.Count == 0)
+                {
+                    break;
+                }
+
+                line = _queue.Dequeue();
+            }
+
+            Handle(line);
+            ReportLossIfDue();
+        }
+
+        _drained.TrySetResult();
+    }
+
+    private void Handle(QueuedLine line)
+    {
+        try
+        {
+            ILogger clientLogger = ClientLogger(line.Category);
+            if (!clientLogger.IsEnabled(line.Level))
+            {
+                return;
+            }
+
+            if (line.Context is null)
+            {
+                Write(clientLogger, line);
+            }
+            else
+            {
+                ExecutionContext.Run(
+                    line.Context,
+                    static state =>
+                    {
+                        var args = (WriteArgs)state!;
+                        Write(args.Logger, args.Line);
+                    },
+                    new WriteArgs(clientLogger, line));
+            }
+        }
+        catch (Exception)
+        {
+            lock (_gate)
+            {
+                _failed++;
+            }
+        }
+    }
+
+    private static void Write(ILogger logger, QueuedLine line)
+        => logger.Log(
+            line.Level,
+            line.EventId,
+            line.State,
+            line.Exception,
+            static (state, _) => state.ToString() ?? string.Empty);
+
+    private ILogger ClientLogger(string category)
+    {
+        if (!_clientLoggers.TryGetValue(category, out ILogger? logger))
+        {
+            logger = _client.CreateLogger(category);
+            _clientLoggers[category] = logger;
+        }
+
+        return logger;
+    }
+
+    private void ReportLossIfDue()
+    {
+        long unreported;
+        lock (_gate)
+        {
+            if (_unreported == 0 || (_queue.Count != 0 && _unreported < _capacity))
+            {
+                return;
+            }
+
+            unreported = _unreported;
+            _unreported = 0;
+        }
+
+        try
+        {
+            LossReportLog.Dropped(ClientLogger(ReportCategory), unreported);
+        }
+        catch (Exception)
+        {
+            lock (_gate)
+            {
+                _failed++;
+            }
+        }
+    }
+
+    private async Task WaitForDrainAsync(TimeSpan timeout)
+    {
+        Task drained = _drained.Task;
+        if (drained.IsCompleted)
+        {
+            return;
+        }
+
+        if (timeout <= TimeSpan.Zero)
+        {
+            DiscardAfterTimeout();
+            return;
+        }
+
+        try
+        {
+            await drained.WaitAsync(timeout, _time).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            DiscardAfterTimeout();
+        }
+    }
+
+    private void DiscardAfterTimeout()
+    {
+        lock (_gate)
+        {
+            DiscardQueued();
+        }
+    }
+
+    /// <summary>Discards and counts the queued lines; the caller holds <see cref="_gate"/>.</summary>
+    private void DiscardQueued()
+    {
+        if (_queue.Count > 0)
+        {
+            _dropped += _queue.Count;
+            _queue.Clear();
+        }
+    }
+
+    private sealed record WriteArgs(ILogger Logger, QueuedLine Line);
+}
