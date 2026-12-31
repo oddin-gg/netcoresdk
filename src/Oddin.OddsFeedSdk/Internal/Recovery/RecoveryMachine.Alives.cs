@@ -41,7 +41,16 @@ internal sealed partial class RecoveryMachine
             return;
         }
 
-        // later (recovery-5): an alive of a disabled producer, and of one in an epoch it was disabled in
+        if (!Enabled(track) || !_producers.EnabledIn(producerId, epoch))
+        {
+            if (!subscribed && generatedAt > 0 && _producers.MayHaveBeenEnabledAt(producerId, epoch))
+            {
+                UnsubscribedBeforeAChange(track, Math.Min(markAt, received.Wall));
+            }
+
+            return;
+        }
+
         if (generatedAt <= 0)
         {
             // the alive dispatcher refuses and logs it before it gets here
@@ -90,22 +99,59 @@ internal sealed partial class RecoveryMachine
             long at = Math.Min(point, PointAt(track, firstClock));
             track.FirstPoint = Math.Min(track.FirstPoint, at);
             CapSeeds(track, at);
-            // later (recovery-5): the disable before the first alive, placed on the producer's clock
+            Stamp? disabledClock = track.DisabledClock;
+            if (disabledClock != null)
+            {
+                // disabled before this alive told the producer's clock: what it dropped came after the disable, which
+                // a start ahead of that clock, kept as the disabled start, must not pass
+                track.DisabledClock = null;
+                track.RevisableDisable = disabledClock;
+                CapSeeds(track, PointAt(track, disabledClock.Value));
+            }
         }
         else if (!track.EverRecovered && track.ActiveRecovery == null)
         {
             // no recovery completed nor in flight: an alive that places the producer's clock at the first
-            // alive's receipt earlier than it was placed takes the sessions' starts back to it
+            // alive's receipt earlier than it was placed takes the sessions' starts back to it, as the two
+            // joined in one slot would; after a request refused or given up it still may, but not while one
+            // is in flight nor once one has completed
             long at = PointAt(track, firstClock);
             if (at < track.FirstPoint)
             {
                 track.FirstPoint = at;
                 CapSeeds(track, at);
-                // later (recovery-5): a revisable disable placed on the corrected clock
+                Stamp? disabled = track.RevisableDisable;
+                if (disabled != null)
+                {
+                    // the disable on the corrected clock, which lies before the first alive's receipt
+                    CapSeeds(track, PointAt(track, disabled.Value));
+                }
             }
         }
+        else if (!track.EverRecovered && track.RevisableDisable != null)
+        {
+            // a request is in flight, asked from the disable as the first alive placed it: a later alive that shows
+            // the producer's clock earlier takes the disable back to it, and what lies between is no part of the
+            // request. A gap of the producer's from there, which the request does not cover, asks for it once the
+            // request completes
+            long at = PointAt(track, firstClock);
+            if (at < track.FirstPoint)
+            {
+                track.FirstPoint = at;
+                Active active = track.ActiveRecovery!;
+                long disable = UnrecoveredStart(track, PointAt(track, track.RevisableDisable.Value));
+                if (disable < RecoveryStart(track, active))
+                {
+                    track.ProducerGap = OpenGap(track, track.ProducerGap, disable);
+                }
+            }
+        }
+        else
+        {
+            // a later alive can no longer correct the clock: the disable stays where it was placed
+            track.RevisableDisable = null;
+        }
 
-        // later (recovery-5): a later alive correcting the clock a disable was placed on
         _producers.SetLastMessageTimestamp(producerId, Math.Max(1, received.Wall));
         if (track.Inactive)
         {
@@ -146,6 +192,25 @@ internal sealed partial class RecoveryMachine
         }
 
         MaybeRequest(track, mono);
+    }
+
+    /// <summary>
+    /// An unsubscribed alive that came while the producer was enabled and is handled after the client disabled it, or
+    /// disabled and enabled it again: it is no alive of the producer as it is now, so it sets no status, brings
+    /// nothing up and gives no recovery up, but the producer had stopped sending after the last subscribed alive, and a
+    /// session may have taken a message after that, so the checkpoint at the disable lies past it. The producer's gap
+    /// opens from there, as the alive would have opened it handled in its place, and is joined by what the enable
+    /// opens; a recovery in flight does not cover it, and one more follows.
+    /// </summary>
+    /// <param name="track">The producer the alive is of.</param>
+    /// <param name="point">
+    /// The producer's clock as the alive shows it, where the gap starts when no subscribed alive came
+    /// before, nor any other alive that places the producer's clock earlier.
+    /// </param>
+    private void UnsubscribedBeforeAChange(Track track, long point)
+    {
+        OpenProducerGap(track, point);
+        MaybeRequest(track, Mono());
     }
 
     /// <summary>
@@ -206,7 +271,8 @@ internal sealed partial class RecoveryMachine
     {
         Track? track = Known(producerId);
         if (track == null
-            // later (recovery-5): an alive of a disabled producer, and of one in an epoch it was disabled in
+            || !Enabled(track)
+            || !_producers.EnabledIn(producerId, epoch)
             || generatedAt <= 0
             || track.LastAliveAt != 0)
         {

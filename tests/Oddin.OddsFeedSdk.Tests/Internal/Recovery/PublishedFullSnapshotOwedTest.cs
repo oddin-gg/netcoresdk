@@ -29,6 +29,77 @@ public class PublishedFullSnapshotOwedTest
         return next;
     }
 
+    /// <summary>
+    /// A started feed with session 1, the producer up, ten quiet days, and the ladder to a full snapshot. With
+    /// <paramref name="lazySession"/>, session 2 opens later and takes no snapshot completes, so it owes what a recovery sends.
+    /// </summary>
+    private IOutbox.Call.Snapshot LadderToFullSnapshot(Harness harness, bool lazySession)
+    {
+        feed = harness;
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        if (lazySession)
+        {
+            feed.RunWithAlives(TimeSpan.FromSeconds(60));
+            feed.Open(new SessionInfo(2, MessageInterest.AllMessages, false));
+            int asked = feed.Snapshots(Harness.Pre).Count;
+            feed.Alive(Harness.Pre);
+            feed.Advance(TimeSpan.FromSeconds(1));
+            for (int i = 0; i < 20 && feed.Snapshots(Harness.Pre).Count == asked; i++)
+            {
+                feed.Advance(TimeSpan.FromSeconds(1));
+                feed.Alive(Harness.Pre);
+            }
+
+            if (feed.Snapshots(Harness.Pre).Count > asked)
+            {
+                feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+            }
+        }
+
+        feed.Advance(TimeSpan.FromDays(10));
+        feed.Alive(Harness.Pre);
+        var first = feed.LastSnapshot(Harness.Pre);
+        // a start, ten days back
+        Assert.NotNull(first.After);
+        feed.Refuse(first, 404);
+        var full = ReissuedAfter(first);
+        // the first rejection of a producer with no window: a full snapshot
+        Assert.Null(full.After);
+        return full;
+    }
+
+    [Fact]
+    public void ALaneGapAskingForAFullSnapshotPublishesAFullSnapshot()
+    {
+        var full = LadderToFullSnapshot(new Harness(Harness.Settings(), false, 0), true);
+        feed.Accept(full);
+        feed.Machine.RecoveryDiscarded(2, Harness.Pre, full.RequestId);
+        feed.Machine.SnapshotComplete(1, Harness.Pre, full.RequestId);
+        // session 2's lane gap asks for a full snapshot again
+        Assert.Null(feed.TimestampForRecovery(Harness.Pre));
+    }
+
+    /// <summary>
+    /// A session that takes no snapshot complete still holds the messages of a completed full snapshot: a restart
+    /// from the published point must ask for a full snapshot until it has processed them.
+    /// </summary>
+    [Fact]
+    public void ALaneHoldingACompletedFullSnapshotPublishesAFullSnapshotUntilItProcessesThem()
+    {
+        var full = LadderToFullSnapshot(new Harness(Harness.Settings(), false, 0), true);
+        feed.Accept(full);
+        feed.Machine.SnapshotComplete(1, Harness.Pre, full.RequestId);
+        // session 2's lane may still hold the completed full snapshot's messages
+        Assert.Null(feed.TimestampForRecovery(Harness.Pre));
+
+        feed.Clock.Advance(TimeSpan.FromMinutes(3));
+        feed.LiveMessage(2, Harness.Pre, TimeSpan.Zero);
+        // past the mark of what the full snapshot sent: timed again
+        Assert.NotNull(feed.TimestampForRecovery(Harness.Pre));
+    }
+
     [Fact]
     public void AFullSnapshotOwedAfterRejectionsPublishesAFullSnapshotAndTimesAgainOnceItCompletes()
     {

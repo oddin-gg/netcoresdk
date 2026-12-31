@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Oddin.OddsFeedSdk.Internal.Clock;
 using Oddin.OddsFeedSdk.Sessions;
 using ProducersType = Oddin.OddsFeedSdk.Internal.Producers.Producers;
@@ -293,7 +294,20 @@ internal sealed partial class RecoveryMachine
             }
         }
 
-        // later (recovery-5): the cold start a restart reads, and the disable before the first alive
+        foreach (Track track in _tracks.Values)
+        {
+            // counted back from the start's stamp, as GapStart counts from now
+            TimeSpan? initial = _settings.InitialSnapshotInterval;
+            track.ColdStart = initial == null ? 0 : at.Wall - Millis(initial.Value);
+            if (track.LastAliveAt == 0 && !_producers.EnabledIn(track.Id, track.StateEpoch))
+            {
+                // disabled before the start, as far as the machine was told, or since, with the fact to come: what
+                // it sends from the start is dropped until the enable, and its first alive, which comes after,
+                // places the start on its clock. The start as the feed made it, before its transport opened, not
+                // as the actor handles it: the actor may be far behind, and the sessions dropping meanwhile
+                track.DisabledClock = at;
+            }
+        }
     }
 
     /// <summary>The feed is open now: see <see cref="Start(Stamp)"/>.</summary>
@@ -504,8 +518,8 @@ internal sealed partial class RecoveryMachine
 
             if (_started)
             {
-                // later (recovery-5): the alives ignored while the client had the producer disabled, and its last enable
-                long last = track.LastAliveAt != 0 ? track.LastAliveAt : _startedAt;
+                // the alives the machine ignored while the client had the producer disabled say nothing against it
+                long last = Math.Max(track.LastAliveAt != 0 ? track.LastAliveAt : _startedAt, track.EnabledAt);
                 if (!track.Inactive && mono - last > Millis(_settings.MaxInactivity))
                 {
                     track.Inactive = true;
@@ -624,9 +638,23 @@ internal sealed partial class RecoveryMachine
 
     internal long GapRepeat(int id, long producerId) => throw new NotImplementedException();
 
-    internal bool GapDropped(int id, long producerId) => throw new NotImplementedException();
+    /// <summary>Whether the session's gap of the producer stands for a recovery it discarded; false for no gap.</summary>
+    internal bool GapDropped(int id, long producerId)
+    {
+        SessionState? session = _sessions.GetValueOrDefault(id);
+        Lane? lane = session?.Lanes.GetValueOrDefault(producerId);
+        return lane != null && lane.LaneGap != null && lane.LaneGap.Dropped;
+    }
 
-    internal long? LateFrom(int id, long producerId) => throw new NotImplementedException();
+    /// <summary>
+    /// Where the session's lane of the producer was late from, its start to repeat left out, epoch millis; null when it
+    /// keeps no late start or does not receive the producer.
+    /// </summary>
+    [SuppressMessage(
+        "Performance",
+        "CA1822:Mark members as static",
+        Justification = "later (recovery-5): the lane's late start")]
+    internal long? LateFrom(int id, long producerId) => null;
 
     internal long? LateRepeat(int id, long producerId) => throw new NotImplementedException();
 

@@ -112,6 +112,28 @@ public class FullSnapshotRetryPathsTest
         Assert.Null(next.After);
     }
 
+    /// <summary>The producer is disabled and enabled again while session 2 may hold what the full snapshot sent.</summary>
+    [Fact]
+    public void ADisableAndEnableOfAProducerWhoseSessionMayHoldAFullSnapshotAsksForAFullSnapshot()
+    {
+        var full = LadderToFullSnapshot();
+        feed.Complete(full, 1);
+        feed.Producers.SetProducerState(Harness.Pre, false);
+        feed.Advance(TimeSpan.FromSeconds(1));
+        feed.Producers.SetProducerState(Harness.Pre, true);
+        feed.Advance(TimeSpan.FromSeconds(1));
+        feed.Alive(Harness.Pre);
+        var next = feed.LastSnapshot(Harness.Pre);
+        if (next.RequestId == full.RequestId)
+        {
+            next = AskedNext(full);
+        }
+
+        Assert.NotEqual(full.RequestId, next.RequestId);
+        // what session 2 dropped of the full snapshot is asked for as a full snapshot
+        Assert.Null(next.After);
+    }
+
     /// <summary>
     /// Nine completed recoveries after the full snapshot, none taken by session 2: its owed starts hold more than the
     /// eight they keep, and the 0 of the full snapshot, the earliest, is the one that would go. It is kept, and
@@ -402,6 +424,19 @@ public class FullSnapshotRetryPathsTest
         feed.Machine.ChannelLost(2);
         feed.Machine.ChannelReopened(2);
         var next = NextAfter(before);
+        // a full snapshot again
+        Assert.Null(next.After);
+    }
+
+    /// <summary>The producer is disabled and enabled while a planned session owes a full snapshot: the gap still asks for one.</summary>
+    [Fact]
+    public void ADisableAndEnableOfAProducerWhosePlannedSessionDiscardsAFullSnapshotAsksForAFullSnapshot()
+    {
+        var full = PlannedFullSnapshotDiscardedBySecondSession();
+        feed.Producers.SetProducerState(Harness.Pre, false);
+        feed.Producers.SetProducerState(Harness.Pre, true);
+        feed.Machine.SnapshotComplete(1, Harness.Pre, full.RequestId);
+        var next = NextAfter(full);
         // a full snapshot again
         Assert.Null(next.After);
     }

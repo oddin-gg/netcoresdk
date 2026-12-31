@@ -1261,6 +1261,505 @@ public class RecoveryWindowStartTest
     }
 
     /// <summary>
+    /// One session, prematch disabled for seventy minutes and enabled again: the lane's gap is older than the window,
+    /// and the recovery for it is clamped to the window's start and the edge's minute. Returns it, not yet answered.
+    /// </summary>
+    private static IOutbox.Call.Snapshot ClampedRecoveryOfADisabledTime(Harness slow)
+    {
+        slow.Open(1, MessageInterest.AllMessages);
+        slow.Start();
+        slow.BothUp(1);
+        slow.Advance(TimeSpan.FromSeconds(10));
+        slow.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        slow.Producers.SetProducerState(Harness.Pre, false);
+        slow.Advance(TimeSpan.FromMinutes(70));
+        slow.Producers.SetProducerState(Harness.Pre, true);
+        slow.Alive(Harness.Pre);
+        var clamped = slow.LastSnapshot(Harness.Pre);
+        // the window's start and the edge's minute
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(slow.Now() - 3_600_000 + Edge),
+            clamped.After);
+        return clamped;
+    }
+
+    /// <summary>
+    /// As <see cref="ClampedRecoveryOfADisabledTime(Harness)"/>, and ten seconds on, before the API has answered, the
+    /// client disables prematch and enables it again: the lane's gap, which the recovery covers, is numbered anew.
+    /// </summary>
+    private static IOutbox.Call.Snapshot ClampedRecoveryOfADisabledTimeThenADisableAndAnEnable(Harness slow)
+    {
+        var clamped = ClampedRecoveryOfADisabledTime(slow);
+        TenSeconds(slow);
+        slow.Producers.SetProducerState(Harness.Pre, false);
+        slow.Producers.SetProducerState(Harness.Pre, true);
+        return clamped;
+    }
+
+    /// <summary>
+    /// The API takes the clamped recovery of a disabled time, and the snapshot complete does not come within the
+    /// snapshot complete timeout (thirty-five seconds here) while the alives flow: the recovery fails. The one asked for
+    /// again asks from where the failed one asked, a minute past the window's start and still inside it, not from the
+    /// edge as it is then, which would skip what lies between.
+    /// </summary>
+    [Fact]
+    public void AClampedRecoveryThatTimesOutWithoutASnapshotCompleteIsAskedAgainFromWhereItAsked()
+    {
+        var slow = new Harness(Harness.Settings(TimeSpan.FromHours(6), TimeSpan.FromSeconds(35)), false, 60);
+        var clamped = ClampedRecoveryOfADisabledTime(slow);
+        slow.Accept(clamped);
+        for (int i = 0; i < 5 && slow.Machine.InFlightRecovery(Harness.Pre) == clamped.RequestId; i++)
+        {
+            TenSeconds(slow);
+        }
+
+        // timed out
+        Assert.NotEqual(clamped.RequestId, slow.Machine.InFlightRecovery(Harness.Pre));
+        TenSeconds(slow);
+
+        var again = slow.LastSnapshot(Harness.Pre);
+        // asked for again
+        Assert.NotEqual(clamped.RequestId, again.RequestId);
+        // no later than where the timed out one asked, not before the window's start
+        Assert.True(again.After <= clamped.After);
+        Assert.True(again.After >= DateTimeOffset.FromUnixTimeMilliseconds(slow.Now() - 3_600_000));
+    }
+
+    /// <summary>As above, failing at the maximum recovery time (forty seconds here), the snapshot complete never coming.</summary>
+    [Fact]
+    public void AClampedRecoveryThatPassesTheMaximumRecoveryTimeIsAskedAgainFromWhereItAsked()
+    {
+        var slow = new Harness(Harness.Settings(TimeSpan.FromSeconds(40), TimeSpan.FromMinutes(5)), false, 60);
+        var clamped = ClampedRecoveryOfADisabledTime(slow);
+        slow.Accept(clamped);
+        for (int i = 0; i < 5 && slow.Machine.InFlightRecovery(Harness.Pre) == clamped.RequestId; i++)
+        {
+            TenSeconds(slow);
+            slow.SessionAlive(1, Harness.Pre);
+        }
+
+        // past the maximum
+        Assert.NotEqual(clamped.RequestId, slow.Machine.InFlightRecovery(Harness.Pre));
+        TenSeconds(slow);
+
+        var again = slow.LastSnapshot(Harness.Pre);
+        // asked for again
+        Assert.NotEqual(clamped.RequestId, again.RequestId);
+        // no later than where the failed one asked, not before the window's start
+        Assert.True(again.After <= clamped.After);
+        Assert.True(again.After >= DateTimeOffset.FromUnixTimeMilliseconds(slow.Now() - 3_600_000));
+    }
+
+    /// <summary>
+    /// The API refuses the clamped recovery of a disabled time (a 503, not a refusal for the window), and the reissue
+    /// five seconds on is asked for from the window's start and the edge's minute as they are then: the rule of a
+    /// reissue after a refusal, bounded by the edge's margin, is not the rule of a recovery given up or timed out,
+    /// which asks again from where it asked.
+    /// </summary>
+    [Fact]
+    public void AClampedRecoveryTheApiRefusesIsAskedAgainFromTheEdgeWithinItsMargin()
+    {
+        var refused = new Harness(Harness.Settings(), false, 60);
+        var clamped = ClampedRecoveryOfADisabledTime(refused);
+
+        refused.Refuse(clamped);
+        refused.Advance(TimeSpan.FromSeconds(5));
+
+        var again = refused.LastSnapshot(Harness.Pre);
+        // asked for again
+        Assert.NotEqual(clamped.RequestId, again.RequestId);
+        // the window's start and the edge's minute, as they are five seconds on
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(refused.Now() - 3_600_000 + Edge),
+            again.After);
+        // no further past where the refused one asked than the margin
+        Assert.True(again.After!.Value - clamped.After!.Value <= TimeSpan.FromMilliseconds(Edge));
+    }
+
+    /// <summary>
+    /// The clamped recovery of a disabled time is out, and a disable and an enable number the lane's gap anew before the
+    /// API answers: the gap takes the recovery's start, so that a recovery given up is asked again from it. The API
+    /// then rejects the request (a 404, as it answers a start outside its range): the start is one it said no to, and the reissue asks from the edge
+    /// as it is five seconds on, inside the API's window, not again from the start it rejected.
+    /// </summary>
+    [Theory]
+    [InlineData(404)]
+    public void AStartTheApiRejectedIsNotAskedAgainAfterADisableAndAnEnableNumberedTheGapAnew(int status)
+    {
+        var refused = new Harness(Harness.Settings(), false, 60);
+        var clamped = ClampedRecoveryOfADisabledTimeThenADisableAndAnEnable(refused);
+
+        refused.Refuse(clamped, status);
+        refused.Advance(TimeSpan.FromSeconds(5));
+
+        var again = refused.LastSnapshot(Harness.Pre);
+        // asked for again
+        Assert.NotEqual(clamped.RequestId, again.RequestId);
+        // the window's start and the edge's minute, as they are five seconds on
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(refused.Now() - 3_600_000 + Edge),
+            again.After);
+    }
+
+    /// <summary>
+    /// As above, where the API did not say no to the start: no status at all (the call never got an answer), and a 403,
+    /// 408, 429, 500 or 503, none of which says the start is wrong, or that the API did not take the request. The
+    /// reissue asks from where the request asked, which is still inside the window.
+    /// </summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(400)]
+    [InlineData(401)]
+    [InlineData(403)]
+    [InlineData(408)]
+    [InlineData(429)]
+    [InlineData(500)]
+    [InlineData(503)]
+    public void AStartTheApiDidNotRejectIsAskedAgainAfterADisableAndAnEnableNumberedTheGapAnew(int status)
+    {
+        var refused = new Harness(Harness.Settings(), false, 60);
+        var clamped = ClampedRecoveryOfADisabledTimeThenADisableAndAnEnable(refused);
+
+        if (status == 0)
+        {
+            refused.Machine.Answered(
+                clamped.ProducerId,
+                clamped.RequestId,
+                new RequestOutcome.Failed(null, "the call failed"),
+                refused.FeedClock.MonoMillis());
+        }
+        else
+        {
+            refused.Refuse(clamped, status);
+            if (status is 401 or 403)
+            {
+                // after a refused credential no request goes out until a call succeeded
+                refused.LastSuccessAt = refused.FeedClock.MonoMillis() + 1;
+            }
+        }
+
+        refused.Advance(TimeSpan.FromSeconds(5));
+
+        var again = refused.LastSnapshot(Harness.Pre);
+        // asked for again
+        Assert.NotEqual(clamped.RequestId, again.RequestId);
+        // from where the request asked
+        Assert.Equal(clamped.After, again.After);
+    }
+
+    /// <summary>
+    /// As above, with the API taking the request and no snapshot complete coming within the timeout (thirty-five seconds
+    /// here): a recovery that timed out is asked again from where it asked, however its gap was numbered meanwhile.
+    /// </summary>
+    [Fact]
+    public void AClampedRecoveryThatTimesOutAfterADisableAndAnEnableNumberedTheGapAnewIsAskedAgainFromWhereItAsked()
+    {
+        var slow = new Harness(Harness.Settings(TimeSpan.FromHours(6), TimeSpan.FromSeconds(35)), false, 60);
+        var clamped = ClampedRecoveryOfADisabledTimeThenADisableAndAnEnable(slow);
+        slow.Accept(clamped);
+        for (int i = 0; i < 5 && slow.Machine.InFlightRecovery(Harness.Pre) == clamped.RequestId; i++)
+        {
+            TenSeconds(slow);
+        }
+
+        // timed out
+        Assert.NotEqual(clamped.RequestId, slow.Machine.InFlightRecovery(Harness.Pre));
+        TenSeconds(slow);
+
+        var again = slow.LastSnapshot(Harness.Pre);
+        // asked for again
+        Assert.NotEqual(clamped.RequestId, again.RequestId);
+        // from where it asked
+        Assert.Equal(clamped.After, again.After);
+    }
+
+    /// <summary>
+    /// One session, both producers up, prematch disabled for seventy minutes and enabled again: the session's gap from
+    /// its disabled start is older than the window, and the recovery for it is clamped to the window, from its start and
+    /// the edge's minute. The API takes the request. Returns it.
+    /// </summary>
+    private IOutbox.Call.Snapshot ClampedRecoveryOfADisabledTime()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.Advance(TimeSpan.FromSeconds(10));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        feed.Producers.SetProducerState(Harness.Pre, false);
+        feed.Advance(TimeSpan.FromMinutes(70));
+        feed.Producers.SetProducerState(Harness.Pre, true);
+        feed.Alive(Harness.Pre);
+        var clamped = feed.LastSnapshot(Harness.Pre);
+        // the window's start and the edge's minute
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(feed.Now() - 3_600_000 + Edge),
+            clamped.After);
+        feed.Accept(clamped);
+        return clamped;
+    }
+
+    /// <summary>
+    /// As above, with the client disabling prematch ten seconds after the clamped recovery completed, while session 2
+    /// may still hold what the recovery sent, which its dispatcher drops from then on, and enabling it again ten
+    /// seconds later. The recovery of the disabled time asks for what session 2 dropped from where the clamped one
+    /// asked, still inside the window, not from the window's start and the edge's minute as they are twenty seconds
+    /// later, which would skip the first twenty seconds of what the clamped one sent.
+    /// </summary>
+    [Fact]
+    public void ADisableWhileASessionMayHoldARecoveryClampedToTheWindowAsksAgainFromWhereItAsked()
+    {
+        var split = new Harness(Harness.Settings(), false, 60);
+        var clamped = ClampedRecoveryLowPriorityMayHold(split);
+        split.Complete(clamped, 1);
+        TenSeconds(split);
+        split.Producers.SetProducerState(Harness.Pre, false);
+        TenSeconds(split);
+
+        split.Producers.SetProducerState(Harness.Pre, true);
+        TenSeconds(split);
+
+        var again = split.LastSnapshot(Harness.Pre);
+        // the recovery of the disabled time
+        Assert.NotEqual(clamped.RequestId, again.RequestId);
+        // from where the recovery session 2 may have held asked
+        Assert.Equal(clamped.After, again.After);
+        // inside the window
+        Assert.True(again.After!.Value > DateTimeOffset.FromUnixTimeMilliseconds(split.Now() - 3_600_000));
+    }
+
+    /// <summary>
+    /// As above, with the client disabling and enabling prematch while the clamped recovery is still in flight, and
+    /// its completion on session 1's marker ten seconds after the enable. Session 2, which the recovery does not await,
+    /// may hold what it has sent so far, and drops it from the disable on: the recovery of the disabled time, asked
+    /// once the clamped one completes, asks from where the clamped one asked, still inside the window, not from the
+    /// window's start and the edge's minute as they are then.
+    /// </summary>
+    [Fact]
+    public void ADisableWhileARecoveryClampedToTheWindowIsInFlightAsksAgainFromWhereItAsked()
+    {
+        var split = new Harness(Harness.Settings(), false, 60);
+        var clamped = ClampedRecoveryLowPriorityMayHold(split);
+        TenSeconds(split);
+        split.Producers.SetProducerState(Harness.Pre, false);
+        TenSeconds(split);
+        split.Producers.SetProducerState(Harness.Pre, true);
+        TenSeconds(split);
+        // nothing asked while the clamped one is in flight
+        Assert.Equal(clamped.RequestId, split.LastSnapshot(Harness.Pre).RequestId);
+
+        split.Complete(clamped, 1);
+
+        var again = split.LastSnapshot(Harness.Pre);
+        // the recovery of the disabled time
+        Assert.NotEqual(clamped.RequestId, again.RequestId);
+        // from where the recovery session 2 may have held asked
+        Assert.Equal(clamped.After, again.After);
+        // inside the window
+        Assert.True(again.After!.Value > DateTimeOffset.FromUnixTimeMilliseconds(split.Now() - 3_600_000));
+    }
+
+    /// <summary>
+    /// The producer's only session, which the recovery awaits, drops prematch for seventy minutes while it is disabled:
+    /// its gap from there is older than the window, and the recovery the enable asks for is clamped to it. The API
+    /// takes the request; ten seconds on the client disables prematch and enables it again, which renumbers the lane's
+    /// gap past what the recovery covers. Prematch then says nothing for the twenty-five seconds after, the recovery is
+    /// given up, and the one asked for again asks from where the given-up one asked, still inside the window, not from
+    /// the edge as it is then, which would skip what the given-up one covered.
+    /// </summary>
+    [Fact]
+    public void ADisableAndAnEnableWhileAClampedRecoveryTheSessionAwaitsIsInFlightAskForItFromWhereItAskedOnceItIsGivenUp()
+    {
+        var clamped = ClampedRecoveryOfADisabledTime();
+        feed.Advance(TimeSpan.FromSeconds(10));
+        feed.Producers.SetProducerState(Harness.Pre, false);
+        feed.Advance(TimeSpan.FromSeconds(1));
+        feed.Producers.SetProducerState(Harness.Pre, true);
+
+        feed.Advance(TimeSpan.FromSeconds(25));
+        // given up at the silence
+        Assert.Equal(0, feed.Machine.InFlightRecovery(Harness.Pre));
+        feed.Alive(Harness.Pre);
+
+        var again = feed.LastSnapshot(Harness.Pre);
+        // asked for again
+        Assert.NotEqual(clamped.RequestId, again.RequestId);
+        // from where the given-up recovery asked, not from the edge thirty-six seconds on
+        Assert.Equal(clamped.After, again.After);
+    }
+
+    /// <summary>As above, with prematch saying unsubscribed after the enable, which gives the recovery up.</summary>
+    [Fact]
+    public void ADisableAndAnEnableWhileAClampedRecoveryTheSessionAwaitsIsInFlightAskForItFromWhereItAskedOnceAnUnsubscribedAliveGivesItUp()
+    {
+        var clamped = ClampedRecoveryOfADisabledTime();
+        feed.Advance(TimeSpan.FromSeconds(10));
+        feed.Producers.SetProducerState(Harness.Pre, false);
+        feed.Advance(TimeSpan.FromSeconds(1));
+        feed.Producers.SetProducerState(Harness.Pre, true);
+
+        feed.Advance(TimeSpan.FromSeconds(1));
+        feed.Unsubscribed(Harness.Pre);
+        // given up
+        Assert.Equal(0, feed.Machine.InFlightRecovery(Harness.Pre));
+        feed.Alive(Harness.Pre);
+
+        var again = feed.LastSnapshot(Harness.Pre);
+        // asked for again
+        Assert.NotEqual(clamped.RequestId, again.RequestId);
+        // from where the given-up recovery asked, not from the edge twelve seconds on
+        Assert.Equal(clamped.After, again.After);
+    }
+
+    /// <summary>
+    /// The producer's own gap is older than the window, and the recovery for it is clamped: the API takes the request.
+    /// Prematch is disabled and enabled again, and an unsubscribed alive it sent before the disable is handled after
+    /// the enable, which opens the producer's gap anew while the recovery, which covers it, is in flight. Silent for
+    /// the twenty-five seconds after, the recovery is given up, and the one asked for again asks from where the given-up
+    /// one asked, not from the edge as it is then.
+    /// </summary>
+    [Fact]
+    public void AnUnsubscribedAliveSentBeforeADisableHandledWhileAClampedRecoveryIsInFlightAsksAgainFromWhereItAsked()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.Advance(TimeSpan.FromSeconds(10));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        feed.Advance(TimeSpan.FromMinutes(70));
+        feed.Alive(Harness.Pre);
+        var clamped = feed.LastSnapshot(Harness.Pre);
+        // the window's start and the edge's minute
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(feed.Now() - 3_600_000 + Edge),
+            clamped.After);
+        feed.Accept(clamped);
+        long epoch = feed.Producers.EnableEpoch(Harness.Pre);
+        feed.Advance(TimeSpan.FromSeconds(1));
+        feed.Producers.SetProducerState(Harness.Pre, false);
+        feed.Advance(TimeSpan.FromSeconds(1));
+        feed.Producers.SetProducerState(Harness.Pre, true);
+        feed.Machine.Alive(Harness.Pre, feed.Now(), feed.Now(), Stamp.Of(feed.Now()), false, epoch);
+        // still in flight
+        Assert.Equal(clamped.RequestId, feed.Machine.InFlightRecovery(Harness.Pre));
+
+        feed.Advance(TimeSpan.FromSeconds(25));
+        // given up at the silence
+        Assert.Equal(0, feed.Machine.InFlightRecovery(Harness.Pre));
+        feed.Alive(Harness.Pre);
+
+        var again = feed.LastSnapshot(Harness.Pre);
+        // asked for again
+        Assert.NotEqual(clamped.RequestId, again.RequestId);
+        // from where the given-up recovery asked, not from the edge twenty-seven seconds on
+        Assert.Equal(clamped.After, again.After);
+    }
+
+    /// <summary>
+    /// As the next test, with a session that has taken no message of the producer yet, so it is not late: it started
+    /// from a timestamp, and its gap from the disabled start is older than the window too. The clamped recovery does not
+    /// cover that gap, which must not take where it asked when the second enable numbers it anew: the next recovery asks
+    /// from the edge as it is then.
+    /// </summary>
+    [Fact]
+    public void AGapTheClampedRecoveryInFlightDoesNotCoverTakesNothingOfWhereItAskedWhenAnEnableNumbersItAnew()
+    {
+        feed.Producers.SetProducerRecoveryFromTimestamp(
+            Harness.Pre, Harness.StartAt.ToUnixTimeMilliseconds() - 30_000);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.Advance(TimeSpan.FromMinutes(70));
+        feed.Alive(Harness.Pre);
+        var clamped = feed.LastSnapshot(Harness.Pre);
+        // the window's start and the edge's minute
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(feed.Now() - 3_600_000 + Edge),
+            clamped.After);
+        feed.Accept(clamped);
+        for (int i = 0; i < 2; i++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(1));
+            feed.Producers.SetProducerState(Harness.Pre, false);
+            feed.Advance(TimeSpan.FromSeconds(1));
+            feed.Producers.SetProducerState(Harness.Pre, true);
+        }
+
+        // still in flight
+        Assert.Equal(clamped.RequestId, feed.Machine.InFlightRecovery(Harness.Pre));
+        // on time
+        Assert.Null(feed.Machine.LateFrom(1, Harness.Pre));
+
+        feed.Machine.SnapshotComplete(1, Harness.Pre, clamped.RequestId);
+
+        var again = feed.LastSnapshot(Harness.Pre);
+        // asked for the session's gap
+        Assert.NotEqual(clamped.RequestId, again.RequestId);
+        // the edge as it is now
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(feed.Now() - 3_600_000 + Edge),
+            again.After);
+    }
+
+    /// <summary>
+    /// As above, with the client disabling prematch once the older recovery's start is the window's start, and
+    /// enabling it again ten seconds later, while session 2 may still hold what both recoveries sent and drops it: the
+    /// recovery of the disabled time asks from the newer one's start, the earliest still inside the window, not from
+    /// the edge's minute, which would skip forty seconds of what the newer one sent.
+    /// </summary>
+    [Fact]
+    public void ADisableWhileItMayHoldTwoRecoveriesAsksAgainFromTheEarliestStartStillInsideTheWindow()
+    {
+        var split = new Harness(Harness.Settings(), false, 60);
+        var recoveries = TwoRecoveriesLowPriorityMayHold(split);
+        Until(split, recoveries[0].After!.Value.AddHours(1));
+        split.Producers.SetProducerState(Harness.Pre, false);
+        TenSeconds(split);
+
+        split.Producers.SetProducerState(Harness.Pre, true);
+        TenSeconds(split);
+
+        var again = split.LastSnapshot(Harness.Pre);
+        // the recovery of the disabled time
+        Assert.NotEqual(recoveries[1].RequestId, again.RequestId);
+        // from where the newer recovery asked, still inside the window
+        Assert.Equal(recoveries[1].After, again.After);
+    }
+
+    /// <summary>
+    /// Prematch starts disabled, its window an hour and the initial snapshot interval half an hour. Its alives while it
+    /// is disabled are on time; the first after the client enables it is stamped forty-five minutes ahead. The offsets
+    /// of the alives of the disabled producer are kept, as they are of its clock: the first recovery asks from the
+    /// initial snapshot interval's start, inside the window by the earliest clock of the minute, not from fourteen
+    /// minutes back, where the alive stamped ahead alone would put the window's start and the edge's minute.
+    /// </summary>
+    [Fact]
+    public void TheAlivesOfADisabledProducerHoldTheWindowsStartOnceItIsEnabled()
+    {
+        var feed = new Harness(Harness.WithInitialSnapshotInterval(TimeSpan.FromMinutes(30)), false, 60);
+        var alives = new AliveChannel(feed);
+        feed.Producers.SetProducerState(Harness.Pre, false);
+        feed.Open(1, MessageInterest.AllMessages);
+        long gapStart = feed.Now() - (long)TimeSpan.FromMinutes(30).TotalMilliseconds;
+        feed.Start();
+        for (int i = 0; i < 3; i++)
+        {
+            alives.Alive(feed.Now());
+            feed.Advance(TimeSpan.FromSeconds(10));
+        }
+
+        // nothing asked while disabled
+        Assert.Empty(feed.Snapshots(Harness.Pre));
+
+        feed.Producers.SetProducerState(Harness.Pre, true);
+        alives.Alive(feed.Now() + (long)TimeSpan.FromMinutes(45).TotalMilliseconds);
+
+        // the first recovery
+        Assert.Single(feed.Snapshots(Harness.Pre));
+        // from the initial snapshot interval's start
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(gapStart), feed.LastSnapshot(Harness.Pre).After);
+    }
+
+    /// <summary>
     /// The alive channel: each alive is marked as the alive dispatcher marks it, keeping its offset, and is handed to
     /// the machine on the test's thread, as the actor hands it over.
     /// </summary>

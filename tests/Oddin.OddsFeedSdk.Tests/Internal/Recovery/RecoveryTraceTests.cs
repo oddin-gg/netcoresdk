@@ -67,7 +67,7 @@ public class RecoveryTraceTests
         AssertTraceEquals(ReadExpected("lost-snapshot-complete"), actual);
     }
 
-    [Fact(Skip = "waits for recovery-5")]
+    [Fact]
     public void ConnectionLossMatchesTheJavaTrace()
     {
         var actual = RecoveryTrace.ConnectionLoss(JavaCommit());

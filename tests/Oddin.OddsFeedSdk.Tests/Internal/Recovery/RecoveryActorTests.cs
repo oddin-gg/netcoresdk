@@ -107,16 +107,14 @@ public class RecoveryActorTests
     }
 
     [Fact]
-    public async Task AStateChangeGoesToTheMachineAndIsCountedWhileTheDisabledProducerIsNotWritten()
+    public async Task AStateChangeGoesToTheMachineAndIsHandledWithoutAFailure()
     {
         await using var harness = new ActorHarness();
 
         harness.Actor.Handle(new Fact.StateChanged(Harness.Pre, false, 1, Stamp.Of(harness.Now())));
 
-        Assert.Equal(1, harness.Actor.Counters().FactsFailed());
-        Exception exception = Assert.Single(harness.Log.Exceptions.OfType<Exception>());
-        Assert.IsType<NotImplementedException>(exception);
-        Assert.Equal(typeof(RecoveryMachine), exception.TargetSite?.DeclaringType);
+        Assert.Equal(0, harness.Actor.Counters().FactsFailed());
+        Assert.Empty(harness.Log.Exceptions);
     }
 
     [Fact]
@@ -140,7 +138,7 @@ public class RecoveryActorTests
         Assert.Equal(Harness.Pre, seen!.ProducerId);
         Assert.False(seen.Enabled);
         Assert.Equal(1, seen.EnableEpoch);
-        Assert.Equal(1, harness.Actor.Counters().FactsFailed());
+        Assert.Equal(0, harness.Actor.Counters().FactsFailed());
     }
 
     [Fact]

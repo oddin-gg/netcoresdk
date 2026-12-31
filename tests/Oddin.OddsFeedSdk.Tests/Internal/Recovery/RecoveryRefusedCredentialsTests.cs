@@ -685,6 +685,30 @@ public class RecoveryRefusedCredentialsTests
     }
 
     [Fact]
+    public void NoCheckRunsWhileTheProducerIsDisabledAndAfterTheEnableOnePerCoolDown()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        feed.Refuse(feed.LastSnapshot(Harness.Pre), 401);
+
+        feed.Producers.SetProducerState(Harness.Pre, false);
+        feed.RunWithAlives(TimeSpan.FromMinutes(25));
+        Assert.Equal(0, feed.Checks);
+
+        feed.Producers.SetProducerState(Harness.Pre, true);
+        feed.Alive(Harness.Pre);
+        feed.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.Equal(1, feed.Checks);
+
+        feed.RunWithAlives(TimeSpan.FromMinutes(10) - TimeSpan.FromSeconds(1));
+        feed.Advance(TimeSpan.FromMilliseconds(999));
+        Assert.Equal(1, feed.Checks);
+        feed.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.Equal(2, feed.Checks);
+    }
+
+    [Fact]
     public void NoCheckRunsWhileTheFeedIsDisconnectedAndOneRunsOnceItIsBack()
     {
         feed.Open(1, MessageInterest.AllMessages);

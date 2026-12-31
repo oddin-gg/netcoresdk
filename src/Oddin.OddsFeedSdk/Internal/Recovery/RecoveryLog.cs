@@ -58,6 +58,18 @@ internal sealed partial class RecoveryLog
     [LoggerMessage(EventId = 21, Level = LogLevel.Debug, Message = "Recovery {RequestId} of producer {ProducerId}: the gap began at {GapStart}, before the producer's stateful recovery window of {WindowMinutes} minutes; asking from {After}, so {Dropped} of what the producer sent cannot be recovered")]
     internal partial void ClampedDebug(long requestId, long producerId, string gapStart, long windowMinutes, string after, string dropped);
 
+    [LoggerMessage(EventId = 22, Level = LogLevel.Debug, Message = "Producer {ProducerId} enabled again with its own gap open: it stays down for {Cause}")]
+    private static partial void LogEnabledAgainWithOwnGap(ILogger logger, long producerId, string cause);
+
+    internal void EnabledAgainWithOwnGap(long producerId, StatusCause cause)
+    {
+        if (_logger.IsEnabled(LogLevel.Debug))
+        {
+            string name = JavaName(cause);
+            LogEnabledAgainWithOwnGap(_logger, producerId, name);
+        }
+    }
+
     [LoggerMessage(EventId = 12, Level = LogLevel.Warning, Message = "A fact about producer {ProducerId}, which the producer list does not have, is ignored, {Unknown} so far")]
     internal partial void UnknownProducer(long producerId, long unknown);
 
