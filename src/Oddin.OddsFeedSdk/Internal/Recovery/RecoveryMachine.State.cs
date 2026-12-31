@@ -118,6 +118,13 @@ internal sealed partial class RecoveryMachine
         /// <c>Complete</c>.
         /// </summary>
         internal long RefusedAt;
+        /// <summary>
+        /// Whether the API refused a request of this streak of failures: its reissues count the window back from the
+        /// latest clock of the minute (<c>WindowClock</c>). A completion, and a streak that ends, clear it.
+        /// </summary>
+        internal bool RequestRefused;
+        /// <summary>The start of the gap whose recovery was last clamped to the stateful window and warned of; 0 for none.</summary>
+        internal long ClampWarnedFrom;
 
         internal Track(ProducerDescription producer, ImmutableHashSet<ProducerScope> scopes, long aliveInterval)
         {

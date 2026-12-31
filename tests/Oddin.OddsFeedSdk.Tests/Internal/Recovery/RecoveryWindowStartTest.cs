@@ -1,0 +1,1126 @@
+using Oddin.OddsFeedSdk.Internal.Clock;
+using Oddin.OddsFeedSdk.Internal.Recovery;
+using Oddin.OddsFeedSdk.Sessions;
+using Xunit;
+
+namespace Oddin.OddsFeedSdk.Tests.Internal.Recovery;
+
+/// <summary>
+/// The window's start a recovery asks from no earlier than, as the alives of the last minute show the
+/// producer's clock: one alive stamped wrong moves it neither past the producer's clock nor ahead of what
+/// the producer sent. The alives go through the alive channel's mark and clock offsets and then the machine,
+/// as on the alive channel; the stateful recovery window is an hour.
+/// </summary>
+public class RecoveryWindowStartTest
+{
+    /// <summary>How far past the window's start a recovery clamped to it asks from.</summary>
+    private const long Edge = 60_000;
+
+    private readonly Harness delayed = new(Harness.WithInitialSnapshotInterval(TimeSpan.FromMinutes(90)), false, 60);
+    private readonly AliveChannel delayedChannel;
+
+    private readonly Harness feed = new(Harness.Settings(), false, 60);
+    private readonly AliveChannel channel;
+
+    public RecoveryWindowStartTest()
+    {
+        delayedChannel = new AliveChannel(delayed);
+        channel = new AliveChannel(feed);
+    }
+
+    /// <summary>
+    /// The first recovery's gap is ninety minutes old, from the initial snapshot interval, and the window an hour. One
+    /// alive was thirty seconds in transit, and the next is on time: the earliest clock of the minute reads thirty
+    /// seconds early, and the recovery still asks from inside the API's window by the producer's true clock - the
+    /// window's start and the edge's minute by the earliest clock, half a minute past the true window's start.
+    /// </summary>
+    [Fact]
+    public void AnAliveDelayedInTransitMovesAnOldGapsRecoveryBeforeTheApisWindowNot()
+    {
+        long late = 30_000;
+        delayed.Open(1, MessageInterest.AllMessages);
+        delayed.Machine.Start();
+        delayedChannel.Alive(delayed.Now() - late);
+        delayed.Advance(TimeSpan.FromSeconds(10));
+        delayedChannel.Alive(delayed.Now());
+        delayed.Machine.ConnectionUp();
+
+        var after = delayed.LastSnapshot(Harness.Pre).After!.Value;
+        long windowStart = delayed.Now() - 3_600_000;
+        Assert.True(after > DateTimeOffset.FromUnixTimeMilliseconds(windowStart), "inside the API's window by the true clock");
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(windowStart - late + Edge), after);
+    }
+
+    /// <summary>
+    /// A window of a minute and producers on time: the edge's margin is a quarter of the window, fifteen seconds, not
+    /// the whole minute. The session's queue is lost with its checkpoint ten seconds old, and the recovery asks from
+    /// there, not from the producer's now, where a margin of a minute would put the window's start.
+    /// </summary>
+    [Fact]
+    public void AGapTenSecondsOldInAWindowOfAMinuteIsAskedForWhole()
+    {
+        var shortWindow = new Harness(Harness.Settings(), false, 1);
+        shortWindow.Open(1, MessageInterest.AllMessages);
+        shortWindow.Start();
+        shortWindow.BothUp(1);
+        long checkpoint = shortWindow.Machine.Checkpoint(1, Harness.Pre);
+        shortWindow.Advance(TimeSpan.FromSeconds(10));
+        shortWindow.Alive(Harness.Pre);
+        shortWindow.Alive(Harness.Live);
+        Assert.Equal(10_000, shortWindow.Now() - checkpoint);
+
+        int before = shortWindow.Snapshots(Harness.Pre).Count;
+        // session 1 has handled an alive it took just now, which moves no checkpoint: nothing it took before its
+        // snapshot complete is still on its way to the machine, so the loss starts where the completion moved it
+        shortWindow.Machine.SessionAlive(1, Harness.Pre, shortWindow.Now(), Stamp.Of(shortWindow.Now()), false);
+        shortWindow.Machine.ChannelLost(1);
+        shortWindow.Machine.ChannelReopened(1);
+
+        Assert.Equal(before + 1, shortWindow.Snapshots(Harness.Pre).Count);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(checkpoint), shortWindow.LastSnapshot(Harness.Pre).After);
+    }
+
+    /// <summary>
+    /// A window of a minute and producers on time: the session's queue is lost with its checkpoint fifty seconds old,
+    /// inside the window but within the edge's margin of its start. The recovery asks from there, all of which the API
+    /// still holds, not from the window's start and the margin, which would skip five seconds of it.
+    /// </summary>
+    [Fact]
+    public void AGapInsideTheWindowButWithinTheEdgesMarginOfItsStartIsAskedForWhole()
+    {
+        var shortWindow = new Harness(Harness.Settings(), false, 1);
+        shortWindow.Open(1, MessageInterest.AllMessages);
+        shortWindow.Start();
+        shortWindow.BothUp(1);
+        long checkpoint = shortWindow.Machine.Checkpoint(1, Harness.Pre);
+        for (int i = 0; i < 5; i++)
+        {
+            shortWindow.Advance(TimeSpan.FromSeconds(10));
+            shortWindow.Alive(Harness.Pre);
+            shortWindow.Alive(Harness.Live);
+        }
+
+        Assert.Equal(50_000, shortWindow.Now() - checkpoint);
+
+        int before = shortWindow.Snapshots(Harness.Pre).Count;
+        // session 1 has handled an alive it took just now, which moves no checkpoint: nothing it took before its
+        // snapshot complete is still on its way to the machine, so the loss starts where the completion moved it
+        shortWindow.Machine.SessionAlive(1, Harness.Pre, shortWindow.Now(), Stamp.Of(shortWindow.Now()), false);
+        shortWindow.Machine.ChannelLost(1);
+        shortWindow.Machine.ChannelReopened(1);
+
+        Assert.Equal(before + 1, shortWindow.Snapshots(Harness.Pre).Count);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(checkpoint), shortWindow.LastSnapshot(Harness.Pre).After);
+    }
+
+    /// <summary>
+    /// A window of four minutes: a quarter of it is the edge's whole minute. The first recovery's gap is ten minutes
+    /// old, from the initial snapshot interval, and it asks from a minute past the window's start.
+    /// </summary>
+    [Fact]
+    public void AWindowOfFourMinutesHasAnEdgeOfAMinute()
+    {
+        var fourMinutes = new Harness(Harness.WithInitialSnapshotInterval(TimeSpan.FromMinutes(10)), false, 4);
+        fourMinutes.Open(1, MessageInterest.AllMessages);
+        fourMinutes.Start();
+        fourMinutes.Alive(Harness.Pre);
+
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(fourMinutes.Now() - 240_000 + 60_000),
+            fourMinutes.LastSnapshot(Harness.Pre).After);
+        Assert.Equal(15_000, RecoveryMachine.Edge(60_000));
+        Assert.Equal(60_000, RecoveryMachine.Edge(300_000));
+    }
+
+    /// <summary>
+    /// The producer is on time, and its alive stamped two hours ahead comes while the session's queue is lost. The
+    /// recovery asks from where the session's gap began, not from an hour past the producer's clock, where the window
+    /// would start if that alive alone told the clock.
+    /// </summary>
+    [Fact]
+    public void AnAliveStampedAheadOfAProducerOnTimeMovesTheRecoveryPastNothing()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        channel.Alive(feed.Now());
+        feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+        for (int i = 0; i < 3; i++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(10));
+            channel.Alive(feed.Now());
+            feed.Machine.Processed(1, Harness.Pre, feed.Now(), feed.FeedClock.Stamp(), 0);
+        }
+
+        long checkpoint = feed.Machine.Checkpoint(1, Harness.Pre);
+        Assert.Equal(feed.Now(), checkpoint);
+
+        int before = feed.Snapshots(Harness.Pre).Count;
+        feed.Machine.ChannelLost(1);
+        feed.Advance(TimeSpan.FromSeconds(10));
+        channel.Alive(feed.Now() + 2 * 3_600_000);
+        Assert.Equal(before, feed.Snapshots(Harness.Pre).Count);
+        feed.Machine.ChannelReopened(1);
+
+        Assert.Equal(before + 1, feed.Snapshots(Harness.Pre).Count);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(checkpoint), feed.LastSnapshot(Harness.Pre).After);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(checkpoint), feed.TimestampForRecovery(Harness.Pre));
+        feed.Open(2, MessageInterest.AllMessages);
+        Assert.Equal(checkpoint, feed.Machine.Checkpoint(2, Harness.Pre));
+    }
+
+    /// <summary>
+    /// The producer's clock is steadily two hours behind the SDK's, and after its alives stamped so comes one stamped
+    /// at the SDK's clock while the session's queue is lost. The recovery asks from where the session's gap began, by
+    /// the producer's clock, not from an hour past it.
+    /// </summary>
+    [Fact]
+    public void AnAliveStampedAtTheSdksClockOfAProducerBehindMovesTheRecoveryPastNothing()
+    {
+        long behind = 2 * 3_600_000;
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        channel.Alive(feed.Now() - behind);
+        feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+        feed.Advance(TimeSpan.FromSeconds(10));
+        channel.Alive(feed.Now() - behind);
+        feed.Machine.Processed(1, Harness.Pre, feed.Now() - behind, feed.FeedClock.Stamp(), 0);
+        long checkpoint = feed.Machine.Checkpoint(1, Harness.Pre);
+        Assert.Equal(feed.Now() - behind, checkpoint);
+
+        int before = feed.Snapshots(Harness.Pre).Count;
+        feed.Machine.ChannelLost(1);
+        feed.Advance(TimeSpan.FromSeconds(10));
+        channel.Alive(feed.Now());
+        Assert.Equal(before, feed.Snapshots(Harness.Pre).Count);
+        feed.Machine.ChannelReopened(1);
+
+        Assert.Equal(before + 1, feed.Snapshots(Harness.Pre).Count);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(checkpoint), feed.LastSnapshot(Harness.Pre).After);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(checkpoint), feed.TimestampForRecovery(Harness.Pre));
+        feed.Open(2, MessageInterest.AllMessages);
+        Assert.Equal(checkpoint, feed.Machine.Checkpoint(2, Harness.Pre));
+    }
+
+    /// <summary>
+    /// The first recovery's gap is sixty minutes and twenty-five seconds old - the initial snapshot interval counted
+    /// back from the producer's clock as the first alive shows it - the window an hour, and that alive was forty
+    /// seconds in transit: the gap is inside the window by the earliest clock, which reads forty seconds early, fifteen
+    /// seconds past its start, and outside the API's window by the producer's true clock. The first request asks from
+    /// it as it is, and the API refuses it. Its reissue five seconds on counts the window back from the latest clock
+    /// of the minute, the producer's true one, while the late alive is still among those of the minute: it asks from
+    /// the window's start and the edge's minute, inside the API's window, and completes. The completion goes back to
+    /// the earliest clock: the next recovery, after an alive stamped two hours ahead, asks from where its gap began.
+    /// </summary>
+    [Fact]
+    public void AGapInsideTheWindowByTheEarliestClockIsAskedAgainAfterARefusalFromTheEdgeByTheLatestClock()
+    {
+        var feed = new Harness(
+            Harness.WithInitialSnapshotInterval(TimeSpan.FromMinutes(59).Add(TimeSpan.FromSeconds(35))), false, 60);
+        var alives = new AliveChannel(feed);
+        long late = 40_000;
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Machine.Start();
+        alives.Alive(feed.Now() - late);
+        feed.Advance(TimeSpan.FromSeconds(10));
+        alives.Alive(feed.Now());
+        feed.Machine.ConnectionUp();
+
+        var first = feed.LastSnapshot(Harness.Pre);
+        var gapStart = first.After!.Value;
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(feed.Now() - (3_600_000 + 25_000)),
+            gapStart);
+
+        feed.Refuse(first);
+        feed.Advance(TimeSpan.FromSeconds(5));
+        alives.Alive(feed.Now());
+        var again = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(first.RequestId, again.RequestId);
+        long windowStart = feed.Now() - 3_600_000;
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(windowStart + Edge), again.After);
+        Assert.True(again.After!.Value > DateTimeOffset.FromUnixTimeMilliseconds(windowStart));
+        feed.Complete(again, 1);
+        Assert.False(feed.Producers.IsProducerDown(Harness.Pre));
+
+        // the late alive is still among those of the minute. Session 1 has handled an alive it took a moment after
+        // the completion, which moves no checkpoint: the loss starts where the completion moved it
+        long checkpoint = feed.Machine.Checkpoint(1, Harness.Pre);
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        feed.Machine.SessionAlive(1, Harness.Pre, feed.Now(), Stamp.Of(feed.Now()), false);
+        int before = feed.Snapshots(Harness.Pre).Count;
+        feed.Machine.ChannelLost(1);
+        feed.Advance(TimeSpan.FromSeconds(10));
+        alives.Alive(feed.Now() + 2 * 3_600_000);
+        feed.Machine.ChannelReopened(1);
+        Assert.Equal(before + 1, feed.Snapshots(Harness.Pre).Count);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(checkpoint), feed.LastSnapshot(Harness.Pre).After);
+    }
+
+    /// <summary>
+    /// The producer is on time, but its second alive is stamped forty seconds ahead, and the first recovery's gap is
+    /// fifty-nine minutes and forty-five seconds old, inside the API's window by fifteen seconds. The first request
+    /// counts the window back from the earliest clock of the minute, the producer's true one, and asks from where the
+    /// gap began, not from the edge past a window's start forty seconds late. Refused, its reissue counts back from the
+    /// latest clock, which the alive stamped ahead reads late: that is the cost of a reissue after a refusal.
+    /// </summary>
+    [Fact]
+    public void AnAliveStampedAheadMovesNoFirstRequestPastWhereItsGapBegan()
+    {
+        var feed = new Harness(
+            Harness.WithInitialSnapshotInterval(TimeSpan.FromMinutes(59).Add(TimeSpan.FromSeconds(35))), false, 60);
+        var alives = new AliveChannel(feed);
+        long ahead = 40_000;
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Machine.Start();
+        alives.Alive(feed.Now());
+        feed.Advance(TimeSpan.FromSeconds(10));
+        alives.Alive(feed.Now() + ahead);
+        feed.Machine.ConnectionUp();
+
+        var first = feed.LastSnapshot(Harness.Pre);
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(feed.Now() - (59 * 60_000 + 45_000)),
+            first.After);
+
+        feed.Refuse(first);
+        feed.Advance(TimeSpan.FromSeconds(5));
+        alives.Alive(feed.Now());
+        var again = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(first.RequestId, again.RequestId);
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(feed.Now() + ahead - 3_600_000 + Edge),
+            again.After);
+    }
+
+    /// <summary>
+    /// The first recovery's gap is ninety minutes old, the window an hour, the producer on time, and one alive of the
+    /// minute is stamped two hours ahead. The first request asks from the window's start by the earliest clock and the
+    /// edge's minute. Refused, its reissue counts the window back from the latest clock, which that alive reads two hours
+    /// ahead: bounded to the edge's minute past the earliest, it asks from two edge minutes past the window's start
+    /// by the producer's clock, inside the API's window and before the producer's now, not from an hour in its future.
+    /// </summary>
+    [Fact]
+    public void AReissueAfterARefusalWithAnAliveStampedTwoHoursAheadAsksFromNoLaterThanTheEarliestClocksEdge()
+    {
+        var feed = new Harness(Harness.WithInitialSnapshotInterval(TimeSpan.FromMinutes(90)), false, 60);
+        var alives = new AliveChannel(feed);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Machine.Start();
+        alives.Alive(feed.Now());
+        feed.Advance(TimeSpan.FromSeconds(10));
+        alives.Alive(feed.Now() + 2 * 3_600_000);
+        feed.Machine.ConnectionUp();
+
+        var first = feed.LastSnapshot(Harness.Pre);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(feed.Now() - 3_600_000 + Edge), first.After);
+
+        feed.Refuse(first);
+        feed.Advance(TimeSpan.FromSeconds(5));
+        alives.Alive(feed.Now());
+        var again = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(first.RequestId, again.RequestId);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(feed.Now() - 3_600_000 + 2 * Edge), again.After);
+        Assert.True(again.After!.Value < DateTimeOffset.FromUnixTimeMilliseconds(feed.Now()));
+    }
+
+    /// <summary>
+    /// As above, with the alive of the minute stamped near the end of time, which the latest clock reads as the largest
+    /// long: the reissue asks from the same start, not from the end of time.
+    /// </summary>
+    [Fact]
+    public void AReissueAfterARefusalWithAnAliveStampedNearTheEndOfTimeAsksFromNoLaterThanTheEarliestClocksEdge()
+    {
+        var feed = new Harness(Harness.WithInitialSnapshotInterval(TimeSpan.FromMinutes(90)), false, 60);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Machine.Start();
+        feed.Alive(Harness.Pre);
+        feed.Advance(TimeSpan.FromSeconds(10));
+        feed.Machine.Alive(Harness.Pre, long.MaxValue - 1_000, feed.Now(), feed.FeedClock.Stamp(), true);
+        feed.Machine.ConnectionUp();
+
+        var first = feed.LastSnapshot(Harness.Pre);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(feed.Now() - 3_600_000 + Edge), first.After);
+
+        feed.Refuse(first);
+        feed.Advance(TimeSpan.FromSeconds(5));
+        feed.Alive(Harness.Pre);
+        var again = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(first.RequestId, again.RequestId);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(feed.Now() - 3_600_000 + 2 * Edge), again.After);
+    }
+
+    /// <summary>
+    /// Two sessions and a window of an hour: session 2's channel is lost and stays so for an hour, its gap is older than
+    /// the window when it is back; session 1's channel is lost forty seconds after it, a gap that began inside the
+    /// window by twenty seconds, inside the edge's minute past its start. The recovery covers both gaps and asks from
+    /// where session 1's began: the edge's minute past the window's start, where a gap older than the window alone is
+    /// asked from, lies forty seconds past it, which the API still holds and session 1 never had.
+    /// </summary>
+    [Fact]
+    public void AGapInsideTheWindowKeepsItsStartBesideAGapOlderThanTheWindow()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Open(2, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1, 2);
+        var bound = new HashSet<int> { 1, 2 };
+        // a second at a time, the producers' alives on the alive channel and in the queues that are bound
+        void Second()
+        {
+            feed.Advance(TimeSpan.FromSeconds(1));
+            if (feed.Now() % 10_000 == 0)
+            {
+                feed.Alive(Harness.Pre);
+                feed.Alive(Harness.Live);
+                foreach (int session in bound)
+                {
+                    feed.SessionAlive(session, Harness.Pre);
+                    feed.SessionAlive(session, Harness.Live);
+                }
+            }
+        }
+
+        for (int i = 0; i < 10; i++)
+        {
+            Second();
+        }
+
+        long older = feed.Machine.Checkpoint(2, Harness.Pre);
+        feed.Machine.ChannelLost(2);
+        bound.Remove(2);
+        for (int i = 0; i < 40; i++)
+        {
+            Second();
+        }
+
+        long inside = feed.Machine.Checkpoint(1, Harness.Pre);
+        feed.Machine.ChannelLost(1);
+        bound.Remove(1);
+        Assert.True(inside - older >= 30_000);
+        long reopened = inside + 3_600_000 - 20_000;
+        while (feed.Now() < reopened)
+        {
+            Second();
+        }
+
+        int before = feed.Snapshots(Harness.Pre).Count;
+        feed.Machine.ChannelReopened(1);
+        feed.Machine.ChannelReopened(2);
+
+        long windowStart = feed.Now() - 3_600_000;
+        Assert.Equal(before + 1, feed.Snapshots(Harness.Pre).Count);
+        Assert.True(older < windowStart);
+        Assert.InRange(inside, windowStart, windowStart + Edge - 1);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(inside), feed.LastSnapshot(Harness.Pre).After);
+    }
+
+    /// <summary>
+    /// The producer is steadily sixty minutes and ten seconds ahead of the SDK, the window an hour, and one alive was
+    /// thirty seconds in transit: the window's start by the earliest clock lies before the SDK's clock, the edge's
+    /// minute past it after. The recovery asks from the window's start and the edge's minute, after the SDK's clock,
+    /// not from the SDK's clock, which is ten seconds before the API's window.
+    /// </summary>
+    [Fact]
+    public void AProducerAheadByLittleMoreThanItsWindowIsAskedFromTheEdgesMarginPastTheSdksClock()
+    {
+        var feed = new Harness(Harness.WithInitialSnapshotInterval(TimeSpan.FromMinutes(10)), false, 60);
+        var alives = new AliveChannel(feed);
+        long ahead = 3_600_000 + 10_000;
+        long late = 30_000;
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Machine.Start();
+        alives.Alive(feed.Now() + ahead - late);
+        feed.Advance(TimeSpan.FromSeconds(10));
+        alives.Alive(feed.Now() + ahead);
+        feed.Machine.ConnectionUp();
+
+        var after = feed.LastSnapshot(Harness.Pre).After!.Value;
+        long apiWindowStart = feed.Now() + ahead - 3_600_000;
+        Assert.True(after > DateTimeOffset.FromUnixTimeMilliseconds(apiWindowStart));
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(apiWindowStart - late + Edge), after);
+    }
+
+    /// <summary>
+    /// The high priority session's queue is lost with its checkpoint an hour and a half old, and the recovery is
+    /// clamped to the window: it asks from the window's start and the edge's minute, but the low priority session,
+    /// which sees no snapshot complete and took a message just before, may still hold what it sent from the window's
+    /// start itself. The machine counts the recovery's messages from there, as it did before the margin - the start
+    /// the safety net reads too - and so does the resume point.
+    /// </summary>
+    [Fact]
+    public void WhatTheMachineCountsAClampedRecoverysMessagesFromIsTheWindowsStartWithoutTheEdgesMargin()
+    {
+        var split = new Harness(Harness.Settings(), false, 60);
+        split.Open(1, MessageInterest.HighPriorityMessages);
+        split.Open(new SessionInfo(2, MessageInterest.LowPriorityMessages, false));
+        split.Start();
+        split.BothUp(1);
+        for (int i = 0; i < 540; i++)
+        {
+            split.Advance(TimeSpan.FromSeconds(10));
+            split.Alive(Harness.Pre);
+            split.Alive(Harness.Live);
+        }
+
+        split.LiveMessage(2, Harness.Pre, TimeSpan.Zero);
+        // session 1 has handled an alive it took just now, which moves no checkpoint: nothing it took before its
+        // snapshot complete is still on its way to the machine, so the loss starts where the completion moved it
+        split.Machine.SessionAlive(1, Harness.Pre, split.Now(), Stamp.Of(split.Now()), false);
+
+        split.Machine.ChannelLost(1);
+        split.Machine.ChannelReopened(1);
+        long windowStart = split.Now() - 3_600_000;
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(windowStart + Edge), split.LastSnapshot(Harness.Pre).After);
+        split.Complete(split.LastSnapshot(Harness.Pre), 1);
+
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(windowStart), split.TimestampForRecovery(Harness.Pre));
+    }
+
+    /// <summary>
+    /// A high priority session 1 and a low priority session 2, which sees no snapshot complete, and a window of an
+    /// hour. Session 1's queue is lost with its checkpoint an hour and a half old, after it handled an alive it took
+    /// just then, and the recovery of prematch, clamped to the window, asks from the window's start and the edge's
+    /// minute; session 2 took a message just before, so the recovery's messages may reach it. Returns that recovery,
+    /// asked for and not completed.
+    /// </summary>
+    private static IOutbox.Call.Snapshot ClampedRecoveryLowPriorityMayHold(Harness split)
+    {
+        split.Open(1, MessageInterest.HighPriorityMessages);
+        split.Open(new SessionInfo(2, MessageInterest.LowPriorityMessages, false));
+        split.Start();
+        split.BothUp(1);
+        for (int i = 0; i < 540; i++)
+        {
+            split.Advance(TimeSpan.FromSeconds(10));
+            split.Alive(Harness.Pre);
+            split.Alive(Harness.Live);
+        }
+
+        split.LiveMessage(2, Harness.Pre, TimeSpan.Zero);
+        // session 1 has handled an alive it took just now, which moves no checkpoint: nothing it took before its
+        // snapshot complete is still on its way to the machine, so the loss starts where the completion moved it
+        split.Machine.SessionAlive(1, Harness.Pre, split.Now(), Stamp.Of(split.Now()), false);
+        split.Machine.ChannelLost(1);
+        split.Machine.ChannelReopened(1);
+        var clamped = split.LastSnapshot(Harness.Pre);
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(split.Now() - 3_600_000 + Edge),
+            clamped.After);
+        return clamped;
+    }
+
+    /// <summary>Ten seconds of alives on time.</summary>
+    private static void TenSeconds(Harness feed)
+    {
+        feed.Advance(TimeSpan.FromSeconds(10));
+        feed.Alive(Harness.Pre);
+        feed.Alive(Harness.Live);
+    }
+
+    /// <summary>
+    /// The recovery clamped to the window completes on session 1's marker, and session 2 discards its messages ten
+    /// seconds later. The recovery that asks for them again asks from where the discarded one asked, still inside the
+    /// window, not from the window's start and the edge's minute as they are ten seconds later, which would skip the
+    /// first ten seconds of what the discarded one sent.
+    /// </summary>
+    [Fact]
+    public void ADiscardedRecoveryClampedToTheWindowIsAskedAgainFromWhereItAskedNotFromTheLaterEdge()
+    {
+        var split = new Harness(Harness.Settings(), false, 60);
+        var clamped = ClampedRecoveryLowPriorityMayHold(split);
+        split.Complete(clamped, 1);
+        TenSeconds(split);
+
+        split.Machine.RecoveryDiscarded(2, Harness.Pre, clamped.RequestId);
+
+        var again = split.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(clamped.RequestId, again.RequestId);
+        Assert.Equal(clamped.After, again.After);
+        Assert.True(again.After!.Value > DateTimeOffset.FromUnixTimeMilliseconds(split.Now() - 3_600_000));
+    }
+
+    /// <summary>
+    /// As above, with session 2's discard told while the clamped recovery is in flight, and its completion on session
+    /// 1's marker ten seconds later, when the recovery that asks again is sent.
+    /// </summary>
+    [Fact]
+    public void ARecoveryDiscardedInFlightIsAskedAgainOnceItCompletesFromWhereItAsked()
+    {
+        var split = new Harness(Harness.Settings(), false, 60);
+        var clamped = ClampedRecoveryLowPriorityMayHold(split);
+        TenSeconds(split);
+        split.Machine.RecoveryDiscarded(2, Harness.Pre, clamped.RequestId);
+        TenSeconds(split);
+
+        split.Complete(clamped, 1);
+
+        var again = split.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(clamped.RequestId, again.RequestId);
+        Assert.Equal(clamped.After, again.After);
+    }
+
+    /// <summary>
+    /// As above, with session 2's queue lost ten seconds after the clamped recovery completed, while it may still hold
+    /// what the recovery sent.
+    /// </summary>
+    [Fact]
+    public void AQueueLostWhileItMayHoldARecoveryClampedToTheWindowAsksAgainFromWhereItAsked()
+    {
+        var split = new Harness(Harness.Settings(), false, 60);
+        var clamped = ClampedRecoveryLowPriorityMayHold(split);
+        split.Complete(clamped, 1);
+        TenSeconds(split);
+
+        split.Machine.ChannelLost(2);
+        split.Machine.ChannelReopened(2);
+
+        var again = split.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(clamped.RequestId, again.RequestId);
+        Assert.Equal(clamped.After, again.After);
+    }
+
+    /// <summary>
+    /// As above, with session 2's queue lost ten seconds after the clamped recovery was asked for, while it is still
+    /// in flight and may have sent session 2 part of what it holds, and its completion on session 1's marker ten
+    /// seconds after that, when the recovery that asks again is sent.
+    /// </summary>
+    [Fact]
+    public void AQueueLostWhileARecoveryClampedToTheWindowIsInFlightAsksAgainFromWhereItAsked()
+    {
+        var split = new Harness(Harness.Settings(), false, 60);
+        var clamped = ClampedRecoveryLowPriorityMayHold(split);
+        TenSeconds(split);
+        split.Machine.ChannelLost(2);
+        split.Machine.ChannelReopened(2);
+        TenSeconds(split);
+
+        split.Complete(clamped, 1);
+
+        var again = split.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(clamped.RequestId, again.RequestId);
+        Assert.Equal(clamped.After, again.After);
+    }
+
+    /// <summary>
+    /// The clamped recovery is given up ten seconds after it was asked for, as the queue of session 1, whose snapshot
+    /// complete it awaits, is lost. The recovery that asks again asks from where the given-up one asked, still inside
+    /// the window, not from the edge ten seconds on, which would skip the first ten seconds of what it covered.
+    /// </summary>
+    [Fact]
+    public void ARecoveryClampedToTheWindowGivenUpWithTheQueueItAwaitsIsAskedAgainFromWhereItAsked()
+    {
+        var split = new Harness(Harness.Settings(), false, 60);
+        var clamped = ClampedRecoveryLowPriorityMayHold(split);
+        TenSeconds(split);
+
+        split.Machine.ChannelLost(1);
+        split.Machine.ChannelReopened(1);
+
+        var again = split.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(clamped.RequestId, again.RequestId);
+        Assert.Equal(clamped.After, again.After);
+    }
+
+    /// <summary>As above, given up as the connection is lost, which gives the recovery up before the queues are.</summary>
+    [Fact]
+    public void ARecoveryClampedToTheWindowGivenUpWithTheConnectionIsAskedAgainFromWhereItAsked()
+    {
+        var split = new Harness(Harness.Settings(), false, 60);
+        var clamped = ClampedRecoveryLowPriorityMayHold(split);
+        TenSeconds(split);
+
+        split.Machine.ConnectionDown();
+        split.Machine.ConnectionUp();
+
+        var again = split.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(clamped.RequestId, again.RequestId);
+        Assert.Equal(clamped.After, again.After);
+    }
+
+    /// <summary>
+    /// One session, both producers up, then seventy minutes of silence and an alive of prematch, which asks for the
+    /// producer's own gap clamped to the window, from its start and the edge's minute; the API takes the request.
+    /// Returns it.
+    /// </summary>
+    private IOutbox.Call.Snapshot ClampedRecoveryOfTheProducersOwnGap()
+    {
+        var clamped = AskedClampedRecoveryOfTheProducersOwnGap();
+        feed.Accept(clamped);
+        return clamped;
+    }
+
+    /// <summary>As above, before the API takes the request.</summary>
+    private IOutbox.Call.Snapshot AskedClampedRecoveryOfTheProducersOwnGap()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.Advance(TimeSpan.FromMinutes(70));
+        feed.Alive(Harness.Pre);
+        var clamped = feed.LastSnapshot(Harness.Pre);
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(feed.Now() - 3_600_000 + Edge),
+            clamped.After);
+        return clamped;
+    }
+
+    /// <summary>
+    /// Prematch is silent for seventy minutes, so the producer's own gap is older than the window, and the next alive
+    /// asks for it clamped to the window, from its start and the edge's minute. The API takes the request. Ten seconds
+    /// on, prematch says unsubscribed: it lost the request, and the machine gives it up. The recovery asked for again
+    /// asks from where the given-up one asked, still inside the window, not from the edge ten seconds on, which would
+    /// skip the first ten seconds of what it covered.
+    /// </summary>
+    [Fact]
+    public void ARecoveryOfTheProducersOwnGapClampedToTheWindowGivenUpAsUnsubscribedIsAskedAgainFromWhereItAsked()
+    {
+        var clamped = ClampedRecoveryOfTheProducersOwnGap();
+        feed.Advance(TimeSpan.FromSeconds(10));
+
+        feed.Unsubscribed(Harness.Pre);
+        Assert.Equal(0, feed.Machine.InFlightRecovery(Harness.Pre));
+        feed.Alive(Harness.Pre);
+
+        var again = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(clamped.RequestId, again.RequestId);
+        Assert.Equal(clamped.After, again.After);
+    }
+
+    /// <summary>As above, with prematch silent for the twenty-five seconds after the API took the request, not unsubscribed.</summary>
+    [Fact]
+    public void ARecoveryOfTheProducersOwnGapClampedToTheWindowGivenUpAtSilenceIsAskedAgainFromWhereItAsked()
+    {
+        var clamped = ClampedRecoveryOfTheProducersOwnGap();
+
+        feed.Advance(TimeSpan.FromSeconds(25));
+        Assert.Equal(0, feed.Machine.InFlightRecovery(Harness.Pre));
+        feed.Alive(Harness.Pre);
+
+        var again = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(clamped.RequestId, again.RequestId);
+        Assert.Equal(clamped.After, again.After);
+    }
+
+    /// <summary>
+    /// As above, with prematch saying unsubscribed one second after the request was asked, before the API took it: the
+    /// alive opens the producer's gap anew while the recovery is out, which still covers it. Silent for the
+    /// twenty-five seconds after the API took the request, it is given up, and the one asked for again starts where
+    /// the given-up one started, not at the edge as it is then.
+    /// </summary>
+    [Fact]
+    public void AnUnsubscribedAliveBeforeTheApiTookAClampedRecoveryDoesNotMoveWhereItIsAskedAgainFrom()
+    {
+        var clamped = AskedClampedRecoveryOfTheProducersOwnGap();
+        feed.Advance(TimeSpan.FromSeconds(1));
+        feed.Unsubscribed(Harness.Pre);
+        feed.Accept(clamped);
+
+        feed.Advance(TimeSpan.FromSeconds(25));
+        Assert.Equal(0, feed.Machine.InFlightRecovery(Harness.Pre));
+        feed.Alive(Harness.Pre);
+
+        var again = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(clamped.RequestId, again.RequestId);
+        Assert.Equal(clamped.After, again.After);
+    }
+
+    /// <summary>As above, the API answering with a 503: it may have taken the request, and its start is kept.</summary>
+    [Fact]
+    public void AStartTheApiAnsweredWithA503ToIsAskedAgainFromTheProducersGapThatWasNumberedAnew()
+    {
+        var clamped = AskedClampedRecoveryOfTheProducersOwnGap();
+        feed.Advance(TimeSpan.FromSeconds(1));
+        feed.Unsubscribed(Harness.Pre);
+
+        feed.Refuse(clamped, 503);
+        feed.Advance(TimeSpan.FromSeconds(5));
+        feed.Alive(Harness.Pre);
+
+        var again = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(clamped.RequestId, again.RequestId);
+        Assert.Equal(clamped.After, again.After);
+    }
+
+    /// <summary>
+    /// The client's own start (a rewind) is 55 minutes old when it is set, and ten minutes pass before the feed opens:
+    /// two sessions' lane gaps start from it, older than the window, and the recovery asked for at the first alive,
+    /// which the producer sends in time, is clamped to the window. The API takes it, session 1 closes, and the
+    /// recovery is given up at the silence. The recovery asked for again asks from where the given-up one asked, which
+    /// session 2's gap, the one left, carries: the rewind is the start of every lane's gap, no mark of one session,
+    /// and it is not lost with the session that closed. The producer has no gap of its own, which would carry it.
+    /// </summary>
+    [Fact]
+    public void ARewindOlderThanTheWindowIsAskedAgainFromWhereItAskedWhenTheSessionThatCarriedItClosedBeforeTheGiveUp()
+    {
+        var rewound = new Harness(Harness.Settings(), false, 60);
+        rewound.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, rewound.Now() - 55 * 60_000);
+        rewound.Clock.Advance(TimeSpan.FromMinutes(10));
+        rewound.Open(1, MessageInterest.AllMessages);
+        rewound.Open(2, MessageInterest.AllMessages);
+        rewound.Start();
+        rewound.Alive(Harness.Pre);
+        var clamped = rewound.LastSnapshot(Harness.Pre);
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(rewound.Now() - 3_600_000 + Edge),
+            clamped.After);
+        rewound.Accept(clamped);
+        rewound.Close(1);
+
+        rewound.Advance(TimeSpan.FromSeconds(25));
+        Assert.Equal(0, rewound.Machine.InFlightRecovery(Harness.Pre));
+        rewound.Alive(Harness.Pre);
+
+        var again = rewound.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(clamped.RequestId, again.RequestId);
+        Assert.Equal(clamped.After, again.After);
+    }
+
+    /// <summary>
+    /// Two sessions, both of which the recovery awaits, and an hour and a half of alives. Session 1's queue is lost with
+    /// its checkpoint that old, and the recovery for the session's gap is clamped to the window, from its start and the
+    /// edge's minute. The API takes the request. Returns it.
+    /// </summary>
+    private IOutbox.Call.Snapshot ClampedRecoveryTwoSessionsAwait()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Open(2, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1, 2);
+        for (int i = 0; i < 540; i++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(10));
+            feed.Alive(Harness.Pre);
+            feed.Alive(Harness.Live);
+        }
+
+        feed.Machine.SessionAlive(1, Harness.Pre, feed.Now(), Stamp.Of(feed.Now()), false);
+        feed.Machine.ChannelLost(1);
+        feed.Machine.ChannelReopened(1);
+        var clamped = feed.LastSnapshot(Harness.Pre);
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(feed.Now() - 3_600_000 + Edge),
+            clamped.After);
+        feed.Accept(clamped);
+        return clamped;
+    }
+
+    /// <summary>
+    /// Session 1 has seen the clamped recovery's snapshot complete, which session 2 has not, and loses its queue again:
+    /// its gap, which the recovery covers, is numbered anew, and the recovery is not given up for it, the session
+    /// having seen what it awaits. Prematch says nothing for the twenty-five seconds after, the recovery is given up,
+    /// and the one asked for again asks from where the given-up one asked, not from the edge as it is then.
+    /// </summary>
+    [Fact]
+    public void AQueueLostAfterTheSessionSawTheSnapshotCompleteOfAClampedRecoveryInFlightAsksAgainFromWhereItAsked()
+    {
+        var clamped = ClampedRecoveryTwoSessionsAwait();
+        feed.Machine.SnapshotComplete(1, Harness.Pre, clamped.RequestId);
+        feed.Advance(TimeSpan.FromSeconds(5));
+        feed.Machine.ChannelLost(1);
+        feed.Machine.ChannelReopened(1);
+        Assert.Equal(clamped.RequestId, feed.Machine.InFlightRecovery(Harness.Pre));
+
+        feed.Advance(TimeSpan.FromSeconds(25));
+        Assert.Equal(0, feed.Machine.InFlightRecovery(Harness.Pre));
+        feed.Alive(Harness.Pre);
+
+        var again = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(clamped.RequestId, again.RequestId);
+        Assert.Equal(clamped.After, again.After);
+    }
+
+    /// <summary>
+    /// A window of a minute. Session 2, which takes no snapshot complete, may hold what each of two recoveries that
+    /// completed sent. Forty seconds after the second, it discards what the first sent: what the first asked from has
+    /// left the window, so the retry is clamped to it, asked from the edge, which lies before where the second asked
+    /// from. The API takes the retry. Session 2 then discards what the second sent, which numbers its gap anew while the
+    /// retry, which covers it, is in flight. The connection is lost five seconds later and the retry is given up, and
+    /// the recovery asked for again asks from where the retry asked, not from where the second asked, which would skip
+    /// what lies between.
+    /// </summary>
+    [Fact]
+    public void ADiscardOfARecoveryWhileTheClampedRetryOfAnotherIsInFlightAsksAgainFromWhereTheRetryAskedOnceItIsGivenUp()
+    {
+        var split = new Harness(Harness.Settings(), false, 1);
+        var recoveries = TwoRecoveriesLowPriorityMayHold(split);
+        for (int i = 0; i < 4; i++)
+        {
+            TenSeconds(split);
+        }
+
+        split.Machine.RecoveryDiscarded(2, Harness.Pre, recoveries[0].RequestId);
+        var retry = split.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(recoveries[1].RequestId, retry.RequestId);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(split.Now() - 60_000 + 15_000), retry.After);
+        Assert.True(retry.After!.Value < recoveries[1].After!.Value);
+        split.Accept(retry);
+        split.Machine.RecoveryDiscarded(2, Harness.Pre, recoveries[1].RequestId);
+        split.Advance(TimeSpan.FromSeconds(5));
+        Assert.Equal(retry.RequestId, split.Machine.InFlightRecovery(Harness.Pre));
+
+        split.Machine.ConnectionDown();
+        split.Machine.ConnectionUp();
+
+        var again = split.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(retry.RequestId, again.RequestId);
+        Assert.Equal(retry.After, again.After);
+    }
+
+    /// <summary>
+    /// A high priority session 1 and a low priority session 2, and a window of an hour. Session 1 loses its queue
+    /// twice, thirty seconds apart, and each recovery completes on its marker: the first asks from its checkpoint, the
+    /// second from thirty seconds later. Session 2 took a message just before and nothing after, so its queue may
+    /// still hold what both sent. Returns the two recoveries of prematch, in order.
+    /// </summary>
+    private static IOutbox.Call.Snapshot[] TwoRecoveriesLowPriorityMayHold(Harness split)
+    {
+        split.Open(1, MessageInterest.HighPriorityMessages);
+        split.Open(new SessionInfo(2, MessageInterest.LowPriorityMessages, false));
+        split.Start();
+        split.BothUp(1);
+        // past what the first recoveries owe session 2
+        for (int i = 0; i < 3; i++)
+        {
+            TenSeconds(split);
+        }
+
+        split.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        split.LiveMessage(2, Harness.Pre, TimeSpan.Zero);
+        for (int i = 0; i < 3; i++)
+        {
+            TenSeconds(split);
+        }
+
+        split.Machine.ChannelLost(1);
+        split.Machine.ChannelReopened(1);
+        var older = split.LastSnapshot(Harness.Pre);
+        split.Complete(older, 1);
+        split.Complete(split.LastSnapshot(Harness.Live), 1);
+        // session 1 has handled an alive it took a moment after the completions, which moves no checkpoint: the second
+        // loss starts where they moved it, not where its queue held from at its last take
+        split.Advance(TimeSpan.FromMilliseconds(10));
+        split.Machine.SessionAlive(1, Harness.Pre, split.Now(), Stamp.Of(split.Now()), false);
+        split.Machine.ChannelLost(1);
+        split.Machine.ChannelReopened(1);
+        var newer = split.LastSnapshot(Harness.Pre);
+        split.Complete(newer, 1);
+        split.Complete(split.LastSnapshot(Harness.Live), 1);
+        Assert.Equal(older.After!.Value.AddSeconds(30), newer.After);
+        return new[] { older, newer };
+    }
+
+    /// <summary>The clock moved on, with alives on time every ten seconds, to <paramref name="at"/>.</summary>
+    private static void Until(Harness feed, DateTimeOffset at)
+    {
+        long target = at.ToUnixTimeMilliseconds();
+        while (feed.Now() + 10_000 <= target)
+        {
+            TenSeconds(feed);
+        }
+
+        feed.Advance(TimeSpan.FromMilliseconds(target - feed.Now()));
+        feed.Alive(Harness.Pre);
+        feed.Alive(Harness.Live);
+    }
+
+    /// <summary>
+    /// As above, with session 2's queue lost once the older recovery's start is ten seconds before the window's start
+    /// and the newer one's twenty seconds after it: the recovery that asks again asks from the newer one's start, not
+    /// from the window's start and the edge's minute, which would skip forty seconds of what the newer one sent.
+    /// </summary>
+    [Fact]
+    public void AQueueLostWhileItMayHoldTwoRecoveriesAsksAgainFromTheEarliestStartStillInsideTheWindow()
+    {
+        var split = new Harness(Harness.Settings(), false, 60);
+        var recoveries = TwoRecoveriesLowPriorityMayHold(split);
+        Until(split, recoveries[0].After!.Value.AddHours(1).AddSeconds(10));
+
+        split.Machine.ChannelLost(2);
+        split.Machine.ChannelReopened(2);
+
+        var again = split.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(recoveries[1].RequestId, again.RequestId);
+        Assert.Equal(recoveries[1].After, again.After);
+    }
+
+    /// <summary>As above, once both starts lie before the window's start: the recovery asks from the edge.</summary>
+    [Fact]
+    public void AQueueLostWhileItMayHoldTwoRecoveriesBothOutOfTheWindowAsksAgainFromTheEdge()
+    {
+        var split = new Harness(Harness.Settings(), false, 60);
+        var recoveries = TwoRecoveriesLowPriorityMayHold(split);
+        Until(split, recoveries[1].After!.Value.AddHours(1).AddSeconds(10));
+
+        split.Machine.ChannelLost(2);
+        split.Machine.ChannelReopened(2);
+
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(split.Now() - 3_600_000 + Edge),
+            split.LastSnapshot(Harness.Pre).After);
+    }
+
+    /// <summary>
+    /// As above, with eight more recoveries completed after the clamped one, so the machine no longer remembers it,
+    /// and session 2's discard of it told ten seconds later: the lane may still hold what it sent, and the recovery
+    /// that asks for it again asks from where it asked.
+    /// </summary>
+    [Fact]
+    public void ADiscardOfAForgottenRecoveryClampedToTheWindowAsksAgainFromWhereItAsked()
+    {
+        var split = new Harness(Harness.Settings(), false, 60);
+        var clamped = ClampedRecoveryLowPriorityMayHold(split);
+        split.Complete(clamped, 1);
+        for (int more = 0; more < 8; more++)
+        {
+            split.Machine.ChannelLost(1);
+            split.Machine.ChannelReopened(1);
+            split.Complete(split.LastSnapshot(Harness.Pre), 1);
+            split.Complete(split.LastSnapshot(Harness.Live), 1);
+        }
+
+        int asked = split.Snapshots(Harness.Pre).Count;
+        TenSeconds(split);
+
+        split.Machine.RecoveryDiscarded(2, Harness.Pre, clamped.RequestId);
+
+        Assert.Equal(asked + 1, split.Snapshots(Harness.Pre).Count);
+        Assert.Equal(clamped.After, split.LastSnapshot(Harness.Pre).After);
+    }
+
+    /// <summary>
+    /// The session's queue is lost with its checkpoint, and found again exactly an hour on: the checkpoint is the
+    /// window's start itself, inside the window, so the recovery asks from it as it is, not from the edge's minute past
+    /// it.
+    /// </summary>
+    [Fact]
+    public void AGapBeginningAtTheWindowsStartIsAskedForWhole()
+    {
+        var lost = new Harness(Harness.Settings(), false, 60);
+        lost.Open(1, MessageInterest.AllMessages);
+        lost.Start();
+        lost.BothUp(1);
+        // the message is taken after the first recovery's completion, not in its millisecond: a take the clock cannot
+        // tell from a completion counts as before it, and the gap would start at the checkpoint from before
+        TenSeconds(lost);
+        lost.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        long checkpoint = lost.Machine.Checkpoint(1, Harness.Pre);
+        lost.Machine.ChannelLost(1);
+        for (int i = 0; i < 360; i++)
+        {
+            TenSeconds(lost);
+        }
+
+        Assert.Equal(lost.Now() - 3_600_000, checkpoint);
+
+        lost.Machine.ChannelReopened(1);
+
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(checkpoint), lost.LastSnapshot(Harness.Pre).After);
+    }
+
+    /// <summary>
+    /// Two sessions and a window of an hour: session 2 discards two recoveries, the first clamped to the window and
+    /// asked for earlier, the second asked ten seconds later, before the first's retry has completed: the gap keeps
+    /// both starts, and the recovery that asks again once the retry completes asks from the first, still inside the
+    /// window, not from the second.
+    /// </summary>
+    [Fact]
+    public void TwoRecoveriesDiscardedByOneLaneAreAskedAgainFromTheEarlierStartInsideTheWindow()
+    {
+        var split = new Harness(Harness.Settings(), false, 60);
+        var first = ClampedRecoveryLowPriorityMayHold(split);
+        split.Complete(first, 1);
+        TenSeconds(split);
+        // session 1 has handled an alive it took just now, which moves no checkpoint: the loss starts where the
+        // completion moved it
+        split.Machine.SessionAlive(1, Harness.Pre, split.Now(), Stamp.Of(split.Now()), false);
+        split.Machine.ChannelLost(1);
+        split.Machine.ChannelReopened(1);
+        var second = split.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(first.RequestId, second.RequestId);
+        Assert.True(second.After!.Value > first.After!.Value);
+        split.Complete(second, 1);
+
+        split.Machine.RecoveryDiscarded(2, Harness.Pre, first.RequestId);
+        var retry = split.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(second.RequestId, retry.RequestId);
+        Assert.Equal(first.After, retry.After);
+        split.Machine.RecoveryDiscarded(2, Harness.Pre, second.RequestId);
+        Assert.Equal(retry.RequestId, split.LastSnapshot(Harness.Pre).RequestId);
+
+        split.Complete(retry, 1);
+
+        var again = split.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(retry.RequestId, again.RequestId);
+        Assert.Equal(first.After, again.After);
+    }
+
+    /// <summary>
+    /// The alive channel: each alive is marked as the alive dispatcher marks it, keeping its offset, and is handed to
+    /// the machine on the test's thread, as the actor hands it over.
+    /// </summary>
+    private sealed class AliveChannel
+    {
+        private const long Ahead = 1_000;
+        private const long Window = 60_000;
+        private const int Kept = 64;
+
+        private readonly Harness _feed;
+        private readonly List<Measured> _offsets = new();
+
+        internal AliveChannel(Harness feed) => _feed = feed;
+
+        /// <summary>A subscribed alive of the prematch producer stamped <paramref name="stamp"/>, received now.</summary>
+        internal void Alive(long stamp)
+        {
+            Stamp received = _feed.FeedClock.Stamp();
+            long mark = Mark(stamp, received);
+            Keep(ClockOffset.Measured(stamp, received), received.Mono);
+            _feed.Machine.Alive(Harness.Pre, stamp, mark, received, true);
+        }
+
+        /// <summary>The stamp, or the producer's now when the stamp is more than a second ahead of it.</summary>
+        private long Mark(long generatedAt, Stamp received)
+        {
+            long now = received.Wall - Cautious(received);
+            long ahead = generatedAt - now;
+            long mark = ahead <= Ahead ? generatedAt : now;
+            return Math.Min(mark, received.Wall);
+        }
+
+        /// <summary>The largest offset kept, as of a reading; none before the first alive.</summary>
+        private long Cautious(Stamp reading)
+        {
+            if (_offsets.Count == 0)
+            {
+                return 0;
+            }
+
+            long largest = long.MinValue;
+            foreach (Measured measured in _offsets)
+            {
+                largest = Math.Max(largest, measured.Offset.At(reading));
+            }
+
+            return largest;
+        }
+
+        /// <summary>Keeps the offset among those of the last minute, the newest older than the minute staying.</summary>
+        private void Keep(ClockOffset offset, long mono)
+        {
+            _offsets.Add(new Measured(offset, mono));
+            int first = 0;
+            while (first + 1 < _offsets.Count && _offsets[first + 1].Mono < mono - Window)
+            {
+                first++;
+            }
+
+            first = Math.Max(first, _offsets.Count - Kept);
+            if (first > 0)
+            {
+                _offsets.RemoveRange(0, first);
+            }
+        }
+
+        private sealed record Measured(ClockOffset Offset, long Mono);
+    }
+}

@@ -52,6 +52,12 @@ internal sealed partial class RecoveryLog
     [LoggerMessage(EventId = 19, Level = LogLevel.Debug, Message = "The credentials were refused for recovery {RequestId} of producer {ProducerId}: no other request until a call to the API succeeds")]
     internal partial void CredentialsRefusedHolds(long requestId, long producerId);
 
+    [LoggerMessage(EventId = 20, Level = LogLevel.Warning, Message = "Recovery {RequestId} of producer {ProducerId}: the gap began at {GapStart}, before the producer's stateful recovery window of {WindowMinutes} minutes; asking from {After}, so {Dropped} of what the producer sent cannot be recovered")]
+    internal partial void ClampedWarn(long requestId, long producerId, string gapStart, long windowMinutes, string after, string dropped);
+
+    [LoggerMessage(EventId = 21, Level = LogLevel.Debug, Message = "Recovery {RequestId} of producer {ProducerId}: the gap began at {GapStart}, before the producer's stateful recovery window of {WindowMinutes} minutes; asking from {After}, so {Dropped} of what the producer sent cannot be recovered")]
+    internal partial void ClampedDebug(long requestId, long producerId, string gapStart, long windowMinutes, string after, string dropped);
+
     [LoggerMessage(EventId = 12, Level = LogLevel.Warning, Message = "A fact about producer {ProducerId}, which the producer list does not have, is ignored, {Unknown} so far")]
     internal partial void UnknownProducer(long producerId, long unknown);
 
