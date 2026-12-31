@@ -31,7 +31,7 @@ public class RecoveryRequestsTests
 
         var outcome = await requests.SendAsync(
             Snapshot(1, after: DateTimeOffset.FromUnixTimeMilliseconds(1000)),
-            CancellationToken.None);
+            CancellationToken.None).OrHang("the request");
 
         var rejected = Assert.IsType<RequestOutcome.StartRejected>(outcome);
         Assert.Equal(404, rejected.HttpStatus);
@@ -47,12 +47,12 @@ public class RecoveryRequestsTests
         var requests = Requests(api, out var transport);
         using var _ = transport;
 
-        var first = await requests.SendAsync(Snapshot(1), CancellationToken.None);
+        var first = await requests.SendAsync(Snapshot(1), CancellationToken.None).OrHang("the request");
         var failed = Assert.IsType<RequestOutcome.Failed>(first);
         Assert.Equal(404, failed.HttpStatus);
 
         api.Respond(RestTestSupport.Route(EventOdds), new Reply(404, "Not Found"));
-        var second = await requests.SendAsync(Event(2), CancellationToken.None);
+        var second = await requests.SendAsync(Event(2), CancellationToken.None).OrHang("the request");
         var other = Assert.IsType<RequestOutcome.Failed>(second);
         Assert.Equal(404, other.HttpStatus);
     }
@@ -65,11 +65,11 @@ public class RecoveryRequestsTests
         var requests = Requests(api, out var transport);
         using var _ = transport;
 
-        var first = await requests.SendAsync(Snapshot(1), CancellationToken.None);
+        var first = await requests.SendAsync(Snapshot(1), CancellationToken.None).OrHang("the request");
         Assert.Equal(400, Assert.IsType<RequestOutcome.Failed>(first).HttpStatus);
 
         api.Respond(RestTestSupport.Route(ProducerRecovery), new Reply(400, "Supported is only 3 day range"));
-        var second = await requests.SendAsync(Snapshot(2), CancellationToken.None);
+        var second = await requests.SendAsync(Snapshot(2), CancellationToken.None).OrHang("the request");
         Assert.Equal(400, Assert.IsType<RequestOutcome.Failed>(second).HttpStatus);
     }
 
@@ -94,9 +94,15 @@ public class RecoveryRequestsTests
         using var transport = RestTestSupport.Transport(settings);
         var requests = new RecoveryRequests(transport, settings, new LastSuccess(), NullLoggerFactory.Instance);
 
-        var outcome = await requests.SendAsync(Snapshot(1), CancellationToken.None);
+        var outcome = await requests.SendAsync(Snapshot(1), CancellationToken.None).OrHang("the request");
 
-        Assert.IsNotType<RequestOutcome.StartRejected>(outcome);
+        var expected = status switch
+        {
+            401 or 403 => typeof(RequestOutcome.CredentialsRejected),
+            429 => typeof(RequestOutcome.RateLimited),
+            _ => typeof(RequestOutcome.Failed),
+        };
+        Assert.IsType(expected, outcome);
         Assert.Equal(status, StatusOf(outcome));
     }
 
@@ -111,7 +117,7 @@ public class RecoveryRequestsTests
         var requests = Requests(api, out var transport);
         using var _ = transport;
 
-        var outcome = await requests.SendAsync(Snapshot(1), CancellationToken.None);
+        var outcome = await requests.SendAsync(Snapshot(1), CancellationToken.None).OrHang("the request");
 
         Assert.IsType<RequestOutcome.StartRejected>(outcome);
     }
@@ -128,7 +134,7 @@ public class RecoveryRequestsTests
         var requests = Requests(api, out var transport);
         using var _ = transport;
 
-        var outcome = await requests.SendAsync(Snapshot(1), CancellationToken.None);
+        var outcome = await requests.SendAsync(Snapshot(1), CancellationToken.None).OrHang("the request");
 
         Assert.Equal(404, Assert.IsType<RequestOutcome.Failed>(outcome).HttpStatus);
     }
@@ -141,7 +147,7 @@ public class RecoveryRequestsTests
         var requests = Requests(api, out var transport);
         using var _ = transport;
 
-        var outcome = await requests.SendAsync(Event(1), CancellationToken.None);
+        var outcome = await requests.SendAsync(Event(1), CancellationToken.None).OrHang("the request");
 
         Assert.Equal(404, Assert.IsType<RequestOutcome.Failed>(outcome).HttpStatus);
     }
@@ -160,7 +166,7 @@ public class RecoveryRequestsTests
         using var transport = RestTestSupport.Transport(settings, clock);
         var requests = new RecoveryRequests(transport, settings, new LastSuccess(), NullLoggerFactory.Instance);
 
-        var outcome = await requests.SendAsync(Snapshot(1), CancellationToken.None);
+        var outcome = await requests.SendAsync(Snapshot(1), CancellationToken.None).OrHang("the request");
 
         var limited = Assert.IsType<RequestOutcome.RateLimited>(outcome);
         Assert.Equal(clock.GetUtcNow().ToUnixTimeMilliseconds() + 2000, limited.NotBeforeMono);
@@ -175,7 +181,7 @@ public class RecoveryRequestsTests
         using var transport = RestTestSupport.TransportWith(settings, handler);
         var requests = new RecoveryRequests(transport, settings, new LastSuccess(), NullLoggerFactory.Instance);
 
-        var outcome = await requests.SendAsync(Snapshot(1), CancellationToken.None);
+        var outcome = await requests.SendAsync(Snapshot(1), CancellationToken.None).OrHang("the request");
 
         Assert.IsNotType<RequestOutcome.StartRejected>(outcome);
         var failed = Assert.IsType<RequestOutcome.Failed>(outcome);
@@ -325,7 +331,7 @@ public class RecoveryRequestsTests
         using (var transport = RestTestSupport.Transport(settings, clock))
         {
             var requests = new RecoveryRequests(transport, settings, new LastSuccess(), NullLoggerFactory.Instance);
-            var outcome = await requests.SendAsync(Snapshot(1), CancellationToken.None);
+            var outcome = await requests.SendAsync(Snapshot(1), CancellationToken.None).OrHang("the request");
 
             var limited = Assert.IsType<RequestOutcome.RateLimited>(outcome);
             Assert.Equal(Start.ToUnixTimeMilliseconds() + 604_800_000, limited.NotBeforeMono);
@@ -338,7 +344,7 @@ public class RecoveryRequestsTests
         using (var transport = RestTestSupport.Transport(settings, clock, loggerFactory: logs))
         {
             var requests = new RecoveryRequests(transport, settings, new LastSuccess(), logs);
-            var outcome = await requests.SendAsync(Snapshot(2), CancellationToken.None);
+            var outcome = await requests.SendAsync(Snapshot(2), CancellationToken.None).OrHang("the request");
 
             var limited = Assert.IsType<RequestOutcome.RateLimited>(outcome);
             Assert.Equal(Start.ToUnixTimeMilliseconds(), limited.NotBeforeMono);
@@ -351,6 +357,7 @@ public class RecoveryRequestsTests
     }
 
     [Theory]
+    [InlineData(202)]
     [InlineData(401)]
     [InlineData(429)]
     public async Task ACancelledBodyAfterAnAnswerKeepsTheAnswer(int status)
@@ -359,11 +366,17 @@ public class RecoveryRequestsTests
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var stream = new BlockingStream(readStarted, release, ignoreCancellation: true);
         var handler = new StubHandler((_, _) =>
-            Task.FromResult(Response(status, new StreamContent(stream))));
+        {
+            var answer = Response(status, new StreamContent(stream));
+            if (status == 429)
+                answer.Headers.Add("Retry-After", "5");
+            return Task.FromResult(answer);
+        });
         var clock = new FakeTimeProvider(Start);
         var settings = RestTestSupport.Settings("api.invalid");
         using var transport = RestTestSupport.TransportWith(settings, handler, clock);
-        var requests = new RecoveryRequests(transport, settings, new LastSuccess(), NullLoggerFactory.Instance);
+        var last = new LastSuccess();
+        var requests = new RecoveryRequests(transport, settings, last, NullLoggerFactory.Instance);
         using var cancellation = new CancellationTokenSource();
         try
         {
@@ -375,7 +388,13 @@ public class RecoveryRequestsTests
             var outcome = await call.OrHang("the cancelled body");
 
             var atMono = Start.ToUnixTimeMilliseconds();
-            if (status == 401)
+            Assert.Equal(1, handler.Calls);
+            if (status == 202)
+            {
+                Assert.Equal(202, Assert.IsType<RequestOutcome.Accepted>(outcome).HttpStatus);
+                Assert.Equal(atMono, last.AtMono);
+            }
+            else if (status == 401)
             {
                 var refused = Assert.IsType<RequestOutcome.CredentialsRejected>(outcome);
                 Assert.Equal(401, refused.HttpStatus);
@@ -386,7 +405,7 @@ public class RecoveryRequestsTests
             {
                 var limited = Assert.IsType<RequestOutcome.RateLimited>(outcome);
                 Assert.Equal(429, limited.HttpStatus);
-                Assert.Equal(atMono, limited.NotBeforeMono);
+                Assert.Equal(atMono + 5_000, limited.NotBeforeMono);
                 Assert.Contains("the request was given up", limited.Message, StringComparison.Ordinal);
             }
         }
@@ -417,6 +436,7 @@ public class RecoveryRequestsTests
     }
 
     [Theory]
+    [InlineData(202)]
     [InlineData(401)]
     [InlineData(429)]
     public async Task AStalledBodyAfterAnAnswerKeepsTheAnswer(int status)
@@ -425,11 +445,17 @@ public class RecoveryRequestsTests
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var stream = new BlockingStream(readStarted, release, ignoreCancellation: true);
         var handler = new StubHandler((_, _) =>
-            Task.FromResult(Response(status, new StreamContent(stream))));
+        {
+            var answer = Response(status, new StreamContent(stream));
+            if (status == 429)
+                answer.Headers.Add("Retry-After", "5");
+            return Task.FromResult(answer);
+        });
         var clock = new FakeTimeProvider(Start);
         var settings = RestTestSupport.Settings("api.invalid", TimeSpan.FromSeconds(10));
         using var transport = RestTestSupport.TransportWith(settings, handler, clock);
-        var requests = new RecoveryRequests(transport, settings, new LastSuccess(), NullLoggerFactory.Instance);
+        var last = new LastSuccess();
+        var requests = new RecoveryRequests(transport, settings, last, NullLoggerFactory.Instance);
         try
         {
             var call = requests.SendAsync(Snapshot(1), CancellationToken.None);
@@ -439,7 +465,13 @@ public class RecoveryRequestsTests
             var outcome = await call.OrHang("the stalled body");
 
             var atMono = Start.ToUnixTimeMilliseconds() + 10_000;
-            if (status == 401)
+            Assert.Equal(1, handler.Calls);
+            if (status == 202)
+            {
+                Assert.Equal(202, Assert.IsType<RequestOutcome.Accepted>(outcome).HttpStatus);
+                Assert.Equal(atMono, last.AtMono);
+            }
+            else if (status == 401)
             {
                 var refused = Assert.IsType<RequestOutcome.CredentialsRejected>(outcome);
                 Assert.Equal(401, refused.HttpStatus);
@@ -450,7 +482,7 @@ public class RecoveryRequestsTests
             {
                 var limited = Assert.IsType<RequestOutcome.RateLimited>(outcome);
                 Assert.Equal(429, limited.HttpStatus);
-                Assert.Equal(atMono, limited.NotBeforeMono);
+                Assert.Equal(atMono + 5_000, limited.NotBeforeMono);
                 Assert.Contains("not done within 10000 ms", limited.Message, StringComparison.Ordinal);
             }
         }
@@ -528,7 +560,7 @@ public class RecoveryRequestsTests
         var success = new LastSuccess();
         var requests = new RecoveryRequests(transport, settings, success, NullLoggerFactory.Instance);
 
-        var outcome = await requests.SendAsync(Snapshot(1), CancellationToken.None);
+        var outcome = await requests.SendAsync(Snapshot(1), CancellationToken.None).OrHang("the request");
 
         Assert.IsType<RequestOutcome.Accepted>(outcome);
         Assert.Equal(Start.ToUnixTimeMilliseconds(), success.AtMono);
@@ -608,6 +640,55 @@ public class RecoveryRequestsTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EachKindOfRecoveryTakesThePermitsOfItsOwnPool(bool ofAnEvent)
+    {
+        var release = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var bothHeld = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var held = 0;
+        var handler = new StubHandler((request, _) =>
+        {
+            if (!request.RequestUri!.AbsolutePath.EndsWith("/initiate_request", StringComparison.Ordinal))
+                return Task.FromResult(Response(200, new ByteArrayContent([])));
+            if (Interlocked.Increment(ref held) == 2)
+                bothHeld.TrySetResult();
+            return release.Task;
+        });
+        var clock = new FakeTimeProvider(Start);
+        var settings = RestTestSupport.Settings("api.invalid", TimeSpan.FromSeconds(10), restConcurrencyLimit: 1);
+        using var transport = RestTestSupport.TransportWith(settings, handler, clock);
+        var requests = new RecoveryRequests(transport, settings, new LastSuccess(), NullLoggerFactory.Instance);
+        var own = ofAnEvent ? Pool.Recovery : Pool.Producer;
+        IOutbox.Call Request(long id) => ofAnEvent ? Event(id) : Snapshot(id);
+
+        var first = requests.SendAsync(Request(1), CancellationToken.None);
+        var second = requests.SendAsync(Request(2), CancellationToken.None);
+        await bothHeld.Task.OrHang("the two requests on the wire");
+        foreach (var pool in Enum.GetValues<Pool>().Where(pool => pool != own))
+        {
+            var free = await transport
+                .CallAsync(HttpMethod.Get, pool, Summary, true, true, CancellationToken.None)
+                .OrHang("a call of the pool " + pool);
+            Assert.True(free.Succeeded);
+        }
+
+        var sent = handler.Calls;
+        var third = requests.SendAsync(Request(3), CancellationToken.None);
+        var waiting = transport.CallAsync(HttpMethod.Get, own, Summary, true, true, CancellationToken.None);
+        clock.Advance(TimeSpan.FromSeconds(10));
+
+        var failed = Assert.IsType<RequestOutcome.Failed>(await third.OrHang("the third request"));
+        Assert.Null(failed.HttpStatus);
+        Assert.EndsWith("not done within 10000 ms, waiting for its turn", failed.Message, StringComparison.Ordinal);
+        Assert.Equal(0, (await waiting.OrHang("the other call of the pool")).Status);
+        Assert.Equal(sent, handler.Calls);
+
+        Assert.IsType<RequestOutcome.Failed>(await first.OrHang("the first request"));
+        Assert.IsType<RequestOutcome.Failed>(await second.OrHang("the second request"));
+    }
+
     [Fact]
     public async Task PathAndQueryEncodingAndNodeIdLeftOut()
     {
@@ -623,13 +704,13 @@ public class RecoveryRequestsTests
         var requests = new RecoveryRequests(transport, settings, new LastSuccess(), NullLoggerFactory.Instance);
 
         Assert.IsType<RequestOutcome.Accepted>(await requests.SendAsync(
-            Snapshot(5, "pre", DateTimeOffset.FromUnixTimeMilliseconds(1000)), CancellationToken.None));
+            Snapshot(5, "pre", DateTimeOffset.FromUnixTimeMilliseconds(1000)), CancellationToken.None).OrHang("the request"));
         Assert.IsType<RequestOutcome.Accepted>(await requests.SendAsync(
-            Event(6, "live", "od:match:1", stateful: true), CancellationToken.None));
+            Event(6, "live", "od:match:1", stateful: true), CancellationToken.None).OrHang("the request"));
         Assert.IsType<RequestOutcome.Accepted>(await requests.SendAsync(
-            Event(7, "pre", "od:a b/c:2"), CancellationToken.None));
+            Event(7, "pre", "od:a b/c:2"), CancellationToken.None).OrHang("the request"));
         Assert.IsType<RequestOutcome.Accepted>(await requests.SendAsync(
-            Snapshot(8, "a b/c"), CancellationToken.None));
+            Snapshot(8, "a b/c"), CancellationToken.None).OrHang("the request"));
 
         var recorded = api.Requests();
         Assert.Equal(
@@ -645,7 +726,7 @@ public class RecoveryRequestsTests
         using var nodeTransport = RestTestSupport.Transport(withNode);
         var nodeRequests = new RecoveryRequests(nodeTransport, withNode, new LastSuccess(), NullLoggerFactory.Instance);
         Assert.IsType<RequestOutcome.Accepted>(await nodeRequests.SendAsync(
-            Snapshot(9, "pre", DateTimeOffset.FromUnixTimeMilliseconds(1000)), CancellationToken.None));
+            Snapshot(9, "pre", DateTimeOffset.FromUnixTimeMilliseconds(1000)), CancellationToken.None).OrHang("the request"));
         Assert.Equal(
             "/v1/pre/recovery/initiate_request?request_id=9&node_id=7&after=1000",
             api.Requests()[^1].RawTarget);
@@ -670,11 +751,30 @@ public class RecoveryRequestsTests
         using (var transport = RestTestSupport.TransportWith(settings, handler))
         {
             var requests = new RecoveryRequests(transport, settings, new LastSuccess(), NullLoggerFactory.Instance);
-            var outcome = await requests.SendAsync(Snapshot(2, token), CancellationToken.None);
+            var outcome = await requests.SendAsync(Snapshot(2, token), CancellationToken.None).OrHang("the request");
             var failed = Assert.IsType<RequestOutcome.Failed>(outcome);
             Assert.DoesNotContain(token, failed.Message, StringComparison.Ordinal);
             Assert.Contains(TokenMask.Token, failed.Message, StringComparison.Ordinal);
         }
+    }
+
+    [Fact]
+    public async Task AnOutcomeHidesATokenThatItsAddressHoldsEncoded()
+    {
+        const string token = "s3cr3t/token+value";
+        var settings = RestTestSupport.Settings("api.invalid", accessToken: token);
+        var handler = new StubHandler((_, _) => Task.FromResult(Response(400, new ByteArrayContent([]))));
+        using var transport = RestTestSupport.TransportWith(settings, handler);
+        var requests = new RecoveryRequests(transport, settings, new LastSuccess(), NullLoggerFactory.Instance);
+
+        var outcome = await requests
+            .SendAsync(Snapshot(1, token), CancellationToken.None)
+            .OrHang("the request");
+
+        Assert.Equal(
+            "Failed to post data: POST https://api.invalid/v1/" + TokenMask.Token
+            + "/recovery/initiate_request?request_id=1&node_id=7: answered 400",
+            Assert.IsType<RequestOutcome.Failed>(outcome).Message);
     }
 
     private static RecoveryRequests Requests(FakeRestServer api, out RestTransport transport)
