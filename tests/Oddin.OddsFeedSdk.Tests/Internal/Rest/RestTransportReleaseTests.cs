@@ -38,7 +38,7 @@ public class RestTransportReleaseTests
     private static WeakReference CallAndDispose(FakeRestServer api)
     {
         var transport = RestTestSupport.Transport(RestTestSupport.Settings(api.ApiHost));
-        var result = transport.CallAsync(HttpMethod.Get, Pool.Catalog, "/users/whoami", true, CancellationToken.None)
+        var result = transport.CallAsync(HttpMethod.Get, Pool.Catalog, "/users/whoami", true, true, CancellationToken.None)
             .GetAwaiter()
             .GetResult();
         Assert.True(result.Succeeded);
@@ -51,7 +51,7 @@ public class RestTransportReleaseTests
     {
         var transport = RestTestSupport.TransportWith(RestTestSupport.Settings("api.invalid"), handler);
         using var cancellation = new CancellationTokenSource();
-        var call = transport.CallAsync(HttpMethod.Get, Pool.Catalog, "/users/whoami", true, cancellation.Token);
+        var call = transport.CallAsync(HttpMethod.Get, Pool.Catalog, "/users/whoami", true, true, cancellation.Token);
         handler.Entered.Task.GetAwaiter().GetResult();
         cancellation.Cancel();
         var result = call.GetAwaiter().GetResult();

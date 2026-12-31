@@ -1,12 +1,17 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
+using Microsoft.Extensions.Logging;
+using Oddin.OddsFeedSdk.Internal.Clock;
 using Oddin.OddsFeedSdk.Internal.Configuration;
+using Oddin.OddsFeedSdk.Internal.Logging;
 
 namespace Oddin.OddsFeedSdk.Internal.Rest;
 
 /// <summary>
-/// Makes one API call: one attempt, one permit, one deadline. A call returns what came of it
-/// rather than throwing for what the network, the API, a cancellation, the deadline or a dispose did.
+/// Makes one API call: a few attempts, each with a permit of its own, within one deadline. A call returns
+/// what came of it rather than throwing for what the network, the API, a cancellation, the deadline or a
+/// dispose did.
 /// </summary>
 internal sealed class RestTransport : IDisposable
 {
@@ -15,6 +20,10 @@ internal sealed class RestTransport : IDisposable
     internal const int ProducerPermits = 2;
     internal const int RecoveryPermits = 2;
     internal const int CatalogPermits = 2;
+    internal const int MaxAttempts = 3;
+
+    internal static readonly TimeSpan FirstBackoff = TimeSpan.FromMilliseconds(500);
+    internal static readonly TimeSpan MaxBackoff = TimeSpan.FromSeconds(5);
 
     private static readonly TimeSpan MaxTimeout = TimeSpan.FromMilliseconds(int.MaxValue);
 
@@ -22,7 +31,11 @@ internal sealed class RestTransport : IDisposable
     private readonly string _base;
     private readonly string _accessToken;
     private readonly TimeSpan _timeout;
+    private readonly FeedClock _clock;
     private readonly TimeProvider _time;
+    private readonly ApiCallLog _log;
+    private readonly bool _logCalls;
+    private readonly TokenMask _mask;
     private readonly SemaphoreSlim _producerPermits = new(ProducerPermits, ProducerPermits);
     private readonly SemaphoreSlim _recoveryPermits = new(RecoveryPermits, RecoveryPermits);
     private readonly SemaphoreSlim _catalogPermits = new(CatalogPermits, CatalogPermits);
@@ -32,35 +45,42 @@ internal sealed class RestTransport : IDisposable
     private readonly int _maxErrorBytes;
     private int _closed;
 
-    internal RestTransport(FeedSettings settings, TimeProvider time)
-        : this(settings, time, static _ => { }, MaxBytes, MaxErrorBytes)
+    internal RestTransport(FeedSettings settings, FeedClock clock, ILoggerFactory loggerFactory)
+        : this(settings, clock, loggerFactory, static _ => { }, MaxBytes, MaxErrorBytes)
     {
     }
 
     internal RestTransport(
         FeedSettings settings,
-        TimeProvider time,
+        FeedClock clock,
+        ILoggerFactory loggerFactory,
         Action<SocketsHttpHandler> adjustHandler,
         int maxBytes = MaxBytes,
         int maxErrorBytes = MaxErrorBytes)
-        : this(settings, time, CreateHandler(settings, adjustHandler), maxBytes, maxErrorBytes)
+        : this(settings, clock, loggerFactory, CreateHandler(settings, adjustHandler), maxBytes, maxErrorBytes)
     {
     }
 
     internal RestTransport(
         FeedSettings settings,
-        TimeProvider time,
+        FeedClock clock,
+        ILoggerFactory loggerFactory,
         HttpMessageHandler handler,
         int maxBytes = MaxBytes,
         int maxErrorBytes = MaxErrorBytes)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        ArgumentNullException.ThrowIfNull(time);
+        ArgumentNullException.ThrowIfNull(clock);
+        ArgumentNullException.ThrowIfNull(loggerFactory);
         ArgumentNullException.ThrowIfNull(handler);
         _base = (settings.UseApiSsl ? "https" : "http") + "://" + settings.ApiHost + "/v1";
         _accessToken = settings.AccessToken;
         _timeout = CutTimeout(settings.HttpClientTimeout);
-        _time = time;
+        _clock = clock;
+        _time = clock.Wall();
+        _log = new ApiCallLog(loggerFactory.CreateLogger(ApiCallLog.Category));
+        _logCalls = settings.Options.ApiCallLogging;
+        _mask = new TokenMask(settings.AccessToken);
         _maxBytes = maxBytes;
         _maxErrorBytes = maxErrorBytes;
         _dataPermits = new SemaphoreSlim(settings.Options.RestConcurrencyLimit, settings.Options.RestConcurrencyLimit);
@@ -88,20 +108,21 @@ internal sealed class RestTransport : IDisposable
     internal int FreePermits(Pool pool) => PermitFor(pool).CurrentCount;
 
     /// <summary>
-    /// Makes one attempt at <paramref name="path"/>, which starts with '/' and is already encoded,
-    /// after the version. Never throws for what the network, the API, a cancellation, the deadline
-    /// or a dispose did.
+    /// Makes a call at <paramref name="path"/>, which starts with '/' and is already encoded, after the
+    /// version: up to <see cref="MaxAttempts"/> attempts within one deadline. Never throws for what the
+    /// network, the API, a cancellation, the deadline or a dispose did.
     /// </summary>
     internal async Task<RestResult> CallAsync(
         HttpMethod method,
         Pool pool,
         string path,
+        bool idempotent,
         bool needsBody,
         CancellationToken cancellation)
     {
         ArgumentNullException.ThrowIfNull(method);
         ArgumentNullException.ThrowIfNull(path);
-        var result = await ExchangeAsync(method, pool, new Uri(_base + path), needsBody, cancellation)
+        var result = await AttemptsAsync(method, pool, new Uri(_base + path), idempotent, needsBody, cancellation)
             .ConfigureAwait(false);
         // A cancellation completes what waits for it on the thread that cancels. Without this hop the
         // code of whoever awaits the call would run inside Dispose, the caller's Cancel or the timer of
@@ -111,16 +132,26 @@ internal sealed class RestTransport : IDisposable
         return result;
     }
 
-    private async Task<RestResult> ExchangeAsync(
+    /// <summary>The pause before the attempt after <paramref name="attempt"/>: doubled each time, with jitter.</summary>
+    internal static TimeSpan Backoff(int attempt)
+    {
+        var doubled = FirstBackoff * Math.Pow(2, attempt - 1);
+        var jitter = 0.7 + (Random.Shared.NextDouble() * 0.6);
+        return (doubled < MaxBackoff ? doubled : MaxBackoff) * jitter;
+    }
+
+    private async Task<RestResult> AttemptsAsync(
         HttpMethod method,
         Pool pool,
         Uri uri,
+        bool idempotent,
         bool needsBody,
         CancellationToken cancellation)
     {
         var limits = new CallLimits(_time, _timeout, cancellation, _closing.Token);
-        if (limits.Reached() is { } reached)
-            return Empty(method, uri, reached);
+        var result = new RestResult(method, uri);
+        if (limits.Reached() is not null)
+            return Ended("before it was sent");
 
         if (!AccessTokens.IsVisibleAscii(_accessToken))
         {
@@ -130,101 +161,184 @@ internal sealed class RestTransport : IDisposable
             }
             catch (ArgumentException e)
             {
-                return Empty(method, uri, RestEnd.NoAnswer, e);
+                return new RestResult(method, uri) { Failure = e, Why = Describe(e) };
             }
         }
 
         var permit = PermitFor(pool);
-        using var deadline = CreateDeadline();
+        using var deadline = new CancellationTokenSource(_timeout, _time);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation, _closing.Token, deadline.Token);
         var token = linked.Token;
 
-        var acquired = false;
-        try
+        for (var attempt = 1; ; attempt++)
         {
             try
             {
                 await permit.WaitAsync(token).ConfigureAwait(false);
             }
-            catch (OperationCanceledException e)
+            catch (OperationCanceledException)
             {
-                return Empty(method, uri, limits.Reached() ?? RestEnd.TimedOut, e);
+                return Ended("waiting for its turn");
             }
-
-            acquired = true;
-
-            var slot = new AttemptSlot();
-            var http = _http;
-            var accessToken = _accessToken;
-            var maxBytes = _maxBytes;
-            var maxErrorBytes = _maxErrorBytes;
-            var attempt = Task.Run(
-                () => AttemptAsync(http, method, uri, accessToken, maxBytes, maxErrorBytes, limits, slot, token),
-                CancellationToken.None);
 
             AttemptOutcome outcome;
+            var started = _time.GetTimestamp();
             try
             {
-                outcome = await attempt.WaitAsync(token).ConfigureAwait(false);
+                outcome = await AttemptAsync(method, uri, limits, token).ConfigureAwait(false);
             }
-            catch (OperationCanceledException e)
+            finally
             {
-                outcome = OutcomeAfterCancel(attempt, slot, e);
+                // The permit is for the attempt only, never for the pause before the next one.
+                permit.Release();
             }
 
+            if (outcome.Unsent)
+                return Ended("waiting for its turn");
+
+            var took = _time.GetElapsedTime(started);
+            var cancelled = token.IsCancellationRequested;
+            // The log line may not run on the thread that cancels either.
+            if (cancelled)
+                await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+
+            var status = outcome.Status;
+            var success = status is >= 200 and < 300;
+            var succeeded = success && (!needsBody || outcome.Completed);
             // Whatever broke the attempt off once the token was cancelled, the token's reason tells why
             // the call ended: the HTTP layer reports its cancellation with exceptions of several types.
-            RestEnd end;
-            if (outcome.Unsent is { } unsent)
-                end = unsent;
-            else if (token.IsCancellationRequested && !outcome.Completed)
-                end = limits.Reached() ?? RestEnd.TimedOut;
-            else
-                end = outcome.Headers is not null ? RestEnd.Answered : RestEnd.NoAnswer;
+            var answered = outcome.Headers is null ? RestEnd.NoAnswer : RestEnd.Answered;
+            result = new RestResult(method, uri)
+            {
+                Status = status,
+                Headers = outcome.Headers,
+                Body = outcome.Body,
+                End = cancelled && !outcome.Completed ? limits.Reached() ?? RestEnd.TimedOut : answered,
+                Failure = succeeded ? null : outcome.Failure,
+                Succeeded = succeeded,
+                AtMono = outcome.AtMono,
+                RetryAfter = status == 429 ? Rest.RetryAfter.Read(outcome.Headers, outcome.AtWall) : null,
+                Attempts = attempt,
+                Why = succeeded ? string.Empty : WhyFailed(status, outcome.Failure),
+            };
+            if (_logCalls)
+                _log.Call(method.Method, uri.AbsoluteUri, status, (long)took.TotalMilliseconds, attempt, result.Why);
+            if (succeeded)
+                return result;
 
-            var succeeded = outcome.Status is >= 200 and < 300 && (!needsBody || outcome.Completed);
-            return new RestResult(
-                method,
-                uri,
-                outcome.Status,
-                outcome.Headers,
-                outcome.Body,
-                end,
-                succeeded ? null : outcome.Failure,
-                succeeded);
+            var again = status switch
+            {
+                429 => true,
+                0 or (>= 500 and < 600) => idempotent,
+                _ => success && outcome.Failure is not TooLargeException,
+            };
+            if (cancelled && (again || status == 0))
+                return Ended("waiting for the answer");
+            if (!again)
+                return result;
+            if (attempt == MaxAttempts)
+                return result with { Why = $"gave up after {MaxAttempts} attempts" };
+
+            var pause = Backoff(attempt);
+            if (result.RetryAfter is { } asked && asked > pause)
+                pause = asked;
+            if (pause >= limits.Remaining())
+                return result with { Why = Late("before it could try again") };
+            try
+            {
+                await Task.Delay(pause, _time, token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return Ended("before it could try again");
+            }
         }
-        finally
+
+        // The call ends because of its token: what the last attempt answered, and the reason.
+        RestResult Ended(string when)
         {
-            if (acquired)
-                permit.Release();
+            var end = limits.Reached() ?? RestEnd.TimedOut;
+            return result with
+            {
+                End = end,
+                Why = end switch
+                {
+                    RestEnd.Closed => "the feed is closed",
+                    RestEnd.Cancelled => "the request was given up",
+                    _ => Late(when),
+                },
+            };
         }
     }
 
-    private static RestResult Empty(HttpMethod method, Uri uri, RestEnd end, Exception? failure = null) =>
-        new(method, uri, 0, null, Array.Empty<byte>(), end, failure, false);
+    private string Late(string when) => string.Create(
+        CultureInfo.InvariantCulture,
+        $"not done within {(long)_timeout.TotalMilliseconds} ms, {when}");
+
+    private string WhyFailed(int status, Exception? failure)
+    {
+        if (status == 0 || failure is TooLargeException)
+            return failure is null ? "no answer" : Describe(failure);
+        var answered = string.Create(CultureInfo.InvariantCulture, $"answered {status}");
+        return failure is null || status is 401 or 403 ? answered : answered + ", then " + Describe(failure);
+    }
+
+    private string Describe(Exception exception) =>
+        _mask.Text(exception is TooLargeException ? exception.Message : exception.GetType().FullName + ": " + exception.Message);
+
+    /// <summary>
+    /// One attempt on a task of its own. Ends with <paramref name="token"/> whatever the HTTP layer
+    /// does; the task then cleans up after itself and holds nothing of the transport.
+    /// </summary>
+    private async Task<AttemptOutcome> AttemptAsync(
+        HttpMethod method,
+        Uri uri,
+        CallLimits limits,
+        CancellationToken token)
+    {
+        var slot = new AttemptSlot();
+        var http = _http;
+        var accessToken = _accessToken;
+        var maxBytes = _maxBytes;
+        var maxErrorBytes = _maxErrorBytes;
+        var clock = _clock;
+        var exchange = Task.Run(
+            () => ExchangeAsync(http, method, uri, accessToken, maxBytes, maxErrorBytes, clock, limits, slot, token),
+            CancellationToken.None);
+        try
+        {
+            return await exchange.WaitAsync(token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException e)
+        {
+            return OutcomeAfterCancel(exchange, slot, e, clock);
+        }
+    }
 
     /// <summary>What is known of an attempt nobody waits for any more: all of it when it has ended, else its status if that came.</summary>
     private static AttemptOutcome OutcomeAfterCancel(
-        Task<AttemptOutcome> attempt,
+        Task<AttemptOutcome> exchange,
         AttemptSlot slot,
-        OperationCanceledException cancelled)
+        OperationCanceledException cancelled,
+        FeedClock clock)
     {
         // The attempt catches everything, so a completed one has a result.
 #pragma warning disable VSTHRD002 // The task has completed.
-        if (attempt.IsCompletedSuccessfully)
-            return attempt.Result;
+        if (exchange.IsCompletedSuccessfully)
+            return exchange.Result;
 #pragma warning restore VSTHRD002
-        var head = slot.Head;
-        return new AttemptOutcome(head?.Status ?? 0, head?.Headers, Array.Empty<byte>(), cancelled, false);
+        // Not sent yet: the exchange looks at the limits before it sends, and they are reached.
+        return slot.Sent ? AttemptOutcome.Broken(slot, cancelled, clock) : AttemptOutcome.NotSent;
     }
 
-    private static async Task<AttemptOutcome> AttemptAsync(
+    private static async Task<AttemptOutcome> ExchangeAsync(
         HttpClient http,
         HttpMethod method,
         Uri uri,
         string accessToken,
         int maxBytes,
         int maxErrorBytes,
+        FeedClock clock,
         CallLimits limits,
         AttemptSlot slot,
         CancellationToken token)
@@ -250,8 +364,9 @@ internal sealed class RestTransport : IDisposable
             // The last look before the request goes out. The wait for a permit and for a pool thread can
             // take longer than the call has left, and the token may not know yet: it is cancelled by a
             // timer or a callback that needs a thread as well.
-            if (limits.Reached() is { } reached)
-                return AttemptOutcome.NotSent(reached);
+            if (limits.Reached() is not null)
+                return AttemptOutcome.NotSent;
+            slot.Sent = true;
 
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token)
                 .ConfigureAwait(false);
@@ -265,12 +380,20 @@ internal sealed class RestTransport : IDisposable
                     success,
                     token)
                 .ConfigureAwait(false);
-            return new AttemptOutcome(status, headers, body, failure, failure is null);
+            return new AttemptOutcome
+            {
+                Status = status,
+                Headers = headers,
+                Body = body,
+                Failure = failure,
+                Completed = failure is null,
+                AtMono = clock.MonoMillis(),
+                AtWall = clock.Wall().GetUtcNow(),
+            };
         }
         catch (Exception e)
         {
-            var head = slot.Head;
-            return new AttemptOutcome(head?.Status ?? 0, head?.Headers, Array.Empty<byte>(), e, false);
+            return AttemptOutcome.Broken(slot, e, clock);
         }
     }
 
@@ -301,7 +424,7 @@ internal sealed class RestTransport : IDisposable
                         if (room > 0)
                             await collected.WriteAsync(buffer.AsMemory(0, room), token).ConfigureAwait(false);
                         if (success)
-                            return (collected.ToArray(), new IOException($"the answer is over {limit} bytes"));
+                            return (collected.ToArray(), new TooLargeException(limit));
                         return (collected.ToArray(), null);
                     }
 
@@ -349,8 +472,6 @@ internal sealed class RestTransport : IDisposable
         _ => throw new ArgumentOutOfRangeException(nameof(pool), pool, "unknown permit pool"),
     };
 
-    private CancellationTokenSource CreateDeadline() => new(_timeout, _time);
-
     /// <summary>
     /// What ends a call, read from the source and not from the linked token. Holds nothing of the
     /// transport, so an attempt nobody waits for any more does not keep it alive.
@@ -379,13 +500,23 @@ internal sealed class RestTransport : IDisposable
                 return RestEnd.Closed;
             if (_caller.IsCancellationRequested)
                 return RestEnd.Cancelled;
-            return _time.GetElapsedTime(_started) >= _timeout ? RestEnd.TimedOut : null;
+            return Remaining() <= TimeSpan.Zero ? RestEnd.TimedOut : null;
         }
+
+        internal TimeSpan Remaining() => _timeout - _time.GetElapsedTime(_started);
     }
 
     private sealed class AttemptSlot
     {
         private volatile AttemptHead? _head;
+        private volatile bool _sent;
+
+        /// <summary>The request went out, or was about to.</summary>
+        internal bool Sent
+        {
+            get => _sent;
+            set => _sent = value;
+        }
 
         internal AttemptHead? Head
         {
@@ -409,36 +540,41 @@ internal sealed class RestTransport : IDisposable
 
     private sealed class AttemptOutcome
     {
-        internal AttemptOutcome(
-            int status,
-            HttpResponseHeaders? headers,
-            byte[] body,
-            Exception? failure,
-            bool completed,
-            RestEnd? unsent = null)
+        internal static readonly AttemptOutcome NotSent = new() { Unsent = true };
+
+        internal int Status { get; init; }
+
+        internal HttpResponseHeaders? Headers { get; init; }
+
+        internal byte[] Body { get; init; } = Array.Empty<byte>();
+
+        internal Exception? Failure { get; init; }
+
+        /// <summary>The answer came whole.</summary>
+        internal bool Completed { get; init; }
+
+        internal bool Unsent { get; init; }
+
+        /// <summary>The feed's monotonic clock as the attempt ended.</summary>
+        internal long AtMono { get; init; }
+
+        /// <summary>The wall clock at the same moment.</summary>
+        internal DateTimeOffset AtWall { get; init; }
+
+        internal static AttemptOutcome Broken(AttemptSlot slot, Exception failure, FeedClock clock)
         {
-            Unsent = unsent;
-            Status = status;
-            Headers = headers;
-            Body = body;
-            Failure = failure;
-            Completed = completed;
+            var head = slot.Head;
+            return new AttemptOutcome
+            {
+                Status = head?.Status ?? 0,
+                Headers = head?.Headers,
+                Failure = failure,
+                AtMono = clock.MonoMillis(),
+                AtWall = clock.Wall().GetUtcNow(),
+            };
         }
-
-        internal int Status { get; }
-
-        internal HttpResponseHeaders? Headers { get; }
-
-        internal byte[] Body { get; }
-
-        internal Exception? Failure { get; }
-
-        internal bool Completed { get; }
-
-        /// <summary>Why the request was not sent, or null when it was.</summary>
-        internal RestEnd? Unsent { get; }
-
-        internal static AttemptOutcome NotSent(RestEnd reason) =>
-            new(0, null, Array.Empty<byte>(), null, false, reason);
     }
+
+    /// <summary>The body of a success is over the limit: reading it again would end the same.</summary>
+    private sealed class TooLargeException(int limit) : IOException($"the answer is over {limit} bytes");
 }

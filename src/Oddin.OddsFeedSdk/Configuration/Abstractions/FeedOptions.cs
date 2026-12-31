@@ -178,7 +178,10 @@ public sealed record FeedOptions
         init => _replayExchangeName = Exchange(value, "replay exchange name", nameof(ReplayExchangeName));
     }
 
-    /// <summary>Logs the calls to the API. Default false.</summary>
+    /// <summary>
+    /// Logs the calls to the API. Default false. A line can be missing when the client's logger cannot
+    /// keep up; the loss is reported in the log.
+    /// </summary>
     public bool ApiCallLogging
     {
         get => _apiCallLogging;

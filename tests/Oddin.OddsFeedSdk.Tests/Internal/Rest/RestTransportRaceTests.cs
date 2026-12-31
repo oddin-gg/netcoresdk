@@ -200,9 +200,17 @@ public class RestTransportRaceTests
     {
         var handler = new StubHandler((_, _) => Task.FromResult(
             new HttpResponseMessage(HttpStatusCode.OK) { Content = new ThrowingDisposeContent() }));
-        using var transport = New(handler);
+        var clock = new TimerCountingClock(Start);
+        using var transport = New(handler, clock);
 
-        var result = await Call(transport, Pool.Producer).OrHang("the call");
+        var call = Call(transport, Pool.Producer);
+        for (var i = 1; i <= 2; i++)
+        {
+            var pause = await clock.WaitForTimerAsync(i).OrHang("the pause");
+            clock.Advance(pause);
+        }
+
+        var result = await call.OrHang("the call");
 
         Assert.Equal(200, result.Status);
     }
@@ -246,7 +254,7 @@ public class RestTransportRaceTests
         Pool pool,
         string path,
         CancellationToken cancellation) =>
-        transport.CallAsync(HttpMethod.Get, pool, path, true, cancellation);
+        transport.CallAsync(HttpMethod.Get, pool, path, true, true, cancellation);
 
     private static HttpResponseMessage Ok(string body) =>
         new(HttpStatusCode.OK) { Content = new ByteArrayContent(Encoding.ASCII.GetBytes(body)) };

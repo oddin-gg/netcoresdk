@@ -21,50 +21,37 @@ internal enum RestEnd
     Closed,
 }
 
-/// <summary>What one call came to.</summary>
-internal sealed class RestResult
+/// <summary>What one call came to: the answer of its last attempt, and why the call ended.</summary>
+internal sealed record RestResult(HttpMethod Method, Uri Uri)
 {
-    internal RestResult(
-        HttpMethod method,
-        Uri uri,
-        int status,
-        HttpResponseHeaders? headers,
-        byte[] body,
-        RestEnd end,
-        Exception? failure,
-        bool succeeded)
-    {
-        Method = method;
-        Uri = uri;
-        Status = status;
-        Headers = headers;
-        Body = body;
-        End = end;
-        Failure = failure;
-        Succeeded = succeeded;
-    }
-
-    internal HttpMethod Method { get; }
-
-    internal Uri Uri { get; }
-
     /// <summary>The status, or 0 when no headers arrived.</summary>
-    internal int Status { get; }
+    internal int Status { get; init; }
 
     /// <summary>The response headers, or null when no answer arrived.</summary>
-    internal HttpResponseHeaders? Headers { get; }
+    internal HttpResponseHeaders? Headers { get; init; }
 
     /// <summary>The body as far as it was read. May be empty when the deadline, a cancellation or the close ended the call.</summary>
-    internal byte[] Body { get; }
+    internal byte[] Body { get; init; } = Array.Empty<byte>();
 
-    internal RestEnd End { get; }
+    internal RestEnd End { get; init; } = RestEnd.NoAnswer;
 
-    /// <summary>The exception that broke the call off, or null.</summary>
-    internal Exception? Failure { get; }
+    /// <summary>The exception that broke the last attempt off, or null.</summary>
+    internal Exception? Failure { get; init; }
 
     /// <summary>A 2xx, and the body came whole or the call did not need it.</summary>
-    internal bool Succeeded { get; }
+    internal bool Succeeded { get; init; }
 
-    public override string ToString() =>
-        $"{Method} {Uri}: {Status}, {End}{(Failure is null ? string.Empty : ", failed: " + Failure)}";
+    /// <summary>The feed's monotonic clock in milliseconds as the last attempt ended; 0 when none was made.</summary>
+    internal long AtMono { get; init; }
+
+    /// <summary>The wait a 429 asked for in <c>Retry-After</c>, or null when it is missing or not readable.</summary>
+    internal TimeSpan? RetryAfter { get; init; }
+
+    /// <summary>The number of attempts made.</summary>
+    internal int Attempts { get; init; }
+
+    /// <summary>Why the call failed, in the words of the Java SDK and without the access token; empty for a success.</summary>
+    internal string Why { get; init; } = string.Empty;
+
+    public override string ToString() => $"{Method} {Uri}: {Status}, {End}{(Why.Length == 0 ? string.Empty : ", failed: " + Why)}";
 }

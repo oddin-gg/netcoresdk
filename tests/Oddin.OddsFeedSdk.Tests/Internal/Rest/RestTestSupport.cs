@@ -4,8 +4,11 @@ using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Text;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Oddin.OddsFeedSdk.Configuration.Abstractions;
+using Oddin.OddsFeedSdk.Internal.Clock;
 using Oddin.OddsFeedSdk.Internal.Configuration;
 using Oddin.OddsFeedSdk.Internal.Rest;
 using Oddin.OddsFeedSdk.TestFakes;
@@ -21,7 +24,9 @@ internal static class RestTestSupport
         TimeSpan? timeout = null,
         bool useApiSsl = true,
         int restConcurrencyLimit = 16,
-        string accessToken = Token)
+        string accessToken = Token,
+        int? nodeId = 7,
+        bool apiCallLogging = false)
     {
         return new FeedSettings(
             accessToken,
@@ -32,24 +37,49 @@ internal static class RestTestSupport
             5671,
             true,
             useApiSsl,
-            7,
+            nodeId,
             timeout ?? TimeSpan.FromSeconds(30),
             20,
             360,
             null,
             null,
-            new FeedOptions { RestConcurrencyLimit = restConcurrencyLimit });
+            new FeedOptions { RestConcurrencyLimit = restConcurrencyLimit, ApiCallLogging = apiCallLogging });
     }
 
     internal static RestTransport Transport(
         FeedSettings settings,
         TimeProvider? time = null,
         int maxBytes = RestTransport.MaxBytes,
+        int maxErrorBytes = RestTransport.MaxErrorBytes,
+        ILoggerFactory? loggerFactory = null)
+    {
+        return new RestTransport(
+            settings,
+            FeedClock.Following(time ?? new FakeTimeProvider()),
+            loggerFactory ?? NullLoggerFactory.Instance,
+            handler =>
+            {
+                handler.UseProxy = false;
+                handler.SslOptions = new SslClientAuthenticationOptions
+                {
+                    CertificateChainPolicy = TestCertificates.CreateChainPolicy(),
+                };
+            },
+            maxBytes,
+            maxErrorBytes);
+    }
+
+    internal static RestTransport Transport(
+        FeedSettings settings,
+        FeedClock clock,
+        ILoggerFactory? loggerFactory = null,
+        int maxBytes = RestTransport.MaxBytes,
         int maxErrorBytes = RestTransport.MaxErrorBytes)
     {
         return new RestTransport(
             settings,
-            time ?? new FakeTimeProvider(),
+            clock,
+            loggerFactory ?? NullLoggerFactory.Instance,
             handler =>
             {
                 handler.UseProxy = false;
@@ -67,9 +97,33 @@ internal static class RestTestSupport
         HttpMessageHandler handler,
         TimeProvider? time = null,
         int maxBytes = RestTransport.MaxBytes,
+        int maxErrorBytes = RestTransport.MaxErrorBytes,
+        ILoggerFactory? loggerFactory = null)
+    {
+        return new RestTransport(
+            settings,
+            FeedClock.Following(time ?? new FakeTimeProvider()),
+            loggerFactory ?? NullLoggerFactory.Instance,
+            handler,
+            maxBytes,
+            maxErrorBytes);
+    }
+
+    internal static RestTransport TransportWith(
+        FeedSettings settings,
+        HttpMessageHandler handler,
+        FeedClock clock,
+        ILoggerFactory? loggerFactory = null,
+        int maxBytes = RestTransport.MaxBytes,
         int maxErrorBytes = RestTransport.MaxErrorBytes)
     {
-        return new RestTransport(settings, time ?? new FakeTimeProvider(), handler, maxBytes, maxErrorBytes);
+        return new RestTransport(
+            settings,
+            clock,
+            loggerFactory ?? NullLoggerFactory.Instance,
+            handler,
+            maxBytes,
+            maxErrorBytes);
     }
 
     /// <summary>The transport with the TLS settings production builds: the machine's trust store decides on the server.</summary>
@@ -79,7 +133,8 @@ internal static class RestTestSupport
     {
         return new RestTransport(
             settings,
-            time ?? new FakeTimeProvider(),
+            FeedClock.Following(time ?? new FakeTimeProvider()),
+            NullLoggerFactory.Instance,
             static handler => handler.UseProxy = false);
     }
 
@@ -240,9 +295,12 @@ internal sealed class SilentTimeProvider : TimeProvider
     }
 }
 
-/// <summary>A fake clock that counts the timers nobody has disposed.</summary>
+/// <summary>A fake clock that counts the timers nobody has disposed and signals when one is created.</summary>
 internal sealed class TimerCountingClock : FakeTimeProvider
 {
+    private readonly object _lock = new();
+    private readonly List<TimeSpan> _dueTimes = new();
+    private readonly List<(int Index, TaskCompletionSource<TimeSpan> Signal)> _waiters = new();
     private int _live;
 
     internal TimerCountingClock(DateTimeOffset start)
@@ -252,10 +310,39 @@ internal sealed class TimerCountingClock : FakeTimeProvider
 
     internal int LiveTimers => Volatile.Read(ref _live);
 
+    /// <summary>The due time of the timer with this 0-based index, once it has been created.</summary>
+    internal Task<TimeSpan> WaitForTimerAsync(int index)
+    {
+        lock (_lock)
+        {
+            if (_dueTimes.Count > index)
+                return Task.FromResult(_dueTimes[index]);
+            var signal = new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _waiters.Add((index, signal));
+            return signal.Task;
+        }
+    }
+
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
     {
         Interlocked.Increment(ref _live);
-        return new CountedTimer(this, base.CreateTimer(callback, state, dueTime, period));
+        // The timer has to run before a test hears of it, or the test moves the clock too early.
+        var timer = new CountedTimer(this, base.CreateTimer(callback, state, dueTime, period));
+        lock (_lock)
+        {
+            _dueTimes.Add(dueTime);
+            var count = _dueTimes.Count;
+            for (var i = _waiters.Count - 1; i >= 0; i--)
+            {
+                if (_waiters[i].Index < count)
+                {
+                    _waiters[i].Signal.TrySetResult(_dueTimes[_waiters[i].Index]);
+                    _waiters.RemoveAt(i);
+                }
+            }
+        }
+
+        return timer;
     }
 
     private sealed class CountedTimer : ITimer
@@ -567,6 +654,68 @@ internal sealed class RawRestServer : IAsyncDisposable
         }
     }
 }
+
+/// <summary>A logger factory that records each line with the thread that logged it.</summary>
+internal sealed class RecordingLoggerFactory : ILoggerFactory
+{
+    private readonly object _lock = new();
+    private readonly List<RecordedLine> _lines = new();
+
+    internal IReadOnlyList<RecordedLine> Lines
+    {
+        get
+        {
+            lock (_lock)
+                return _lines.ToArray();
+        }
+    }
+
+    public ILogger CreateLogger(string categoryName) => new RecordingLogger(this, categoryName);
+
+    public void AddProvider(ILoggerProvider provider) => throw new NotSupportedException();
+
+    public void Dispose()
+    {
+    }
+
+    private void Add(RecordedLine line)
+    {
+        lock (_lock)
+            _lines.Add(line);
+    }
+
+    private sealed class RecordingLogger : ILogger
+    {
+        private readonly RecordingLoggerFactory _factory;
+        private readonly string _category;
+
+        internal RecordingLogger(RecordingLoggerFactory factory, string category)
+        {
+            _factory = factory;
+            _category = category;
+        }
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull
+            => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+            => _factory.Add(new RecordedLine(
+                _category,
+                logLevel,
+                formatter(state, exception),
+                Environment.CurrentManagedThreadId));
+    }
+}
+
+internal sealed record RecordedLine(string Category, LogLevel Level, string Text, int ThreadId);
 
 /// <summary>A handler whose answer is given by the test.</summary>
 internal sealed class StubHandler : HttpMessageHandler
