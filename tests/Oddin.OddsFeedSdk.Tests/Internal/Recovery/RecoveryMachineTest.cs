@@ -5417,6 +5417,7 @@ public class RecoveryMachineTest
         split.Machine.ChannelLost(2);
         split.Machine.ChannelReopened(2);
 
+        Assert.NotEqual(second.RequestId, split.LastSnapshot(Harness.Live).RequestId);
         Assert.Equal(first.After, split.LastSnapshot(Harness.Live).After);
     }
 

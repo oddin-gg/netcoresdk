@@ -118,6 +118,8 @@ public class RecoveryStartFloorBreakerTest
                 next = h.LastSnapshot(Harness.Pre);
             }
 
+            // a request that never came must not be listed as the next one, on both sides alike
+            Assert.NotEqual(last.RequestId, next.RequestId);
             last = next;
             asked.Add(Describe(h, last));
         }
