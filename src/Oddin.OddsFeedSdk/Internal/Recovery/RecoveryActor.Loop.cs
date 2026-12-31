@@ -413,7 +413,18 @@ internal sealed partial class RecoveryActor
             _machine.OffsetSeen(producerId, alive.GeneratedAt, alive.Received);
         }
 
-        // later (recovery-4): tell the machine the slot's first and lowest alives before handing over the rest
+        AliveSlot.Seen? first = taken.First();
+        if (first != null)
+        {
+            _machine.ClockSeen(producerId, first.GeneratedAt, first.MarkAt, first.Received, first.EnableEpoch);
+        }
+
+        AliveSlot.Seen? lowest = taken.Lowest();
+        if (lowest != null && !lowest.Equals(first))
+        {
+            _machine.ClockSeen(producerId, lowest.GeneratedAt, lowest.MarkAt, lowest.Received, lowest.EnableEpoch);
+        }
+
         AliveSlot.Seen? held = taken.HeldUnsubscribed();
         if (held != null)
         {

@@ -637,4 +637,242 @@ public class RecoveryActorTest
         Assert.NotEqual(first.RequestId, again.RequestId);
         Assert.Equal(1, harness.Actor.Counters().Failed());
     }
+
+    // The client's start is 59 s ahead, and the first alive of a producer half a minute behind the SDK's
+    // clock: the first recovery starts at the producer's clock as that alive shows it at its receipt.
+    // Handled alone at once; joined in one slot with the second, ten seconds later, while the actor
+    // was busy with the slot's fact; or handled alone ten seconds after its receipt.
+    [Theory]
+    [InlineData("alone")]
+    [InlineData("joined")]
+    [InlineData("late")]
+    public async Task TheFirstRecoveryStartsAtTheProducersClockAsTheFirstAliveShowsItAtItsReceipt(string how)
+    {
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(clock: clock);
+        harness.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, harness.Now() + 59_000);
+        harness.Open(1, MessageInterest.AllMessages, true);
+        var taken = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim(false);
+        var cancellation = TestContext.Current.CancellationToken;
+        int holds = how == "alone" ? 0 : 1;
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.Alives && Interlocked.CompareExchange(ref holds, 0, 1) == 1)
+            {
+                taken.TrySetResult();
+                release.Wait(cancellation);
+            }
+        };
+        harness.StartUp();
+        long behind = 30_000;
+        Stamp first = harness.FeedClock.Stamp();
+        RecordedRequest? request = null;
+        try
+        {
+            harness.Actor.Alive(Harness.Pre, first.Wall - behind, first, true);
+            if (how == "alone")
+            {
+                request = await harness.Requests.NextAsync().OrHang("the first request");
+            }
+            else
+            {
+                // the actor has taken the slot's fact and holds it, the slot still open to join
+                await taken.Task.OrHang("the slot's fact taken");
+            }
+
+            clock.Advance(TimeSpan.FromSeconds(10));
+            if (how != "late")
+            {
+                Stamp second = harness.FeedClock.Stamp();
+                harness.Actor.Alive(Harness.Pre, second.Wall - behind, second, true);
+            }
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        RecordedRequest result = request ?? await harness.Requests.NextAsync().OrHang("the first request");
+        // the first recovery's start, the first alive handled as the case says
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(first.Wall - behind), result.After);
+    }
+
+    // The client's start 59 s ahead; three alives joined in one slot while the actor is busy with the slot's fact:
+    // the first on time, the second ten seconds later stamped half a minute behind, the third on time again. The
+    // slot's earliest showing of the producer's clock is its second alive's, which the machine is told of besides
+    // the first and the latest it is handed: the first recovery starts there.
+    [Fact]
+    public async Task TheFirstRecoveryStartsAtTheEarliestClockOfTheSlotWhenThatAliveIsInItsMiddle()
+    {
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(clock: clock);
+        harness.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, harness.Now() + 59_000);
+        harness.Open(1, MessageInterest.AllMessages, true);
+        var taken = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim(false);
+        var cancellation = TestContext.Current.CancellationToken;
+        int holds = 1;
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.Alives && Interlocked.CompareExchange(ref holds, 0, 1) == 1)
+            {
+                taken.TrySetResult();
+                release.Wait(cancellation);
+            }
+        };
+        harness.StartUp();
+        long behind = 30_000;
+        Stamp second;
+        try
+        {
+            Stamp first = harness.FeedClock.Stamp();
+            harness.Actor.Alive(Harness.Pre, first.Wall, first, true);
+            // the actor has taken the slot's fact and holds it, the slot still open to join
+            await taken.Task.OrHang("the slot's fact taken");
+            clock.Advance(TimeSpan.FromSeconds(10));
+            second = harness.FeedClock.Stamp();
+            harness.Actor.Alive(Harness.Pre, second.Wall - behind, second, true);
+            clock.Advance(TimeSpan.FromSeconds(10));
+            Stamp third = harness.FeedClock.Stamp();
+            harness.Actor.Alive(Harness.Pre, third.Wall, third, true);
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        RecordedRequest request = await harness.Requests.NextAsync().OrHang("the first request");
+        // the first recovery's start: the second alive's clock
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(second.Wall - behind), request.After);
+    }
+
+    [Fact]
+    public async Task TheActorPublishesTheResumePointAsTheFactsMoveIt()
+    {
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(clock: clock);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages, true);
+        long from = harness.Now() - (long)TimeSpan.FromHours(1).TotalMilliseconds;
+        harness.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, from);
+        ProducerView held = harness.Producers.GetProducer(Harness.Pre)!;
+        harness.StartUp();
+        await harness.BothUpAsync(session);
+        // past the client's start
+        Assert.NotNull(held.GetTimestampForRecovery());
+        Assert.True(held.GetTimestampForRecovery()!.Value.ToUnixTimeMilliseconds() > from);
+
+        long processed = harness.Now() + 100;
+        // a point is never published past the producer's now
+        clock.Advance(TimeSpan.FromMilliseconds(150));
+        session.Processed(Harness.Pre, processed, Stamp.Of(processed), 0);
+        await harness.Actor.Barrier().OrHang("the message handled");
+        // the message processed
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(processed), held.GetTimestampForRecovery());
+
+        // an alive on the SDK's alive channel ahead of the session moves nothing
+        long later = processed + 1_000;
+        harness.Actor.Alive(Harness.Pre, later, Stamp.Of(later), true);
+        await harness.Actor.Barrier().OrHang("the alive handled");
+        // the session's checkpoint, not the later alive
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(processed), held.GetTimestampForRecovery());
+    }
+
+    [Fact]
+    public async Task ATickThatFindsTheProducerSilentTakesThePointBackToItsLastSubscribedAlive()
+    {
+        // the actor's clock moves only when the test moves it, so nothing goes silent before then
+        var clock = new HarnessClock(false);
+        var settings = Harness.Settings() with { Tick = TimeSpan.FromMilliseconds(10) };
+        await using var harness = new ActorHarness(settings, clock: clock);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages, true);
+        harness.StartUp();
+        long lastSubscribed = harness.Now();
+        harness.Actor.Alive(Harness.Pre, lastSubscribed, Stamp.Of(lastSubscribed), true);
+        RecordedRequest first = await harness.Requests.NextAsync().OrHang("the first request");
+        session.SnapshotComplete(Harness.Pre, first.RequestId);
+        await harness.Told.WaitForCauseAsync(Harness.Pre, false).OrHang("producer pre up");
+        ProducerView held = harness.Producers.GetProducer(Harness.Pre)!;
+        clock.Advance(TimeSpan.FromSeconds(1));
+        long processed = harness.Now();
+        session.Processed(Harness.Pre, processed, Stamp.Of(processed), 0);
+        await harness.Actor.Barrier().OrHang("the message handled");
+        // the message processed
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(processed), held.GetTimestampForRecovery());
+
+        // nothing more is posted: only the actor's ticks see the producer silent
+        clock.Advance(Harness.Settings().MaxInactivity + TimeSpan.FromSeconds(1));
+        harness.Actor.Wake();
+        await harness.Actor.Barrier().OrHang("the silent tick handled");
+        // the producer's gap from its last subscribed alive
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(lastSubscribed), held.GetTimestampForRecovery());
+    }
+
+    [Fact]
+    public async Task ASessionClosedWhileTheFeedRunsNoLongerHoldsThePointBack()
+    {
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(clock: clock);
+        ISessionFacts ahead = harness.Open(1, MessageInterest.AllMessages, true);
+        ISessionFacts behind = harness.Open(2, MessageInterest.AllMessages, true);
+        await TwoSessionsApartAsync(harness, clock, ahead, behind);
+        ProducerView held = harness.Producers.GetProducer(Harness.Pre)!;
+        behind.Closed();
+        await harness.Actor.Barrier().OrHang("the session closed handled");
+        // the session ahead's checkpoint
+        Assert.Equal(_aheadAt, held.GetTimestampForRecovery());
+    }
+
+    [Fact]
+    public async Task AnAliveOfADisabledProducerHandsOverNoClockAndFailsNothingMore()
+    {
+        await using var harness = new ActorHarness();
+        harness.Open(1, MessageInterest.AllMessages, true);
+        harness.StartUp();
+        harness.Producers.SetProducerState(Harness.Pre, false);
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+        await harness.Actor.Barrier().OrHang("the alive handled");
+
+        Assert.DoesNotContain(harness.Log.Exceptions, exception => exception is NullReferenceException);
+        Assert.Equal(0, harness.Actor.Counters().Requested());
+    }
+
+    private DateTimeOffset _aheadAt = DateTimeOffset.UnixEpoch;
+
+    /// <summary>
+    /// Both producers up on two sessions, then a message of the prematch producer processed on each,
+    /// the second's a tenth of a second older, neither in the producer's future: what the point is
+    /// now, the second's.
+    /// </summary>
+    private async Task<DateTimeOffset> TwoSessionsApartAsync(
+        ActorHarness harness, HarnessClock clock, ISessionFacts first, ISessionFacts second)
+    {
+        harness.StartUp();
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+        harness.Actor.Alive(Harness.Live, now, Stamp.Of(now), true);
+        RecordedRequest one = await harness.Requests.NextAsync().OrHang("a request");
+        RecordedRequest two = await harness.Requests.NextAsync().OrHang("a request");
+        foreach (RecordedRequest request in new[] { one, two })
+        {
+            first.SnapshotComplete(request.ProducerId, request.RequestId);
+            second.SnapshotComplete(request.ProducerId, request.RequestId);
+        }
+
+        await harness.Told.WaitForCauseAsync(Harness.Pre, false).OrHang("producer pre up");
+        await harness.Told.WaitForCauseAsync(Harness.Live, false).OrHang("producer live up");
+        long ahead = now + 200;
+        long behind = ahead - 100;
+        // a point is never published past the producer's now
+        clock.Advance(TimeSpan.FromMilliseconds(250));
+        first.Processed(Harness.Pre, ahead, Stamp.Of(ahead), 0);
+        second.Processed(Harness.Pre, behind, Stamp.Of(behind), 0);
+        _aheadAt = DateTimeOffset.FromUnixTimeMilliseconds(ahead);
+        DateTimeOffset behindAt = DateTimeOffset.FromUnixTimeMilliseconds(behind);
+        await harness.Actor.Barrier().OrHang("the messages handled");
+        // the session behind's checkpoint
+        Assert.Equal(behindAt, harness.Producers.GetProducer(Harness.Pre)!.GetTimestampForRecovery());
+        return behindAt;
+    }
 }

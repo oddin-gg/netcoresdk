@@ -2787,7 +2787,7 @@ public class RecoveryMachineTest
     }
 
     [Fact]
-    public void TheClientsRecoveryStartIsWhereTheFirstRequestAsksFrom()
+    public void TheClientsRecoveryPointSeedsTheFirstRecovery()
     {
         long from = feed.Now() - (long)TimeSpan.FromHours(1).TotalMilliseconds;
         feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, from);
@@ -2800,7 +2800,7 @@ public class RecoveryMachineTest
     }
 
     [Fact]
-    public void TheFirstRecoveryStartsFromTheClientsStartNotTheProducersResumePoint()
+    public void TheFirstRecoveryStartsFromWhatTheClientSetNotWhatTheProducerReports()
     {
         long from = feed.Now() - (long)TimeSpan.FromHours(1).TotalMilliseconds;
         feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, from);
@@ -2814,22 +2814,37 @@ public class RecoveryMachineTest
     }
 
     [Fact]
-    public void TheFirstAliveCapsTheStartAtTheProducersClockAndCountsTheIntervalBackFromIt()
+    public void TheFirstAliveCountsTheInitialIntervalBackFromTheProducersClock()
     {
-        var feed = new Harness(Harness.WithInitialSnapshotInterval(TimeSpan.FromSeconds(30)));
-        feed.Open(1, MessageInterest.AllMessages);
-        feed.Start();
-        feed.Clock.Advance(TimeSpan.FromSeconds(1));
-        long producerNow = feed.Now() - (long)TimeSpan.FromHours(1).TotalMilliseconds;
-        feed.Machine.Alive(Harness.Pre, producerNow, feed.FeedClock.Stamp(), true);
-        long want = producerNow - 30_000;
+        foreach (bool openedBeforeStart in new[] { true, false })
+        {
+            var feed = new Harness(Harness.WithInitialSnapshotInterval(TimeSpan.FromSeconds(30)));
+            if (openedBeforeStart)
+            {
+                feed.Open(1, MessageInterest.AllMessages);
+            }
 
-        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(want), feed.LastSnapshot(Harness.Pre).After);
-        Assert.Equal(want, feed.Machine.Checkpoint(1, Harness.Pre));
+            feed.Start();
+            if (!openedBeforeStart)
+            {
+                feed.Open(1, MessageInterest.AllMessages);
+            }
+
+            feed.Clock.Advance(TimeSpan.FromSeconds(1));
+            feed.Machine.Alive(
+                Harness.Pre,
+                feed.Now() - (long)TimeSpan.FromHours(1).TotalMilliseconds,
+                feed.FeedClock.Stamp(),
+                true);
+            long want = feed.Now() - (long)TimeSpan.FromHours(1).TotalMilliseconds - 30_000;
+            // the first recovery, and the session's start
+            Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(want), feed.LastSnapshot(Harness.Pre).After);
+            Assert.Equal(want, feed.Machine.Checkpoint(1, Harness.Pre));
+        }
     }
 
     [Fact]
-    public void TheFirstAliveCapsTheClientsStartAtTheProducersClock()
+    public void AClientsStartIsCappedAtTheProducersClockWithoutTheInitialInterval()
     {
         var feed = new Harness(Harness.WithInitialSnapshotInterval(TimeSpan.FromSeconds(30)));
         feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, feed.Now());
@@ -4002,7 +4017,1023 @@ public class RecoveryMachineTest
         Assert.Equal(1, feed.Counters.TimedOut());
     }
 
+    // ---- the producer's clock at its first alive
+
+    // The actor tells the machine the earliest alive of every slot, not only of the first: once an alive of the
+    // producer was handled, what one more shows of the producer's clock lowers no checkpoint.
+    [Fact]
+    public void AnEarlierAliveOfASlotToldAfterTheFirstAliveLowersNoCheckpoint()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.Clock.Advance(TimeSpan.FromSeconds(5));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        long taken = feed.Now();
+        Assert.Equal(taken, feed.Machine.Checkpoint(1, Harness.Pre));
+
+        long earlier = taken - 10_000;
+        feed.Machine.ClockSeen(
+            Harness.Pre, earlier, earlier, feed.FeedClock.Stamp(), feed.Producers.EnableEpoch(Harness.Pre));
+
+        Assert.Equal(taken, feed.Machine.Checkpoint(1, Harness.Pre));
+    }
+
+    [Fact]
+    public void ClockSeenOfAProducerTheListDoesNotHaveIsCounted()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+
+        feed.Machine.ClockSeen(9, feed.Now(), feed.Now(), feed.FeedClock.Stamp(), 0);
+
+        Assert.Equal(1, feed.Counters.UnknownProducers());
+    }
+
+    [Fact]
+    public void ClockSeenOfAnAliveWithoutAPositiveStampCapsNothing()
+    {
+        long from = feed.Now() + 59_000;
+        feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, from);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        long now = feed.Now();
+
+        feed.Machine.ClockSeen(
+            Harness.Pre, 0, now - 30_000, feed.FeedClock.Stamp(), feed.Producers.EnableEpoch(Harness.Pre));
+
+        Assert.Equal(from, feed.Machine.Checkpoint(1, Harness.Pre));
+    }
+
+    [Fact]
+    public void ClockSeenCapsAStartAtTheSdksClockAtItsReceipt()
+    {
+        feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, feed.Now() + 59_000);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        Stamp received = feed.FeedClock.Stamp();
+
+        feed.Machine.ClockSeen(
+            Harness.Pre,
+            received.Wall + 10_000,
+            received.Wall + 10_000,
+            received,
+            feed.Producers.EnableEpoch(Harness.Pre));
+
+        Assert.Equal(received.Wall, feed.Machine.Checkpoint(1, Harness.Pre));
+    }
+
+    [Fact]
+    public void ClockSeenKeepsTheEarliestReceiptAsTheFirstClock()
+    {
+        feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, feed.Now() + 59_000);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        long t0 = feed.Now();
+        long epoch = feed.Producers.EnableEpoch(Harness.Pre);
+        feed.Machine.ClockSeen(Harness.Pre, t0, t0, Stamp.Of(t0), epoch);
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        long second = feed.Now();
+        feed.Machine.ClockSeen(Harness.Pre, second - 30_000, second - 30_000, Stamp.Of(second), epoch);
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        long third = feed.Now();
+
+        feed.Machine.Alive(Harness.Pre, third - 30_000, third - 30_000, Stamp.Of(third), true);
+
+        Assert.Equal(t0 - 30_000, feed.Machine.Checkpoint(1, Harness.Pre));
+    }
+
+    [Fact]
+    public void ClockSeenKeepsTheEarliestReceiptWhenToldOutOfOrder()
+    {
+        feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, feed.Now() + 59_000);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        long t0 = feed.Now();
+        long epoch = feed.Producers.EnableEpoch(Harness.Pre);
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        long later = feed.Now();
+        feed.Machine.ClockSeen(Harness.Pre, later - 30_000, later - 30_000, Stamp.Of(later), epoch);
+        feed.Machine.ClockSeen(Harness.Pre, t0, t0, Stamp.Of(t0), epoch);
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        long third = feed.Now();
+
+        feed.Machine.Alive(Harness.Pre, third - 30_000, third - 30_000, Stamp.Of(third), true);
+
+        Assert.Equal(t0 - 30_000, feed.Machine.Checkpoint(1, Harness.Pre));
+    }
+
+    [Fact]
+    public void ClockSeenKeepsTheFirstOfTwoAlivesReceivedAtTheSameMoment()
+    {
+        feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, feed.Now() + 59_000);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        long t0 = feed.Now();
+        long epoch = feed.Producers.EnableEpoch(Harness.Pre);
+        feed.Machine.ClockSeen(Harness.Pre, t0, t0, new Stamp(t0, t0), epoch);
+        feed.Machine.ClockSeen(Harness.Pre, t0 + 500, t0 + 500, new Stamp(t0 + 500, t0), epoch);
+        long third = t0 + 20_000;
+
+        feed.Machine.Alive(Harness.Pre, third - 30_000, third - 30_000, Stamp.Of(third), true);
+
+        Assert.Equal(t0 - 30_000, feed.Machine.Checkpoint(1, Harness.Pre));
+    }
+
+    [Fact]
+    public void ClockSeenKeepsTheEarliestPointWhenTheEarlierReceiptIsToldLast()
+    {
+        feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, feed.Now() + 59_000);
+        feed.Start();
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        long t0 = feed.Now();
+        long epoch = feed.Producers.EnableEpoch(Harness.Pre);
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        long later = feed.Now();
+        feed.Machine.ClockSeen(Harness.Pre, later - 30_000, later - 30_000, Stamp.Of(later), epoch);
+        feed.Machine.ClockSeen(Harness.Pre, t0, t0, Stamp.Of(t0), epoch);
+        feed.Open(1, MessageInterest.AllMessages);
+
+        feed.Machine.Alive(Harness.Pre, later, Stamp.Of(later), false);
+
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(t0 - 20_000),
+            feed.LastSnapshot(Harness.Pre).After);
+    }
+
+    [Fact]
+    public void ClockSeenKeepsTheEarliestPointWhenALaterAliveShowsALaterOne()
+    {
+        feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, feed.Now() + 59_000);
+        feed.Start();
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        long t0 = feed.Now();
+        long epoch = feed.Producers.EnableEpoch(Harness.Pre);
+        feed.Machine.ClockSeen(Harness.Pre, t0 - 30_000, t0 - 30_000, Stamp.Of(t0), epoch);
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        long later = feed.Now();
+        feed.Machine.ClockSeen(Harness.Pre, later, later, Stamp.Of(later), epoch);
+        feed.Open(1, MessageInterest.AllMessages);
+
+        feed.Machine.Alive(Harness.Pre, later, Stamp.Of(later), false);
+
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(t0 - 30_000),
+            feed.LastSnapshot(Harness.Pre).After);
+    }
+
+    [Fact]
+    public void ClockSeenLowersTheFirstPointFromALaterReceipt()
+    {
+        feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, feed.Now() + 59_000);
+        feed.Start();
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        long t0 = feed.Now();
+        long epoch = feed.Producers.EnableEpoch(Harness.Pre);
+        feed.Machine.ClockSeen(Harness.Pre, t0, t0, Stamp.Of(t0), epoch);
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        long later = feed.Now();
+        feed.Machine.ClockSeen(Harness.Pre, later - 30_000, later - 30_000, Stamp.Of(later), epoch);
+        feed.Open(1, MessageInterest.AllMessages);
+
+        feed.Machine.Alive(Harness.Pre, later, Stamp.Of(later), false);
+
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(t0 - 20_000),
+            feed.LastSnapshot(Harness.Pre).After);
+    }
+
+    [Fact]
+    public void AClientsRecoveryPointInTheFutureAsksFromNow()
+    {
+        long from = feed.Now() + (long)TimeSpan.FromHours(1).TotalMilliseconds;
+        feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, from);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(feed.Now()), feed.LastSnapshot(Harness.Pre).After);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(feed.Now()), feed.TimestampForRecovery(Harness.Pre));
+    }
+
+    [Fact]
+    public void AColdStartWithAnInitialSnapshotIntervalAsksThatFarBack()
+    {
+        var feed = new Harness(Harness.Settings() with { InitialSnapshotInterval = TimeSpan.FromMinutes(30) });
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Clock.Advance(TimeSpan.FromSeconds(3));
+        feed.Alive(Harness.Pre);
+        long boundary = feed.Now() - 3_000 - (long)TimeSpan.FromMinutes(30).TotalMilliseconds;
+        // from when the feed opened
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(boundary), feed.LastSnapshot(Harness.Pre).After);
+
+        // asked for again a minute later: the boundary stays where it was
+        feed.Refuse(feed.LastSnapshot(Harness.Pre));
+        feed.RunWithAlives(TimeSpan.FromMinutes(1));
+        Assert.Equal(2, feed.Snapshots(Harness.Pre).Count);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(boundary), feed.LastSnapshot(Harness.Pre).After);
+    }
+
+    [Fact]
+    public void AColdStartWithAnInitialSnapshotIntervalResumesFromThatInterval()
+    {
+        var feed = new Harness(Harness.WithInitialSnapshotInterval(TimeSpan.FromMinutes(30)));
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        long boundary = feed.Now() - (long)TimeSpan.FromMinutes(30).TotalMilliseconds;
+        feed.Clock.Advance(TimeSpan.FromMinutes(5));
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(boundary), feed.TimestampForRecovery(Harness.Pre));
+    }
+
+    [Fact]
+    public void AGapOlderThanTheCheckpointHoldsTheResumePointUntilItsRecoveryCompletes()
+    {
+        var feed = Harness.UpWith(MessageInterest.AllMessages);
+        feed.Clock.Advance(TimeSpan.FromMinutes(1));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        long lost = feed.Now();
+        feed.Machine.ConnectionDown();
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(lost), feed.TimestampForRecovery(Harness.Pre));
+
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        feed.Machine.ConnectionUp();
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        Assert.Equal(feed.Now(), feed.Machine.Checkpoint(1, Harness.Pre));
+        // the gap's start, older than the checkpoint
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(lost), feed.TimestampForRecovery(Harness.Pre));
+
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        feed.Alive(Harness.Pre);
+        var recovery = feed.LastSnapshot(Harness.Pre);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(lost), recovery.After);
+        long requestedAt = feed.Now();
+        // while the recovery is in flight
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(lost), feed.TimestampForRecovery(Harness.Pre));
+        feed.Complete(recovery, 1);
+        // the recovery's request, past the checkpoint
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(requestedAt), feed.TimestampForRecovery(Harness.Pre));
+    }
+
+    [Fact]
+    public void ALaterAliveAfterARefusedFirstRecoveryStillTakesTheStartBackToTheProducersClockAtTheFirstAlive()
+    {
+        long behind = 30_000;
+        feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, feed.Now() + 59_000);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        long first = feed.Now();
+        feed.Machine.Alive(Harness.Pre, first + 20_000, first, feed.FeedClock.Stamp(), true);
+        var refused = feed.LastSnapshot(Harness.Pre);
+        // the first recovery's start
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(first), refused.After);
+        feed.Refuse(refused);
+
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        feed.Machine.Alive(Harness.Pre, feed.Now() - behind, feed.FeedClock.Stamp(), true);
+        // the session's start
+        Assert.Equal(first - behind, feed.Machine.Checkpoint(1, Harness.Pre));
+        var again = feed.LastSnapshot(Harness.Pre);
+        // asked for again
+        Assert.NotEqual(refused.RequestId, again.RequestId);
+        // the start of the recovery asked for again
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(first - behind), again.After);
+    }
+
+    [Fact]
+    public void ALaterAliveBeforeTheFirstRecoveryTakesTheStartBackToTheProducersClockAtTheFirstAlive()
+    {
+        long behind = 30_000;
+        feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, feed.Now() + 59_000);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Machine.ChannelLost(1);
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        long first = feed.Now();
+        feed.Machine.Alive(Harness.Pre, first + 20_000, first, feed.FeedClock.Stamp(), true);
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        feed.Machine.Alive(Harness.Pre, feed.Now() - behind, feed.FeedClock.Stamp(), true);
+        // recoveries while the queue is not bound
+        Assert.Empty(feed.Snapshots(Harness.Pre));
+        // the session's start
+        Assert.Equal(first - behind, feed.Machine.Checkpoint(1, Harness.Pre));
+        for (int i = 0; i < 6; i++)
+        {
+            feed.Clock.Advance(TimeSpan.FromSeconds(10));
+            feed.Machine.Alive(Harness.Pre, feed.Now() - behind, feed.FeedClock.Stamp(), true);
+        }
+
+        // the resume point a minute on
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(first - behind), feed.TimestampForRecovery(Harness.Pre));
+
+        feed.Machine.ChannelReopened(1);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(first - behind), feed.LastSnapshot(Harness.Pre).After);
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        feed.Machine.Alive(Harness.Pre, feed.Now() - 2 * behind, feed.FeedClock.Stamp(), true);
+        // the session's start once the recovery was asked for
+        Assert.Equal(first - behind, feed.Machine.Checkpoint(1, Harness.Pre));
+
+        feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+        long completed = feed.Machine.Checkpoint(1, Harness.Pre);
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        feed.Machine.Alive(Harness.Pre, feed.Now() - 3 * behind, feed.FeedClock.Stamp(), true);
+        // the session's checkpoint once the recovery completed
+        Assert.Equal(completed, feed.Machine.Checkpoint(1, Harness.Pre));
+    }
+
+    [Fact]
+    public void ALaterAliveDoesNotMoveTheResumePointPastWhatTheSessionProcessed()
+    {
+        var feed = Harness.UpWith(MessageInterest.AllMessages);
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        long checkpoint = feed.Now();
+        // the alive channel is ahead of the session, whose queue still holds what came since
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        feed.Alive(Harness.Pre);
+        Assert.Equal(checkpoint, feed.Machine.Checkpoint(1, Harness.Pre));
+        // the session's checkpoint, not the later alive
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(checkpoint), feed.TimestampForRecovery(Harness.Pre));
+    }
+
+    [Fact]
+    public void ALossToldBeforeAColdStartLeavesTheFirstRecoveryAtTheIntervalBeforeTheStart()
+    {
+        foreach (string loss in new[] { "connection", "channel" })
+        {
+            var feed = new Harness(Harness.WithInitialSnapshotInterval(TimeSpan.FromMinutes(30)));
+            feed.Open(1, MessageInterest.AllMessages);
+            Lose(feed, loss);
+            feed.Clock.Advance(TimeSpan.FromMinutes(1));
+            feed.Start();
+            long boundary = feed.Now() - (long)TimeSpan.FromMinutes(30).TotalMilliseconds;
+            feed.Alive(Harness.Pre);
+            // the loss lost a minute before start
+            Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(boundary), feed.LastSnapshot(Harness.Pre).After);
+        }
+    }
+
+    [Fact]
+    public void ALossToldBeforeStartLeavesTheFirstRecoveryAtTheClientsRecoveryPoint()
+    {
+        foreach (RecoverySettings settings in new[]
+                 {
+                     Harness.Settings(),
+                     Harness.WithInitialSnapshotInterval(TimeSpan.FromMinutes(30))
+                 })
+        {
+            foreach (string loss in new[] { "connection", "channel" })
+            {
+                var feed = new Harness(settings);
+                // more recent than the interval, so neither a full snapshot nor the interval hides it
+                long from = feed.Now() - (long)TimeSpan.FromMinutes(10).TotalMilliseconds;
+                feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, from);
+                feed.Open(1, MessageInterest.AllMessages);
+                Lose(feed, loss);
+                feed.Clock.Advance(TimeSpan.FromSeconds(3));
+                feed.Start();
+                feed.Alive(Harness.Pre);
+                // the loss lost before start, with an initial interval of settings.InitialSnapshotInterval
+                Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(from), feed.LastSnapshot(Harness.Pre).After);
+                Assert.Equal(from, feed.Machine.Checkpoint(1, Harness.Pre));
+            }
+        }
+    }
+
+    [Fact]
+    public void ALostConnectionRecoversFromTheOldestCheckpointOfTheSessionsThatReceiveTheProducer()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Open(2, MessageInterest.PrematchMessagesOnly);
+        feed.Open(3, MessageInterest.LiveMessagesOnly);
+        feed.Start();
+        feed.BothUp(1, 2, 3);
+        feed.Clock.Advance(TimeSpan.FromMinutes(1));
+        long t = feed.Now();
+        feed.Machine.Processed(1, Harness.Pre, t - 10_000, Stamp.Of(t), 0);
+        feed.Machine.Processed(2, Harness.Pre, t - 40_000, Stamp.Of(t), 0);
+        feed.Machine.Processed(1, Harness.Live, t - 5_000, Stamp.Of(t), 0);
+        feed.Machine.Processed(3, Harness.Live, t - 2_000, Stamp.Of(t), 0);
+
+        feed.Machine.ConnectionDown();
+        Assert.Equal(StatusCause.ConnectionLost, feed.LastStatus(Harness.Pre)!.Cause);
+        Assert.Equal(ProducerStatusReason.DownOther, feed.LastStatus(Harness.Pre)!.Reason());
+        Assert.True(feed.Producers.IsProducerDown(Harness.Live));
+        feed.Alive(Harness.Pre);
+        // while the connection is down
+        Assert.Single(feed.Snapshots(Harness.Pre));
+
+        feed.Machine.ConnectionUp();
+        feed.Alive(Harness.Pre);
+        feed.Alive(Harness.Live);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(t - 40_000), feed.LastSnapshot(Harness.Pre).After);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(t - 5_000), feed.LastSnapshot(Harness.Live).After);
+    }
+
+    [Fact]
+    public void AMessageFromTheProducersFutureMovesNeitherTheResumePointNorTheRecoveryPastItsNow()
+    {
+        foreach (long offset in new long[] { 0, 600_000, -600_000 })
+        {
+            var feed = Harness.UpWith(MessageInterest.AllMessages);
+            feed.Clock.Advance(TimeSpan.FromSeconds(5));
+            // the producer's clock behind the SDK's by the offset, or ahead of it, as its alive says
+            feed.Machine.Alive(Harness.Pre, feed.Now() - offset, Stamp.Of(feed.Now()), true);
+            long producerNow = feed.Now() - offset;
+            // one message stamped an hour ahead: a component's fast clock, or a bad value
+            long ahead = producerNow + 3_600_000;
+            long takenAt = feed.Now();
+            feed.Machine.Processed(1, Harness.Pre, ahead, Stamp.Of(takenAt), 0);
+            // the checkpoint keeps it, no later than the SDK's clock
+            Assert.Equal(takenAt, feed.Machine.Checkpoint(1, Harness.Pre));
+            // the resume point, with an offset of offset ms
+            Assert.Equal(
+                DateTimeOffset.FromUnixTimeMilliseconds(Math.Min(producerNow, feed.Now())),
+                feed.TimestampForRecovery(Harness.Pre));
+
+            feed.Machine.ConnectionDown();
+            feed.Clock.Advance(TimeSpan.FromSeconds(10));
+            feed.Machine.ConnectionUp();
+            feed.Machine.Alive(Harness.Pre, feed.Now() - offset, Stamp.Of(feed.Now()), true);
+            // from the checkpoint the SDK's clock held, or the producer's now if that is earlier
+            long from = Math.Min(takenAt, Math.Min(feed.Now() - offset, feed.Now()));
+            // the recovery, with an offset of offset ms
+            Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(from), feed.LastSnapshot(Harness.Pre).After);
+            Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(from), feed.TimestampForRecovery(Harness.Pre));
+        }
+    }
+
+    [Fact]
+    public void AProducerGapAfterTheLastSessionClosedWhileTheFeedRunsChangesNothing()
+    {
+        var feed = Harness.UpWith(MessageInterest.AllMessages);
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        var processed = DateTimeOffset.FromUnixTimeMilliseconds(feed.Now());
+        Assert.Equal(processed, feed.TimestampForRecovery(Harness.Pre));
+        feed.Close(1);
+        feed.Unsubscribed(Harness.Pre);
+        // no session receives it: it keeps what it had
+        Assert.Equal(processed, feed.TimestampForRecovery(Harness.Pre));
+    }
+
+    [Fact]
+    public void AProducerNoSessionReceivesReportsTheClientsStartAndOneWhoseSessionClosedItsLastPoint()
+    {
+        long from = feed.Now() - (long)TimeSpan.FromHours(1).TotalMilliseconds;
+        feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, from);
+        feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Live, from);
+        feed.Open(1, MessageInterest.LiveMessagesOnly);
+        feed.Open(new SessionInfo(2, MessageInterest.SystemAliveOnlyMessages, true));
+        feed.Start();
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        // no session receives it
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(from), feed.TimestampForRecovery(Harness.Pre));
+
+        // the session's last alive is its checkpoint once the recovery has closed its gap
+        long checkpoint = feed.Now();
+        feed.Complete(feed.LastSnapshot(Harness.Live), 1);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(checkpoint), feed.TimestampForRecovery(Harness.Live));
+        feed.Close(1);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        // its only session closed
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(checkpoint), feed.TimestampForRecovery(Harness.Live));
+    }
+
+    [Fact]
+    public void AProducerThatStopsSendingHoldsTheResumePointAtItsLastSubscribedAlive()
+    {
+        var feed = Harness.UpWith(MessageInterest.AllMessages);
+        long lastSubscribed = feed.Now();
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(feed.Now()), feed.TimestampForRecovery(Harness.Pre));
+        feed.Unsubscribed(Harness.Pre);
+        // the producer's gap, older than the session's checkpoint
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(lastSubscribed), feed.TimestampForRecovery(Harness.Pre));
+    }
+
+    [Fact]
+    public void AProducersClockAheadOfTheSdksThatStepsBackLeavesNothingUncovered()
+    {
+        long lead = (long)TimeSpan.FromHours(1).TotalMilliseconds;
+        var feed = Harness.UpWith(MessageInterest.AllMessages);
+        for (int i = 0; i < 3; i++)
+        {
+            feed.Clock.Advance(TimeSpan.FromSeconds(10));
+            long ahead = feed.Now() + lead;
+            feed.Machine.Alive(Harness.Pre, ahead, ahead, Stamp.Of(feed.Now()), true);
+            feed.Machine.Processed(1, Harness.Pre, ahead, ahead, Stamp.Of(feed.Now()), 0);
+            feed.Machine.SessionAlive(1, Harness.Pre, ahead, ahead, Stamp.Of(feed.Now()), true);
+        }
+
+        // a mark no later than the SDK's clock
+        Assert.Equal(feed.Now(), feed.Machine.Checkpoint(1, Harness.Pre));
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(feed.Now()), feed.TimestampForRecovery(Harness.Pre));
+        feed.Machine.ConnectionDown();
+        feed.Clock.Advance(TimeSpan.FromSeconds(2));
+        feed.Machine.ConnectionUp();
+        var first = feed.LastSnapshot(Harness.Pre);
+        long requestedAt = feed.Now();
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(requestedAt - 2_000), first.After);
+        feed.Complete(first, 1);
+        // the session has handled something it took since, which moves no checkpoint: nothing it took before the
+        // snapshot complete is still on its way to the machine, so a loss starts where the completion moved it
+        // a millisecond after the completion: a take in its millisecond counts as one before it
+        feed.Clock.Advance(TimeSpan.FromMilliseconds(1));
+        long stamp = feed.Now() + lead;
+        feed.Machine.SessionAlive(1, Harness.Pre, stamp, stamp, Stamp.Of(feed.Now()), false);
+        // the request's time, no later than the SDK's clock
+        Assert.Equal(requestedAt, feed.Machine.Checkpoint(1, Harness.Pre));
+
+        // the producer's clock steps back to the SDK's
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        long steppedAt = feed.Now();
+        feed.Alive(Harness.Pre);
+        feed.Clock.Advance(TimeSpan.FromSeconds(5));
+        int before = feed.Snapshots(Harness.Pre).Count;
+        feed.Machine.ConnectionDown();
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        feed.Machine.ConnectionUp();
+        // a recovery after the loss
+        Assert.Equal(before + 1, feed.Snapshots(Harness.Pre).Count);
+        var second = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(first.RequestId, second.RequestId);
+        // the recovery after the loss, the clock stepped back at steppedAt
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(requestedAt), second.After);
+        Assert.True(second.After <= DateTimeOffset.FromUnixTimeMilliseconds(steppedAt));
+    }
+
+    [Fact]
+    public void ARecoveryAskedForAgainStartsFromTheSamePoint()
+    {
+        long from = feed.Now() - (long)TimeSpan.FromHours(1).TotalMilliseconds;
+        feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, from);
+        feed.Open(1, MessageInterest.PrematchMessagesOnly);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        var first = feed.LastSnapshot(Harness.Pre);
+        feed.Accept(first);
+        // live messages and alives go on while the snapshot comes, and some of it arrives
+        long t = feed.Now();
+        feed.Machine.Processed(1, Harness.Pre, t - 1_000, Stamp.Of(t), first.RequestId);
+        feed.Machine.Processed(1, Harness.Pre, t, Stamp.Of(t), 0);
+        feed.SessionAlive(1, Harness.Pre);
+        Assert.Equal(t, feed.Machine.Checkpoint(1, Harness.Pre));
+
+        // the rest never comes: past the deadline for its snapshot complete it is asked for again
+        feed.RunWithAlives(TimeSpan.FromMinutes(5).Add(TimeSpan.FromSeconds(6)));
+        var again = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(first.RequestId, again.RequestId);
+        Assert.Equal(1, feed.Counters.TimedOut());
+        Assert.Equal(first.After, again.After);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(from), again.After);
+    }
+
+    [Fact]
+    public void ASessionOpenedAfterStartThatProcessedNothingKeepsItsInitialBoundaryForALaterLoss()
+    {
+        var feed = new Harness(Harness.Settings() with { InitialSnapshotInterval = TimeSpan.FromMinutes(30) });
+        feed.Start();
+        feed.Clock.Advance(TimeSpan.FromMinutes(5));
+        // opened after start, before any alive, and taking no snapshot completes
+        feed.Open(new SessionInfo(2, MessageInterest.LowPriorityMessages, false));
+        long boundary = feed.Now() - (long)TimeSpan.FromMinutes(30).TotalMilliseconds;
+        feed.Alive(Harness.Pre);
+        feed.Accept(feed.LastSnapshot(Harness.Pre));
+        Assert.False(feed.Producers.IsProducerDown(Harness.Pre));
+        feed.Clock.Advance(TimeSpan.FromHours(1));
+        feed.Machine.ChannelLost(2);
+        feed.Machine.ChannelReopened(2);
+        feed.Alive(Harness.Pre);
+        Assert.Equal(2, feed.Snapshots(Harness.Pre).Count);
+        // from where it started when it opened, not 30 minutes before the loss
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(boundary), feed.LastSnapshot(Harness.Pre).After);
+    }
+
+    [Fact]
+    public void ASessionOpenedLaterStartsNoLaterThanTheSdksClock()
+    {
+        long lead = (long)TimeSpan.FromHours(1).TotalMilliseconds;
+        var feed = Harness.UpWith(MessageInterest.AllMessages);
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        long ahead = feed.Now() + lead;
+        feed.Machine.Alive(Harness.Pre, ahead, ahead, Stamp.Of(feed.Now()), true);
+        feed.Machine.Processed(1, Harness.Pre, ahead, ahead, Stamp.Of(feed.Now()), 0);
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        feed.Open(2, MessageInterest.AllMessages);
+        Assert.True(feed.Machine.Checkpoint(2, Harness.Pre) <= feed.Now());
+        Assert.True(feed.TimestampForRecovery(Harness.Pre) <= DateTimeOffset.FromUnixTimeMilliseconds(feed.Now()));
+    }
+
+    [Fact]
+    public void ASessionOpenedLaterTakesAStartInTheProducersFutureCappedAtItsNow()
+    {
+        feed.Producers.SetProducerRecoveryFromTimestamp(
+            Harness.Pre, feed.Now() + (long)TimeSpan.FromHours(1).TotalMilliseconds);
+        feed.Start();
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        long producerNow = feed.Now() - (long)TimeSpan.FromHours(1).TotalMilliseconds;
+        feed.Machine.Alive(Harness.Pre, producerNow, Stamp.Of(feed.Now()), false);
+        feed.Open(1, MessageInterest.AllMessages);
+        // the session's checkpoint, the producer's clock an hour behind
+        Assert.Equal(producerNow, feed.Machine.Checkpoint(1, Harness.Pre));
+    }
+
+    [Fact]
+    public void ASessionThatProcessedNothingKeepsItsInitialBoundaryForALaterLoss()
+    {
+        var feed = new Harness(Harness.Settings() with { InitialSnapshotInterval = TimeSpan.FromMinutes(30) });
+        feed.Open(1, MessageInterest.HighPriorityMessages);
+        // the low-priority session takes no snapshot completes, so nothing moves its checkpoint
+        feed.Open(new SessionInfo(2, MessageInterest.LowPriorityMessages, false));
+        feed.Start();
+        long boundary = feed.Now() - (long)TimeSpan.FromMinutes(30).TotalMilliseconds;
+        feed.Alive(Harness.Pre);
+        feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+        feed.Clock.Advance(TimeSpan.FromHours(1));
+        feed.Machine.ChannelLost(2);
+        feed.Machine.ChannelReopened(2);
+        feed.Alive(Harness.Pre);
+        Assert.Equal(2, feed.Snapshots(Harness.Pre).Count);
+        // from where its first recovery started, not 30 minutes before the loss
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(boundary), feed.LastSnapshot(Harness.Pre).After);
+    }
+
+    [Fact]
+    public void AStartCappedAtTheProducersNowIsNoClamp()
+    {
+        // the client's start is an hour ahead of the producer's clock: the recovery asks from its now
+        feed.Producers.SetProducerRecoveryFromTimestamp(
+            Harness.Pre, feed.Now() + (long)TimeSpan.FromHours(1).TotalMilliseconds);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        // capped at the producer's now
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(feed.Now()), feed.LastSnapshot(Harness.Pre).After);
+        Assert.DoesNotContain(
+            feed.Log.Lines,
+            line => line.Contains("stateful recovery window", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AStartInTheProducersFutureIsCappedInTheGapItOpensWhileNothingCanBeAskedFor()
+    {
+        feed.Producers.SetProducerRecoveryFromTimestamp(
+            Harness.Pre, feed.Now() + (long)TimeSpan.FromHours(1).TotalMilliseconds);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Machine.ChannelLost(1);
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        long firstAlive = feed.Now();
+        feed.Alive(Harness.Pre);
+        // nothing asked while the channel is away
+        Assert.Empty(feed.Snapshots(Harness.Pre));
+        feed.Clock.Advance(TimeSpan.FromSeconds(5));
+        feed.Alive(Harness.Pre);
+        feed.Machine.ChannelReopened(1);
+        // from the producer's now at its first alive
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(firstAlive), feed.LastSnapshot(Harness.Pre).After);
+    }
+
+    [Fact]
+    public void AStartInTheProducersFutureIsNotKeptAsTheCheckpointOnceTheProducersNowIsKnown()
+    {
+        foreach (long offset in new long[] { 0, 3_600_000 })
+        {
+            var feed = new Harness();
+            feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, feed.Now() + 3_600_000);
+            feed.Open(1, MessageInterest.AllMessages);
+            feed.Start();
+            feed.Clock.Advance(TimeSpan.FromSeconds(1));
+            long requestedAt = feed.Now() - offset;
+            feed.Machine.Alive(Harness.Pre, requestedAt, Stamp.Of(feed.Now()), true);
+            var first = feed.LastSnapshot(Harness.Pre);
+            // capped at the producer's now
+            Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(requestedAt), first.After);
+            feed.Complete(first, 1);
+            // the checkpoint after the first recovery
+            Assert.Equal(requestedAt, feed.Machine.Checkpoint(1, Harness.Pre));
+
+            for (int i = 0; i < 3; i++)
+            {
+                feed.Clock.Advance(TimeSpan.FromSeconds(10));
+                feed.Machine.Alive(Harness.Pre, feed.Now() - offset, Stamp.Of(feed.Now()), true);
+            }
+
+            // the resume point 30 s on, nothing processed
+            Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(requestedAt), feed.TimestampForRecovery(Harness.Pre));
+            feed.Machine.ConnectionDown();
+            feed.Clock.Advance(TimeSpan.FromSeconds(2));
+            feed.Machine.ConnectionUp();
+            var second = feed.LastSnapshot(Harness.Pre);
+            Assert.NotEqual(first.RequestId, second.RequestId);
+            // the recovery after a loss
+            Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(requestedAt), second.After);
+        }
+    }
+
+    [Fact]
+    public void AZeroInitialSnapshotIntervalAsksFromTheFeedClocksNowWithNoHistory()
+    {
+        var feed = new Harness(Harness.WithInitialSnapshotInterval(TimeSpan.Zero));
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        long opened = feed.Now();
+        feed.Clock.Advance(TimeSpan.FromSeconds(3));
+        feed.Alive(Harness.Pre);
+        // from when the feed opened, not a full snapshot as for an interval that is not set
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(opened), feed.LastSnapshot(Harness.Pre).After);
+    }
+
+    [Fact]
+    public void AnAliveFromTheProducersFutureMovesNoRecoveryPastItsNow()
+    {
+        var feed = Harness.UpWith(MessageInterest.AllMessages);
+        feed.Clock.Advance(TimeSpan.FromSeconds(5));
+        long ahead = feed.Now() + 3_600_000;
+        feed.Machine.Alive(Harness.Pre, ahead, Stamp.Of(feed.Now()), true);
+        // the next alive is on time again: the offset is back to none
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        long onTime = feed.Now();
+        feed.Alive(Harness.Pre);
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        // the producer stopped sending: every session misses what came after its last subscribed alive
+        int before = feed.Snapshots(Harness.Pre).Count;
+        feed.Unsubscribed(Harness.Pre);
+        Assert.Equal(before + 1, feed.Snapshots(Harness.Pre).Count);
+        // not the alive an hour ahead: the last one on time
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(onTime), feed.LastSnapshot(Harness.Pre).After);
+    }
+
+    [Fact]
+    public void AnAliveStampedAheadOfItsProducerMovesNeitherTheCheckpointNorTheResumePointPastTheRequest()
+    {
+        foreach (int aheadAlives in new[] { 1, 3 })
+        {
+            var feed = Harness.UpWith(MessageInterest.AllMessages);
+            feed.Clock.Advance(TimeSpan.FromSeconds(5));
+            long processed = feed.Now();
+            feed.Machine.Processed(1, Harness.Pre, processed, Stamp.Of(feed.Now()), 0);
+            feed.Clock.Advance(TimeSpan.FromSeconds(1));
+            feed.Machine.ConnectionDown();
+            // longer than the maximum inactivity: the next alive asks for the recovery
+            feed.Advance(TimeSpan.FromSeconds(30));
+            feed.Machine.ConnectionUp();
+            int before = feed.Snapshots(Harness.Pre).Count;
+
+            long requestedAt = 0;
+            for (int i = 0; i < aheadAlives; i++)
+            {
+                if (i > 0)
+                {
+                    feed.Clock.Advance(TimeSpan.FromSeconds(10));
+                }
+
+                long now = feed.Now();
+                requestedAt = i == 0 ? now : requestedAt;
+                feed.Machine.Alive(Harness.Pre, now + 3_600_000, now, Stamp.Of(now), true);
+            }
+
+            // the first alive asks for the recovery
+            Assert.Equal(before + 1, feed.Snapshots(Harness.Pre).Count);
+            var first = feed.LastSnapshot(Harness.Pre);
+            // from the oldest gap: the silence's, at the last alive before
+            Assert.True(first.After <= DateTimeOffset.FromUnixTimeMilliseconds(processed));
+            feed.Complete(first, 1);
+            // the session has handled something it took since, which moves no checkpoint: nothing it took before the
+            // snapshot complete is still on its way to the machine, so a loss starts where the completion moved it
+            // a millisecond after the completion: a take in its millisecond counts as one before it
+            feed.Clock.Advance(TimeSpan.FromMilliseconds(1));
+            long stamp = feed.Now() + 3_600_000;
+            feed.Machine.SessionAlive(1, Harness.Pre, stamp, feed.Now(), Stamp.Of(feed.Now()), false);
+            // the checkpoint once the snapshot completed, and the resume point
+            Assert.Equal(requestedAt, feed.Machine.Checkpoint(1, Harness.Pre));
+            Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(requestedAt), feed.TimestampForRecovery(Harness.Pre));
+
+            // the producer's alives are on time again; the session processes nothing
+            feed.Clock.Advance(TimeSpan.FromSeconds(10));
+            feed.Alive(Harness.Pre);
+            feed.Clock.Advance(TimeSpan.FromSeconds(1));
+            // the resume point after an alive on time
+            Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(requestedAt), feed.TimestampForRecovery(Harness.Pre));
+            feed.Machine.ConnectionDown();
+            feed.Clock.Advance(TimeSpan.FromSeconds(2));
+            feed.Machine.ConnectionUp();
+            var second = feed.LastSnapshot(Harness.Pre);
+            Assert.NotEqual(first.RequestId, second.RequestId);
+            // the recovery after a loss
+            Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(requestedAt), second.After);
+        }
+    }
+
+    [Fact]
+    public void AnAliveWithoutAPositiveTimestampMovesNeitherTheResumePointNorTheRecovery()
+    {
+        foreach (long stamp in new long[] { 0, -3_600_000 })
+        {
+            var feed = Harness.UpWith(MessageInterest.AllMessages);
+            feed.Clock.Advance(TimeSpan.FromSeconds(5));
+            long processed = feed.Now();
+            feed.Machine.Processed(1, Harness.Pre, processed, Stamp.Of(feed.Now()), 0);
+            feed.Clock.Advance(TimeSpan.FromSeconds(1));
+            // a bad value: as an offset it would put the producer's now at or before the epoch
+            feed.Machine.Alive(Harness.Pre, stamp, Stamp.Of(feed.Now()), true);
+            // the resume point, after an alive stamped stamp
+            Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(processed), feed.TimestampForRecovery(Harness.Pre));
+
+            int before = feed.Snapshots(Harness.Pre).Count;
+            feed.Machine.Alive(Harness.Pre, stamp, Stamp.Of(feed.Now()), false);
+            // recoveries, after an unsubscribed alive stamped stamp
+            Assert.Equal(before, feed.Snapshots(Harness.Pre).Count);
+            Assert.False(feed.Producers.IsProducerDown(Harness.Pre));
+
+            feed.Machine.ConnectionDown();
+            feed.Clock.Advance(TimeSpan.FromSeconds(10));
+            feed.Machine.ConnectionUp();
+            feed.Alive(Harness.Pre);
+            // the recovery after a loss, with an alive stamped stamp before it
+            Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(processed), feed.LastSnapshot(Harness.Pre).After);
+        }
+    }
+
+    [Fact]
+    public void OneAliveStampedAheadOfAProducerBehindTheSdkMovesNoPoint()
+    {
+        long behind = 600_000;
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Machine.Alive(Harness.Pre, feed.Now() - behind, Stamp.Of(feed.Now()), true);
+        feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        long producerNow = feed.Now() - behind;
+        feed.Machine.Alive(Harness.Pre, feed.Now() + 3_600_000, producerNow, Stamp.Of(feed.Now()), true);
+        feed.Machine.ConnectionDown();
+        feed.Machine.ConnectionUp();
+        var recovery = feed.LastSnapshot(Harness.Pre);
+        feed.Complete(recovery, 1);
+        // the checkpoint the recovery set
+        Assert.Equal(producerNow, feed.Machine.Checkpoint(1, Harness.Pre));
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(producerNow), feed.TimestampForRecovery(Harness.Pre));
+
+        // the producer stops sending: its gap starts at the last subscribed alive, as marked
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        feed.Machine.Alive(Harness.Pre, feed.Now() - behind, Stamp.Of(feed.Now()), false);
+        // the recovery after the unsubscribed alive
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(producerNow), feed.LastSnapshot(Harness.Pre).After);
+    }
+
+    [Fact]
+    public void TheFirstAliveHandledLateCapsTheStartAtTheProducersClockAtItsReceipt()
+    {
+        long behind = 30_000;
+        feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, feed.Now() + 59_000);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        Stamp received = feed.FeedClock.Stamp();
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        feed.Machine.Alive(Harness.Pre, received.Wall - behind, received, true);
+        // the first recovery's start
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(received.Wall - behind), feed.LastSnapshot(Harness.Pre).After);
+        // the session's start
+        Assert.Equal(received.Wall - behind, feed.Machine.Checkpoint(1, Harness.Pre));
+    }
+
+    [Fact]
+    public void TheRecoveryTimestampIsTheClientsStartUntilTheStartThenTheFeedsOwn()
+    {
+        long from = feed.Now() - (long)TimeSpan.FromHours(1).TotalMilliseconds;
+        feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, from);
+        feed.Open(1, MessageInterest.AllMessages);
+        // before the start
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(from), feed.TimestampForRecovery(Harness.Pre));
+        // nothing set, before the start
+        Assert.Null(feed.TimestampForRecovery(Harness.Live));
+
+        feed.Start();
+        feed.Producers.Opened();
+        // seeded
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(from), feed.TimestampForRecovery(Harness.Pre));
+        // a session that misses everything
+        Assert.Null(feed.TimestampForRecovery(Harness.Live));
+        // a full snapshot is a point of its own: what the client sets now does not show through. Java ignores the
+        // set after the start with a warning; here the setter throws once the feed is open, on purpose.
+        Assert.Throws<InvalidOperationException>(
+            () => feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Live, feed.Now()));
+        // a full snapshot, whatever the client sets once the feed is open
+        Assert.Null(feed.TimestampForRecovery(Harness.Live));
+        Assert.Throws<InvalidOperationException>(
+            () => feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, feed.Now()));
+        // a start the client sets once the feed is open
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(from), feed.TimestampForRecovery(Harness.Pre));
+
+        feed.Clock.Advance(TimeSpan.FromSeconds(5));
+        feed.Alive(Harness.Pre);
+        long requestedAt = feed.Now();
+        feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+        // the completed recovery's request
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(requestedAt), feed.TimestampForRecovery(Harness.Pre));
+    }
+
+    [Fact]
+    public void TheResumePointAfterTheHighPriorityMarkerIsWhereTheRecoveryBeganWhileTheLowPriorityQueueMayHoldIt()
+    {
+        Harness split = SplitFeedRecoveringLivesOwnGap();
+        var recovery = split.LastSnapshot(Harness.Live);
+        split.Machine.SnapshotComplete(1, Harness.Live, recovery.RequestId);
+        Assert.False(split.Producers.IsProducerDown(Harness.Live));
+        Assert.True(
+            DateTimeOffset.FromUnixTimeMilliseconds(split.Machine.Checkpoint(1, Harness.Live)) > recovery.After!.Value);
+        Assert.True(
+            DateTimeOffset.FromUnixTimeMilliseconds(split.Machine.Checkpoint(2, Harness.Live)) > recovery.After!.Value);
+        // a restart now must not miss what session 2's queue may still hold of the recovery
+        Assert.Equal(recovery.After, split.TimestampForRecovery(Harness.Live));
+    }
+
+    [Fact]
+    public void TheResumePointIsTheCheckpointAgainOnceTheLowPrioritySessionTookWhatCameAfterTheRecovery()
+    {
+        Harness split = SplitFeedRecoveringLivesOwnGap();
+        var recovery = split.LastSnapshot(Harness.Live);
+        split.Machine.SnapshotComplete(1, Harness.Live, recovery.RequestId);
+        split.RunWithAlives(TimeSpan.FromSeconds(40));
+
+        long checkpoint = Math.Min(
+            split.Machine.Checkpoint(1, Harness.Live), split.Machine.Checkpoint(2, Harness.Live));
+        var point = split.TimestampForRecovery(Harness.Live);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(checkpoint), point);
+        Assert.True(point > recovery.After);
+    }
+
+    [Fact]
+    public void TheResumePointIsTheOldestCheckpointAmongTheSessions()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Open(2, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1, 2);
+        feed.Clock.Advance(TimeSpan.FromMinutes(1));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        // session 2 is half a minute behind: what it has not processed is only in its queue
+        feed.LiveMessage(2, Harness.Pre, TimeSpan.FromSeconds(30));
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(feed.Now() - 30_000),
+            feed.TimestampForRecovery(Harness.Pre));
+
+        feed.Close(2);
+        // with the session behind closed
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(feed.Now()), feed.TimestampForRecovery(Harness.Pre));
+    }
+
+    [Fact]
+    public void TheResumePointOfASessionThatTakesSnapshotCompletesIsItsCheckpointAfterItsMarker()
+    {
+        foreach (MessageInterest interest in new[] { MessageInterest.AllMessages, MessageInterest.HighPriorityMessages })
+        {
+            var single = new Harness();
+            single.Open(1, interest);
+            single.Start();
+            single.BothUp(1);
+            single.Clock.Advance(TimeSpan.FromSeconds(5));
+            single.LiveMessage(1, Harness.Live, TimeSpan.Zero);
+            single.Unsubscribed(Harness.Live);
+            var recovery = single.LastSnapshot(Harness.Live);
+            single.Complete(recovery, 1);
+
+            var point = single.TimestampForRecovery(Harness.Live);
+            Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(single.Machine.Checkpoint(1, Harness.Live)), point);
+            Assert.True(point > recovery.After);
+        }
+    }
+
+    [Fact]
+    public void TheResumePointWhileTheRecoveryIsInFlightIsWhereTheGapItCoversBegan()
+    {
+        Harness split = SplitFeedRecoveringLivesOwnGap();
+        // the gap it covers is open until it completes
+        Assert.Equal(split.LastSnapshot(Harness.Live).After, split.TimestampForRecovery(Harness.Live));
+    }
+
     // ---- helpers
+
+    /// <summary>The connection, or session 1's channel, lost and back, before the feed starts.</summary>
+    private static void Lose(Harness feed, string loss)
+    {
+        if (loss == "connection")
+        {
+            feed.Machine.ConnectionDown();
+        }
+        else
+        {
+            feed.Machine.ChannelLost(1);
+            feed.Machine.ChannelReopened(1);
+        }
+    }
 
     private IOutbox.Call.Snapshot LiveFirstRecoveryInFlight(params int[] sessions)
     {

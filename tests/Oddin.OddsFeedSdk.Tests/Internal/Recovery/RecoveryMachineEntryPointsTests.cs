@@ -93,7 +93,6 @@ public class RecoveryMachineEntryPointsTests
         ("Close", Type.EmptyTypes),
         ("ResetDone", new[] { typeof(int), typeof(long), typeof(bool), typeof(long), typeof(long) }),
         ("ResetDone", new[] { typeof(int), typeof(long), typeof(bool) }),
-        ("ClockSeen", new[] { typeof(long), typeof(long), typeof(long), typeof(Stamp), typeof(long) }),
         ("DiscardedAtClose", new[] { typeof(long), typeof(long) }),
         ("ProducerDisabled", new[] { typeof(long), typeof(long), typeof(Stamp) }),
         ("ProducerEnabled", new[] { typeof(long), typeof(long), typeof(Stamp) }),

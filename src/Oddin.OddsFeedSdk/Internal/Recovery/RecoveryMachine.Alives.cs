@@ -183,8 +183,51 @@ internal sealed partial class RecoveryMachine
     internal void Alive(long producerId, long generatedAt, Stamp received, bool subscribed)
         => Alive(producerId, generatedAt, generatedAt, received, subscribed);
 
+    /// <summary>
+    /// An alive the actor joined with others in one slot and does not hand over itself: before the machine
+    /// has handled an alive of the producer, the sessions' starts are capped at the producer's clock as this
+    /// one shows it at its own receipt, as <see cref="Alive(long, long, long, Stamp, bool, long)"/> would
+    /// have capped them had it been handled on its own, not at the receipt of the later one it does hand
+    /// over. Only lowered, so the earliest wins. The earliest receipt told is the first alive's, which a
+    /// later alive places again until the producer has a recovery in flight or completed. One
+    /// <see cref="Alive(long, long, long, Stamp, bool, long)"/> would ignore is ignored here too, also for
+    /// the enable epoch it came in; after the first alive it changes nothing. Unlike its offset
+    /// (<see cref="OffsetSeen"/>), an alive of the disabled time caps nothing: a disable before the first
+    /// alive is placed by the SDK's clock until an alive that counts places it on the producer's
+    /// (<see cref="PublishedPoint"/>), and a start capped meanwhile at the clock of an alive that came
+    /// after the disable would let the published point pass what the sessions dropped since.
+    /// </summary>
+    /// <param name="producerId">The producer the alive is of.</param>
+    /// <param name="generatedAt">The alive's stamp, as the producer wrote it.</param>
+    /// <param name="markAt">As for <see cref="Alive(long, long, long, Stamp, bool, long)"/>.</param>
+    /// <param name="received">When the SDK received it, as for <see cref="Alive(long, long, long, Stamp, bool, long)"/>.</param>
+    /// <param name="epoch">As for <see cref="Alive(long, long, long, Stamp, bool, long)"/>.</param>
     internal void ClockSeen(long producerId, long generatedAt, long markAt, Stamp received, long epoch)
-        => throw new NotImplementedException();
+    {
+        Track? track = Known(producerId);
+        if (track == null
+            // later (recovery-5): an alive of a disabled producer, and of one in an epoch it was disabled in
+            || generatedAt <= 0
+            || track.LastAliveAt != 0)
+        {
+            return;
+        }
+
+        long point = Math.Min(markAt, received.Wall);
+        Stamp? firstClock = track.FirstClock;
+        if (firstClock == null || received.Mono < firstClock.Value.Mono)
+        {
+            // the earliest receipt is the first alive's, whichever of the slot's alives is told first
+            track.FirstClock = received;
+            track.FirstPoint = firstClock == null ? point : Math.Min(track.FirstPoint, point);
+        }
+        else
+        {
+            track.FirstPoint = Math.Min(track.FirstPoint, point);
+        }
+
+        CapSeeds(track, point);
+    }
 
     /// <summary>
     /// Keeps the offset an alive shows among those of the last minute, as the alive dispatcher keeps
