@@ -159,6 +159,7 @@ public class BrokerPortTest : ScenarioTest
         BrokerFailure bindLost = await bindListener.LostTask.OrHang("the lost bind channel");
         Assert.Equal(1, bindListener.LostCount);
         Assert.Equal(404, bindLost.ReplyCode);
+        Assert.False(bindListener.ConnectionLost);
 
         var ackListener = new ChannelListener();
         var ackChannel = await connection.OpenChannelAsync(ackListener, TestContext.Current.CancellationToken)
@@ -174,6 +175,7 @@ public class BrokerPortTest : ScenarioTest
         BrokerFailure ackLost = await ackListener.LostTask.OrHang("the lost ack channel");
         Assert.Equal(1, ackListener.LostCount);
         Assert.Equal(406, ackLost.ReplyCode);
+        Assert.False(ackListener.ConnectionLost);
         Assert.Contains("PRECONDITION_FAILED", ackLost.Reason, StringComparison.Ordinal);
 
         var againListener = new ChannelListener();
@@ -203,6 +205,7 @@ public class BrokerPortTest : ScenarioTest
         BrokerFailure lost = await listener.LostTask.OrHang("the cancelled consumer");
         Assert.Equal(1, listener.LostCount);
         Assert.Contains("cancelled", lost.Reason, StringComparison.OrdinalIgnoreCase);
+        Assert.False(listener.ConnectionLost);
         CloseReport report = await connection.CloseAsync().OrHang("the close");
         Assert.True(report.AllEnded);
         await Broker.WhenRelayIdleAsync().OrHang("the relay to be idle");
@@ -248,6 +251,8 @@ public class BrokerPortTest : ScenarioTest
 
         await Broker.CutConnectionsAsync().OrHang("cutting the connections");
         BrokerFailure failure = await connectionListener.LostTask.OrHang("the lost connection");
+        await listener.LostTask.OrHang("the lost channel");
+        Assert.True(listener.ConnectionLost);
         Assert.Equal(1, connectionListener.LostCount);
         Assert.DoesNotContain(Broker.Token, failure.Reason);
         Assert.DoesNotContain(Broker.Token, failure.Exception?.ToString() ?? string.Empty);
@@ -973,8 +978,12 @@ public class BrokerPortTest : ScenarioTest
         internal Task<ReceivedDelivery> NextAsync(string what) =>
             _deliveries.Reader.ReadAsync(TestContext.Current.CancellationToken).AsTask().OrHang(what);
 
-        public void Lost(BrokerFailure failure)
+        /// <summary>Read it only after <see cref="LostTask"/>.</summary>
+        internal bool ConnectionLost { get; private set; }
+
+        public void Lost(BrokerFailure failure, bool connectionLost)
         {
+            ConnectionLost = connectionLost;
             Interlocked.Increment(ref _lostCount);
             _lost.TrySetResult(failure);
         }
@@ -1004,7 +1013,7 @@ public class BrokerPortTest : ScenarioTest
 
         internal int DeliveredCount => Volatile.Read(ref _deliveredCount);
 
-        public void Lost(BrokerFailure failure)
+        public void Lost(BrokerFailure failure, bool connectionLost)
         {
             Interlocked.Increment(ref _lostCount);
             _lost.TrySetResult(failure);
@@ -1030,7 +1039,7 @@ public class BrokerPortTest : ScenarioTest
 
         internal void Release() => _release.Set();
 
-        public void Lost(BrokerFailure failure)
+        public void Lost(BrokerFailure failure, bool connectionLost)
         {
         }
 

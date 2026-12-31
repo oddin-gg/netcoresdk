@@ -275,24 +275,24 @@ internal sealed class BrokerTransport
             return;
         }
 
-        bool failed = false;
+        Exception? failure = null;
         try
         {
             await link.SendAckAsync(delivery.DeliveryTag).ConfigureAwait(false);
         }
-        catch (Exception)
+        catch (Exception exception)
         {
-            failed = true;
+            failure = exception;
         }
         finally
         {
             link.EndAck();
         }
 
-        if (failed)
+        if (failure is not null)
         {
             Interlocked.Increment(ref entry.SkippedAcks);
-            link.AckFailed();
+            link.AckFailed(failure);
         }
     }
 
@@ -608,12 +608,11 @@ internal sealed class BrokerTransport
         catch (Exception exception)
         {
             failure = exception;
+            if (exception is BrokerException { ConnectionLost: true } broker)
+                ReportConnectionLost(broker.Failure);
         }
 
         OpenOutcome? stopped = StopReason(entry, link, token, callerToken);
-        if (failure is BrokerException { ConnectionLost: true }
-            && stopped?.Kind is not (OpenKind.Closed or OpenKind.Cancelled))
-            stopped = new OpenOutcome(OpenKind.ConnectionLost);
         // Without a reason and without a failure the link could not be published: its epoch is over.
         OpenOutcome outcome = stopped
             ?? (failure is null
@@ -691,7 +690,7 @@ internal sealed class BrokerTransport
         lock (entry.Gate)
         {
             entry.OrphanQueue = null;
-            tell = entry.IsSession && (initialOpen || entry.LossTold);
+            tell = entry.IsSession && !entry.ClosedForGood && (initialOpen || entry.LossTold);
             entry.LossTold = false;
         }
 
@@ -937,9 +936,14 @@ internal sealed class BrokerTransport
     {
         if (link.LossTold || IsClosed || ConnectionLost)
             return;
-        link.LossTold = true;
         lock (entry.Gate)
+        {
+            if (entry.ClosedForGood)
+                return;
             entry.LossTold = true;
+        }
+
+        link.LossTold = true;
         if (entry.Events is not null)
             TellEvent("lost", () => entry.Events.Lost(link.Epoch));
     }
@@ -1162,6 +1166,25 @@ internal sealed class BrokerTransport
         return new BrokerException(failure, timedOut: false, connectionLost: true);
     }
 
+    /// <summary>
+    /// Notes the connection's loss, the first reason kept: from its own listener, or from a channel, a step or
+    /// an acknowledgement that found the connection gone before the library reported it.
+    /// </summary>
+    internal void ReportConnectionLost(BrokerFailure failure)
+    {
+        lock (_gate)
+        {
+            if (_connectionLost)
+                return;
+            _connectionLoss = failure;
+            _connectionLost = true;
+            Volatile.Write(ref _connected, false);
+        }
+
+        CancelCts(_interruptCts);
+        Wake();
+    }
+
     private bool ConnectionLost => _connectionLost;
 
     private BrokerFailure? ConnectionLoss
@@ -1212,17 +1235,7 @@ internal sealed class BrokerTransport
         public void Lost(BrokerFailure failure)
         {
             ArgumentNullException.ThrowIfNull(failure);
-            lock (_owner._gate)
-            {
-                if (_owner._connectionLost)
-                    return;
-                _owner._connectionLost = true;
-                _owner._connectionLoss = failure;
-                Volatile.Write(ref _owner._connected, false);
-            }
-
-            CancelCts(_owner._interruptCts);
-            _owner.Wake();
+            _owner.ReportConnectionLost(failure);
         }
     }
 }

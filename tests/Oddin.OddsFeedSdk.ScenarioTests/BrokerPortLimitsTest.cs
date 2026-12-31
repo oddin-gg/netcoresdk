@@ -365,6 +365,8 @@ public class BrokerPortLimitsTest : ScenarioTest
 
         internal int LostCount => Volatile.Read(ref _lostCount);
 
+        public void Lost(BrokerFailure failure, bool connectionLost) => Lost(failure);
+
         public void Lost(BrokerFailure failure)
         {
             Interlocked.Increment(ref _lostCount);

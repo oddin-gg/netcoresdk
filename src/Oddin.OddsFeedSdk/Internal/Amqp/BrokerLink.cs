@@ -123,9 +123,12 @@ internal sealed class BrokerLink : IChannelListener
         }
     }
 
-    public void Lost(BrokerFailure failure)
+    public void Lost(BrokerFailure failure, bool connectionLost)
     {
         ArgumentNullException.ThrowIfNull(failure);
+        // Before the link is marked: who sees the link lost must see whose loss it is.
+        if (connectionLost)
+            _transport.ReportConnectionLost(failure);
         if (MarkLost(failure))
             _transport.Wake();
     }
@@ -237,8 +240,10 @@ internal sealed class BrokerLink : IChannelListener
     }
 
     /// <summary>An acknowledgement failed on a current link: a credit may be gone, so the link is lost.</summary>
-    internal void AckFailed()
+    internal void AckFailed(Exception exception)
     {
+        if (exception is BrokerException { ConnectionLost: true } broker)
+            _transport.ReportConnectionLost(broker.Failure);
         if (MarkLost(AckFailure))
             _transport.Wake();
     }
