@@ -275,7 +275,10 @@ internal sealed partial class RecoveryMachine
         internal readonly HashSet<int> Discarded = new();
         /// <summary>When the API accepted it, or a snapshot complete said so, on the monotonic clock.</summary>
         internal long AcceptedAt;
-        /// <summary>When it was asked for: its snapshot complete is waited for this long after, at most.</summary>
+        /// <summary>
+        /// When a session that awaits it last took something that says it is on its way, or when it
+        /// was asked for: its snapshot complete is waited for this long after, at most.
+        /// </summary>
         internal long HeardAt;
 
         internal Active(

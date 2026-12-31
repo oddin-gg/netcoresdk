@@ -302,7 +302,8 @@ internal sealed partial class RecoveryMachine
     }
 
     /// <summary>
-    /// The API did not accept the recovery, or it timed out: asked for again after the backoff.
+    /// The API did not accept the recovery, or it timed out: asked for again after the backoff, or, with
+    /// the cap on failures in a row spent, after the cool-down; the producer stays down meanwhile.
     /// </summary>
     private void Failed(Track track, Active active, string reason)
     {
