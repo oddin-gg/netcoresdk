@@ -350,6 +350,85 @@ public class RecoveryWindowStartTest
     }
 
     /// <summary>
+    /// The first recovery's gap is ninety minutes old and the window an hour. After the first request is refused, an
+    /// alive on time comes before the wait for the next one is over, and after it one thirty seconds in transit, the
+    /// last before the reissue. The reissue counts the window back from the latest clock of the minute, which the alive
+    /// before the last one shows, not from the last alive's.
+    /// </summary>
+    [Fact]
+    public void AReissueAfterARefusalCountsBackFromTheLatestClockThoughTheLastAliveWasDelayed()
+    {
+        delayed.Open(1, MessageInterest.AllMessages);
+        delayed.Machine.Start();
+        delayedChannel.Alive(delayed.Now());
+        delayed.Machine.ConnectionUp();
+        var first = delayed.LastSnapshot(Harness.Pre);
+
+        delayed.Refuse(first);
+        delayed.Advance(TimeSpan.FromSeconds(3));
+        delayedChannel.Alive(delayed.Now());
+        delayed.Advance(TimeSpan.FromSeconds(1));
+        delayedChannel.Alive(delayed.Now() - 30_000);
+        Assert.Single(delayed.Snapshots(Harness.Pre));
+
+        delayed.Advance(TimeSpan.FromSeconds(1));
+        var again = delayed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(first.RequestId, again.RequestId);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(delayed.Now() - 3_600_000 + Edge), again.After);
+    }
+
+    /// <summary>
+    /// A window of a minute, whose edge is fifteen seconds: the gap is ninety minutes old, the producer on time, and one
+    /// alive of the minute is stamped two hours ahead. The reissue after a refusal counts the window back from no later
+    /// than those fifteen seconds past the earliest clock, and asks from thirty seconds before the producer's now, not
+    /// from its future, where a bound of a whole minute would put it.
+    /// </summary>
+    [Fact]
+    public void AReissueAfterARefusalInAWindowOfAMinuteCountsBackFromNoLaterThanItsOwnEdge()
+    {
+        var shortWindow = new Harness(Harness.WithInitialSnapshotInterval(TimeSpan.FromMinutes(90)), false, 1);
+        var alives = new AliveChannel(shortWindow);
+        shortWindow.Open(1, MessageInterest.AllMessages);
+        shortWindow.Machine.Start();
+        alives.Alive(shortWindow.Now());
+        shortWindow.Advance(TimeSpan.FromSeconds(10));
+        alives.Alive(shortWindow.Now() + 2 * 3_600_000);
+        shortWindow.Machine.ConnectionUp();
+        var first = shortWindow.LastSnapshot(Harness.Pre);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(shortWindow.Now() - 45_000), first.After);
+
+        shortWindow.Refuse(first);
+        shortWindow.Advance(TimeSpan.FromSeconds(5));
+        var again = shortWindow.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(first.RequestId, again.RequestId);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(shortWindow.Now() - 30_000), again.After);
+    }
+
+    /// <summary>
+    /// The producer's only alive is stamped at the end of time, and the connection comes up fifty seconds after it: its
+    /// clock, read forward by those, is later than a long can say, for the earliest clock of the minute as for the
+    /// latest. The request goes out from the last moment there is, not from a wrapped one no date can hold, which would
+    /// leave a recovery in flight that was never asked for.
+    /// </summary>
+    [Fact]
+    public void AnOnlyAliveStampedAtTheEndOfTimeStillGetsItsRequestOutLater()
+    {
+        var late = new Harness(
+            Harness.WithInitialSnapshotInterval(TimeSpan.FromMinutes(90)) with { MaxInactivity = TimeSpan.FromSeconds(60) },
+            false,
+            1);
+        late.Open(1, MessageInterest.AllMessages);
+        late.Machine.Start();
+        late.Machine.Alive(Harness.Pre, long.MaxValue - 1, late.Now(), late.FeedClock.Stamp(), true);
+        late.Advance(TimeSpan.FromSeconds(50));
+        late.Machine.ConnectionUp();
+
+        var asked = late.LastSnapshot(Harness.Pre);
+        Assert.Equal(asked.RequestId, late.Machine.InFlightRecovery(Harness.Pre));
+        Assert.Equal(DateTimeOffset.MaxValue.ToUnixTimeMilliseconds(), asked.After!.Value.ToUnixTimeMilliseconds());
+    }
+
+    /// <summary>
     /// Two sessions and a window of an hour: session 2's channel is lost and stays so for an hour, its gap is older than
     /// the window when it is back; session 1's channel is lost forty seconds after it, a gap that began inside the
     /// window by twenty seconds, inside the edge's minute past its start. The recovery covers both gaps and asks from
@@ -474,6 +553,30 @@ public class RecoveryWindowStartTest
         split.Complete(split.LastSnapshot(Harness.Pre), 1);
 
         Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(windowStart), split.TimestampForRecovery(Harness.Pre));
+    }
+
+    /// <summary>
+    /// As above, with one alive of the minute forty seconds in transit and the first request refused. Its reissue asks
+    /// from the edge by the latest clock, but its messages are counted from the window's start by the earliest: what the
+    /// low priority session may hold, and the resume point, move past nothing for the refusal.
+    /// </summary>
+    [Fact]
+    public void WhatTheMachineCountsAReissuesMessagesFromIsTheWindowsStartByTheEarliestClock()
+    {
+        long late = 40_000;
+        var split = new Harness(Harness.Settings(), false, 60);
+        ClampedRecoveryLowPriorityMayHold(split);
+        split.Machine.Alive(Harness.Pre, split.Now() - late, split.Now() - late, split.FeedClock.Stamp(), true);
+
+        split.Refuse(split.LastSnapshot(Harness.Pre));
+        split.Advance(TimeSpan.FromSeconds(5));
+        split.LiveMessage(2, Harness.Pre, TimeSpan.Zero);
+        var again = split.LastSnapshot(Harness.Pre);
+        long windowStart = split.Now() - 3_600_000;
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(windowStart + Edge), again.After);
+        split.Complete(again, 1);
+
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(windowStart - late), split.TimestampForRecovery(Harness.Pre));
     }
 
     /// <summary>
