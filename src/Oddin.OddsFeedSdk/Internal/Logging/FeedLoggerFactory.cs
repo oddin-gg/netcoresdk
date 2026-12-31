@@ -24,6 +24,7 @@ internal sealed class FeedLoggerFactory : ILoggerFactory
     private const int ReservedDivisor = 10;
 
     private readonly ILoggerFactory _client;
+    private readonly TokenMask _mask;
     private readonly TimeProvider _time;
     private readonly int _capacity;
     private readonly int _lowerCapacity;
@@ -49,11 +50,13 @@ internal sealed class FeedLoggerFactory : ILoggerFactory
 
     internal FeedLoggerFactory(
         ILoggerFactory client,
+        TokenMask mask,
         TimeProvider time,
         int capacity = Capacity,
         Action<Thread>? start = null)
     {
         _client = client;
+        _mask = mask ?? throw new ArgumentNullException(nameof(mask));
         _time = time;
         _capacity = capacity;
         _lowerCapacity = capacity - (capacity / ReservedDivisor);
@@ -61,8 +64,11 @@ internal sealed class FeedLoggerFactory : ILoggerFactory
     }
 
     /// <summary>The factory for the client's factory, or <see cref="NullLoggerFactory.Instance"/> for none.</summary>
-    internal static ILoggerFactory For(ILoggerFactory? client, TimeProvider time)
-        => client is null ? NullLoggerFactory.Instance : new FeedLoggerFactory(client, time);
+    internal static ILoggerFactory For(ILoggerFactory? client, string accessToken, TimeProvider time)
+    {
+        var mask = new TokenMask(accessToken);
+        return client is null ? NullLoggerFactory.Instance : new FeedLoggerFactory(client, mask, time);
+    }
 
     /// <summary>The lines dropped because the queue was full or the factory was closed.</summary>
     internal long Dropped
@@ -76,7 +82,7 @@ internal sealed class FeedLoggerFactory : ILoggerFactory
         }
     }
 
-    /// <summary>The lines lost because the formatter or the client's logger threw.</summary>
+    /// <summary>The lines lost because the formatter, the mask or the client's logger threw.</summary>
     internal long Failed
     {
         get
@@ -315,7 +321,7 @@ internal sealed class FeedLoggerFactory : ILoggerFactory
     {
         if (!_clientLoggers.TryGetValue(category, out ILogger? logger))
         {
-            logger = _client.CreateLogger(category);
+            logger = new MaskingLogger(_client.CreateLogger(category), _mask);
             _clientLoggers[category] = logger;
         }
 
@@ -386,4 +392,54 @@ internal sealed class FeedLoggerFactory : ILoggerFactory
     }
 
     private sealed record WriteArgs(ILogger Logger, QueuedLine Line);
+
+    /// <summary>
+    /// The client's logger as the log thread hands lines to it: the text, every value and the exception
+    /// are masked first, on the log thread. A mask that throws leaves the line unwritten, which the
+    /// caller counts as failed.
+    /// </summary>
+    private sealed class MaskingLogger : ILogger
+    {
+        private readonly ILogger _inner;
+        private readonly TokenMask _mask;
+
+        internal MaskingLogger(ILogger inner, TokenMask mask)
+        {
+            _inner = inner;
+            _mask = mask;
+        }
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull
+            => _inner.BeginScope(state);
+
+        public bool IsEnabled(LogLevel logLevel) => _inner.IsEnabled(logLevel);
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            LogState maskedState;
+            if (state is LogState logState)
+            {
+                maskedState = logState.Mask(_mask);
+            }
+            else
+            {
+                string text = formatter(state, exception);
+                maskedState = LogState.Copy(state, text).Mask(_mask);
+            }
+
+            Exception? maskedException = _mask.Exception(exception);
+            _inner.Log(
+                logLevel,
+                eventId,
+                maskedState,
+                maskedException,
+                static (masked, _) => masked.ToString() ?? string.Empty);
+        }
+    }
 }

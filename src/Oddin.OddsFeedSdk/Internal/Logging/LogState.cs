@@ -48,4 +48,16 @@ internal sealed class LogState : IReadOnlyList<KeyValuePair<string, object?>>
 
         return new LogState(new[] { new KeyValuePair<string, object?>("{OriginalFormat}", text) }, text);
     }
+
+    /// <summary>The same pairs and text with every value and the text masked.</summary>
+    internal LogState Mask(TokenMask mask)
+    {
+        var values = new KeyValuePair<string, object?>[_values.Length];
+        for (int i = 0; i < values.Length; i++)
+        {
+            values[i] = new KeyValuePair<string, object?>(_values[i].Key, mask.Value(_values[i].Value));
+        }
+
+        return new LogState(values, mask.Text(_text));
+    }
 }

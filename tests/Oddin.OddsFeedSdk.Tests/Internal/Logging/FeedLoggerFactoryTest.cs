@@ -29,18 +29,19 @@ public class FeedLoggerFactoryTest : IDisposable
     private readonly ClientRecorder _client = new();
     private readonly TestClientFactory _clientFactory;
     private readonly FakeTimeProvider _clock = new(Start);
+    private readonly TokenMask _mask = new("dummy-secret-7Qx9");
 
     public FeedLoggerFactoryTest() => _clientFactory = new TestClientFactory(_client);
 
     [Fact]
     public void ForWithoutAClientReturnsNullLoggerFactory()
     {
-        ILoggerFactory none = FeedLoggerFactory.For(null, _clock);
+        ILoggerFactory none = FeedLoggerFactory.For(null, "dummy-secret-7Qx9", _clock);
         Assert.Same(NullLoggerFactory.Instance, none);
         ILogger logger = none.CreateLogger("test");
         logger.Warning("nothing");
 
-        ILoggerFactory wrapped = FeedLoggerFactory.For(_clientFactory, _clock);
+        ILoggerFactory wrapped = FeedLoggerFactory.For(_clientFactory, "dummy-secret-7Qx9", _clock);
         var factory = Assert.IsType<FeedLoggerFactory>(wrapped);
         factory.Dispose();
     }
@@ -1250,7 +1251,7 @@ public class FeedLoggerFactoryTest : IDisposable
     }
 
     private FeedLoggerFactory Create(int capacity = FeedLoggerFactory.Capacity, Action<Thread>? start = null)
-        => new(_clientFactory, _clock, capacity, start);
+        => new(_clientFactory, _mask, _clock, capacity, start);
 
     public void Dispose()
     {

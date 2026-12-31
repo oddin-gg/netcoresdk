@@ -1,0 +1,1 @@
+T:Microsoft.Extensions.Logging.LoggerExtensions;use a source-generated log method
