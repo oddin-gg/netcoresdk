@@ -334,22 +334,46 @@ internal sealed partial class RecoveryActor
     }
 
     /// <summary>
-    /// The producer's slot of alives to the machine, in the place of its own fact in the queue, unless
-    /// they came after a change of the producer's state whose fact the machine has not handled yet: the
-    /// slot then waits, and that fact hands it over once handled (<see cref="HandOverWaitingAlives"/>).
+    /// The producer's slot of alives to the machine, in the place of its own fact in the queue, unless they came after
+    /// a change of the producer's state whose fact the machine has not handled yet: the slot then waits, and that fact
+    /// hands it over once handled (<see cref="HandOverWaitingAlives"/>). So an alive is handled after the changes made
+    /// before it, and after every fact queued before its slot's: the fact of a slot is queued after the alive that
+    /// makes it, and a slot an alive after a disable and an enable starts again gets a fact of its own. The slot waits
+    /// only when its alive came between a change and the post of its fact, and the change's fact, queued after, hands
+    /// it over then. A fact whose slot was started again since finds a slot of another id, and leaves it to that
+    /// slot's fact. A slot of alives that tell their offsets alone waits for nothing: the offsets do not depend on the
+    /// client's state of the producer.
     /// </summary>
     /// <param name="producerId">The producer the alives are of.</param>
     /// <param name="slotId">The id of the slot the fact was queued for.</param>
     /// <param name="closing">
     /// The closing actor has handled every fact left: a slot that waits for a change posted after the
-    /// close, which it will not hear of, is handed over as it stands.
+    /// close, which it will not hear of, is handed over as it stands, so an unsubscribed alive in it still takes
+    /// the resume point back.
     /// </param>
     private void HandOverAlives(long producerId, long slotId, bool closing)
     {
-        // later (recovery-5): a slot of alives waits for a change of the producer's state the machine has not
-        // heard yet, and closing hands over one that still waits
-        _ = closing;
-        HandOver(producerId, slot => slot.Id() == slotId);
+        long heard = _machine.StateEpoch(producerId);
+        HandOver(
+            producerId,
+            slot =>
+            {
+                if (slot.Id() != slotId)
+                {
+                    return false;
+                }
+
+                AliveSlot.Seen? first = slot.First();
+                if (!closing
+                    && first != null
+                    && _producers.ArrivedAfterUnheardChange(producerId, first.EnableEpoch, heard))
+                {
+                    slot.Waits();
+                    return false;
+                }
+
+                return true;
+            });
     }
 
     /// <summary>
