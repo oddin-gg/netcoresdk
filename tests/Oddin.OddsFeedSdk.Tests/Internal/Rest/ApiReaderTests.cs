@@ -126,7 +126,7 @@ public class ApiReaderTests
 
         var status = reader.SendForStatusAsync(HttpMethod.Post, Pool.Data, ReplayClear, true, CancellationToken.None);
         clock.Advance(await clock.WaitForTimerAsync(5).OrHang("the status pause"));
-        Assert.Equal(200, await status.OrHang("the status"));
+        Assert.Equal(200, (await status.OrHang("the status")).Status);
         Assert.Equal(clock.GetUtcNow().ToUnixTimeMilliseconds(), last.AtMono);
     }
 
@@ -508,18 +508,18 @@ public class ApiReaderTests
 
         Assert.Equal(
             200,
-            await reader.SendForStatusAsync(HttpMethod.Post, Pool.Data, ReplayStop, false, CancellationToken.None).OrHang("the call"));
+            (await reader.SendForStatusAsync(HttpMethod.Post, Pool.Data, ReplayStop, false, CancellationToken.None).OrHang("the call")).Status);
         Assert.True(last.AtMono > 0);
         var afterSuccess = last.AtMono;
 
         Assert.Equal(
             404,
-            await reader.SendForStatusAsync(HttpMethod.Post, Pool.Data, ReplayStop, false, CancellationToken.None).OrHang("the call"));
+            (await reader.SendForStatusAsync(HttpMethod.Post, Pool.Data, ReplayStop, false, CancellationToken.None).OrHang("the call")).Status);
         Assert.Equal(afterSuccess, last.AtMono);
 
         Assert.Equal(
             500,
-            await reader.SendForStatusAsync(HttpMethod.Post, Pool.Data, ReplayStop, false, CancellationToken.None).OrHang("the call"));
+            (await reader.SendForStatusAsync(HttpMethod.Post, Pool.Data, ReplayStop, false, CancellationToken.None).OrHang("the call")).Status);
         Assert.Equal(afterSuccess, last.AtMono);
         Assert.Equal(3, api.Requests().Count);
     }
@@ -599,7 +599,7 @@ public class ApiReaderTests
             await handler.WaitForBodyReadsAsync(1).OrHang("the body read");
             await cancellation.CancelAsync();
 
-            Assert.Equal(403, await call.OrHang("the cancelled call"));
+            Assert.Equal(403, (await call.OrHang("the cancelled call")).Status);
         }
         finally
         {
@@ -628,7 +628,7 @@ public class ApiReaderTests
             await handler.WaitForBodyReadsAsync(1).OrHang("the body read");
             transport.Dispose();
 
-            Assert.Equal(403, await call.OrHang("the closed call"));
+            Assert.Equal(403, (await call.OrHang("the closed call")).Status);
         }
         finally
         {
@@ -658,7 +658,7 @@ public class ApiReaderTests
         else
             transport.Dispose();
 
-        Assert.Equal(429, await call.OrHang("the ended call"));
+        Assert.Equal(429, (await call.OrHang("the ended call")).Status);
         Assert.Single(api.Requests());
         Assert.Equal(0, last.AtMono);
     }
@@ -700,8 +700,8 @@ public class ApiReaderTests
         {
             Assert.Equal(
                 200,
-                await reader.SendForStatusAsync(HttpMethod.Post, Pool.Data, ReplayStop, true, CancellationToken.None)
-                    .OrHang("the call"));
+                (await reader.SendForStatusAsync(HttpMethod.Post, Pool.Data, ReplayStop, true, CancellationToken.None)
+                    .OrHang("the call")).Status);
         }
         else
         {

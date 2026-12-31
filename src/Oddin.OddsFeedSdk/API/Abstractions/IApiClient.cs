@@ -66,4 +66,6 @@ public interface IApiClient
         bool? useReplayTimestamp = null,
         string? product = null,
         bool? runParallel = null);
+
+    IObservable<T> SubscribeForClass<T>();
 }

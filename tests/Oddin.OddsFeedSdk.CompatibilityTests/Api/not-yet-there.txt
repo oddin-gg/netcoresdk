@@ -183,14 +183,7 @@ Oddin.OddsFeedSdk.AMQP.TopicParsingHelper method static System.String GetEventId
 Oddin.OddsFeedSdk.AMQP.TopicParsingHelper method static System.String GetProducer(System.String topic)
 Oddin.OddsFeedSdk.API.Abstractions.IApiClient method abstract Oddin.OddsFeedSdk.API.Entities.Abstractions.IBookmakerDetails GetBookmakerDetails()
 Oddin.OddsFeedSdk.API.Abstractions.IApiClient method abstract System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer> GetProducers()
-Oddin.OddsFeedSdk.API.Abstractions.IApiClient method abstract System.IObservable<T> SubscribeForClass<T>()
 Oddin.OddsFeedSdk.API.Abstractions.IApiClient method abstract System.Threading.Tasks.Task<Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatchSummary> GetMatchSummaryAsync(Oddin.OddsFeedSdk.Common.URN sportEventId, System.Globalization.CultureInfo culture = null)
-Oddin.OddsFeedSdk.API.Abstractions.IRequestResult<TData> property abstract System.Boolean Successful get
-Oddin.OddsFeedSdk.API.Abstractions.IRequestResult<TData> property abstract System.Globalization.CultureInfo Culture get
-Oddin.OddsFeedSdk.API.Abstractions.IRequestResult<TData> property abstract System.Net.HttpStatusCode ResponseCode get
-Oddin.OddsFeedSdk.API.Abstractions.IRequestResult<TData> property abstract System.String Message get
-Oddin.OddsFeedSdk.API.Abstractions.IRequestResult<TData> property abstract System.String RawData get
-Oddin.OddsFeedSdk.API.Abstractions.IRequestResult<TData> property abstract TData Data get
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IBookmakerDetails property abstract System.DateTime ExpireAt get
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IBookmakerDetails property abstract System.Int32 BookmakerId get
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IBookmakerDetails property abstract System.String VirtualHost get
@@ -604,7 +597,6 @@ type interface Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IOutcomeProbabilities
 type interface Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IOutcomeSettlement
 type interface Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IRollbackBetCancel<out T> where T : Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent
 type interface Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IRollbackBetSettlement<out T> where T : Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent
-type interface Oddin.OddsFeedSdk.API.Abstractions.IRequestResult<out TData> where TData : class
 type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.IBookmakerDetails
 type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetition
 type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitionStatus

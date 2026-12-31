@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using Microsoft.Extensions.Logging.Abstractions;
 using Oddin.OddsFeedSdk.Common;
 using Oddin.OddsFeedSdk.Exceptions;
 using Oddin.OddsFeedSdk.Internal.Configuration;
@@ -17,7 +18,10 @@ public partial class ApiClientTests
     private static readonly CultureInfo En = CultureInfo.GetCultureInfo("en");
 
     private static ApiClient Client(RestTransport transport, FeedSettings settings) =>
-        new(new ApiReader(transport, settings, new LastSuccess()), settings);
+        Client(transport, settings, new ApiResults(NullLoggerFactory.Instance));
+
+    private static ApiClient Client(RestTransport transport, FeedSettings settings, ApiResults results) =>
+        new(new ApiReader(transport, settings, new LastSuccess()), settings, results);
 
     /// <summary>
     /// For the tests that say nothing about time: with the real clock an unexpected retry ends the call,
@@ -508,7 +512,10 @@ public partial class ApiClientTests
         var settings = RestTestSupport.Settings(api.ApiHost);
         using var transport = Transport(settings);
         var last = new LastSuccess();
-        var client = new ApiClient(new ApiReader(transport, settings, last), settings);
+        var client = new ApiClient(
+            new ApiReader(transport, settings, last),
+            settings,
+            new ApiResults(NullLoggerFactory.Instance));
         const string competitorBody = "<competitor_profile><players/></competitor_profile>";
         const string playerBody = "<player_profile generated_at=\"2026-08-26T12:00:00\"/>";
         api.Respond("/v1/sports/en/competitors/od:competitor:3/profile", new Reply(200, competitorBody));
