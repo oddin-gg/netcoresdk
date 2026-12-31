@@ -731,11 +731,17 @@ internal sealed class RecordingLoggerFactory : ILoggerFactory
                 _category,
                 logLevel,
                 formatter(state, exception),
-                Environment.CurrentManagedThreadId));
+                Environment.CurrentManagedThreadId,
+                exception));
     }
 }
 
-internal sealed record RecordedLine(string Category, LogLevel Level, string Text, int ThreadId);
+internal sealed record RecordedLine(
+    string Category,
+    LogLevel Level,
+    string Text,
+    int ThreadId,
+    Exception? Exception = null);
 
 /// <summary>A handler whose answer is given by the test.</summary>
 internal sealed class StubHandler : HttpMessageHandler

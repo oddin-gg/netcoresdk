@@ -526,6 +526,14 @@ Oddin.OddsFeedSdk.API.Abstractions.IApiClient.PostReplayClear(int? nodeId) -> Sy
 Oddin.OddsFeedSdk.API.Abstractions.IApiClient.PostReplayStart(int? nodeId, int? speed = null, int? maxDelay = null, bool? useReplayTimestamp = null, string? product = null, bool? runParallel = null) -> System.Threading.Tasks.Task<bool>!
 Oddin.OddsFeedSdk.API.Abstractions.IApiClient.PostReplayStop(int? nodeId) -> System.Threading.Tasks.Task<bool>!
 Oddin.OddsFeedSdk.API.Abstractions.IApiClient.PutReplayEvent(Oddin.OddsFeedSdk.Common.URN! eventId, int? nodeId) -> System.Threading.Tasks.Task<bool>!
+Oddin.OddsFeedSdk.API.Abstractions.IApiClient.SubscribeForClass<T>() -> System.IObservable<T>!
+Oddin.OddsFeedSdk.API.Abstractions.IRequestResult<TData>
+Oddin.OddsFeedSdk.API.Abstractions.IRequestResult<TData>.Culture.get -> System.Globalization.CultureInfo?
+Oddin.OddsFeedSdk.API.Abstractions.IRequestResult<TData>.Data.get -> TData?
+Oddin.OddsFeedSdk.API.Abstractions.IRequestResult<TData>.Message.get -> string!
+Oddin.OddsFeedSdk.API.Abstractions.IRequestResult<TData>.RawData.get -> string!
+Oddin.OddsFeedSdk.API.Abstractions.IRequestResult<TData>.ResponseCode.get -> System.Net.HttpStatusCode
+Oddin.OddsFeedSdk.API.Abstractions.IRequestResult<TData>.Successful.get -> bool
 Oddin.OddsFeedSdk.API.Entities.ProducerScope
 Oddin.OddsFeedSdk.API.Entities.ProducerScope.Live = 1 -> Oddin.OddsFeedSdk.API.Entities.ProducerScope
 Oddin.OddsFeedSdk.API.Entities.ProducerScope.Prematch = 0 -> Oddin.OddsFeedSdk.API.Entities.ProducerScope

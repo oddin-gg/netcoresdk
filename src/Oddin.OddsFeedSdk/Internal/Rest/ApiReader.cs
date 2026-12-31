@@ -35,16 +35,28 @@ internal sealed class ApiReader
     internal async Task<T> GetAsync<T>(Pool pool, string path, CancellationToken cancellation)
         where T : class
     {
+        var (_, decoded) = await ReadWithResultAsync<T>(pool, path, cancellation).ConfigureAwait(false);
+        return decoded;
+    }
+
+    /// <summary>GETs <paramref name="path"/>, decodes the answer as <typeparamref name="T"/> and gives the answer too.</summary>
+    internal async Task<(RestResult Result, T Decoded)> ReadWithResultAsync<T>(
+        Pool pool,
+        string path,
+        CancellationToken cancellation)
+        where T : class
+    {
         var (result, decoded) = await ReadAsync<T>(pool, path, cancellation).ConfigureAwait(false);
         _lastSuccess.Record(result.AtMono);
-        return decoded;
+        return (result, decoded);
     }
 
     /// <summary>
     /// GETs <paramref name="path"/>, decodes the answer as <typeparamref name="T"/> and gives the part
-    /// <paramref name="part"/> picks; throws when the answer has no such part.
+    /// <paramref name="part"/> picks, with the answer and the whole decoded object; throws when the answer
+    /// has no such part.
     /// </summary>
-    internal async Task<TPart> GetPartAsync<T, TPart>(
+    internal async Task<(RestResult Result, T Decoded, TPart Part)> ReadPartWithResultAsync<T, TPart>(
         Pool pool,
         string path,
         Func<T, TPart?> part,
@@ -66,7 +78,7 @@ internal sealed class ApiReader
         }
 
         _lastSuccess.Record(result.AtMono);
-        return selected;
+        return (result, decoded, selected);
     }
 
     private async Task<(RestResult Result, T Decoded)> ReadAsync<T>(
@@ -108,8 +120,8 @@ internal sealed class ApiReader
         return (result, decoded);
     }
 
-    /// <summary>Sends a request without a body; done when the call succeeded.</summary>
-    internal async Task SendAsync(
+    /// <summary>Sends a request without a body; gives the answer when the call succeeded.</summary>
+    internal async Task<RestResult> SendAsync(
         HttpMethod method,
         Pool pool,
         string path,
@@ -124,18 +136,18 @@ internal sealed class ApiReader
         if (result.Succeeded)
         {
             _lastSuccess.Record(result.AtMono);
-            return;
+            return result;
         }
 
         throw Failure(result, cancellation, ApiErrorMessage(result));
     }
 
     /// <summary>
-    /// Sends a request without a body and gives the status of any answer: a refusal, and one whose rest was cut
+    /// Sends a request without a body and gives any answer that has a status: a refusal, and one whose rest was cut
     /// short by a cancellation or the close. Throws when the last request that was sent got no status; an
     /// earlier refusal says nothing then, as the repeated request may have been carried out.
     /// </summary>
-    internal async Task<int> SendForStatusAsync(
+    internal async Task<RestResult> SendForStatusAsync(
         HttpMethod method,
         Pool pool,
         string path,
@@ -150,7 +162,7 @@ internal sealed class ApiReader
         if (result.Succeeded)
             _lastSuccess.Record(result.AtMono);
         if (result.Status != 0)
-            return result.Status;
+            return result;
         throw Failure(result, cancellation);
     }
 

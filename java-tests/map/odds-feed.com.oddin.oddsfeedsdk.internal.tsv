@@ -1,1 +1,3 @@
-odds-feed:com.oddin.oddsfeedsdk.internal	part	feed-2
+odds-feed:com.oddin.oddsfeedsdk.internal.SdkVersionTest#aReleaseReportsItsVersionAndAnyOtherBuildIsMarkedDev	difference	the .NET SDK reads its version from the assembly informational version, not a Maven snapshot or placeholder; ApiClientTests.EveryCallSaysWhoIsAskingAndWhichSdk checks it
+odds-feed:com.oddin.oddsfeedsdk.internal.SdkVersionTest#theJarReportsTheVersionItWasBuiltAs	difference	the .NET SDK has no public version getter; the assembly's informational version is checked by ApiClientTests.EveryCallSaysWhoIsAskingAndWhichSdk
+odds-feed:com.oddin.oddsfeedsdk.internal.SdkVersionTest#theUserAgentNamesTheSdkAndTheJavaItRunsOn	difference	the .NET User-Agent names .NET, not Java; ApiClientTests.EveryCallSaysWhoIsAskingAndWhichSdk checks it
