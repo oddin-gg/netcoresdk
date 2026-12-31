@@ -113,7 +113,7 @@ public class BrokerPortLossTest
     {
         internal BrokerFailure? Last { get; private set; }
 
-        public void Lost(BrokerFailure failure) => Last = failure;
+        public void Lost(BrokerFailure failure, bool connectionLost) => Last = failure;
 
         public void Delivered(in BrokerDelivery delivery)
         {

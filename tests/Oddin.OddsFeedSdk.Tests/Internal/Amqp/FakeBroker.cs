@@ -302,11 +302,9 @@ internal sealed class FakeBroker : IBrokerConnector
         int connectionId;
         lock (_gate)
             connectionId = ++_nextConnectionId;
-        Record(ConnectStep, connectionId, null, virtualHost);
         using var scope = new StepScope(this, ConnectStep);
-        StepScript script = NextScript(ConnectStep);
-        if (script.Outcome == StepOutcome.Hold)
-            await HoldAsync(ConnectStep, script.HonorCancellation, cancellationToken).ConfigureAwait(false);
+        StepScript script = await EnterAsync(ConnectStep, connectionId, null, virtualHost, cancellationToken)
+            .ConfigureAwait(false);
         if (script.Outcome is StepOutcome.Fail or StepOutcome.ApplyThenFail)
         {
             if (script.Outcome == StepOutcome.ApplyThenFail)
@@ -330,45 +328,51 @@ internal sealed class FakeBroker : IBrokerConnector
         return connection;
     }
 
-    internal StepScript NextScript(string step)
+    /// <summary>
+    /// Begins a step: takes its script, notes it and holds it when the script says so. The hold is there before the
+    /// step is noted, so a <see cref="Release"/> after <see cref="WhenStepCountAsync"/> always finds it.
+    /// </summary>
+    internal async Task<StepScript> EnterAsync(
+        string step,
+        int? connection,
+        int? channel,
+        string? detail,
+        CancellationToken token)
     {
+        StepScript script = StepScript.Pass;
+        TaskCompletionSource? hold = null;
         lock (_gate)
         {
             if (_scripts.TryGetValue(step, out Queue<StepScript>? queue) && queue.Count > 0)
-                return queue.Dequeue();
-            return StepScript.Pass;
-        }
-    }
-
-    internal async Task HoldAsync(string step, bool honorCancellation, CancellationToken token)
-    {
-        var signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        lock (_gate)
-        {
-            if (!_held.TryGetValue(step, out List<TaskCompletionSource>? list))
+                script = queue.Dequeue();
+            if (script.Outcome == StepOutcome.Hold)
             {
-                list = [];
-                _held[step] = list;
+                hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                if (!_held.TryGetValue(step, out List<TaskCompletionSource>? list))
+                {
+                    list = [];
+                    _held[step] = list;
+                }
+
+                list.Add(hold);
             }
 
-            list.Add(signal);
+            Record(step, connection, channel, detail);
         }
 
+        if (hold is null)
+            return script;
         try
         {
-            if (honorCancellation)
-                await signal.Task.WaitAsync(token).ConfigureAwait(false);
-            else
-                await signal.Task.ConfigureAwait(false);
+            await hold.Task.WaitAsync(script.HonorCancellation ? token : CancellationToken.None).ConfigureAwait(false);
         }
         finally
         {
             lock (_gate)
-            {
-                if (_held.TryGetValue(step, out List<TaskCompletionSource>? list))
-                    list.Remove(signal);
-            }
+                _held[step].Remove(hold);
         }
+
+        return script;
     }
 
     internal void Record(string step, int? connection, int? channel, string? detail = null)
@@ -504,12 +508,10 @@ internal sealed class FakeBrokerConnection : IBrokerConnection
         if (!Usable)
             throw FakeBroker.BrokerError("the connection does not exist", connectionLost: true);
         int channelId = _broker.NextChannelId();
-        _broker.Record(FakeBroker.OpenChannelStep, Id, channelId);
         using var scope = new StepScope(_broker, FakeBroker.OpenChannelStep);
-        StepScript script = _broker.NextScript(FakeBroker.OpenChannelStep);
-        if (script.Outcome == StepOutcome.Hold)
-            await _broker.HoldAsync(FakeBroker.OpenChannelStep, script.HonorCancellation, cancellationToken)
-                .ConfigureAwait(false);
+        StepScript script = await _broker
+            .EnterAsync(FakeBroker.OpenChannelStep, Id, channelId, null, cancellationToken)
+            .ConfigureAwait(false);
         if (IsGone)
             throw FakeBroker.BrokerError("the connection was lost", connectionLost: true);
         if (script.Outcome == StepOutcome.Fail)
@@ -588,9 +590,10 @@ internal sealed class FakeBrokerConnection : IBrokerConnection
         }
 
         _broker.ConnectionClosed(this);
-        _listener.Lost(FakeBroker.BrokerError("the connection was lost", connectionLost: true).Failure);
+        // The library's order: every channel first, then the connection.
         foreach (FakeBrokerChannel channel in channels)
             channel.LoseFromConnection();
+        _listener.Lost(FakeBroker.BrokerError("the connection was lost", connectionLost: true).Failure);
     }
 
     internal void CloseQuietly()
@@ -612,12 +615,10 @@ internal sealed class FakeBrokerConnection : IBrokerConnection
 
     private async Task RunCloseAsync(TaskCompletionSource<CloseReport> completion)
     {
-        _broker.Record(FakeBroker.CloseConnectionStep, Id, null);
         using var scope = new StepScope(_broker, FakeBroker.CloseConnectionStep);
-        StepScript script = _broker.NextScript(FakeBroker.CloseConnectionStep);
-        if (script.Outcome == StepOutcome.Hold)
-            await _broker.HoldAsync(FakeBroker.CloseConnectionStep, script.HonorCancellation, CancellationToken.None)
-                .ConfigureAwait(false);
+        StepScript script = await _broker
+            .EnterAsync(FakeBroker.CloseConnectionStep, Id, null, null, CancellationToken.None)
+            .ConfigureAwait(false);
         List<FakeBrokerChannel> channels;
         lock (_gate)
         {
@@ -943,7 +944,7 @@ internal sealed class FakeBrokerChannel : IBrokerChannel
 
         RemoveOwnedQueues();
         _broker.ChannelClosed(this);
-        _listener.Lost(FakeBroker.BrokerError("the channel was closed by the broker").Failure);
+        _listener.Lost(FakeBroker.BrokerError("the channel was closed by the broker").Failure, connectionLost: false);
     }
 
     internal void CancelConsumer()
@@ -956,7 +957,7 @@ internal sealed class FakeBrokerChannel : IBrokerChannel
         }
 
         RemoveOwnedQueues();
-        _listener.Lost(FakeBroker.BrokerError("the broker cancelled the consumer").Failure);
+        _listener.Lost(FakeBroker.BrokerError("the broker cancelled the consumer").Failure, connectionLost: false);
     }
 
     internal void LoseFromConnection()
@@ -971,7 +972,7 @@ internal sealed class FakeBrokerChannel : IBrokerChannel
 
         RemoveOwnedQueues();
         _broker.ChannelClosed(this);
-        _listener.Lost(FakeBroker.BrokerError("the connection was lost", connectionLost: true).Failure);
+        _listener.Lost(FakeBroker.BrokerError("the connection was lost", connectionLost: true).Failure, connectionLost: true);
     }
 
     internal void CloseFromSdk()
@@ -990,10 +991,7 @@ internal sealed class FakeBrokerChannel : IBrokerChannel
 
     private async Task<StepScript> BeginAsync(string step, string? detail, CancellationToken token)
     {
-        _broker.Record(step, Connection.Id, Id, detail);
-        StepScript script = _broker.NextScript(step);
-        if (script.Outcome == StepOutcome.Hold)
-            await _broker.HoldAsync(step, script.HonorCancellation, token).ConfigureAwait(false);
+        StepScript script = await _broker.EnterAsync(step, Connection.Id, Id, detail, token).ConfigureAwait(false);
         return script;
     }
 
@@ -1042,12 +1040,10 @@ internal sealed class FakeBrokerChannel : IBrokerChannel
 
     private async Task RunCloseAsync(TaskCompletionSource completion)
     {
-        _broker.Record(FakeBroker.CloseChannelStep, Connection.Id, Id);
         using var scope = new StepScope(_broker, FakeBroker.CloseChannelStep);
-        StepScript script = _broker.NextScript(FakeBroker.CloseChannelStep);
-        if (script.Outcome == StepOutcome.Hold)
-            await _broker.HoldAsync(FakeBroker.CloseChannelStep, script.HonorCancellation, CancellationToken.None)
-                .ConfigureAwait(false);
+        StepScript script = await _broker
+            .EnterAsync(FakeBroker.CloseChannelStep, Connection.Id, Id, null, CancellationToken.None)
+            .ConfigureAwait(false);
         if (script.Outcome == StepOutcome.Fail)
         {
             completion.TrySetException(script.Error ?? FakeBroker.DefaultError());

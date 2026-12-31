@@ -330,6 +330,7 @@ public sealed class BrokerSpace : IAsyncDisposable
     }
 
     // The broker ends a queue's process before it removes the queue's record, and refuses a publish in between.
+    // Asked in that moment for the queue, it may answer 500.
     private async Task WaitUntilGoneAsync(string queue)
     {
         var path = $"api/queues/{Uri.EscapeDataString(VirtualHost)}/{Uri.EscapeDataString(queue)}?disable_stats=true";
@@ -338,7 +339,7 @@ public sealed class BrokerSpace : IAsyncDisposable
             var (status, body) = await _broker.SendAsync(HttpMethod.Get, path);
             if (status == 404)
                 return;
-            if (status != 200)
+            if (status is not (200 or 500))
                 throw new InvalidOperationException($"GET {path} answered {status} {body}");
 #pragma warning disable RS0030 // The broker lives in real time, not by the clock a test may move.
             await Task.Delay(TimeSpan.FromMilliseconds(10), TimeProvider.System);
