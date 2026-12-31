@@ -1164,6 +1164,63 @@ public class ApiClientTests
         Assert.Empty(api.Requests());
     }
 
+    [Fact]
+    public async Task ACallCancelledOnTheWireThatMayNotBeRepeatedSaysSo()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        api.Respond(RestTestSupport.Route(ReplayClear), new Reply(200, string.Empty).NeverComes());
+        using var transport = RestTestSupport.Transport(RestTestSupport.Settings(api.ApiHost));
+        using var cancellation = new CancellationTokenSource();
+        try
+        {
+            var clear = transport.CallAsync(HttpMethod.Post, Pool.Data, ReplayClear, false, false, cancellation.Token);
+            await api.AwaitRequestAsync("POST", RestTestSupport.Route(ReplayClear));
+            await cancellation.CancelAsync();
+
+            var result = await clear.OrHang("the replay clear");
+            Assert.Equal(0, result.Status);
+            Assert.Equal(RestEnd.Cancelled, result.End);
+            Assert.Equal("the request was given up", result.Why);
+        }
+        finally
+        {
+            api.ReleaseStalls();
+        }
+    }
+
+    [Fact]
+    public async Task ACallCancelledInTheBodyOfItsLastErrorSaysSo()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        api.Respond(
+            RestTestSupport.Route(Summary),
+            new Reply(503, "<down/>"),
+            new Reply(503, "<down/>"),
+            new Reply(503, "<down/>").StallingMidBody());
+        var clock = new TimerCountingClock(Start);
+        var handler = new SignalingHandler(RestTestSupport.FakeHandler());
+        using var transport = RestTestSupport.TransportWith(RestTestSupport.Settings(api.ApiHost), handler, clock);
+        using var cancellation = new CancellationTokenSource();
+        try
+        {
+            var read = transport.CallAsync(HttpMethod.Get, Pool.Data, Summary, true, true, cancellation.Token);
+            await AdvancePauseAsync(clock, 1);
+            await AdvancePauseAsync(clock, 2);
+            await handler.WaitForBodyReadsAsync(3).OrHang("the third body read");
+            await cancellation.CancelAsync();
+
+            var result = await read.OrHang("the summary");
+            Assert.Equal(503, result.Status);
+            Assert.Equal(3, result.Attempts);
+            Assert.Equal(RestEnd.Cancelled, result.End);
+            Assert.Equal("the request was given up", result.Why);
+        }
+        finally
+        {
+            api.ReleaseStalls();
+        }
+    }
+
     [Theory]
     [InlineData(200)]
     [InlineData(401)]
@@ -1338,6 +1395,26 @@ public class ApiClientTests
         Assert.Equal(429, result.Status);
         Assert.Equal(1, result.Attempts);
         Assert.Contains("not done within 2000 ms, before it could try again", result.Why, StringComparison.Ordinal);
+        Assert.Single(api.Requests());
+    }
+
+    [Fact]
+    public async Task APauseThatEndsExactlyAtTheDeadlineIsNotBegun()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        api.Respond(RestTestSupport.Route(Whoami), new Reply(429, string.Empty).WithHeader("Retry-After", "10"));
+        // The clock stands still, so the time left after the first attempt is the whole timeout.
+        using var transport = RestTestSupport.Transport(
+            RestTestSupport.Settings(api.ApiHost, TimeSpan.FromSeconds(10)),
+            new FakeTimeProvider(Start));
+
+        var result = await transport
+            .CallAsync(HttpMethod.Get, Pool.Producer, Whoami, true, true, CancellationToken.None)
+            .OrHang("the call");
+
+        Assert.Equal(429, result.Status);
+        Assert.Equal(RestEnd.Answered, result.End);
+        Assert.Equal(1, result.Attempts);
         Assert.Single(api.Requests());
     }
 
