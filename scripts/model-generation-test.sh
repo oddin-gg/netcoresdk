@@ -109,10 +109,10 @@ touch -r library.orig "$library"
 must_build "a changed generator library"
 expect_generated "a changed generator library"
 
-# The public API check fails while the class is missing; the generator still runs.
+# The code that uses the class does not compile while it is missing; the generator still runs.
 mv "$deleted_schema" deleted.xsd
-! build || fail "a deleted schema file: the public API check let the build pass"
-grep -q 'RS0017' build.log || { cat build.log >&2; fail "a deleted schema file: the build failed for another reason"; }
+! build || fail "a deleted schema file: the build passed without its class"
+grep -q "error CS0246: .*'bet_stop'" build.log || { cat build.log >&2; fail "a deleted schema file: the build failed for another reason"; }
 expect_generated "a deleted schema file"
 ! grep -q 'class bet_stop' "$messages" || fail "a deleted schema file: its class is still there"
 

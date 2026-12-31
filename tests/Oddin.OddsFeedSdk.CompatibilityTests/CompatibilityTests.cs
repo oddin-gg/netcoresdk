@@ -297,7 +297,10 @@ public class CompatibilityTests
             var eventId = Regex.Match(xml, "event_id=\"([^\"]+)\"").Groups[1].Value;
             Assert.NotEqual("", eventId);
             var parts = eventId.Split(':');
-            var routingKey = $"hi.-.live.{messageType}.5.{parts[1]}.{parts[2]}.-";
+            var routingKey = $"hi.-.live.{messageType}.5.{parts[0]}:{parts[1]}.{parts[2]}.-";
+            var route = Routes.Parse(routingKey);
+            Assert.Equal("od:sport:5", route.SportId?.ToString());
+            Assert.Equal(eventId, route.EventId?.ToString());
             CompareDocument(
                 comparison,
                 baseline,
@@ -386,11 +389,12 @@ public class CompatibilityTests
             baselineError = exception;
         }
 
+        var current = new CurrentDependencies();
         object? currentResult = null;
         Exception? currentError = null;
         try
         {
-            currentResult = MapCurrent(messageType, bytes, routingKey);
+            currentResult = MapCurrent(messageType, bytes, routingKey, current);
         }
         catch (Exception exception)
         {
@@ -406,17 +410,26 @@ public class CompatibilityTests
             return;
         }
 
+        comparison.Compare(name + ":event asked for", baseline.AskedFor, current.AskedFor);
         comparison.Compare(name, baselineResult, currentResult);
     }
 
     private const long CurrentNow = 333;
 
-    private static object MapCurrent(string messageType, byte[] bytes, string routingKey)
+    // The ids are of two assemblies, so the two sides are compared as text.
+    private static string DescribeEvent(object id, object? sport, IEnumerable<CultureInfo> cultures) =>
+        $"{id}, sport {sport ?? "none"}, cultures {string.Join(",", cultures.Select(culture => culture.Name))}";
+
+    private static object MapCurrent(
+        string messageType,
+        byte[] bytes,
+        string routingKey,
+        CurrentDependencies dependencies)
     {
         var decoded = FeedDecoder.Decode(bytes);
         var route = Routes.Parse(routingKey);
         var cultures = new[] { CultureInfo.GetCultureInfo("en-US") };
-        var mapper = new MessageMapper(new CurrentDependencies(), new FixedClock(CurrentNow));
+        var mapper = new MessageMapper(dependencies, new FixedClock(CurrentNow));
         var times = new MessageTimes(TimestampOf(decoded), 111, 222);
         return messageType switch
         {
@@ -458,8 +471,13 @@ public class CompatibilityTests
     {
         public IProducer Producer(int id) => new CurrentProducer(id);
 
-        public ISportEvent Event(URN id, URN? sport, IEnumerable<CultureInfo> cultures) =>
-            id.Type == URN.TypeTournament ? new CurrentTournament(id) : new CurrentEvent(id);
+        internal string? AskedFor { get; private set; }
+
+        public ISportEvent Event(URN id, URN? sport, IEnumerable<CultureInfo> cultures)
+        {
+            AskedFor = DescribeEvent(id, sport, cultures);
+            return id.Type == URN.TypeTournament ? new CurrentTournament(id) : new CurrentEvent(id);
+        }
 
         public string? MarketName(
             int marketId,
@@ -823,8 +841,8 @@ public class CompatibilityTests
                 sportDataBuilderType,
                 (method, args) => method.Name switch
                 {
-                    "BuildMatch" => MakeEvent(matchType, args[0]!, dispatch: true),
-                    "BuildTournament" => MakeEvent(tournamentType, args[0]!, dispatch: true),
+                    "BuildMatch" => BuildEvent(matchType, args[0]!, args[2], args[1]!),
+                    "BuildTournament" => BuildEvent(tournamentType, args[0]!, args[1], args[2]!),
                     _ => DefaultValue(method.ReturnType),
                 },
                 dispatch: false);
@@ -839,8 +857,12 @@ public class CompatibilityTests
 
         internal static BaselineAssembly Load() => Instance.Value;
 
+        /// <summary>What the last mapped message asked the event builder for.</summary>
+        internal string? AskedFor { get; private set; }
+
         internal object Map(string messageType, string xml, byte[] raw, string routingKey)
         {
+            AskedFor = null;
             var args = new object?[] { xml, null };
             if (!(bool)_tryDeserialize.Invoke(null, args)!)
                 throw new InvalidOperationException("the baseline could not decode the message");
@@ -885,6 +907,12 @@ public class CompatibilityTests
             var proxy = DispatchProxy.Create(contract, typeof(AnyProxy));
             ((AnyProxy)proxy).Handler = handler;
             return proxy;
+        }
+
+        private object BuildEvent(Type contract, object id, object? sport, object cultures)
+        {
+            AskedFor = DescribeEvent(id, sport, (IEnumerable<CultureInfo>)cultures);
+            return MakeEvent(contract, id, dispatch: true);
         }
 
         private object MakeEvent(Type contract, object id, bool dispatch) =>
