@@ -1,0 +1,353 @@
+using System.Globalization;
+using System.Net;
+using Oddin.OddsFeedSdk.API.Abstractions;
+using Oddin.OddsFeedSdk.API.Models;
+using Oddin.OddsFeedSdk.Common;
+using Oddin.OddsFeedSdk.Internal.Configuration;
+
+namespace Oddin.OddsFeedSdk.Internal.Rest;
+
+/// <summary>
+/// Every endpoint the SDK calls, with the paths, parameters and pools of the Java SDK, over an
+/// <see cref="ApiReader"/>. Recovery requests carry a request id the API deduplicates on, so they are
+/// retried like reads. Replay control is not: repeating a play or a clear after the API had done it
+/// would do it twice.
+/// </summary>
+internal sealed class ApiClient : IApiClient
+{
+    private readonly ApiReader _reader;
+    private readonly FeedSettings _settings;
+
+    internal ApiClient(ApiReader reader, FeedSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(reader);
+        ArgumentNullException.ThrowIfNull(settings);
+        _reader = reader;
+        _settings = settings;
+    }
+
+    internal Task<producers> GetProducersAsync(CancellationToken cancellation) =>
+        _reader.GetAsync<producers>(Pool.Producer, "/descriptions/producers", cancellation);
+
+    internal Task<bookmakerDetail> GetWhoAmIAsync(CancellationToken cancellation) =>
+        _reader.GetAsync<bookmakerDetail>(Pool.Producer, "/users/whoami", cancellation);
+
+    internal Task<heroes> GetHeroesAsync(CancellationToken cancellation) =>
+        _reader.GetAsync<heroes>(Pool.Catalog, "/descriptions/heroes", cancellation);
+
+    internal async Task<matchSummaryEndpoint> GetMatchSummaryAsync(
+        URN sportEventId,
+        CultureInfo? culture,
+        CancellationToken cancellation)
+    {
+        ArgumentNullException.ThrowIfNull(sportEventId);
+        var language = Language(culture);
+        var path = "/sports/" + language + "/sport_events/" + ApiPath.Segment(sportEventId.ToString()) + "/summary";
+        return await _reader.GetAsync<matchSummaryEndpoint>(Pool.Data, path, cancellation).ConfigureAwait(false);
+    }
+
+    public async Task<sportsEndpoint> GetSports(CultureInfo? culture = null)
+    {
+        var language = Language(culture);
+        return await _reader.GetAsync<sportsEndpoint>(Pool.Catalog, "/sports/" + language + "/sports", CancellationToken.None)
+            .ConfigureAwait(false);
+    }
+
+#pragma warning disable VSTHRD002 // Every await below uses ConfigureAwait(false), so no continuation waits for the caller's context.
+    public sportTournaments GetTournaments(URN sportId, CultureInfo? culture = null) =>
+        GetTournamentsAsync(sportId, culture).GetAwaiter().GetResult();
+
+    public async Task<market_descriptions> GetMarketDescriptionsAsync(CultureInfo? culture = null)
+    {
+        var language = Language(culture);
+        return await _reader.GetAsync<market_descriptions>(
+            Pool.Catalog, "/descriptions/" + language + "/markets", CancellationToken.None).ConfigureAwait(false);
+    }
+
+    public async Task<market_descriptions> GetMarketDescriptionsWithDynamicOutcomesAsync(
+        int marketTypeId,
+        string marketVariant,
+        CultureInfo? desiredCulture = null)
+    {
+        ArgumentNullException.ThrowIfNull(marketVariant);
+        var language = Language(desiredCulture);
+        var path = "/descriptions/" + language + "/markets/"
+            + marketTypeId.ToString(CultureInfo.InvariantCulture)
+            + "/variants/" + ApiPath.Segment(marketVariant);
+        return await _reader.GetAsync<market_descriptions>(Pool.Catalog, path, CancellationToken.None)
+            .ConfigureAwait(false);
+    }
+
+    public async Task<HttpStatusCode> PostEventRecoveryRequest(
+        string producerName,
+        URN sportEventId,
+        long requestId,
+        int? nodeId)
+    {
+        ArgumentNullException.ThrowIfNull(producerName);
+        ArgumentNullException.ThrowIfNull(sportEventId);
+        var status = await _reader.SendForStatusAsync(
+            HttpMethod.Post,
+            Pool.Recovery,
+            ApiPath.EventRecoveryPath(producerName, sportEventId, requestId, nodeId, stateful: false),
+            idempotent: true,
+            CancellationToken.None).ConfigureAwait(false);
+        return (HttpStatusCode)status;
+    }
+
+    public async Task<void_reasons> GetMarketVoidReasonsAsync() =>
+        await _reader.GetAsync<void_reasons>(Pool.Catalog, "/descriptions/void_reasons", CancellationToken.None)
+            .ConfigureAwait(false);
+
+    public async Task<HttpStatusCode> PostEventStatefulRecoveryRequest(
+        string producerName,
+        URN sportEventId,
+        long requestId,
+        int? nodeId)
+    {
+        ArgumentNullException.ThrowIfNull(producerName);
+        ArgumentNullException.ThrowIfNull(sportEventId);
+        var status = await _reader.SendForStatusAsync(
+            HttpMethod.Post,
+            Pool.Recovery,
+            ApiPath.EventRecoveryPath(producerName, sportEventId, requestId, nodeId, stateful: true),
+            idempotent: true,
+            CancellationToken.None).ConfigureAwait(false);
+        return (HttpStatusCode)status;
+    }
+
+    public async Task<bool> PostRecoveryRequest(
+        string producerName,
+        long requestId,
+        int? nodeId,
+        long timestamp = default)
+    {
+        ArgumentNullException.ThrowIfNull(producerName);
+        var path = ApiPath.SnapshotRecoveryPath(
+            producerName,
+            requestId,
+            nodeId,
+            timestamp == default ? null : timestamp);
+        await _reader.SendAsync(HttpMethod.Post, Pool.Producer, path, idempotent: true, CancellationToken.None)
+            .ConfigureAwait(false);
+        return true;
+    }
+
+    public tournamentInfo GetTournament(URN id, CultureInfo? culture = null) =>
+        GetTournamentAsync(id, culture).GetAwaiter().GetResult();
+
+    public teamExtended GetCompetitorProfile(URN id, CultureInfo? culture) =>
+        GetCompetitorProfileAsync(id, culture).GetAwaiter().GetResult();
+
+    public competitorProfileEndpoint GetCompetitorProfileWithPlayers(URN id, CultureInfo? culture) =>
+        GetCompetitorProfileWithPlayersAsync(id, culture).GetAwaiter().GetResult();
+
+    public player GetPlayerProfile(URN id, CultureInfo? culture = null) =>
+        GetPlayerProfileAsync(id, culture).GetAwaiter().GetResult();
+
+    public matchSummaryEndpoint GetMatchSummary(URN sportEventId, CultureInfo? desiredCulture) =>
+        GetMatchSummaryAsync(sportEventId, desiredCulture, CancellationToken.None).GetAwaiter().GetResult();
+
+    public fixturesEndpoint GetFixture(URN id, CultureInfo? culture) =>
+        GetFixtureAsync(id, culture).GetAwaiter().GetResult();
+
+    public match_status_descriptions GetMatchStatusDescriptions(CultureInfo? culture) =>
+        GetMatchStatusDescriptionsAsync(culture).GetAwaiter().GetResult();
+
+    public scheduleEndpoint GetLiveMatches(CultureInfo? culture) =>
+        GetLiveMatchesAsync(culture).GetAwaiter().GetResult();
+
+    public scheduleEndpoint GetMatches(DateTime dateToGet, CultureInfo? culture) =>
+        GetMatchesAsync(dateToGet, culture).GetAwaiter().GetResult();
+
+    public scheduleEndpoint GetSchedule(int startIndex, int limit, CultureInfo? culture) =>
+        GetScheduleAsync(startIndex, limit, culture).GetAwaiter().GetResult();
+
+    public fixtureChangesEndpoint GetFixtureChanges(CultureInfo? culture) =>
+        GetFixtureChangesAsync(culture).GetAwaiter().GetResult();
+#pragma warning restore VSTHRD002
+
+    public async Task<bool> PostReplayClear(int? nodeId)
+    {
+        var path = "/replay/clear" + ApiPath.Query(("node_id", ApiPath.Number(nodeId)));
+        await _reader.SendAsync(HttpMethod.Post, Pool.Data, path, idempotent: false, CancellationToken.None)
+            .ConfigureAwait(false);
+        return true;
+    }
+
+    public async Task<bool> PostReplayStop(int? nodeId)
+    {
+        var path = "/replay/stop" + ApiPath.Query(("node_id", ApiPath.Number(nodeId)));
+        await _reader.SendAsync(HttpMethod.Post, Pool.Data, path, idempotent: false, CancellationToken.None)
+            .ConfigureAwait(false);
+        return true;
+    }
+
+    public async Task<replayEndpoint> GetReplaySetContent(int? nodeId)
+    {
+        var path = "/replay" + ApiPath.Query(("node_id", ApiPath.Number(nodeId)));
+        return await _reader.GetAsync<replayEndpoint>(Pool.Data, path, CancellationToken.None).ConfigureAwait(false);
+    }
+
+    public async Task<bool> PutReplayEvent(URN eventId, int? nodeId)
+    {
+        ArgumentNullException.ThrowIfNull(eventId);
+        var path = "/replay/events/" + ApiPath.Segment(eventId.ToString())
+            + ApiPath.Query(("node_id", ApiPath.Number(nodeId)));
+        await _reader.SendAsync(HttpMethod.Put, Pool.Data, path, idempotent: false, CancellationToken.None)
+            .ConfigureAwait(false);
+        return true;
+    }
+
+    public async Task<bool> DeleteReplayEvent(URN eventId, int? nodeId)
+    {
+        ArgumentNullException.ThrowIfNull(eventId);
+        var path = "/replay/events/" + ApiPath.Segment(eventId.ToString())
+            + ApiPath.Query(("node_id", ApiPath.Number(nodeId)));
+        await _reader.SendAsync(HttpMethod.Delete, Pool.Data, path, idempotent: false, CancellationToken.None)
+            .ConfigureAwait(false);
+        return true;
+    }
+
+    public async Task<replayStatusEndpoint> GetStatusOfReplay()
+    {
+        var path = "/replay/status" + ApiPath.Query(("node_id", ApiPath.Number(_settings.NodeId)));
+        return await _reader.GetAsync<replayStatusEndpoint>(Pool.Data, path, CancellationToken.None)
+            .ConfigureAwait(false);
+    }
+
+    public async Task<bool> PostReplayStart(
+        int? nodeId,
+        int? speed = null,
+        int? maxDelay = null,
+        bool? useReplayTimestamp = null,
+        string? product = null,
+        bool? runParallel = null)
+    {
+        var path = "/replay/play" + ApiPath.Query(
+            ("node_id", ApiPath.Number(nodeId)),
+            ("speed", ApiPath.Number(speed)),
+            ("max_delay", ApiPath.Number(maxDelay)),
+            ("use_replay_timestamp", ApiPath.Boolean(useReplayTimestamp)),
+            ("run_parallel", ApiPath.Boolean(runParallel)),
+            ("product", product));
+        await _reader.SendAsync(HttpMethod.Post, Pool.Data, path, idempotent: false, CancellationToken.None)
+            .ConfigureAwait(false);
+        return true;
+    }
+
+    private async Task<sportTournaments> GetTournamentsAsync(URN sportId, CultureInfo? culture)
+    {
+        ArgumentNullException.ThrowIfNull(sportId);
+        var language = Language(culture);
+        var path = "/sports/" + language + "/sports/" + ApiPath.Segment(sportId.ToString()) + "/tournaments";
+        return await _reader.GetAsync<sportTournaments>(Pool.Data, path, CancellationToken.None).ConfigureAwait(false);
+    }
+
+    private async Task<tournamentInfo> GetTournamentAsync(URN id, CultureInfo? culture)
+    {
+        ArgumentNullException.ThrowIfNull(id);
+        var language = Language(culture);
+        var path = "/sports/" + language + "/tournaments/" + ApiPath.Segment(id.ToString()) + "/info";
+        return await _reader.GetAsync<tournamentInfo>(Pool.Data, path, CancellationToken.None).ConfigureAwait(false);
+    }
+
+    private async Task<teamExtended> GetCompetitorProfileAsync(URN id, CultureInfo? culture)
+    {
+        ArgumentNullException.ThrowIfNull(id);
+        var language = Language(culture);
+        var path = "/sports/" + language + "/competitors/" + ApiPath.Segment(id.ToString()) + "/profile";
+        return await _reader.GetPartAsync<competitorProfileEndpoint, teamExtended>(
+            Pool.Data,
+            path,
+            profile => profile.competitor,
+            "competitor",
+            CancellationToken.None).ConfigureAwait(false);
+    }
+
+    private async Task<competitorProfileEndpoint> GetCompetitorProfileWithPlayersAsync(URN id, CultureInfo? culture)
+    {
+        ArgumentNullException.ThrowIfNull(id);
+        var language = Language(culture);
+        var path = "/sports/" + language + "/competitors/" + ApiPath.Segment(id.ToString()) + "/profile";
+        return await _reader.GetAsync<competitorProfileEndpoint>(Pool.Data, path, CancellationToken.None)
+            .ConfigureAwait(false);
+    }
+
+    private async Task<player> GetPlayerProfileAsync(URN id, CultureInfo? culture)
+    {
+        ArgumentNullException.ThrowIfNull(id);
+        var language = Language(culture);
+        var path = "/sports/" + language + "/players/" + ApiPath.Segment(id.ToString()) + "/profile";
+        return await _reader.GetPartAsync<playerProfileEndpoint, player>(
+            Pool.Data,
+            path,
+            profile => profile.player,
+            "player",
+            CancellationToken.None).ConfigureAwait(false);
+    }
+
+    private async Task<fixturesEndpoint> GetFixtureAsync(URN id, CultureInfo? culture)
+    {
+        ArgumentNullException.ThrowIfNull(id);
+        var language = Language(culture);
+        var path = "/sports/" + language + "/sport_events/" + ApiPath.Segment(id.ToString()) + "/fixture";
+        return await _reader.GetAsync<fixturesEndpoint>(Pool.Data, path, CancellationToken.None).ConfigureAwait(false);
+    }
+
+    private async Task<match_status_descriptions> GetMatchStatusDescriptionsAsync(CultureInfo? culture)
+    {
+        var language = Language(culture);
+        return await _reader.GetAsync<match_status_descriptions>(
+            Pool.Catalog, "/descriptions/" + language + "/match_status", CancellationToken.None).ConfigureAwait(false);
+    }
+
+    private async Task<scheduleEndpoint> GetLiveMatchesAsync(CultureInfo? culture)
+    {
+        var language = Language(culture);
+        return await _reader.GetAsync<scheduleEndpoint>(
+            Pool.Data, "/sports/" + language + "/schedules/live/schedule", CancellationToken.None)
+            .ConfigureAwait(false);
+    }
+
+    private async Task<scheduleEndpoint> GetMatchesAsync(DateTime dateToGet, CultureInfo? culture)
+    {
+        var language = Language(culture);
+        var date = dateToGet.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        return await _reader.GetAsync<scheduleEndpoint>(
+            Pool.Data, "/sports/" + language + "/schedules/" + date + "/schedule", CancellationToken.None)
+            .ConfigureAwait(false);
+    }
+
+    private async Task<scheduleEndpoint> GetScheduleAsync(int startIndex, int limit, CultureInfo? culture)
+    {
+        var language = Language(culture);
+        var query = ApiPath.Query(
+            ("start", ApiPath.Number(startIndex)),
+            ("limit", ApiPath.Number(limit)));
+        return await _reader.GetAsync<scheduleEndpoint>(
+            Pool.Data, "/sports/" + language + "/schedules/pre/schedule" + query, CancellationToken.None)
+            .ConfigureAwait(false);
+    }
+
+    private async Task<fixtureChangesEndpoint> GetFixtureChangesAsync(CultureInfo? culture)
+    {
+        var language = Language(culture);
+        return await _reader.GetAsync<fixtureChangesEndpoint>(
+            Pool.Data, "/sports/" + language + "/fixtures/changes", CancellationToken.None).ConfigureAwait(false);
+    }
+
+    private string Language(CultureInfo? culture)
+    {
+        var resolved = culture ?? _settings.DefaultLocale;
+        ValidateCulture(resolved);
+        return resolved.TwoLetterISOLanguageName;
+    }
+
+    private static void ValidateCulture(CultureInfo culture)
+    {
+        if (Feed.AvailableLanguages().Any(c => c.Equals(culture)) == false)
+            throw new InvalidOperationException(
+                $"Provided culture: {culture.DisplayName} is not supported! Supported cultures are: {string.Join(", ", Feed.AvailableLanguages().Select(c => c.DisplayName))}");
+    }
+}

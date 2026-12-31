@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text;
 using Microsoft.Extensions.Logging;
 using Oddin.OddsFeedSdk.Internal.Configuration;
@@ -80,23 +79,21 @@ internal sealed class RecoveryRequests : IRecoveryRequests
         switch (call)
         {
             case IOutbox.Call.Snapshot snapshot:
-                var after = snapshot.After is { } at ? Number("&after=", at.ToUnixTimeMilliseconds()) : string.Empty;
-                return (Pool.Producer, Start(snapshot.Producer) + "/recovery" + Request(snapshot.RequestId) + after);
+                return (Pool.Producer, ApiPath.SnapshotRecoveryPath(
+                    snapshot.Producer,
+                    snapshot.RequestId,
+                    _settings.NodeId,
+                    snapshot.After?.ToUnixTimeMilliseconds()));
             case IOutbox.Call.Event recovery:
-                var kind = recovery.Stateful ? "/stateful_messages/events/" : "/odds/events/";
-                var id = ApiPath.Segment(recovery.EventId.ToString());
-                return (Pool.Recovery, Start(recovery.Producer) + kind + id + Request(recovery.RequestId));
+                return (Pool.Recovery, ApiPath.EventRecoveryPath(
+                    recovery.Producer,
+                    recovery.EventId,
+                    recovery.RequestId,
+                    _settings.NodeId,
+                    recovery.Stateful));
             default:
                 throw new ArgumentOutOfRangeException(nameof(call), call, "unknown recovery call");
         }
-
-        static string Start(string producer) => "/" + ApiPath.Segment(producer);
-
-        string Request(long requestId) =>
-            Number("/initiate_request?request_id=", requestId)
-            + (_settings.NodeId is { } node ? Number("&node_id=", node) : string.Empty);
-
-        static string Number(string before, long value) => before + value.ToString(CultureInfo.InvariantCulture);
     }
 
     private static bool HoldsRangeAnswer(byte[] body) =>

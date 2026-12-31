@@ -15,7 +15,7 @@ using Xunit;
 namespace Oddin.OddsFeedSdk.Tests.Internal.Rest;
 
 /// <summary>The REST transport against the fake API: what a call sends, repeats and answers.</summary>
-public class ApiClientTests
+public partial class ApiClientTests
 {
     private static readonly DateTimeOffset Start = new(2026, 10, 14, 12, 0, 0, TimeSpan.Zero);
 

@@ -35,6 +35,46 @@ internal sealed class ApiReader
     internal async Task<T> GetAsync<T>(Pool pool, string path, CancellationToken cancellation)
         where T : class
     {
+        var (result, decoded) = await ReadAsync<T>(pool, path, cancellation).ConfigureAwait(false);
+        _lastSuccess.Record(result.AtMono);
+        return decoded;
+    }
+
+    /// <summary>
+    /// GETs <paramref name="path"/>, decodes the answer as <typeparamref name="T"/> and gives the part
+    /// <paramref name="part"/> picks; throws when the answer has no such part.
+    /// </summary>
+    internal async Task<TPart> GetPartAsync<T, TPart>(
+        Pool pool,
+        string path,
+        Func<T, TPart?> part,
+        string partName,
+        CancellationToken cancellation)
+        where T : class
+        where TPart : class
+    {
+        ArgumentNullException.ThrowIfNull(part);
+        ArgumentNullException.ThrowIfNull(partName);
+        var (result, decoded) = await ReadAsync<T>(pool, path, cancellation).ConfigureAwait(false);
+        var selected = part(decoded);
+        if (selected is null)
+        {
+            throw Failure(
+                result,
+                cancellation,
+                "Failed to get data: the answer to " + result.Uri.AbsoluteUri + " has no " + partName);
+        }
+
+        _lastSuccess.Record(result.AtMono);
+        return selected;
+    }
+
+    private async Task<(RestResult Result, T Decoded)> ReadAsync<T>(
+        Pool pool,
+        string path,
+        CancellationToken cancellation)
+        where T : class
+    {
         ArgumentNullException.ThrowIfNull(path);
         var result = await _transport
             .CallAsync(HttpMethod.Get, pool, path, idempotent: true, needsBody: true, cancellation)
@@ -65,8 +105,7 @@ internal sealed class ApiReader
                 "Not acceptable response code from API: " + (withCode.response_code ?? "null"));
         }
 
-        _lastSuccess.Record(result.AtMono);
-        return decoded;
+        return (result, decoded);
     }
 
     /// <summary>Sends a request without a body; done when the call succeeded.</summary>

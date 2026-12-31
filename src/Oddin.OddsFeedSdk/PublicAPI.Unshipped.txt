@@ -499,6 +499,33 @@ Oddin.OddsFeedSdk.AMQP.Messages.sportEventStatus.statusSpecified.get -> bool
 Oddin.OddsFeedSdk.AMQP.Messages.sportEventStatus.statusSpecified.set -> void
 Oddin.OddsFeedSdk.AMQP.Messages.sportEventStatus.winner_id.get -> string?
 Oddin.OddsFeedSdk.AMQP.Messages.sportEventStatus.winner_id.set -> void
+Oddin.OddsFeedSdk.API.Abstractions.IApiClient
+Oddin.OddsFeedSdk.API.Abstractions.IApiClient.DeleteReplayEvent(Oddin.OddsFeedSdk.Common.URN! eventId, int? nodeId) -> System.Threading.Tasks.Task<bool>!
+Oddin.OddsFeedSdk.API.Abstractions.IApiClient.GetCompetitorProfile(Oddin.OddsFeedSdk.Common.URN! id, System.Globalization.CultureInfo? culture) -> Oddin.OddsFeedSdk.API.Models.teamExtended!
+Oddin.OddsFeedSdk.API.Abstractions.IApiClient.GetCompetitorProfileWithPlayers(Oddin.OddsFeedSdk.Common.URN! id, System.Globalization.CultureInfo? culture) -> Oddin.OddsFeedSdk.API.Models.competitorProfileEndpoint!
+Oddin.OddsFeedSdk.API.Abstractions.IApiClient.GetFixture(Oddin.OddsFeedSdk.Common.URN! id, System.Globalization.CultureInfo? culture) -> Oddin.OddsFeedSdk.API.Models.fixturesEndpoint!
+Oddin.OddsFeedSdk.API.Abstractions.IApiClient.GetFixtureChanges(System.Globalization.CultureInfo? culture) -> Oddin.OddsFeedSdk.API.Models.fixtureChangesEndpoint!
+Oddin.OddsFeedSdk.API.Abstractions.IApiClient.GetLiveMatches(System.Globalization.CultureInfo? culture) -> Oddin.OddsFeedSdk.API.Models.scheduleEndpoint!
+Oddin.OddsFeedSdk.API.Abstractions.IApiClient.GetMarketDescriptionsAsync(System.Globalization.CultureInfo? culture = null) -> System.Threading.Tasks.Task<Oddin.OddsFeedSdk.API.Models.market_descriptions!>!
+Oddin.OddsFeedSdk.API.Abstractions.IApiClient.GetMarketDescriptionsWithDynamicOutcomesAsync(int marketTypeId, string! marketVariant, System.Globalization.CultureInfo? desiredCulture = null) -> System.Threading.Tasks.Task<Oddin.OddsFeedSdk.API.Models.market_descriptions!>!
+Oddin.OddsFeedSdk.API.Abstractions.IApiClient.GetMarketVoidReasonsAsync() -> System.Threading.Tasks.Task<Oddin.OddsFeedSdk.API.Models.void_reasons!>!
+Oddin.OddsFeedSdk.API.Abstractions.IApiClient.GetMatchStatusDescriptions(System.Globalization.CultureInfo? culture) -> Oddin.OddsFeedSdk.API.Models.match_status_descriptions!
+Oddin.OddsFeedSdk.API.Abstractions.IApiClient.GetMatchSummary(Oddin.OddsFeedSdk.Common.URN! sportEventId, System.Globalization.CultureInfo? desiredCulture) -> Oddin.OddsFeedSdk.API.Models.matchSummaryEndpoint!
+Oddin.OddsFeedSdk.API.Abstractions.IApiClient.GetMatches(System.DateTime dateToGet, System.Globalization.CultureInfo? culture) -> Oddin.OddsFeedSdk.API.Models.scheduleEndpoint!
+Oddin.OddsFeedSdk.API.Abstractions.IApiClient.GetPlayerProfile(Oddin.OddsFeedSdk.Common.URN! id, System.Globalization.CultureInfo? culture = null) -> Oddin.OddsFeedSdk.API.Models.player!
+Oddin.OddsFeedSdk.API.Abstractions.IApiClient.GetReplaySetContent(int? nodeId) -> System.Threading.Tasks.Task<Oddin.OddsFeedSdk.API.Models.replayEndpoint!>!
+Oddin.OddsFeedSdk.API.Abstractions.IApiClient.GetSchedule(int startIndex, int limit, System.Globalization.CultureInfo? culture) -> Oddin.OddsFeedSdk.API.Models.scheduleEndpoint!
+Oddin.OddsFeedSdk.API.Abstractions.IApiClient.GetSports(System.Globalization.CultureInfo? culture = null) -> System.Threading.Tasks.Task<Oddin.OddsFeedSdk.API.Models.sportsEndpoint!>!
+Oddin.OddsFeedSdk.API.Abstractions.IApiClient.GetStatusOfReplay() -> System.Threading.Tasks.Task<Oddin.OddsFeedSdk.API.Models.replayStatusEndpoint!>!
+Oddin.OddsFeedSdk.API.Abstractions.IApiClient.GetTournament(Oddin.OddsFeedSdk.Common.URN! id, System.Globalization.CultureInfo? culture = null) -> Oddin.OddsFeedSdk.API.Models.tournamentInfo!
+Oddin.OddsFeedSdk.API.Abstractions.IApiClient.GetTournaments(Oddin.OddsFeedSdk.Common.URN! sportId, System.Globalization.CultureInfo? culture = null) -> Oddin.OddsFeedSdk.API.Models.sportTournaments!
+Oddin.OddsFeedSdk.API.Abstractions.IApiClient.PostEventRecoveryRequest(string! producerName, Oddin.OddsFeedSdk.Common.URN! sportEventId, long requestId, int? nodeId) -> System.Threading.Tasks.Task<System.Net.HttpStatusCode>!
+Oddin.OddsFeedSdk.API.Abstractions.IApiClient.PostEventStatefulRecoveryRequest(string! producerName, Oddin.OddsFeedSdk.Common.URN! sportEventId, long requestId, int? nodeId) -> System.Threading.Tasks.Task<System.Net.HttpStatusCode>!
+Oddin.OddsFeedSdk.API.Abstractions.IApiClient.PostRecoveryRequest(string! producerName, long requestId, int? nodeId, long timestamp = 0) -> System.Threading.Tasks.Task<bool>!
+Oddin.OddsFeedSdk.API.Abstractions.IApiClient.PostReplayClear(int? nodeId) -> System.Threading.Tasks.Task<bool>!
+Oddin.OddsFeedSdk.API.Abstractions.IApiClient.PostReplayStart(int? nodeId, int? speed = null, int? maxDelay = null, bool? useReplayTimestamp = null, string? product = null, bool? runParallel = null) -> System.Threading.Tasks.Task<bool>!
+Oddin.OddsFeedSdk.API.Abstractions.IApiClient.PostReplayStop(int? nodeId) -> System.Threading.Tasks.Task<bool>!
+Oddin.OddsFeedSdk.API.Abstractions.IApiClient.PutReplayEvent(Oddin.OddsFeedSdk.Common.URN! eventId, int? nodeId) -> System.Threading.Tasks.Task<bool>!
 Oddin.OddsFeedSdk.API.Entities.ProducerScope
 Oddin.OddsFeedSdk.API.Entities.ProducerScope.Live = 1 -> Oddin.OddsFeedSdk.API.Entities.ProducerScope
 Oddin.OddsFeedSdk.API.Entities.ProducerScope.Prematch = 0 -> Oddin.OddsFeedSdk.API.Entities.ProducerScope
