@@ -1129,8 +1129,8 @@ public class RecoveryActorTest
 
     /// <summary>
     /// The client disables and enables the producer, then sets a later recovery start, while the first recovery is
-    /// in flight and before the actor has handled the enable. The start is read as the feed opens and ignored from
-    /// then on, and no fact moves a session's gap or checkpoint to it, so the recovery that follows the first asks
+    /// in flight. The start is read as the feed opens and a later one is refused, so nothing moves a session's gap or
+    /// checkpoint to it, and the recovery that follows the first asks
     /// from no later than what the producer sent while disabled: from the start the session had at the disable.
     /// </summary>
     [Fact]
@@ -1418,10 +1418,11 @@ public class RecoveryActorTest
             change => change.ProducerId == Harness.Pre && !change.Down);
         Assert.True(harness.Producers.IsProducerDown(Harness.Pre));
 
+        harness.Told.ForgetCauses();
         RecordedRequest second = await harness.Requests.NextForAsync(Harness.Pre).OrHang("the recovery of the disabled time");
         Assert.NotEqual(first.RequestId, second.RequestId);
         session.SnapshotComplete(Harness.Pre, second.RequestId);
-        ProducerStatusChange up = await harness.Told.WaitForCauseAsync(Harness.Pre, false).OrHang("producer pre up");
+        ProducerStatusChange up = await harness.Told.NextCauseAsync().OrHang("a status change");
         Assert.False(up.Down);
         Assert.Equal(StatusCause.FirstRecoveryCompleted, up.Cause);
     }
@@ -1481,7 +1482,8 @@ public class RecoveryActorTest
         harness.Actor.Wake();
         await completeHandled.Task.OrHang("the snapshot complete handled");
 
-        // delivered while the producer is disabled; the alive channel's thread, not started yet, decodes it later
+        // delivered while the producer is disabled and decoded later: the alive channel, not built yet, reads the
+        // count of changes at the delivery and hands it over with the alive
         long delivered = harness.Producers.StateChanges();
         now = harness.Now();
         Stamp received = Stamp.Of(now);
@@ -1503,10 +1505,11 @@ public class RecoveryActorTest
             change => change.ProducerId == Harness.Pre && !change.Down);
         Assert.True(harness.Producers.IsProducerDown(Harness.Pre));
 
+        harness.Told.ForgetCauses();
         RecordedRequest second = await harness.Requests.NextForAsync(Harness.Pre).OrHang("the recovery of the disabled time");
         Assert.NotEqual(first.RequestId, second.RequestId);
         session.SnapshotComplete(Harness.Pre, second.RequestId);
-        ProducerStatusChange up = await harness.Told.WaitForCauseAsync(Harness.Pre, false).OrHang("producer pre up");
+        ProducerStatusChange up = await harness.Told.NextCauseAsync().OrHang("a status change");
         Assert.False(up.Down);
         Assert.Equal(StatusCause.FirstRecoveryCompleted, up.Cause);
     }
@@ -1521,7 +1524,7 @@ public class RecoveryActorTest
     public async Task AnAliveReceivedWhileTheProducerWasDisabledTakesNoPlaceAmongTheAlivesReceivedAfterTheEnable()
     {
         await using var harness = new ActorHarness(Settings());
-        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        harness.Open(1, MessageInterest.AllMessages);
         var taken = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var release = new ManualResetEventSlim(false);
         var cancellation = TestContext.Current.CancellationToken;
@@ -1578,7 +1581,7 @@ public class RecoveryActorTest
     public async Task AnAliveFromBeforeADisableAndAnEnableTakesNoPlaceAmongTheAlivesReceivedAfterTheEnable()
     {
         await using var harness = new ActorHarness(Settings());
-        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        harness.Open(1, MessageInterest.AllMessages);
         int holds = 0;
         var taken = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var release = new ManualResetEventSlim(false);

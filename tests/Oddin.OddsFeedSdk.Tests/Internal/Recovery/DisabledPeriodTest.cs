@@ -829,6 +829,33 @@ public class DisabledPeriodTest
     }
 
     /// <summary>
+    /// Until the first alive places the disable on the producer's clock, nothing says what was dropped: with no initial
+    /// snapshot interval a full snapshot is published for a restart, not the start the client set.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ADisableBeforeTheFirstAlivePublishesAFullSnapshotWithNoInitialInterval(bool beforeTheStart)
+    {
+        long from = feed.Now() - (long)TimeSpan.FromHours(1).TotalMilliseconds;
+        feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Live, from);
+        feed.Open(1, MessageInterest.AllMessages);
+        if (beforeTheStart)
+        {
+            feed.Producers.SetProducerState(Harness.Live, false);
+            feed.Start();
+        }
+        else
+        {
+            feed.Start();
+            Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(from), feed.TimestampForRecovery(Harness.Live));
+            feed.Producers.SetProducerState(Harness.Live, false);
+        }
+
+        Assert.Null(feed.TimestampForRecovery(Harness.Live));
+    }
+
+    /// <summary>
     /// An unsubscribed alive is delivered while the producer is enabled and handled only after the client has disabled
     /// and enabled it: the producer stopped sending after its last subscribed alive, and a session took a message of
     /// the producer's after that, so the checkpoint at the disable lies past the gap the alive tells of. The recovery
