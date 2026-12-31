@@ -1,10 +1,87 @@
+using Oddin.OddsFeedSdk.Configuration.Abstractions;
+using Oddin.OddsFeedSdk.Internal.Configuration;
 using Oddin.OddsFeedSdk.Internal.Recovery;
+using Oddin.OddsFeedSdk.Tests.Configuration;
 using Xunit;
 
 namespace Oddin.OddsFeedSdk.Tests.Internal.Recovery;
 
 public class RecoverySettingsTests
 {
+    [Fact]
+    public void TheConfigurationsNumbersMapWithTheirUnits()
+    {
+        var settings = RecoverySettings.From(FeedSettings.From(
+            Configuration(45, 480, 7, TimeSpan.FromMinutes(30))));
+        Assert.Equal(TimeSpan.FromSeconds(45), settings.MaxInactivity);
+        Assert.Equal(TimeSpan.FromHours(8), settings.MaxRecoveryTime);
+        Assert.Equal(7, settings.NodeId);
+        Assert.Equal(TimeSpan.FromMinutes(30), settings.InitialSnapshotInterval);
+    }
+
+    [Fact]
+    public void WhatTheConfigurationLeavesUnsetStaysUnset()
+    {
+        var settings = RecoverySettings.From(FeedSettings.From(Configuration(20, 360, null, null)));
+        Assert.Equal(TimeSpan.FromSeconds(20), settings.MaxInactivity);
+        Assert.Equal(TimeSpan.FromHours(6), settings.MaxRecoveryTime);
+        Assert.Null(settings.NodeId);
+        Assert.Null(settings.InitialSnapshotInterval);
+    }
+
+    [Fact]
+    public void TheOptionsTheBuilderSetsReachTheActor()
+    {
+        var configuration = Feed.GetConfigurationBuilder()
+            .SetAccessToken("token")
+            .SelectProduction()
+            .SetMaxInactivitySeconds(45)
+            .SetMaxRecoveryExecutionMinutes(480)
+            .SetOptions(o => o with
+            {
+                StaleMessageLimit = TimeSpan.FromSeconds(40),
+                StaleMessageWindow = TimeSpan.FromSeconds(3)
+            })
+            .Build();
+        var settings = RecoverySettings.From(FeedSettings.From(configuration));
+        Assert.Equal(TimeSpan.FromSeconds(45), settings.MaxInactivity);
+        Assert.Equal(TimeSpan.FromHours(8), settings.MaxRecoveryTime);
+        Assert.Equal(TimeSpan.FromSeconds(40), settings.StaleLimit);
+        Assert.Equal(TimeSpan.FromSeconds(3), settings.StaleWindow);
+    }
+
+    [Fact]
+    public void TheRestAreTheDesignsNumbers()
+    {
+        var settings = RecoverySettings.From(FeedSettings.From(Configuration(20, 360, null, null)));
+        Assert.Equal(TimeSpan.FromMinutes(5), settings.SnapshotCompleteTimeout);
+        Assert.Equal(3, settings.Reissues);
+        Assert.Equal(TimeSpan.FromSeconds(5), settings.FirstReissueBackoff);
+        Assert.Equal(TimeSpan.FromMinutes(10), settings.Cooldown);
+        Assert.Equal(TimeSpan.FromSeconds(10), settings.AliveInterval);
+        Assert.Equal(TimeSpan.FromMinutes(2), settings.StaleLimit);
+        Assert.Equal(TimeSpan.FromMinutes(1), settings.StaleWindow);
+        Assert.Equal(3, settings.Resets);
+        Assert.Equal(TimeSpan.FromMinutes(1), settings.FirstResetBackoff);
+        Assert.Equal(128, settings.EventRecoveries);
+        Assert.Equal(TimeSpan.FromSeconds(1), settings.Tick);
+    }
+
+    private static TestFeedConfiguration Configuration(
+        int maxInactivitySeconds,
+        int maxRecoveryExecutionMinutes,
+        int? nodeId,
+        TimeSpan? initialSnapshotInterval) =>
+        new TestFeedConfiguration
+        {
+            MaxInactivitySeconds = maxInactivitySeconds,
+            MaxRecoveryExecutionMinutes = maxRecoveryExecutionMinutes,
+            NodeId = nodeId,
+            InitialSnapshotTimeInMinutes = initialSnapshotInterval is null
+                ? 0
+                : (int)initialSnapshotInterval.Value.TotalMinutes
+        };
+
     [Fact]
     public void KeepsEveryValue()
     {

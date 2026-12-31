@@ -38,8 +38,7 @@ public class CompatibilityClientTests
         var outcome = ClientHarness.Verify(compilation, analyses, RealApi.BaselinePath, allowMissingForeignDependencies: true);
         Assert.Equal(
             [
-                "ReadmeConfiguration: System.Configuration.ConfigurationManager",
-                "ReadmeSubscribe: System.Configuration.ConfigurationManager",
+                "ReadmeSubscribe: Microsoft.Extensions.",
             ],
             outcome.Run.AcceptedMissingDependencies);
         Assert.Empty(outcome.CompileFailures);
