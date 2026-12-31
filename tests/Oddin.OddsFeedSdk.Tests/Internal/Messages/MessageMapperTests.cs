@@ -135,6 +135,24 @@ public class MessageMapperTests
         Assert.Null(market.OutcomeOdds);
     }
 
+    [Theory]
+    [InlineData(-4, MarketStatus.CANCELLED)]
+    [InlineData(-3, MarketStatus.SETTLED)]
+    [InlineData(-2, MarketStatus.HANDED_OVER)]
+    [InlineData(-1, MarketStatus.SUSPENDED)]
+    [InlineData(0, MarketStatus.DEACTIVATED)]
+    [InlineData(1, MarketStatus.ACTIVE)]
+    public void EveryMarketStatusIsMapped(int value, MarketStatus expected)
+    {
+        var world = new MapperTestWorld();
+        Assert.Equal(
+            expected,
+            MapOdds(world, OddsChange($"<odds><market id=\"1\" status=\"{value}\"/></odds>")).Markets!.Single().Status);
+        Assert.Equal(
+            expected,
+            MapBetStop(world, $"<bet_stop product=\"2\" event_id=\"{MatchId}\" timestamp=\"1\" market_status=\"{value}\"/>").MarketStatus);
+    }
+
     [Fact]
     public void OddsMarketStatusMissingIsSuspendedAndAnUnknownOneThrows()
     {
@@ -253,6 +271,18 @@ public class MessageMapperTests
         Assert.Equal(0L, missing.StartTime);
         Assert.Equal(0L, missing.EndTime);
 
+        var startOnly = MapBetCancel(
+            world,
+            "<bet_cancel product=\"2\" event_id=\"od:match:198314\" timestamp=\"1\" start_time=\"10\"><market id=\"1\"/></bet_cancel>");
+        Assert.Equal(10L, startOnly.StartTime);
+        Assert.Equal(0L, startOnly.EndTime);
+
+        var endOnly = MapBetCancel(
+            world,
+            "<bet_cancel product=\"2\" event_id=\"od:match:198314\" timestamp=\"1\" end_time=\"20\"><market id=\"1\"/></bet_cancel>");
+        Assert.Equal(0L, endOnly.StartTime);
+        Assert.Equal(20L, endOnly.EndTime);
+
         var present = MapBetCancel(
             world,
             "<bet_cancel product=\"2\" event_id=\"od:match:198314\" timestamp=\"1\" start_time=\"10\" end_time=\"20\"><market id=\"1\"/></bet_cancel>");
@@ -269,6 +299,18 @@ public class MessageMapperTests
             "<rollback_bet_cancel product=\"2\" event_id=\"od:match:198314\" timestamp=\"1\"/>");
         Assert.Null(missing.StartTime);
         Assert.Null(missing.EndTime);
+
+        var startOnly = MapRollbackCancel(
+            world,
+            "<rollback_bet_cancel product=\"2\" event_id=\"od:match:198314\" timestamp=\"1\" start_time=\"10\"/>");
+        Assert.Equal(10L, startOnly.StartTime);
+        Assert.Null(startOnly.EndTime);
+
+        var endOnly = MapRollbackCancel(
+            world,
+            "<rollback_bet_cancel product=\"2\" event_id=\"od:match:198314\" timestamp=\"1\" end_time=\"20\"/>");
+        Assert.Null(endOnly.StartTime);
+        Assert.Equal(20L, endOnly.EndTime);
 
         var present = MapRollbackCancel(
             world,
@@ -555,11 +597,46 @@ public class MessageMapperTests
         Assert.NotNull(exception.InnerException);
     }
 
+    // Only odds whose result is a short number: the last bit of the others, as of 1.85, is up to the runtime's
+    // conversion from decimal back to double.
+    [Theory]
+    [InlineData("1.01", -10000.0)]
+    [InlineData("1.1", -1000.0)]
+    [InlineData("1.8", -125.0)]
+    [InlineData("2.05", 105.0)]
+    [InlineData("2.3", 130.0)]
+    [InlineData("3.45", 245.0)]
+    [InlineData("17.1", 1610.0)]
+    [InlineData("1001.3", 100030.0)]
+    [InlineData("8.4534449203703", 745.34449203703)]
+    [InlineData("1.00000000000001", -1E+16)]
+    [InlineData("1.000000000000004", null)]
+    public void AmericanOddsShowNothingOfTheConversionToDecimal(string odds, double? expected)
+    {
+        var world = new MapperTestWorld();
+        var outcome = MapOdds(world, OddsChange($"<odds><market id=\"1\" status=\"1\"><outcome id=\"1\" odds=\"{odds}\"/></market></odds>"))
+            .Markets!.Single().OutcomeOdds!.Single();
+
+        Assert.Equal(expected, outcome.GetOdds(OddsDisplayType.American));
+
+        // A comma between the digits.
+        var original = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("de-DE");
+            Assert.Equal(expected, outcome.GetOdds(OddsDisplayType.American));
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = original;
+        }
+    }
+
     [Fact]
     public void AmericanOddsBoundaries()
     {
         var world = new MapperTestWorld();
-        double[] values = [double.MaxValue, double.NegativeInfinity, double.Epsilon, -1, 1.0000001, Math.BitIncrement(1.0), Math.BitDecrement(2.0)];
+        double[] values = [double.MaxValue, double.NegativeInfinity, double.Epsilon, -1, 1.0000001, Math.BitIncrement(1.0), Math.BitDecrement(2.0), 1E+27, 1E+30];
         var outcomes = values.Select(value => new oddsChangeMarketoutcome
         {
             id = "1",
@@ -600,6 +677,9 @@ public class MessageMapperTests
         Assert.InRange(odds[4]!.Value, -1_100_000_000.0, -900_000_000.0);
         Assert.Null(odds[5]);
         Assert.Equal(100, odds[6]);
+        // The first is a decimal whose American odds are not one, the second is no decimal.
+        Assert.InRange(odds[7]!.Value, 0.999999E+29, 1.000001E+29);
+        Assert.InRange(odds[8]!.Value, 0.999999E+32, 1.000001E+32);
     }
 
     [Fact]
@@ -963,6 +1043,17 @@ public class MessageMapperTests
         var mapper = new MessageMapper(world.Dependencies, clock);
         var times = new MessageTimes(100, null, 200);
         CultureInfo LastCulture() => Assert.Single(world.Dependencies.EventCalls.Last().Cultures);
+        void AssertMappedAgain(byte[] rawMessage, IMessageTimestamp timestamps, long dispatched)
+        {
+            Assert.Same(raw, rawMessage);
+            Assert.Equal(100, timestamps.Created);
+            Assert.Equal(100, timestamps.Sent);
+            Assert.Equal(200, timestamps.Received);
+            Assert.Equal(dispatched, timestamps.Dispatched);
+            Assert.Equal(german, LastCulture());
+            Assert.Equal("od:sport:5", world.Dependencies.EventCalls.Last().Sport?.ToString());
+        }
+
 
         var oddsArgs = new OddsChangeEventArgs<ISportEvent>(
             mapper,
@@ -979,9 +1070,8 @@ public class MessageMapperTests
         clock.Set(400);
         var germanOdds = oddsArgs.GetOddsChange(german);
         Assert.NotSame(odds, germanOdds);
-        Assert.Equal(400, germanOdds.Timestamps.Dispatched);
+        AssertMappedAgain(germanOdds.RawMessage, germanOdds.Timestamps, 400);
         Assert.Equal(300, oddsArgs.GetOddsChange().Timestamps.Dispatched);
-        Assert.Equal(german, world.Dependencies.EventCalls.Last().Cultures.Single());
 
         var stopArgs = new BetStopEventArgs<ISportEvent>(
             mapper,
@@ -993,8 +1083,8 @@ public class MessageMapperTests
         Assert.Same(stopArgs.GetBetStop(), stopArgs.GetBetStop(null));
         Assert.Equal(english, LastCulture());
         clock.Set(500);
-        Assert.Equal(500, stopArgs.GetBetStop(german).Timestamps.Dispatched);
-        Assert.Equal(german, LastCulture());
+        var germanBetStop = stopArgs.GetBetStop(german);
+        AssertMappedAgain(germanBetStop.RawMessage, germanBetStop.Timestamps, 500);
 
         var settlementArgs = new BetSettlementEventArgs<ISportEvent>(
             mapper,
@@ -1006,8 +1096,8 @@ public class MessageMapperTests
         Assert.Same(settlementArgs.GetBetSettlement(), settlementArgs.GetBetSettlement(null));
         Assert.Equal(english, LastCulture());
         clock.Set(600);
-        Assert.Equal(600, settlementArgs.GetBetSettlement(german).Timestamps.Dispatched);
-        Assert.Equal(german, LastCulture());
+        var germanBetSettlement = settlementArgs.GetBetSettlement(german);
+        AssertMappedAgain(germanBetSettlement.RawMessage, germanBetSettlement.Timestamps, 600);
 
         var cancelArgs = new BetCancelEventArgs<ISportEvent>(
             mapper,
@@ -1019,8 +1109,8 @@ public class MessageMapperTests
         Assert.Same(cancelArgs.GetBetCancel(), cancelArgs.GetBetCancel(null));
         Assert.Equal(english, LastCulture());
         clock.Set(700);
-        Assert.Equal(700, cancelArgs.GetBetCancel(german).Timestamps.Dispatched);
-        Assert.Equal(german, LastCulture());
+        var germanBetCancel = cancelArgs.GetBetCancel(german);
+        AssertMappedAgain(germanBetCancel.RawMessage, germanBetCancel.Timestamps, 700);
 
         var fixtureArgs = new FixtureChangeEventArgs<ISportEvent>(
             mapper,
@@ -1032,8 +1122,8 @@ public class MessageMapperTests
         Assert.Same(fixtureArgs.GetFixtureChange(), fixtureArgs.GetFixtureChange(null));
         Assert.Equal(english, LastCulture());
         clock.Set(800);
-        Assert.Equal(800, fixtureArgs.GetFixtureChange(german).Timestamps.Dispatched);
-        Assert.Equal(german, LastCulture());
+        var germanFixtureChange = fixtureArgs.GetFixtureChange(german);
+        AssertMappedAgain(germanFixtureChange.RawMessage, germanFixtureChange.Timestamps, 800);
 
         var rollbackSettlementArgs = new RollbackBetSettlementEventArgs<ISportEvent>(
             mapper,
@@ -1045,8 +1135,8 @@ public class MessageMapperTests
         Assert.Same(rollbackSettlementArgs.GetRollbackBetSettlement(), rollbackSettlementArgs.GetRollbackBetSettlement(null));
         Assert.Equal(english, LastCulture());
         clock.Set(900);
-        Assert.Equal(900, rollbackSettlementArgs.GetRollbackBetSettlement(german).Timestamps.Dispatched);
-        Assert.Equal(german, LastCulture());
+        var germanRollbackBetSettlement = rollbackSettlementArgs.GetRollbackBetSettlement(german);
+        AssertMappedAgain(germanRollbackBetSettlement.RawMessage, germanRollbackBetSettlement.Timestamps, 900);
 
         var rollbackCancelArgs = new RollbackBetCancelEventArgs<ISportEvent>(
             mapper,
@@ -1058,8 +1148,8 @@ public class MessageMapperTests
         Assert.Same(rollbackCancelArgs.GetRollbackBetCancel(), rollbackCancelArgs.GetRollbackBetCancel(null));
         Assert.Equal(english, LastCulture());
         clock.Set(1000);
-        Assert.Equal(1000, rollbackCancelArgs.GetRollbackBetCancel(german).Timestamps.Dispatched);
-        Assert.Equal(german, LastCulture());
+        var germanRollbackBetCancel = rollbackCancelArgs.GetRollbackBetCancel(german);
+        AssertMappedAgain(germanRollbackBetCancel.RawMessage, germanRollbackBetCancel.Timestamps, 1000);
     }
 
     [Fact]
@@ -1345,31 +1435,53 @@ public class MessageMapperTests
         var change = MapOdds(
             world,
             OddsChange("<odds><market id=\"1\" specifiers=\"a=1\" status=\"1\"><outcome id=\"1\"/></market></odds>"));
-        var markets = change.Markets!;
-        Assert.IsNotAssignableFrom<List<IMarketWithOdds>>(markets);
-        Assert.IsNotAssignableFrom<IMarketWithOdds[]>(markets);
-        Assert.Throws<NotSupportedException>(() => ((ICollection<IMarketWithOdds>)markets).Add(markets.First()));
-        Assert.Same(markets, change.Markets);
+        AssertReadOnly(change.Markets!);
+        Assert.Same(change.Markets, change.Markets);
 
-        var market = markets.Single();
-        var outcomes = market.OutcomeOdds!;
-        Assert.IsNotAssignableFrom<List<IOutcomeOdds>>(outcomes);
-        Assert.Throws<NotSupportedException>(() => ((ICollection<IOutcomeOdds>)outcomes).Add(outcomes.First()));
+        var market = change.Markets!.Single();
+        AssertReadOnly(market.OutcomeOdds!);
+        Assert.IsNotAssignableFrom<IDictionary<string, string>>(market.Specifiers);
+        AssertReadOnly(market.Specifiers.Keys);
+        AssertReadOnly(market.Specifiers.Values);
 
-        var specifiers = market.Specifiers;
-        Assert.IsNotAssignableFrom<IDictionary<string, string>>(specifiers);
-        Assert.IsNotAssignableFrom<Dictionary<string, string>>(specifiers);
-
-        var stop = MapBetStop(world, $"<bet_stop product=\"2\" event_id=\"{MatchId}\" timestamp=\"1\" groups=\"a|b\"/>");
-        Assert.IsNotAssignableFrom<List<string>>(stop.Groups!);
-        Assert.Throws<NotSupportedException>(() => ((ICollection<string>)stop.Groups!).Add("c"));
+        AssertReadOnly(MapBetStop(
+            world,
+            $"<bet_stop product=\"2\" event_id=\"{MatchId}\" timestamp=\"1\" groups=\"a|b\"/>").Groups!);
 
         var settlement = MapBetSettlement(
             world,
             "<bet_settlement product=\"2\" event_id=\"od:match:198314\" timestamp=\"1\">" +
             "<outcomes><market id=\"1\"><outcome id=\"1\" result=\"1\"/></market></outcomes></bet_settlement>");
-        var settlements = settlement.Markets!.Single().OutcomeSettlements;
-        Assert.IsNotAssignableFrom<List<IOutcomeSettlement>>(settlements);
-        Assert.Throws<NotSupportedException>(() => ((ICollection<IOutcomeSettlement>)settlements).Add(settlements.First()));
+        AssertReadOnly(settlement.Markets!);
+        AssertReadOnly(settlement.Markets!.Single().OutcomeSettlements);
+
+        AssertReadOnly(MapBetCancel(
+            world,
+            "<bet_cancel product=\"2\" event_id=\"od:match:198314\" timestamp=\"1\"><market id=\"1\"/></bet_cancel>").Markets!);
+        AssertReadOnly(MapRollbackSettlement(
+            world,
+            "<rollback_bet_settlement product=\"2\" event_id=\"od:match:198314\" timestamp=\"1\"><market id=\"1\"/></rollback_bet_settlement>").Markets!);
+        AssertReadOnly(MapRollbackCancel(
+            world,
+            "<rollback_bet_cancel product=\"2\" event_id=\"od:match:198314\" timestamp=\"1\"><market id=\"1\"/></rollback_bet_cancel>").Markets!);
+    }
+
+    // An array refuses Add as well, so an element is replaced through every interface that can.
+    private static void AssertReadOnly<T>(IEnumerable<T> items)
+    {
+        var before = items.ToList();
+        Assert.NotEmpty(before);
+        if (items is ICollection<T> collection)
+        {
+            Assert.True(collection.IsReadOnly);
+            Assert.Throws<NotSupportedException>(() => collection.Add(before[0]));
+            Assert.Throws<NotSupportedException>(collection.Clear);
+        }
+
+        if (items is IList<T> list)
+            Assert.Throws<NotSupportedException>(() => list[0] = before[0]);
+        if (items is System.Collections.IList untyped)
+            Assert.Throws<NotSupportedException>(() => untyped[0] = before[0]);
+        Assert.Equal(before, items);
     }
 }
