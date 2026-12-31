@@ -9,19 +9,157 @@ internal sealed partial class RecoveryMachine
 {
     // ---- the client's producer manager
 
-    internal void ProducerDisabled(long producerId, long epoch, Stamp at) => throw new NotImplementedException();
+    /// <summary>
+    /// The client disabled the producer: from now on the sessions' dispatchers drop its messages, a live one with no
+    /// word to the machine. Each session that receives it remembers where it had got to, its disabled start: where
+    /// its queue's loss would start now (<see cref="LostFrom"/>), or where its open gap starts if that is earlier. The
+    /// disabled start holds the resume point back and keeps the producer from coming up, and once the producer is
+    /// enabled again (<see cref="ProducerEnabled(long, long, Stamp)"/>) it is a gap. A second disable before an
+    /// enable changes nothing: the first start is kept. Before the start nothing is remembered: every session starts from the seed then, which
+    /// the disabled time comes after. Before the producer's first alive its clock is not known, and a start ahead of
+    /// it, which the first alive caps, is no start for the disabled time: the first alive caps the starts at the
+    /// disable as well. A first alive received after the disable, handled before its fact, capped the starts at its
+    /// own receipt: the disable is placed on the producer's clock it showed, and the disabled starts are capped there.
+    /// A disabled start that reaches back to where recoveries' messages began, which the session may still hold and
+    /// now drops, is asked again from no later than the earliest of their starts still inside the window (<see
+    /// cref="LostAsked"/>), as a lost queue's.
+    /// </summary>
+    /// <param name="producerId">The producer the client disabled.</param>
+    /// <param name="epoch">The producer's enable epoch this change raised it to.</param>
+    /// <param name="at">When the client made the change, by the SDK's clock: the actor may handle it much later.</param>
+    internal void ProducerDisabled(long producerId, long epoch, Stamp at)
+    {
+        Track? track = Known(producerId);
+        if (track == null)
+        {
+            return;
+        }
 
-    internal void ProducerEnabled(long producerId, long epoch, Stamp at) => throw new NotImplementedException();
+        // first, so the machine counts the change as heard whatever follows
+        track.StateEpoch = Math.Max(track.StateEpoch, epoch);
+        if (!_started || track.Disabled)
+        {
+            return;
+        }
+
+        track.Disabled = true;
+        long cap = long.MaxValue;
+        if (track.LastAliveAt == 0)
+        {
+            if (track.DisabledClock == null)
+            {
+                track.DisabledClock = at;
+            }
+        }
+        else if (track.FirstClock != null && track.FirstClock.Value.Mono > at.Mono)
+        {
+            cap = PointAt(track, at);
+        }
+
+        foreach (SessionState session in _sessions.Values)
+        {
+            Lane? lane = session.Lanes.GetValueOrDefault(track.Id);
+            if (lane != null)
+            {
+                long from = LostFrom(track, session, lane);
+                from = lane.LaneGap == null ? from : Math.Min(from, lane.LaneGap.From);
+                lane.DisabledFrom = Math.Min(from, cap);
+                lane.DisabledAsked = LostAsked(track, session, lane);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The client enabled the producer again: whatever it sent while it was disabled was dropped, also when the
+    /// period was too short for a message or a tick, so every session that remembered a disabled start has a gap
+    /// from there, joined with the one it has, and with a genuine late start the lane kept through the disable
+    /// (<c>lateIntoEnableGap</c>). The producer is down for them, and a recovery from the earliest is
+    /// asked for through the usual path, with its limits, backoff and the window's clamp; it is up once a recovery
+    /// that covers them completes. Down with <see cref="StatusCause.EnabledAgain"/>, unless a gap of a stronger cause is
+    /// open, which keeps its own: a safety net reset's, as <c>downWhileResetting</c> puts it, or the producer's
+    /// own gap, which keeps the cause the producer is down for. A lost queue's gap and a discarded recovery's are
+    /// no stronger: what the sessions dropped is what is recovered now. A recovery in flight was asked for before the
+    /// disable, so it covers none of them. The inactivity counts from now, at every enable, also of a producer disabled before the start: its alives
+    /// were dropped meanwhile, and a producer disabled longer than the maximum inactivity is not silent for that. An
+    /// enable with no disable remembered before it changes nothing more, but what waited for the machine to hear of
+    /// it may go now.
+    /// </summary>
+    /// <param name="producerId">The producer the client enabled.</param>
+    /// <param name="epoch">The producer's enable epoch this change raised it to.</param>
+    /// <param name="at">
+    /// When the client made the change, by the SDK's clock: the silence counts from there, not from when the actor
+    /// handles it.
+    /// </param>
+    internal void ProducerEnabled(long producerId, long epoch, Stamp at)
+    {
+        Track? track = Known(producerId);
+        if (track == null)
+        {
+            return;
+        }
+
+        // first, so the machine counts the change as heard whatever follows
+        track.StateEpoch = Math.Max(track.StateEpoch, epoch);
+        bool wasDisabled = track.Disabled;
+        if (wasDisabled)
+        {
+            // before the clock is read, which can fail: the gaps are the enable's whatever follows, and the next
+            // alive asks for them
+            track.Disabled = false;
+            foreach (SessionState session in _sessions.Values)
+            {
+                Lane? lane = session.Lanes.GetValueOrDefault(track.Id);
+                if (lane != null && lane.DisabledFrom != NotDisabled)
+                {
+                    Gap gap = OpenGap(track, lane.LaneGap, lane.DisabledFrom);
+                    gap.Asked = gap.Asked.With(lane.DisabledAsked);
+                    lane.LaneGap = gap;
+                    lane.DisabledFrom = NotDisabled;
+                    lane.DisabledAsked = Starts.None;
+                    // later (recovery-5): a genuine late start joins the enable's gap
+                }
+            }
+        }
+
+        long mono = Mono();
+        track.EnabledAt = Math.Min(at.Mono, mono);
+        if (!wasDisabled)
+        {
+            MaybeRequest(track, mono);
+            return;
+        }
+
+        // later (recovery-6): a gap of a reset the safety net has not made yet keeps its cause
+        if (track.ProducerGap != null && track.Down)
+        {
+            // an unsubscribed alive or a silence opened it, before the disable, and the producer is down for it
+            _log.EnabledAgainWithOwnGap(track.Id, track.Cause);
+        }
+        else if (HasDownGaps(track))
+        {
+            MarkDown(track, StatusCause.EnabledAgain);
+        }
+
+        MaybeRequest(track, mono);
+    }
 
     /// <summary>
     /// The producer's enable epoch as of the last change of its state the machine has handled, or as it
     /// found it when it was built; 0 for a producer the list does not have.
     /// </summary>
-    internal long StateEpoch(long producerId) => throw new NotImplementedException();
+    internal long StateEpoch(long producerId)
+    {
+        Track? track = _tracks.GetValueOrDefault(producerId);
+        return track == null ? 0 : track.StateEpoch;
+    }
 
-    internal void ProducerDisabled(long producerId) => throw new NotImplementedException();
+    /// <summary>The client disabled the producer just now: the change of the epoch the producer has now.</summary>
+    internal void ProducerDisabled(long producerId)
+        => ProducerDisabled(producerId, _producers.EnableEpoch(producerId), _clock.Stamp());
 
-    internal void ProducerEnabled(long producerId) => throw new NotImplementedException();
+    /// <summary>The client enabled the producer just now: the change of the epoch the producer has now.</summary>
+    internal void ProducerEnabled(long producerId)
+        => ProducerEnabled(producerId, _producers.EnableEpoch(producerId), _clock.Stamp());
 
     // ---- the REST workers and the client
 

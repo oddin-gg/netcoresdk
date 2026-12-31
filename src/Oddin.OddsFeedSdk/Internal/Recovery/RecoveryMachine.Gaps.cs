@@ -85,22 +85,46 @@ internal sealed partial class RecoveryMachine
     /// oldest of the open gaps' starts, the producer's and the sessions', and of the checkpoints of the
     /// sessions that receive it - a session with no gap still has what it has not processed only in its
     /// queue - or, earlier, of where a completed recovery began that such a session may still hold
-    /// unprocessed, as <see cref="HeldFrom"/> says. A recovery in flight needs nothing of its own: the
-    /// gaps it covers are open until it completes. Unclamped, so a client that resumes from it misses
-    /// nothing; <see cref="NoPoint"/> when no session receives the producer.
+    /// unprocessed, as <see cref="HeldFrom"/> says. A recovery in flight needs nothing of its
+    /// own: the gaps it covers are open until it completes. Unclamped, so a client that resumes from
+    /// it misses nothing; <see cref="NoPoint"/> when no session receives the producer. A producer disabled
+    /// before its first alive holds it at the disable as well: a start ahead of its clock, which the
+    /// sessions keep until that alive caps it, would let the point pass what they dropped meanwhile. The
+    /// disable is placed by the SDK's clock then, which that alive places on the producer's; what is
+    /// published meanwhile is a full snapshot, <see cref="PublishedPoint"/>.
     /// </summary>
     private long ResumePoint(Track track)
     {
-        // later (recovery-5): a disable before the producer's first alive holds the point at the disable as well
-        return HeldPoint(track);
+        long point = HeldPoint(track);
+        Stamp? disabledClock = track.DisabledClock;
+        return point == NoPoint || disabledClock == null ? point : Math.Min(point, PointAt(track, disabledClock.Value));
     }
 
     /// <summary>
-    /// The resume point as the client may keep it: <see cref="ResumePoint"/>, and 0 while the producer
-    /// owes a full snapshot. While the producer owes a full snapshot (<see cref="OwesFullSnapshot"/>),
-    /// the point is what a restart must ask for to get it: 0, a full snapshot, or, with an initial
-    /// snapshot interval, the timed point itself, since 0 would be read as a cold start by a restart
-    /// (<see cref="OwedPoint"/>). The point may move on again once the obligation is gone.
+    /// The resume point as the client may keep it: <see cref="ResumePoint"/>, but a full snapshot, 0, while a disable
+    /// before the producer's first alive is not placed on its clock. That disable is placed by the SDK's clock, as the
+    /// producer's is not known yet; in memory the first alive places it on the producer's clock, but a point the client
+    /// keeps outlives the feed. A producer whose clock runs behind the SDK's stamps what it sends after the disable
+    /// before the SDK's time of it, by however far behind it runs, which the SDK cannot know. So no point by the SDK's
+    /// clock is safe to resume from, whatever it is taken back by, and no other point either: a start the client set,
+    /// or a session's message, is by the producer's clock, which the SDK cannot compare with the disable's until that
+    /// alive. A start a few seconds before the SDK's time of the disable still lies after what a producer a minute
+    /// behind sent once disabled.
+    ///
+    /// <para>
+    /// With an initial snapshot interval, 0 is not a full snapshot to a restart but a cold start, which asks the
+    /// interval back from its own now: a restart some time after the disable would skip what was sent in the first
+    /// part of the interval. So the point is the start a cold start asks from at the feed's start, that interval
+    /// counted back from it (<see cref="Track.ColdStart"/>), or the point itself where that is earlier; the lag of the
+    /// producer's clock that this can cover is the interval and the time from the start to the disable.
+    /// </para>
+    ///
+    /// <para>
+    /// While the producer owes a full snapshot (<see cref="OwesFullSnapshot"/>), the point is what a restart must ask
+    /// for to get it: 0, a full snapshot, or, with an initial snapshot interval, the timed point itself, since 0
+    /// would be read as a cold start by a restart (<see cref="OwedPoint"/>). The point may move on again once the
+    /// obligation is gone.
+    /// </para>
     /// </summary>
     private long PublishedPoint(Track track)
     {
@@ -115,8 +139,7 @@ internal sealed partial class RecoveryMachine
             point = OwedPoint(point);
         }
 
-        // later (recovery-5): a disable before the first alive keeps the point at the cold start
-        return point;
+        return track.DisabledClock == null ? point : Math.Min(point, track.ColdStart);
     }
 
     /// <summary>
@@ -138,8 +161,7 @@ internal sealed partial class RecoveryMachine
             if (lane != null)
             {
                 any = true;
-                // later (recovery-5): the lane's disabled start and its start to repeat
-                long held = LaneStart(lane);
+                long held = Math.Min(LaneStart(lane), lane.DisabledFrom);
                 point = Math.Min(point, lane.LaneGap == null ? held : Math.Min(RequestStart(lane.LaneGap), held));
             }
         }
@@ -224,7 +246,10 @@ internal sealed partial class RecoveryMachine
         return false;
     }
 
-    /// <summary>Gaps that keep the producer down.</summary>
+    /// <summary>
+    /// Gaps that keep the producer down: all but those of a reset the safety net has not made yet, and the disabled
+    /// starts, which are gaps once the producer is enabled again.
+    /// </summary>
     private bool HasDownGaps(Track track)
     {
         if (track.ProducerGap != null)
@@ -236,9 +261,8 @@ internal sealed partial class RecoveryMachine
         {
             Lane? lane = session.Lanes.GetValueOrDefault(track.Id);
             Gap? gap = lane?.LaneGap;
-            // later (recovery-5): a disabled start
             // later (recovery-6): a gap of a reset not made yet
-            if (gap != null)
+            if (gap != null || (lane != null && lane.DisabledFrom != NotDisabled))
             {
                 return true;
             }
@@ -747,10 +771,11 @@ internal sealed partial class RecoveryMachine
     }
 
     /// <summary>
-    /// Whether a restart from the published resume point must ask for a full snapshot, wider than what
-    /// the next request of the producer asks (<see cref="AsksFullSnapshot"/> stays the request rule):
-    /// also while a session's lane for the producer may still hold messages of a completed full snapshot
-    /// (<see cref="Lane.OwedMessages"/>).
+    /// Whether a restart from the published resume point must ask for a full snapshot, wider than what the next
+    /// request of the producer asks (<see cref="AsksFullSnapshot"/> stays the request rule): also while a session's lane
+    /// for the producer may still hold messages of a completed full snapshot (<see cref="Lane.OwedMessages"/>), a genuine late start
+    /// kept a full snapshot (<c>Lane.lateAsked</c>), or a disabled producer's lane kept one (<see
+    /// cref="Lane.DisabledAsked"/>).
     /// </summary>
     private bool OwesFullSnapshot(Track track)
     {
@@ -762,8 +787,7 @@ internal sealed partial class RecoveryMachine
         foreach (SessionState session in _sessions.Values)
         {
             Lane? lane = session.Lanes.GetValueOrDefault(track.Id);
-            // later (recovery-5): a disabled producer's lane kept a full snapshot
-            if (lane != null && LaneAsked(lane).FullSnapshot())
+            if (lane != null && (LaneAsked(lane).FullSnapshot() || lane.DisabledAsked.FullSnapshot()))
             {
                 return true;
             }

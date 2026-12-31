@@ -5156,6 +5156,424 @@ public class RecoveryMachineTest
         Assert.Equal(split.LastSnapshot(Harness.Live).After, split.TimestampForRecovery(Harness.Live));
     }
 
+    // ---- a disabled producer and the discards it brings
+
+    [Fact]
+    public void ADisabledProducerIsNotRecoveredAndAnUnknownOneIsCounted()
+    {
+        feed.Producers.SetProducerState(Harness.Live, false);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Live);
+        feed.Unsubscribed(Harness.Live);
+        feed.Machine.Alive(9, feed.Now(), Stamp.Of(feed.Now()), true);
+        feed.Machine.Processed(1, 9, feed.Now(), Stamp.Of(feed.Now()), 0);
+        Assert.Empty(feed.Calls);
+        Assert.Empty(feed.Statuses);
+        Assert.Equal(2, feed.Counters.UnknownProducers());
+    }
+
+    [Fact]
+    public void ADiscardOfTheOnlySessionAwaitedEndsTheRecoveryAtOnceWithItsGapKeptAndItIsAskedAgainOnceEnabled()
+    {
+        var first = LiveFirstRecoveryInFlight(1);
+        long checkpoint = feed.Machine.Checkpoint(1, Harness.Live);
+        feed.Producers.SetProducerState(Harness.Live, false);
+        feed.Machine.RecoveryDiscarded(1, Harness.Live, first.RequestId);
+        // before any snapshot complete: nothing more is awaited
+        Assert.Equal(0, feed.Machine.InFlightRecovery(Harness.Live));
+        feed.Machine.SnapshotComplete(1, Harness.Live, first.RequestId);
+
+        // the attempt is over
+        Assert.Equal(0, feed.Machine.InFlightRecovery(Harness.Live));
+        // not a completion
+        Assert.Equal(0, feed.Counters.Completed());
+        Assert.Equal(1, feed.Counters.Abandoned());
+        Assert.Equal(0, feed.Counters.Failed());
+        // the checkpoint stays
+        Assert.Equal(checkpoint, feed.Machine.Checkpoint(1, Harness.Live));
+        // no failure and no status of any kind
+        Assert.Empty(feed.StatusesOf(Harness.Live));
+        Assert.True(feed.Producers.IsProducerDown(Harness.Live));
+        feed.Advance(TimeSpan.FromSeconds(1));
+        // disabled: not asked for
+        Assert.Single(feed.Snapshots(Harness.Live));
+
+        feed.Producers.SetProducerState(Harness.Live, true);
+        feed.Advance(TimeSpan.FromSeconds(1));
+        // at the first tick after, with no backoff
+        Assert.Equal(2, feed.Snapshots(Harness.Live).Count);
+        // from where the first began
+        Assert.Equal(first.After, feed.LastSnapshot(Harness.Live).After);
+        // not up for the one that was discarded
+        Assert.True(feed.Producers.IsProducerDown(Harness.Live));
+
+        feed.Complete(feed.LastSnapshot(Harness.Live), 1);
+        Assert.False(feed.Producers.IsProducerDown(Harness.Live));
+        Assert.Equal(StatusCause.FirstRecoveryCompleted, feed.LastStatus(Harness.Live)!.Cause);
+        Assert.Equal(1, feed.Counters.Completed());
+        Assert.Equal(0, feed.Counters.Failed());
+    }
+
+    [Fact]
+    public void ASnapshotMessageDiscardedWhileDisabledEndsTheRecoveryTheSameWayWhenTheProducerIsEnabledAgainBeforeItsMarker()
+    {
+        var first = LiveFirstRecoveryInFlight(1);
+        feed.Producers.SetProducerState(Harness.Live, false);
+        feed.Machine.RecoveryDiscarded(1, Harness.Live, first.RequestId);
+        feed.Producers.SetProducerState(Harness.Live, true);
+        feed.Machine.SnapshotComplete(1, Harness.Live, first.RequestId);
+
+        Assert.Equal(0, feed.Counters.Completed());
+        Assert.True(feed.Producers.IsProducerDown(Harness.Live));
+        feed.Advance(TimeSpan.FromSeconds(1));
+        // at the next tick, nothing holding it back
+        Assert.Equal(2, feed.Snapshots(Harness.Live).Count);
+        Assert.Equal(first.After, feed.LastSnapshot(Harness.Live).After);
+
+        feed.Complete(feed.LastSnapshot(Harness.Live), 1);
+        Assert.False(feed.Producers.IsProducerDown(Harness.Live));
+        Assert.Equal(1, feed.Counters.Completed());
+    }
+
+    [Fact]
+    public void TheMarkerOfASessionTakenOutStillSaysTheApiTookTheRequest()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Live);
+        var first = feed.LastSnapshot(Harness.Live);
+        feed.Producers.SetProducerState(Harness.Live, false);
+        // the dispatcher tells the discard, then the marker; the API has not answered
+        feed.Machine.RecoveryDiscarded(1, Harness.Live, first.RequestId);
+        // not accepted yet, nothing seen: waits for the API
+        Assert.Equal(first.RequestId, feed.Machine.InFlightRecovery(Harness.Live));
+        feed.Machine.SnapshotComplete(1, Harness.Live, first.RequestId);
+
+        Assert.Equal(0, feed.Machine.InFlightRecovery(Harness.Live));
+        Assert.Equal(1, feed.Counters.Abandoned());
+        Assert.Equal(0, feed.Counters.Completed());
+    }
+
+    [Fact]
+    public void ARecoveryEveryAwaitedSessionDiscardedLeavesTheProducerNeverRecovered()
+    {
+        var first = LiveFirstRecoveryInFlight(1);
+        feed.Producers.SetProducerState(Harness.Live, false);
+        feed.Machine.RecoveryDiscarded(1, Harness.Live, first.RequestId);
+        feed.Close(1);
+        feed.Producers.SetProducerState(Harness.Live, true);
+        feed.Advance(TimeSpan.FromSeconds(1));
+
+        // nothing is missing any more, but nothing was recovered either
+        Assert.True(feed.Producers.IsProducerDown(Harness.Live));
+        Assert.Empty(feed.StatusesOf(Harness.Live));
+    }
+
+    [Fact]
+    public void AProducerThatIsDisabledAtTheDiscardIsDownForTheEnableAndAskedForAgainOnceItIsEnabled()
+    {
+        var split = SplitFeed();
+        split.BothUp(1);
+        var recovered = split.LastSnapshot(Harness.Live);
+        split.Producers.SetProducerState(Harness.Live, false);
+        split.Machine.RecoveryDiscarded(2, Harness.Live, recovered.RequestId);
+        split.Advance(TimeSpan.FromSeconds(1));
+        // disabled: not told
+        Assert.False(split.Producers.IsProducerDown(Harness.Live));
+
+        split.Producers.SetProducerState(Harness.Live, true);
+        split.Advance(TimeSpan.FromSeconds(1));
+        Assert.True(split.Producers.IsProducerDown(Harness.Live));
+        // the enable's cause: the discard's gap joins the one from where the sessions had got to at the disable
+        Assert.Equal(StatusCause.EnabledAgain, split.LastStatus(Harness.Live)!.Cause);
+        // and asked for again
+        Assert.Equal(2, split.Snapshots(Harness.Live).Count);
+    }
+
+    [Fact]
+    public void ALowPrioritySessionsDiscardOfACompletedRecoveryTheMachineNoLongerRemembersStillAsksForIt()
+    {
+        var split = SplitFeed();
+        var first = LiveRecoveredNineTimesWhileTheLowPrioritySessionIsBehindTheFirst(split);
+
+        // the producer is disabled as session 2's dispatcher reaches the first one's payload
+        split.Producers.SetProducerState(Harness.Live, false);
+        split.Machine.RecoveryDiscarded(2, Harness.Live, first.RequestId);
+        split.Producers.SetProducerState(Harness.Live, true);
+        split.Alive(Harness.Live);
+
+        // it is asked for again
+        Assert.Equal(10, split.Snapshots(Harness.Live).Count);
+        // from where the first began
+        Assert.Equal(first.After, split.LastSnapshot(Harness.Live).After);
+        Assert.Equal(StatusCause.EnabledAgain, split.LastStatus(Harness.Live)!.Cause);
+        var again = split.LastSnapshot(Harness.Live);
+
+        // told again while the retry is in flight, and once it completed
+        split.Machine.RecoveryDiscarded(2, Harness.Live, first.RequestId);
+        split.Complete(again, 1);
+        split.Machine.RecoveryDiscarded(2, Harness.Live, first.RequestId);
+        // the retry covers it
+        Assert.Equal(10, split.Snapshots(Harness.Live).Count);
+        Assert.False(split.Producers.IsProducerDown(Harness.Live));
+    }
+
+    [Fact]
+    public void AProducerEnabledAfterALowPrioritySessionDiscardedItsRecoveryIsDownForItWhenAnAliveAsksBeforeAnyTick()
+    {
+        var split = SplitFeed();
+        split.BothUp(1);
+        var recovered = split.LastSnapshot(Harness.Live);
+        split.Producers.SetProducerState(Harness.Live, false);
+        split.Machine.RecoveryDiscarded(2, Harness.Live, recovered.RequestId);
+        // disabled: not asked for
+        Assert.Single(split.Snapshots(Harness.Live));
+
+        var downAtRequest = new List<bool>();
+        var causeAtRequest = new List<StatusCause>();
+        split.OnRequest = call =>
+        {
+            if (call.ProducerId == Harness.Live)
+            {
+                downAtRequest.Add(split.Producers.IsProducerDown(Harness.Live));
+                causeAtRequest.Add(split.LastStatus(Harness.Live)!.Cause);
+            }
+        };
+        split.Producers.SetProducerState(Harness.Live, true);
+        // its alive comes before any tick: the recovery of the discarded one goes out with the enable, or with it
+        split.Alive(Harness.Live);
+        // down when its recovery goes out
+        Assert.Single(downAtRequest);
+        Assert.True(downAtRequest[0]);
+        Assert.Single(causeAtRequest);
+        Assert.Equal(StatusCause.EnabledAgain, causeAtRequest[0]);
+    }
+
+    [Fact]
+    public void AProducerEnabledAfterALowPrioritySessionDiscardedItsRecoveryIsDownForItAtTheTickWhileItsRequestIsHeldBack()
+    {
+        var split = SplitFeed();
+        split.BothUp(1);
+        var recovered = split.LastSnapshot(Harness.Live);
+        split.Producers.SetProducerState(Harness.Live, false);
+        split.Machine.RecoveryDiscarded(2, Harness.Live, recovered.RequestId);
+        // session 1's channel goes: no recovery of live can go out until it is back
+        split.Machine.ChannelLost(1);
+        split.Producers.SetProducerState(Harness.Live, true);
+
+        split.Machine.Tick();
+
+        Assert.True(split.Producers.IsProducerDown(Harness.Live));
+        Assert.Equal(StatusCause.EnabledAgain, split.LastStatus(Harness.Live)!.Cause);
+        // held back
+        Assert.Single(split.Snapshots(Harness.Live));
+    }
+
+    [Fact]
+    public void ADiscardToldAfterTheLossOfADisabledProducersQueuePutsItDownForTheRepeatOnceItIsEnabled()
+    {
+        Harness split = SplitFeedRecoveringLivesOwnGap();
+        var recovery = split.LastSnapshot(Harness.Live);
+        split.Machine.SnapshotComplete(1, Harness.Live, recovery.RequestId);
+        Assert.False(split.Producers.IsProducerDown(Harness.Live));
+        split.Producers.SetProducerState(Harness.Live, false);
+        split.Machine.ChannelLost(2);
+        split.Machine.ChannelReopened(2);
+        // what session 2's dispatcher discarded of the recovery while the producer was disabled, told after the loss
+        split.Machine.RecoveryDiscarded(2, Harness.Live, recovery.RequestId);
+
+        split.Producers.SetProducerState(Harness.Live, true);
+        split.Advance(TimeSpan.FromSeconds(1));
+
+        Assert.NotEqual(recovery.RequestId, split.LastSnapshot(Harness.Live).RequestId);
+        Assert.Equal(recovery.After, split.LastSnapshot(Harness.Live).After);
+        // down while the repeat runs
+        Assert.True(split.Producers.IsProducerDown(Harness.Live));
+        Assert.Equal(StatusCause.EnabledAgain, split.LastStatus(Harness.Live)!.Cause);
+    }
+
+    [Fact]
+    public void AMergedRecordHoldsUntilTheLaterMarkWhenTheLatestCompletionHasTheEarlierOne()
+    {
+        var split = SplitFeed();
+        split.Alive(Harness.Live);
+        var first = split.LastSnapshot(Harness.Live);
+        split.Accept(first);
+        // session 1 discards it with the producer disabled: it completes with no snapshot complete seen
+        split.Producers.SetProducerState(Harness.Live, false);
+        split.Machine.RecoveryDiscarded(1, Harness.Live, first.RequestId);
+        Assert.Equal(0, split.Machine.InFlightRecovery(Harness.Live));
+        split.Producers.SetProducerState(Harness.Live, true);
+        split.Alive(Harness.Live);
+        var second = split.LastSnapshot(Harness.Live);
+        Assert.NotEqual(first.RequestId, second.RequestId);
+        // a minute later, on session 1's marker: the margin from then, before the first's mark
+        split.RunWithAlives(TimeSpan.FromMinutes(1));
+        split.Complete(second, 1);
+        // session 2 takes alives past the second's mark, not past the first's
+        split.RunWithAlives(TimeSpan.FromSeconds(30));
+
+        split.Machine.ChannelLost(2);
+        split.Machine.ChannelReopened(2);
+
+        Assert.Equal(first.After, split.LastSnapshot(Harness.Live).After);
+    }
+
+    [Fact]
+    public void ADiscardToldWhileTheRecoveryIsInFlightAfterTheLossOfADisabledProducersQueuePutsItDownOnceEnabled()
+    {
+        var split = new Harness();
+        split.Open(1, MessageInterest.HighPriorityMessages);
+        split.Open(new SessionInfo(2, MessageInterest.LowPriorityMessages, false));
+        split.Start();
+        split.BothUp(1);
+        split.RunWithAlives(TimeSpan.FromSeconds(40));
+        // session 1's queue goes while live is disabled: the loss tells nothing, and its recovery goes out once
+        // enabled, with the recovery of what the sessions dropped meanwhile
+        split.Producers.SetProducerState(Harness.Live, false);
+        split.Machine.ChannelLost(1);
+        split.Machine.ChannelReopened(1);
+        split.Producers.SetProducerState(Harness.Live, true);
+        split.Advance(TimeSpan.FromSeconds(1));
+        var recovery = split.LastSnapshot(Harness.Live);
+        Assert.Equal(recovery.RequestId, split.Machine.InFlightRecovery(Harness.Live));
+        Assert.Equal(StatusCause.EnabledAgain, split.LastStatus(Harness.Live)!.Cause);
+
+        // session 2's queue goes while live is disabled again, and what it discarded of the recovery is told after
+        split.Producers.SetProducerState(Harness.Live, false);
+        split.Machine.ChannelLost(2);
+        split.Machine.ChannelReopened(2);
+        split.Machine.RecoveryDiscarded(2, Harness.Live, recovery.RequestId);
+        split.Producers.SetProducerState(Harness.Live, true);
+        split.Advance(TimeSpan.FromSeconds(1));
+
+        Assert.True(split.Producers.IsProducerDown(Harness.Live));
+        Assert.Equal(StatusCause.EnabledAgain, split.LastStatus(Harness.Live)!.Cause);
+    }
+
+    [Fact]
+    public void ADiscardToldAgainDoesNotTakeAGapThatBeginsAfterTheRecoveryForADiscardOfIt()
+    {
+        Harness split = SplitFeedRecoveringLivesOwnGap();
+        var recovery = split.LastSnapshot(Harness.Live);
+        split.Machine.SnapshotComplete(1, Harness.Live, recovery.RequestId);
+        split.Machine.RecoveryDiscarded(2, Harness.Live, recovery.RequestId);
+        split.Complete(split.LastSnapshot(Harness.Live), 1);
+        split.RunWithAlives(TimeSpan.FromSeconds(40));
+        Assert.False(split.Producers.IsProducerDown(Harness.Live));
+        int statuses = split.StatusesOf(Harness.Live).Count;
+
+        // a later loss of a disabled producer's queue leaves a gap from the checkpoint, after the recovery began
+        split.Producers.SetProducerState(Harness.Live, false);
+        split.Machine.ChannelLost(2);
+        split.Machine.ChannelReopened(2);
+        split.Machine.RecoveryDiscarded(2, Harness.Live, recovery.RequestId);
+        Assert.True(
+            split.Machine.GapFrom(2, Harness.Live) > recovery.After!.Value.ToUnixTimeMilliseconds());
+        // the loss's gap begins after the recovery: it stands for no discard of it
+        Assert.False(split.Machine.GapDropped(2, Harness.Live));
+        split.Producers.SetProducerState(Harness.Live, true);
+        split.Advance(TimeSpan.FromSeconds(1));
+
+        // the gap stands for the loss, not for the discard told again
+        Assert.DoesNotContain(
+            split.StatusesOf(Harness.Live).Skip(statuses),
+            change => change.Cause == StatusCause.RecoveryDiscarded);
+    }
+
+    [Fact]
+    public void TheRestOfARecoveryEverySessionDiscardedPutsOffTheDeadlineOfTheOneAskedForAgain()
+    {
+        var first = LiveFirstRecoveryDiscardedByItsOnlySession();
+        feed.Advance(TimeSpan.FromSeconds(1));
+        var again = feed.LastSnapshot(Harness.Live);
+        Assert.NotEqual(first.RequestId, again.RequestId);
+        feed.Accept(again);
+        // the producer is enabled, so the session now takes the rest of what the first sent, which the retry
+        // queues behind
+        for (int minute = 1; minute <= 6; minute++)
+        {
+            feed.RunWithAlives(TimeSpan.FromMinutes(1));
+            feed.Machine.Processed(1, Harness.Live, feed.Now(), Stamp.Of(feed.Now()), first.RequestId);
+        }
+
+        // six minutes in, still coming
+        Assert.Equal(0, feed.Counters.TimedOut());
+        Assert.Equal(again.RequestId, feed.Machine.InFlightRecovery(Harness.Live));
+        feed.Complete(again, 1);
+        Assert.False(feed.Producers.IsProducerDown(Harness.Live));
+    }
+
+    [Fact]
+    public void AFirstRecoveryItsOnlySessionDiscardedBeforeItClosedDoesNotBringTheProducerUpWhenTheApiAcceptsItLast()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Live);
+        var first = feed.LastSnapshot(Harness.Live);
+        feed.Producers.SetProducerState(Harness.Live, false);
+        feed.Machine.RecoveryDiscarded(1, Harness.Live, first.RequestId);
+        feed.Close(1);
+        feed.Producers.SetProducerState(Harness.Live, true);
+        feed.Accept(first);
+
+        Assert.Equal(1, feed.Counters.Abandoned());
+        Assert.Equal(0, feed.Counters.Completed());
+        // nothing is missing any more, but nothing was recovered either
+        Assert.True(feed.Producers.IsProducerDown(Harness.Live));
+        feed.Advance(TimeSpan.FromSeconds(1));
+        Assert.True(feed.Producers.IsProducerDown(Harness.Live));
+        Assert.Empty(feed.StatusesOf(Harness.Live));
+
+        // a session that receives it, and a recovery that reaches it
+        feed.Open(2, MessageInterest.AllMessages);
+        feed.Complete(feed.LastSnapshot(Harness.Live), 2);
+        Assert.False(feed.Producers.IsProducerDown(Harness.Live));
+        Assert.Equal(StatusCause.FirstRecoveryCompleted, feed.LastStatus(Harness.Live)!.Cause);
+    }
+
+    [Fact]
+    public void ADiscardOfTheLastAwaitedSessionAfterTheOthersMarkerCompletesTheRecoveryAtOnce()
+    {
+        var first = LiveFirstRecoveryInFlight(1, 2);
+        long before = feed.Machine.Checkpoint(2, Harness.Live);
+        feed.Machine.SnapshotComplete(1, Harness.Live, first.RequestId);
+        // session 2 is still awaited
+        Assert.Equal(first.RequestId, feed.Machine.InFlightRecovery(Harness.Live));
+        feed.Producers.SetProducerState(Harness.Live, false);
+        feed.Machine.RecoveryDiscarded(2, Harness.Live, first.RequestId);
+
+        // ended by the discard
+        Assert.Equal(0, feed.Machine.InFlightRecovery(Harness.Live));
+        // session 1 received it
+        Assert.Equal(1, feed.Counters.Completed());
+        Assert.Equal(0, feed.Counters.Abandoned());
+        Assert.True(feed.Machine.Checkpoint(1, Harness.Live) > before);
+        Assert.Equal(before, feed.Machine.Checkpoint(2, Harness.Live));
+        feed.Producers.SetProducerState(Harness.Live, true);
+        feed.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(0, feed.Counters.TimedOut());
+        // session 2's gap asks again
+        Assert.Equal(2, feed.Snapshots(Harness.Live).Count);
+        Assert.Equal(first.After, feed.LastSnapshot(Harness.Live).After);
+    }
+
+    /// <summary>Live's first recovery, accepted, which the only session discarded while live was disabled; live enabled again.</summary>
+    private IOutbox.Call.Snapshot LiveFirstRecoveryDiscardedByItsOnlySession()
+    {
+        feed.Open(1, MessageInterest.LiveMessagesOnly);
+        feed.Start();
+        feed.Alive(Harness.Live);
+        var first = feed.LastSnapshot(Harness.Live);
+        feed.Accept(first);
+        feed.Producers.SetProducerState(Harness.Live, false);
+        feed.Machine.RecoveryDiscarded(1, Harness.Live, first.RequestId);
+        Assert.Equal(1, feed.Counters.Abandoned());
+        feed.Producers.SetProducerState(Harness.Live, true);
+        return first;
+    }
+
     // ---- helpers
 
     /// <summary>The connection, or session 1's channel, lost and back, before the feed starts.</summary>

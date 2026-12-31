@@ -188,6 +188,32 @@ public class RejectedLadderBreakerTest
         Assert.False(feed.Producers.IsProducerDown(Harness.Pre));
     }
 
+    /// <summary>The producer is disabled and enabled in the middle of the ladder.</summary>
+    [Fact]
+    public void AProducerDisabledAndEnabledMidLadder()
+    {
+        var feed = Quiet(0);
+        var r1 = feed.LastSnapshot(Harness.Pre);
+        feed.Refuse(r1, 404);
+        feed.Producers.SetProducerState(Harness.Pre, false);
+        feed.Advance(TimeSpan.FromSeconds(30));
+        feed.Producers.SetProducerState(Harness.Pre, true);
+        feed.Advance(TimeSpan.FromSeconds(1));
+        feed.Alive(Harness.Pre);
+        var r2 = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(r1.RequestId, r2.RequestId);
+        // the enable's gap has no start of its own (the session took nothing of the producer): a full snapshot, which
+        // asks from no start, so none the API rejected
+        Assert.Null(r2.After);
+        // a full snapshot the API rejects counts as no rejection of a start: it is asked for again as one
+        feed.Refuse(r2, 404);
+        var r3 = Reissued(feed, r2, 10);
+        // a full snapshot again
+        Assert.Null(r3.After);
+        feed.Complete(r3, 1);
+        Assert.False(feed.Producers.IsProducerDown(Harness.Pre));
+    }
+
     private static Harness LostAfter(int tens, int minutes) => LostAfter(tens, minutes, false);
 
     private static Harness LostAfter(int tens, int minutes, bool split)

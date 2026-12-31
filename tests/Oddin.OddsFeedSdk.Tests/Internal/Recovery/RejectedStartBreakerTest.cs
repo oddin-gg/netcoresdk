@@ -293,6 +293,76 @@ public class RejectedStartBreakerTest
         Assert.True(third.After!.Value > RequireStart(second));
     }
 
+    /// <summary>
+    /// Session 2, which takes no snapshot complete, is disabled-for with the clamped recovery in flight: the disabled
+    /// start keeps the recovery's start, which the gap takes at the enable. The API rejects the request (404) while
+    /// the producer is disabled: the reissue after the enable must not ask from that start.
+    /// </summary>
+    [Theory]
+    [InlineData(404)]
+    public void AStartTheApiRejectedIsNotAskedAgainFromADisabledStartThatKeptIt(int status)
+    {
+        var split = new Harness(Harness.Settings(), false, 60);
+        var clamped = ClampedRecoveryLowPriorityMayHold(split);
+        split.Advance(TimeSpan.FromSeconds(2));
+        split.Producers.SetProducerState(Harness.Pre, false);
+
+        split.Refuse(clamped, status);
+        split.Advance(TimeSpan.FromSeconds(5));
+        split.Producers.SetProducerState(Harness.Pre, true);
+        split.Advance(TimeSpan.FromSeconds(1));
+        split.Alive(Harness.Pre);
+
+        var again = split.LastSnapshot(Harness.Pre);
+        // asked for again
+        Assert.NotEqual(clamped.RequestId, again.RequestId);
+        // the reissue goes out at the enable, a second before the alive: the edge of that moment, past the rejected
+        // start
+        // from the edge as it is then, not the rejected start
+        Assert.True(again.After!.Value > RequireStart(clamped));
+        Assert.InRange(again.After!.Value, Edge(split).AddSeconds(-1), Edge(split));
+    }
+
+    /// <summary>
+    /// A rejection, the retry completed, and then the producer is disabled for three hours, longer than the window (an
+    /// hour): the request after the enable asks from the window's edge as it is then, not from the mark plus a
+    /// millisecond, which lies two hours before the window's start and which the API would reject again.
+    /// </summary>
+    [Fact]
+    public void AMarkBeforeTheWindowsStartDoesNotLowerTheStartOfALaterRecovery()
+    {
+        var hourWindow = new Harness(Harness.Settings(), false, 60);
+        hourWindow.Open(1, MessageInterest.AllMessages);
+        hourWindow.Start();
+        hourWindow.BothUp(1);
+        hourWindow.Advance(TimeSpan.FromMinutes(70));
+        hourWindow.Alive(Harness.Pre);
+        var clamped = hourWindow.LastSnapshot(Harness.Pre);
+        hourWindow.Refuse(clamped, 404);
+        hourWindow.Advance(TimeSpan.FromSeconds(5));
+        hourWindow.Alive(Harness.Pre);
+        var retry = hourWindow.LastSnapshot(Harness.Pre);
+        // asked for again
+        Assert.NotEqual(clamped.RequestId, retry.RequestId);
+        hourWindow.Complete(retry, 1);
+        hourWindow.Advance(TimeSpan.FromSeconds(1));
+        hourWindow.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+
+        hourWindow.Producers.SetProducerState(Harness.Pre, false);
+        hourWindow.Advance(TimeSpan.FromHours(3));
+        hourWindow.Producers.SetProducerState(Harness.Pre, true);
+        hourWindow.Alive(Harness.Pre);
+
+        var after = hourWindow.LastSnapshot(Harness.Pre);
+        // asked for after the enable
+        Assert.NotEqual(retry.RequestId, after.RequestId);
+        // the window's start and the edge's minute, not the mark
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(
+                hourWindow.Now() - 3_600_000 + (long)EdgeTime.TotalMilliseconds),
+            after.After);
+    }
+
     private static DateTimeOffset RequireStart(IOutbox.Call.Snapshot call)
     {
         Assert.NotNull(call.After);

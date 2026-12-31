@@ -134,21 +134,19 @@ internal sealed partial class RecoveryMachine
     private bool Enabled(Track track) => _enabledView(track.Id);
 
     /// <summary>
-    /// Whether the producer is enabled and the machine has handled every change of its state the client
-    /// made: while the producer's epoch is ahead of the one the machine heard, the client has changed the
-    /// state and the machine has not handled it yet, so the producer counts as disabled: no recovery goes
-    /// out and no status is told. That holds also when the client disabled and enabled it again and the
-    /// machine has handled neither: the producer reads enabled then, but its epoch is ahead of the one the
-    /// machine heard. A recovery asked meanwhile would cover none of the disabled time, and one more
-    /// would follow it; a producer told up meanwhile would go down again at the enable. The epoch and the
-    /// state are read together, in one reading: a disable and an enable between two separate readings
-    /// would leave the epoch the machine heard and the state enabled. The view of the state is read
-    /// before it, so a change after that view is in the one reading.
+    /// Whether the producer is enabled and the machine has handled every change of its state the client made: from
+    /// a change until the machine has handled its fact, which comes next, the producer counts as disabled, so no
+    /// recovery goes out, no status is told and the tick does not judge its silence before an enable has opened the
+    /// gaps of the disabled time. That holds also when the client disabled and enabled it again and the machine has
+    /// handled neither: the producer reads enabled then, but its epoch is ahead of the one the machine heard. A
+    /// recovery asked meanwhile would cover none of the disabled time, and one more would follow it; a producer told
+    /// up meanwhile would go down again at the enable. The epoch and the state are read together, in one reading: a
+    /// disable and an enable between two separate readings would leave the epoch the machine heard and the state
+    /// enabled. The view of the state is read before it, so a change after that view is in the one reading.
     /// </summary>
     private bool EnabledAsHeard(Track track)
     {
-        // later (recovery-5): && !track.disabled
-        return Enabled(track) && _producers.EnabledStillIn(track.Id, track.StateEpoch);
+        return Enabled(track) && _producers.EnabledStillIn(track.Id, track.StateEpoch) && !track.Disabled;
     }
 
     /// <summary>

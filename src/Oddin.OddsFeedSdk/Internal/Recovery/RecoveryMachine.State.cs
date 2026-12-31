@@ -73,11 +73,39 @@ internal sealed partial class RecoveryMachine
         internal long Published = NoPoint;
         internal Active? ActiveRecovery;
         /// <summary>
+        /// Whether the machine was told the client disabled the producer, after the start, and not yet that it enabled
+        /// it again: its lanes have their disabled starts meanwhile (<see cref="Lane.DisabledFrom"/>).
+        /// </summary>
+        internal bool Disabled;
+        /// <summary>
+        /// When the client last enabled the producer, of the enables the machine was told of, on the monotonic clock;
+        /// 0 for never.
+        /// </summary>
+        internal long EnabledAt;
+        /// <summary>
         /// The producer's enable epoch as of the last change of its state the machine was told of, or as
         /// the machine found it when it was made: while the producer's is ahead, the client has changed
         /// the state and the machine has not been told yet (see <see cref="EnabledAsHeard"/>).
         /// </summary>
         internal long StateEpoch;
+        /// <summary>
+        /// The SDK's clock when the client made a disable the machine was told of before the producer's first alive,
+        /// or at the start for a producer disabled before it, which that alive places on the producer's clock; null
+        /// for none.
+        /// </summary>
+        internal Stamp? DisabledClock;
+        /// <summary>
+        /// The start a cold start asks from, taken at the feed's start: the initial snapshot interval counted back
+        /// from it, or 0, a full snapshot, with no interval (<see cref="GapStart"/>). What is published
+        /// before the first alive of a producer disabled before it, for a restart to read.
+        /// </summary>
+        internal long ColdStart;
+        /// <summary>
+        /// <see cref="DisabledClock"/> as the first alive found it, while a later alive can still correct the clock it was
+        /// placed on (<see cref="Alive(long, long, long, Stamp, bool, long)"/>): the disable is placed again on each
+        /// correction. Null for none, and once a recovery is in flight or has completed, which no alive corrects after.
+        /// </summary>
+        internal Stamp? RevisableDisable;
         /// <summary>
         /// The producer's enable epoch as of the last alive read, taken when it was delivered. The tick
         /// brings the producer up only when this is the epoch it has now, so an alive from before the
@@ -192,6 +220,16 @@ internal sealed partial class RecoveryMachine
         /// </summary>
         internal long Stamped;
         internal Gap? LaneGap;
+        /// <summary>
+        /// Where the session had got to when the client disabled the producer, its disabled start: what the producer
+        /// sent from then on until it is enabled again was dropped, and is a gap then. <see cref="NotDisabled"/> for none.
+        /// </summary>
+        internal long DisabledFrom = NotDisabled;
+        /// <summary>
+        /// What each recovery asked from whose messages the session may have held at the disable, and dropped since:
+        /// see <see cref="Gap.Asked"/>.
+        /// </summary>
+        internal Starts DisabledAsked = Starts.None;
         /// <summary>
         /// What the recoveries that completed without the session's snapshot complete sent, which its queue
         /// may still hold: from where the earliest of them began, until the session has taken something the
