@@ -392,7 +392,18 @@ internal sealed partial class RecoveryMachine
         foreach (SessionState session in _sessions.Values)
         {
             Lane? lane = session.Lanes.GetValueOrDefault(track.Id);
-            // later (recovery-5): a late lane's repeat, repeatStart, and repeatedFor
+            if (lane != null && lane.LateSet)
+            {
+                // late already: repeat from no later than the producer's own gap, as one found late from now on
+                // (LateFound)
+                lane.Repeat = Math.Min(lane.Repeat, RepeatStart(track.ProducerGap, active));
+            }
+
+            if (lane != null && lane.LaneGap != null && lane.LaneGap.Repeat != long.MaxValue)
+            {
+                active.RepeatedFor.Add(session.Info.Id());
+            }
+
             if (lane != null && lane.LaneGap != null && lane.LaneGap.FromLate && lane.LaneGap.Seq <= active.Covers)
             {
                 // at most one recovery of what lateness may have dropped in the interval from when it goes out,
@@ -493,7 +504,8 @@ internal sealed partial class RecoveryMachine
             ForgetDiscards(track, forgotten);
         }
 
-        // later (recovery-5): where the producer's own gap this completion closes began, for a late lane
+        // where the producer's own gap this completion closes began, for every session of it: see RepeatStart
+        long producerRepeat = RepeatStart(track.ProducerGap, active);
         if (track.ProducerGap != null && track.ProducerGap.Seq <= active.Covers)
         {
             track.ProducerGap = null;
@@ -503,7 +515,25 @@ internal sealed partial class RecoveryMachine
         {
             Lane? lane = session.Lanes.GetValueOrDefault(track.Id);
             Gap? gap = lane?.LaneGap;
-            // later (recovery-5): the repeat of a late lane, and settleRepeats
+            // the lane may be late now, or be found late by a delivery it took before the completion and handles after
+            // it, and what the recovery sent may then have been dropped from its queue
+            long repeat = RepeatStart(gap, active);
+            if (gap == null || gap.Seq <= active.Covers)
+            {
+                // a gap opened since has that start already, had the lane been late: see LateFound
+                repeat = Math.Min(repeat, producerRepeat);
+            }
+
+            if (lane != null && active.Seen.Contains(session.Info.Id()))
+            {
+                SettleRepeats(lane, active, producerRepeat, active.RepeatedFor.Contains(session.Info.Id()));
+            }
+
+            if (lane != null && lane.LateSet)
+            {
+                lane.Repeat = Math.Min(lane.Repeat, repeat);
+            }
+
             // later (recovery-6): a session the transport is resetting keeps its gap
             if (lane != null && gap != null && gap.Seq <= active.Covers)
             {
@@ -512,9 +542,8 @@ internal sealed partial class RecoveryMachine
 
             if (lane != null && active.Seen.Contains(session.Info.Id()))
             {
-                // later (recovery-5): where the gap this completion closes began, for a late lane
-                AddJump(lane, mono);
                 // the snapshot is as of the request, and what came after was in the queue before it
+                AddJump(lane, mono, repeat);
                 lane.Checkpoint = Math.Max(lane.Checkpoint, active.PointAt);
                 // and so was everything an earlier recovery sent
                 lane.OwedMessages = null;

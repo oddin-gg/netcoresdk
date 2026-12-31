@@ -633,6 +633,47 @@ public class RejectedStartConvergenceTest
         Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(aliveAt), next.After);
     }
 
+    /// <summary>
+    /// A refusal of the credentials between two rejections of the same lost start counts neither as a rejection nor as
+    /// one that clears the count: the queue is lost so that its gap is numbered anew, a call succeeds, and the API
+    /// rejects the start again; the second rejection then asks for a full snapshot.
+    /// </summary>
+    [Theory]
+    [InlineData(401)]
+    [InlineData(403)]
+    public void ACredentialsRefusalBetweenTwoRejectionsOfTheSameLostStartKeepsTheCount(int refusal)
+    {
+        var feed = LostAfter(5, 1);
+        var first = feed.LastSnapshot(Harness.Pre);
+        Assert.NotNull(first.After);
+        // the first rejection
+        feed.Refuse(first, 404);
+        var second = Reissued(feed, first, 5);
+        // a millisecond past the rejected start
+        Assert.Equal(first.After!.Value.AddMilliseconds(1), second.After);
+
+        // the credentials are refused: neither a rejection nor one that clears the count
+        feed.Refuse(second, refusal);
+        // the producer's queue is lost, so its gap is numbered anew
+        feed.Machine.ChannelLost(1);
+        feed.Machine.ChannelReopened(1);
+        feed.LastSuccessAt = feed.FeedClock.MonoMillis() + 1;
+        feed.Advance(TimeSpan.FromSeconds(10));
+        feed.Alive(Harness.Pre);
+        var third = feed.LastSnapshot(Harness.Pre);
+        // asked for again, from the same lost start
+        Assert.NotEqual(second.RequestId, third.RequestId);
+        Assert.Equal(second.After, third.After);
+
+        // the second rejection of the same lost start asks for a full snapshot
+        feed.Refuse(third, 404);
+        feed.Advance(TimeSpan.FromSeconds(20));
+        feed.Alive(Harness.Pre);
+        var fourth = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(third.RequestId, fourth.RequestId);
+        Assert.Null(fourth.After);
+    }
+
     /// <summary>The producer of <paramref name="minutes"/> window, in the state the first test of the breaker's class leaves it.</summary>
     private static Harness LostAfter(int tens, int minutes)
     {

@@ -97,9 +97,7 @@ public class RecoveryMachineEntryPointsTests
         ("RecoverEvent", new[] { typeof(long), typeof(URN), typeof(bool), typeof(TaskCompletionSource<long?>) }),
         ("PendingCompletions", Type.EmptyTypes),
         ("Lagging", new[] { typeof(int) }),
-        ("ResetBackoffLeft", new[] { typeof(int) }),
-        ("GapRepeat", new[] { typeof(int), typeof(long) }),
-        ("LateRepeat", new[] { typeof(int), typeof(long) })
+        ("ResetBackoffLeft", new[] { typeof(int) })
     };
 
     [Fact]

@@ -310,6 +310,18 @@ internal sealed partial class RecoveryMachine
         /// <summary>Where the lane's queue may have lost messages while it was late: its own start, never a carried one.</summary>
         internal long LateFrom;
         /// <summary>
+        /// Where the lane's next recovery asks from once more, beside its late start: where a gap began whose recovery
+        /// completed while the lane was late, or, for the producer's own gap, is in flight. For a gap that began before
+        /// the window it is where that recovery asked from, and for a start that has left the window since, where a
+        /// later recovery made for another session asked from (<see cref="LeftToRepeat"/>). <see cref="long.MaxValue"/> for none.
+        /// Kept only while <see cref="LateSet"/>: a lane on time again hands it to the gap it opens (<see cref="Gap.Repeat"/>),
+        /// which gives it back when the lane is late again before the request. Not merged into <see cref="LateFrom"/> or a
+        /// gap's start, from which it would be repeated again. Two cases do start a gap there, and can repeat it once more:
+        /// a session that discards a recovery asked from the repeat, and one whose queue is lost while such a recovery,
+        /// which does not wait for it, is in flight (<see cref="LostFrom"/>).
+        /// </summary>
+        internal long Repeat = long.MaxValue;
+        /// <summary>
         /// What each recovery asked from whose messages the lane's queue may have held while it was late, and a queue
         /// length limit may have dropped with the rest: see <see cref="Gap.Asked"/>. Kept with <see cref="LateFrom"/>, and
         /// cleared with it.
@@ -338,6 +350,12 @@ internal sealed partial class RecoveryMachine
     private sealed class Gap
     {
         internal long From;
+        /// <summary>
+        /// The <see cref="Lane.Repeat"/> of the lane that opened the gap or joined it, moved on as that is; <see cref="long.MaxValue"/> for none.
+        /// Never merged into <see cref="From"/> or <see cref="LateFrom"/>: it is read beside them
+        /// (<see cref="RequestStart"/>), and goes back to the lane when the gap goes back into its late start.
+        /// </summary>
+        internal long Repeat = long.MaxValue;
         /// <summary>The gap's number; a recovery covers the gaps numbered up to the last at its start.</summary>
         internal long Seq;
         /// <summary>Whether it stands for a recovery whose messages the session discarded, with the producer disabled.</summary>
@@ -360,7 +378,7 @@ internal sealed partial class RecoveryMachine
 
         /// <summary>
         /// Whether nothing but a lane that was late and is on time again opened it: a lane that turns late again
-        /// before it is asked for takes it back, its start into the late start (later (recovery-5): and its repeat into the lane's), since a
+        /// before it is asked for takes it back, its start into the late start and its repeat into the lane's, since a
         /// recovery sent into the renewed backlog could be cut from the queue with it. A gap joined with any other is
         /// not, and is asked for as it is.
         /// </summary>
@@ -402,6 +420,8 @@ internal sealed partial class RecoveryMachine
         /// <summary>The sessions whose snapshot complete it waits for.</summary>
         internal readonly HashSet<int> Awaited;
         internal readonly HashSet<int> Seen = new();
+        /// <summary>The sessions whose own gap, with a start to repeat, it was asked for.</summary>
+        internal readonly HashSet<int> RepeatedFor = new();
         /// <summary>Why it was asked for, and what joined it since.</summary>
         internal readonly SortedSet<StatusCause> Causes = new();
         internal bool Accepted;
@@ -461,8 +481,10 @@ internal sealed partial class RecoveryMachine
 
     /// <summary>
     /// A checkpoint a completion moved on from, and when, on the monotonic clock: see <see cref="Lane.Jumps"/>.
+    /// <see cref="Repeat"/> is where the gap it closed began, to be asked from once more (<see cref="RepeatStart"/>),
+    /// moved on as <see cref="Lane.Repeat"/> is, or <see cref="long.MaxValue"/> for none.
     /// </summary>
-    private sealed record Jump(long At, long From);
+    private sealed record Jump(long At, long From, long Repeat);
 
     /// <summary>
     /// What a lane may still hold of completed recoveries: see <see cref="Lane.OwedMessages"/>;
