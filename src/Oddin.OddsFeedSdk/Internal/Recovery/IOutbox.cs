@@ -8,6 +8,12 @@ namespace Oddin.OddsFeedSdk.Internal.Recovery;
 /// </summary>
 internal interface IOutbox
 {
+    /// <summary>
+    /// When the API last answered a call of the feed with success, on the monotonic clock in
+    /// milliseconds; 0 for never. See <see cref="IRecoveryRequests.LastSuccessAt"/>.
+    /// </summary>
+    long LastSuccessAt { get; }
+
     void Request(Call call);
 
     /// <summary>

@@ -143,6 +143,40 @@ public class MarkerAwaitTest
         Assert.Single(_feed.Snapshots(Harness.Pre));
     }
 
+    [Fact]
+    public void TheFirstMarkerOfASessionPutsOffTheDeadlineAlsoWhenTheApiAcceptedTheRequestAtOnce()
+    {
+        Sessions();
+        _feed.Alive(Harness.Pre);
+        var recovery = _feed.LastSnapshot(Harness.Pre);
+        _feed.Accept(recovery);
+        TimeSpan almost = Harness.Settings().SnapshotCompleteTimeout - TimeSpan.FromSeconds(10);
+        _feed.RunWithAlives(almost);
+        _feed.Machine.SnapshotComplete(High, Harness.Pre, recovery.RequestId);
+        _feed.RunWithAlives(almost);
+
+        Assert.Single(_feed.Snapshots(Harness.Pre));
+
+        _feed.Machine.SnapshotComplete(Low, Harness.Pre, recovery.RequestId);
+
+        Assert.False(_feed.Producers.IsProducerDown(Harness.Pre));
+        Assert.Single(_feed.Snapshots(Harness.Pre));
+    }
+
+    [Fact]
+    public void ALateAcceptanceAloneDoesNotPutOffTheDeadline()
+    {
+        Sessions();
+        _feed.Alive(Harness.Pre);
+        var recovery = _feed.LastSnapshot(Harness.Pre);
+        TimeSpan almost = Harness.Settings().SnapshotCompleteTimeout - TimeSpan.FromSeconds(10);
+        _feed.RunWithAlives(almost);
+        _feed.Accept(recovery);
+        _feed.RunWithAlives(almost);
+
+        Assert.Equal(2, _feed.Snapshots(Harness.Pre).Count);
+    }
+
     /// <summary>A session's second marker is no sign of life for the sessions still awaited.</summary>
     [Fact]
     public void ASecondMarkerOfTheSameSessionDoesNotPutOffTheDeadline()

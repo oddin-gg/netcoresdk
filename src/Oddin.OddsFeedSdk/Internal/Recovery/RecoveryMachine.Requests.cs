@@ -43,6 +43,11 @@ internal sealed partial class RecoveryMachine
             // whatever became of the request meanwhile, and before Failed, which returns early when nothing is missing
             LimitUntil(track, limited.NotBeforeMono);
         }
+        else if (outcome is RequestOutcome.CredentialsRejected rejected)
+        {
+            // whatever became of the request meanwhile, and before Failed, which returns early when nothing is missing
+            track.RefusedAt = Math.Max(track.RefusedAt, rejected.AtMono);
+        }
 
         Active? active = track.ActiveRecovery;
         if (active == null || active.RequestId != requestId)
@@ -60,7 +65,6 @@ internal sealed partial class RecoveryMachine
         }
         else
         {
-            // later (recovery-3): nothing asked for again after refused credentials until a call succeeds
             // later (recovery-4): the refusal of the start and the rejected starts
             Failed(track, active, FailureReason(track, outcome));
         }
@@ -88,6 +92,10 @@ internal sealed partial class RecoveryMachine
                     CultureInfo.InvariantCulture,
                     $", no other request within {track.NotBefore - mono} ms");
             }
+        }
+        else if (Refused(track))
+        {
+            reason += ", no other request until a call to the API succeeds";
         }
 
         return reason;
@@ -156,6 +164,7 @@ internal sealed partial class RecoveryMachine
                && AliveRecent(track, mono)
                && !track.AwaitsAlive
                && !AwaitsChannel(track)
+               && !Refused(track)
                && mono >= track.RetryAt
                && mono >= track.NotBefore
                && (track.CapSpentAt == 0
@@ -342,7 +351,8 @@ internal sealed partial class RecoveryMachine
     /// <summary>
     /// The API did not accept the recovery, or it timed out: asked for again after the backoff, or, with
     /// the cap on failures in a row spent, after the cool-down, in neither case before the time the server
-    /// allows; the producer stays down meanwhile.
+    /// allows and, while the credentials are refused, not until a call to the API succeeds; the producer
+    /// stays down meanwhile.
     /// </summary>
     private void Failed(Track track, Active active, string reason)
     {
@@ -367,23 +377,39 @@ internal sealed partial class RecoveryMachine
         if (track.Failures > _settings.Reissues)
         {
             track.CapSpentAt = mono;
+            long hold = Math.Max(Millis(_settings.Cooldown), track.NotBefore - mono);
             _log.FailedCapSpent(
-                active.RequestId, track.Id, reason, track.Failures, JavaDuration(_settings.Cooldown));
+                active.RequestId, track.Id, reason, track.Failures, JavaDuration(hold));
             MarkDown(track, StatusCause.RecoveryFailed);
         }
         else
         {
             track.RetryAt = mono + Backoff(_settings.FirstReissueBackoff, track.Failures);
-            // the server's time may hold the request past the backoff
-            long wait = Math.Max(track.RetryAt, track.NotBefore) - mono;
             // the first failure of a streak is a warning; the rest, until a recovery or a cool-down ends it, are debug
-            if (track.Failures == 1)
+            if (Refused(track))
             {
-                _log.FailedWarn(active.RequestId, track.Id, reason, wait);
+                // no request goes out until a call succeeds, so no time to say it is asked for again in
+                if (track.Failures == 1)
+                {
+                    _log.FailedRefusedWarn(active.RequestId, track.Id, reason);
+                }
+                else
+                {
+                    _log.FailedRefusedDebug(active.RequestId, track.Id, reason);
+                }
             }
             else
             {
-                _log.FailedDebug(active.RequestId, track.Id, reason, wait);
+                // the server's time may hold the request past the backoff
+                long wait = Math.Max(track.RetryAt, track.NotBefore) - mono;
+                if (track.Failures == 1)
+                {
+                    _log.FailedWarn(active.RequestId, track.Id, reason, wait);
+                }
+                else
+                {
+                    _log.FailedDebug(active.RequestId, track.Id, reason, wait);
+                }
             }
         }
     }

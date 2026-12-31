@@ -112,6 +112,12 @@ internal sealed partial class RecoveryMachine
         /// Only ever raised, and nothing clears it: it passes by itself. It holds only its own producer.
         /// </summary>
         internal long NotBefore;
+        /// <summary>
+        /// The newest <c>AtMono</c> of the answers that refused the credentials, on the monotonic
+        /// clock; 0 for none. Only ever raised, and nothing clears it: not by <c>Rearm</c>, not by
+        /// <c>Complete</c>.
+        /// </summary>
+        internal long RefusedAt;
 
         internal Track(ProducerDescription producer, ImmutableHashSet<ProducerScope> scopes, long aliveInterval)
         {

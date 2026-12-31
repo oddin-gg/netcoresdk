@@ -38,6 +38,9 @@ internal sealed class Harness
     /// <summary>The request ids the machine told the outbox it no longer tracks, in order.</summary>
     internal readonly List<long> Cancelled = new();
 
+    /// <summary>When the API last answered a call with success, monotonic millis; 0 for never.</summary>
+    internal long LastSuccessAt { get; set; }
+
     internal readonly List<int> Resets = new();
     internal readonly List<long> ResetNumbers = new();
 
@@ -355,10 +358,16 @@ internal sealed class Harness
 
     /// <summary>The API answered the request with <paramref name="status"/>, and a body that is its range answer when <paramref name="range"/>.</summary>
     internal void Refuse(IOutbox.Call call, int status, bool range)
-        => Machine.Answered(call.ProducerId, call.RequestId, Refusal(status, range), FeedClock.MonoMillis());
+    {
+        long now = FeedClock.MonoMillis();
+        Machine.Answered(call.ProducerId, call.RequestId, Refusal(status, range, now), now);
+    }
 
-    /// <summary>The outcome a failed request with this status and range answer reaches.</summary>
-    internal static RequestOutcome Refusal(int status, bool range)
+    /// <summary>
+    /// The outcome a failed request with this status and range answer reaches; a refusal of the
+    /// credentials carries <paramref name="atMono"/> as the time the client saw it.
+    /// </summary>
+    internal static RequestOutcome Refusal(int status, bool range, long atMono)
     {
         var message = string.Create(CultureInfo.InvariantCulture, $"answered {status}");
         if (status == 404 && range)
@@ -368,7 +377,7 @@ internal sealed class Harness
 
         if (status is 401 or 403)
         {
-            return new RequestOutcome.CredentialsRejected(status, message);
+            return new RequestOutcome.CredentialsRejected(status, message, atMono);
         }
 
         return new RequestOutcome.Failed(status, message);
@@ -433,6 +442,8 @@ internal sealed class Harness
         private readonly Harness _harness;
 
         internal HarnessOutbox(Harness harness) => _harness = harness;
+
+        public long LastSuccessAt => _harness.LastSuccessAt;
 
         public void Request(IOutbox.Call call)
         {

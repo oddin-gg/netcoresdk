@@ -206,6 +206,80 @@ public class RecoveryServerTimeTests
     }
 
     [Fact]
+    public void ASecondLaterServerTimeExtendsTheFirst()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        feed.RateLimit(feed.LastSnapshot(Harness.Pre), 60_000);
+        feed.RunWithAlives(TimeSpan.FromSeconds(60));
+        Assert.Equal(2, feed.Snapshots(Harness.Pre).Count);
+
+        feed.RateLimit(feed.LastSnapshot(Harness.Pre), 120_000);
+        feed.RunWithAlives(TimeSpan.FromSeconds(119));
+        Assert.Equal(2, feed.Snapshots(Harness.Pre).Count);
+        feed.RunWithAlives(TimeSpan.FromSeconds(1));
+        Assert.Equal(3, feed.Snapshots(Harness.Pre).Count);
+    }
+
+    [Fact]
+    public void TheServerTimeCountsByTheMonotonicClockWithASplitClockAndAStepOfTheWallClock()
+    {
+        var split = new Harness(Harness.Settings(TimeSpan.FromMinutes(5)), true);
+        split.Open(1, MessageInterest.AllMessages);
+        split.Start();
+        split.Alive(Harness.Pre);
+        split.RateLimit(split.LastSnapshot(Harness.Pre), 60_000);
+        Assert.Contains(
+            split.Log.Lines,
+            line => line.Contains("asked for again in 60000 ms", StringComparison.Ordinal));
+        Assert.Contains(
+            split.Log.Lines,
+            line => line.Contains("no other request within 60000 ms", StringComparison.Ordinal));
+
+        split.StepWall(TimeSpan.FromHours(1));
+        split.AdvanceMono(TimeSpan.FromMilliseconds(59_999));
+        Assert.Single(split.Snapshots(Harness.Pre));
+        split.AdvanceMono(TimeSpan.FromMilliseconds(1));
+        Assert.Equal(2, split.Snapshots(Harness.Pre).Count);
+    }
+
+    [Fact]
+    public void TheCapSpentLineNamesTheLongerOfTheCoolDownAndTheServersTime()
+    {
+        long[] pauses = { 5, 10, 20 };
+        var plain = new Harness();
+        plain.Open(1, MessageInterest.AllMessages);
+        plain.Start();
+        plain.Alive(Harness.Pre);
+        foreach (long pause in pauses)
+        {
+            plain.Refuse(plain.LastSnapshot(Harness.Pre));
+            plain.RunWithAlives(TimeSpan.FromSeconds(pause));
+        }
+
+        plain.Refuse(plain.LastSnapshot(Harness.Pre));
+        Assert.Contains(
+            plain.Log.Lines,
+            line => line.Contains("the producer stays down for PT10M", StringComparison.Ordinal));
+
+        var limited = new Harness();
+        limited.Open(1, MessageInterest.AllMessages);
+        limited.Start();
+        limited.Alive(Harness.Pre);
+        foreach (long pause in pauses)
+        {
+            limited.Refuse(limited.LastSnapshot(Harness.Pre));
+            limited.RunWithAlives(TimeSpan.FromSeconds(pause));
+        }
+
+        limited.RateLimit(limited.LastSnapshot(Harness.Pre), 15 * 60_000);
+        Assert.Contains(
+            limited.Log.Lines,
+            line => line.Contains("the producer stays down for PT15M", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void AnotherProducerIsNotHeld()
     {
         feed.Open(1, MessageInterest.AllMessages);
@@ -363,6 +437,9 @@ public class RecoveryServerTimeTests
         Assert.NotEqual(first.RequestId, second.RequestId);
 
         feed.RateLimit(first, 60_000);
+        Assert.Equal(0, feed.Counters.Failed());
+        Assert.Equal(second.RequestId, feed.Machine.InFlightRecovery(Harness.Pre));
+        Assert.DoesNotContain(second.RequestId, feed.Cancelled);
         feed.Refuse(second);
         Assert.Equal(1, feed.Counters.Failed());
         feed.RunWithAlives(TimeSpan.FromSeconds(59));
@@ -517,15 +594,18 @@ public class RecoveryServerTimeTests
         await answered.Task.OrHang("the limit handled");
         await harness.Actor.Barrier().OrHang("the limit handled");
         Assert.Equal(1, harness.Requests.Count);
+        Assert.Equal(1, harness.Actor.Counters().Requested());
 
         clock.Advance(TimeSpan.FromSeconds(59));
         harness.Actor.Wake();
         await harness.Actor.Barrier().OrHang("the tick before the time");
         Assert.Equal(1, harness.Requests.Count);
+        Assert.Equal(1, harness.Actor.Counters().Requested());
 
         clock.Advance(TimeSpan.FromSeconds(1));
         harness.Actor.Wake();
         await harness.Requests.NextAsync().OrHang("the request at the time");
         Assert.Equal(2, harness.Requests.Count);
+        Assert.Equal(2, harness.Actor.Counters().Requested());
     }
 }

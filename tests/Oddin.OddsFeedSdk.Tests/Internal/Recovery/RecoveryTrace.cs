@@ -55,6 +55,8 @@ internal sealed class RecoveryTrace : IOutbox, IRecoveryEvents
 
     internal RecoveryMachine Machine => _machine;
 
+    public long LastSuccessAt => 0;
+
     public void Request(IOutbox.Call call) => _recorder.Request(call);
 
     public void Cancel(long requestId) => _recorder.Cancel(requestId);

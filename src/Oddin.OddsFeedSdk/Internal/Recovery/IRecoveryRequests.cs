@@ -8,10 +8,22 @@ namespace Oddin.OddsFeedSdk.Internal.Recovery;
 /// An implementation must honour the cancellation token: a cancelled call ends, and gives back the
 /// permit it holds, so calls that ignore their cancellation cannot hold up every later recovery.
 /// Each call must also have a deadline of its own, so a request that never answers cannot hold a
-/// permit for ever.
+/// permit for ever. Once the API answered with a status, the call returns the outcome of that
+/// status - <see cref="RequestOutcome.RateLimited"/> with its time, or
+/// <see cref="RequestOutcome.CredentialsRejected"/> - also when it is cancelled, or the body fails,
+/// after that.
 /// </remarks>
 internal interface IRecoveryRequests
 {
+    /// <summary>
+    /// When the API last answered any call of the feed with success, on the monotonic clock in
+    /// milliseconds; 0 for never. A success is a 2xx answer, read whole when the call needs its
+    /// body, that tells no failure. Its time and the time of a refusal are both taken as the client
+    /// sees the end of the attempt, so that they can be compared. The actor's thread reads it while
+    /// a worker writes it, so an implementation must make it safe for that, and never let it go back.
+    /// </summary>
+    long LastSuccessAt { get; }
+
     /// <summary>
     /// Sends one request. The outcome is the API's answer; a failure, or a call that ends without
     /// an answer, is <see cref="RequestOutcome.Failed"/>.

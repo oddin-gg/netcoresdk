@@ -522,6 +522,12 @@ internal sealed partial class RecoveryMachine
         _statuses.Expire(mono);
     }
 
+    /// <summary>
+    /// Whether the producer's credentials were refused and no call of the API has succeeded since:
+    /// no recovery request of it may go out meanwhile. A success at the same millisecond still holds.
+    /// </summary>
+    private bool Refused(Track track) => track.RefusedAt != 0 && _outbox.LastSuccessAt <= track.RefusedAt;
+
     // ---- what is read for tests and for health
 
     internal bool InFlight(long requestId)

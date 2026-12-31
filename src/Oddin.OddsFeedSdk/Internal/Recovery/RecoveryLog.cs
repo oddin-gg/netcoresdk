@@ -40,6 +40,12 @@ internal sealed partial class RecoveryLog
     [LoggerMessage(EventId = 16, Level = LogLevel.Warning, Message = "Recovery {RequestId} of producer {ProducerId} failed, {Reason}; {Failures} in a row, so the producer stays down for {Cooldown}")]
     internal partial void FailedCapSpent(long requestId, long producerId, string reason, int failures, string cooldown);
 
+    [LoggerMessage(EventId = 17, Level = LogLevel.Warning, Message = "Recovery {RequestId} of producer {ProducerId} failed, {Reason}")]
+    internal partial void FailedRefusedWarn(long requestId, long producerId, string reason);
+
+    [LoggerMessage(EventId = 18, Level = LogLevel.Debug, Message = "Recovery {RequestId} of producer {ProducerId} failed, {Reason}")]
+    internal partial void FailedRefusedDebug(long requestId, long producerId, string reason);
+
     [LoggerMessage(EventId = 12, Level = LogLevel.Warning, Message = "A fact about producer {ProducerId}, which the producer list does not have, is ignored, {Unknown} so far")]
     internal partial void UnknownProducer(long producerId, long unknown);
 
