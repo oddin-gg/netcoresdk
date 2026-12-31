@@ -436,6 +436,7 @@ public class ApiReaderTests
     [Theory]
     [InlineData("<producers response_code=\"FORBIDDEN\"/>", "FORBIDDEN")]
     [InlineData("<producers/>", "null")]
+    [InlineData("<producers response_code=\"ok\"/>", "ok")]
     public async Task ACodeThatIsNotOkNamesTheCodeAndNullWhenItIsMissing(string body, string code)
     {
         await using var api = await FakeRestServer.StartAsync();
@@ -720,6 +721,46 @@ public class ApiReaderTests
             "Not acceptable response code from API: <access token> <access token>",
             failure.Message);
         AssertNoToken(failure, Secret);
+    }
+
+    [Fact]
+    public async Task TheTokenIsMaskedInTheCauseOfAnUnreadableAnswer()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        api.Respond(
+            RestTestSupport.Route(Producers),
+            new Reply(200, "<producers response_code=\"OK\"><producer id=\"" + Secret + "\"/></producers>"));
+        var settings = RestTestSupport.Settings(api.ApiHost, accessToken: Secret);
+        using var transport = RestTestSupport.Transport(settings);
+        var reader = new ApiReader(transport, settings, new LastSuccess());
+
+        var failure = await Assert.ThrowsAsync<CommunicationException>(
+            () => reader.GetAsync<producers>(Pool.Catalog, Producers, CancellationToken.None));
+
+        Assert.IsType<MaskedException>(failure.InnerException);
+        Assert.Contains("<access token>", failure.InnerException.Message, StringComparison.Ordinal);
+        AssertNoToken(failure, Secret);
+    }
+
+    [Fact]
+    public async Task ATokenThatXmlEscapesIsMaskedInTheResponse()
+    {
+        const string token = "s3cr3t&tok<en";
+        await using var api = await FakeRestServer.StartAsync();
+        api.RespondWith(_ => new Reply(
+            403,
+            "<response response_code=\"FORBIDDEN\"><message>s3cr3t&amp;tok&lt;en</message></response>"));
+        var settings = RestTestSupport.Settings(api.ApiHost, accessToken: token);
+        using var transport = RestTestSupport.Transport(settings);
+        var reader = new ApiReader(transport, settings, new LastSuccess());
+
+        var failure = await Assert.ThrowsAsync<CommunicationException>(
+            () => reader.GetAsync<bookmakerDetail>(Pool.Catalog, Whoami, CancellationToken.None));
+
+        Assert.Equal("<access token>", failure.Message);
+        Assert.Equal(
+            "<response response_code=\"FORBIDDEN\"><message><access token></message></response>",
+            failure.Response);
     }
 
     [Fact]

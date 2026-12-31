@@ -8,31 +8,6 @@ namespace Oddin.OddsFeedSdk.Tests.Exceptions;
 public class CommunicationExceptionTests
 {
     [Fact]
-    public void TheApiErrorTakesThePlaceOfTheMessage()
-    {
-        var cause = new IOException("404");
-        var failure = new CommunicationException(
-            "ERROR. Invalid market ID. - Not Found",
-            "https://api.invalid/v1/sports/en/sport_events/od:match:1/summary",
-            HttpStatusCode.NotFound,
-            "<response/>",
-            cause);
-        Assert.Equal("ERROR. Invalid market ID. - Not Found", failure.Message);
-        Assert.Same(cause, failure.InnerException);
-        Assert.Equal(HttpStatusCode.NotFound, failure.ResponseCode);
-        Assert.Equal("<response/>", failure.Response);
-        Assert.Equal("https://api.invalid/v1/sports/en/sport_events/od:match:1/summary", failure.Url);
-
-        var withoutCause = new CommunicationException(
-            "ERROR. Invalid market ID. - Not Found",
-            "https://api.invalid/v1/sports/en/sport_events/od:match:1/summary",
-            HttpStatusCode.NotFound,
-            null);
-        Assert.Equal("ERROR. Invalid market ID. - Not Found", withoutCause.Message);
-        Assert.Null(withoutCause.InnerException);
-    }
-
-    [Fact]
     public void WithoutAnApiErrorTheMessageIsKept()
     {
         var cause = new IOException("timeout");

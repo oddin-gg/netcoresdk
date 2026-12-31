@@ -136,7 +136,8 @@ internal sealed class TokenMask
 
     /// <summary>
     /// The token, each of its characters on its own in any of the ways an encoder writes it: as it is, after
-    /// backslashes, as \uXXXX, or percent-encoded, once or again, the backslashes too; in either case.
+    /// backslashes, as \uXXXX, percent-encoded, once or again, or as an XML reference (&amp;amp;, &amp;#38;,
+    /// &amp;#x26;), the backslashes too; in either case.
     /// Which characters stay bare differs from encoder to encoder, and <see cref="Uri.ToString"/> mixes
     /// them, so a list of whole forms would always miss one. The longest way comes first, or a piece of it
     /// would be left behind. What may repeat never follows another repeat, and the pattern never starts
@@ -150,7 +151,8 @@ internal sealed class TokenMask
             "%(?:25)*([0-9A-Fa-f]{2})",
             escape => ((char)Convert.ToByte(escape.Groups[1].Value, 16)).ToString(),
             RegexOptions.CultureInvariant);
-        const string backslash = @"(?:\\|%(?:25)*5C)";
+        const string percent = "(?:%|&#0*37;|&#x0*25;)";
+        const string backslash = @"(?:\\|" + percent + "(?:25)*5C|&#0*92;|&#x0*5C;)";
         var pattern = new StringBuilder();
         for (int i = 0; i < token.Length; i++)
         {
@@ -173,13 +175,24 @@ internal sealed class TokenMask
             bool afterBackslash = i > 0 && token[i - 1] == '\\';
             string repeat = first || afterBackslash ? "" : "+";
             string before = first || afterBackslash ? "" : backslash + "*";
+            string named = XmlName(c) is { } name ? $"&{name};|" : "";
             pattern.Append(
                 CultureInfo.InvariantCulture,
-                $"(?:{backslash}{repeat}u00{hex}|{before}(?:%(?:25)*{hex}|{Regex.Escape(c.ToString())}))");
+                $"(?:{backslash}{repeat}u00{hex}|{before}(?:{named}&#0*{(int)c};|&#x0*{hex};|{percent}(?:25)*{hex}|{Regex.Escape(c.ToString())}))");
         }
 
         return new Regex(pattern.ToString(), RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
     }
+
+    private static string? XmlName(char c) => c switch
+    {
+        '&' => "amp",
+        '<' => "lt",
+        '>' => "gt",
+        '"' => "quot",
+        '\'' => "apos",
+        _ => null,
+    };
 
     /// <summary>What an exception shows of itself.</summary>
     private sealed record Shown(string Message, string? StackTrace, string Text);
