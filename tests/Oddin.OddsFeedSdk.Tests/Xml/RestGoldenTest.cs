@@ -1,6 +1,8 @@
+using System.Reflection;
 using System.Xml.Schema;
 using System.Xml.Serialization;
 using Oddin.OddsFeedSdk.API.Models;
+using Oddin.OddsFeedSdk.Internal.Xml;
 using Xunit;
 
 namespace Oddin.OddsFeedSdk.Tests.Xml;
@@ -70,6 +72,38 @@ public class RestGoldenTest
     }
 
     [Fact]
+    public void EveryFixtureDecodesStrictlyToItsClass()
+    {
+        var decoded = new List<string>();
+        foreach (var (directory, type) in Classes)
+        {
+            var files = XmlFixtures.XmlFiles(Path.Combine(Fixtures, directory));
+            Assert.NotEmpty(files);
+            var serializer = new XmlSerializer(type);
+            foreach (var fixture in files)
+            {
+                var name = directory + "/" + Path.GetFileName(fixture);
+                var body = File.ReadAllBytes(fixture);
+                var unknown = new List<string>();
+                var invalid = new List<string>();
+                using (var stream = new MemoryStream(body))
+                {
+                    var strict = XmlFixtures.Deserialize(stream, serializer, Schema.Value, unknown, invalid);
+                    Assert.True(unknown.Count == 0, name + ": unknown " + string.Join("; ", unknown));
+                    Assert.True(invalid.Count == 0, name + ": invalid " + string.Join("; ", invalid));
+                    Assert.True(type.IsInstanceOfType(strict), name + ": strict decoded to " + strict?.GetType().Name);
+                }
+
+                var lenient = Decode(type, body);
+                Assert.True(type.IsInstanceOfType(lenient), name + ": lenient decoded to " + lenient?.GetType().Name);
+                decoded.Add(name);
+            }
+        }
+
+        Assert.True(decoded.Count > Classes.Count);
+    }
+
+    [Fact]
     public void EveryFixtureDirectoryIsCovered()
     {
         var directories = Directory.GetDirectories(Fixtures)
@@ -77,5 +111,13 @@ public class RestGoldenTest
             .Order(StringComparer.Ordinal)
             .ToList();
         Assert.Equal(Classes.Keys.Order(StringComparer.Ordinal), directories);
+    }
+
+    private static object Decode(Type type, byte[] body)
+    {
+        var method = typeof(RestDecoder).GetMethod(
+            nameof(RestDecoder.Decode),
+            BindingFlags.Static | BindingFlags.NonPublic)!;
+        return method.MakeGenericMethod(type).Invoke(null, [body])!;
     }
 }

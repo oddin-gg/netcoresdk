@@ -53,5 +53,18 @@ internal sealed record RestResult(HttpMethod Method, Uri Uri)
     /// <summary>Why the call failed, in the words of the Java SDK and without the access token; empty for a success.</summary>
     internal string Why { get; init; } = string.Empty;
 
+    /// <summary>The failure text of 0.0.x, which a client's logs may be matching.</summary>
+    internal string FailureText()
+    {
+        var action = Method.Method switch
+        {
+            "GET" => "Failed to get data",
+            "PUT" => "Failed to put data",
+            "DELETE" => "Failed to delete data",
+            _ => "Failed to post data",
+        };
+        return action + ": " + Method.Method + " " + Uri.AbsoluteUri + ": " + Why;
+    }
+
     public override string ToString() => $"{Method} {Uri}: {Status}, {End}{(Why.Length == 0 ? string.Empty : ", failed: " + Why)}";
 }
