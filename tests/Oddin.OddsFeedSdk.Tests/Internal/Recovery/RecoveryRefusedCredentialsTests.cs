@@ -567,14 +567,24 @@ public class RecoveryRefusedCredentialsTests
     [Fact]
     public void NoCheckRunsBeforeTheFeedStarts()
     {
-        var early = new Harness();
-        early.Machine.Answered(
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Machine.ConnectionUp();
+        feed.Alive(Harness.Pre);
+        feed.Machine.ChannelLost(1);
+        feed.Machine.ChannelReopened(1);
+        long refusedAt = feed.FeedClock.MonoMillis();
+        feed.Machine.Answered(
             Harness.Pre,
             1,
-            new RequestOutcome.CredentialsRejected(401, "answered 401", early.FeedClock.MonoMillis()),
-            early.FeedClock.MonoMillis());
-        early.Advance(TimeSpan.FromMinutes(10));
-        Assert.Equal(0, early.Checks);
+            new RequestOutcome.CredentialsRejected(401, "answered 401", refusedAt),
+            refusedAt);
+
+        feed.RunWithAlives(TimeSpan.FromMinutes(10));
+        Assert.Equal(0, feed.Checks);
+
+        feed.Start();
+        feed.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.Equal(1, feed.Checks);
     }
 
     [Fact]
@@ -603,18 +613,21 @@ public class RecoveryRefusedCredentialsTests
         Assert.Equal(2, feed.Checks);
     }
 
-    [Fact]
-    public void OneCheckCoversTwoRefusedProducersCountedFromTheOlder()
+    [Theory]
+    [InlineData(Harness.Pre)]
+    [InlineData(Harness.Live)]
+    public void OneCheckCoversTwoRefusedProducersCountedFromTheOlder(long first)
     {
+        long second = first == Harness.Pre ? Harness.Live : Harness.Pre;
         feed.Open(1, MessageInterest.AllMessages);
         feed.Start();
-        feed.Alive(Harness.Pre);
+        feed.Alive(first);
         long firstRefusedAt = feed.FeedClock.MonoMillis();
-        feed.Refuse(feed.LastSnapshot(Harness.Pre), 401);
+        feed.Refuse(feed.LastSnapshot(first), 401);
         feed.Advance(TimeSpan.FromSeconds(1));
-        feed.Alive(Harness.Live);
+        feed.Alive(second);
         long secondRefusedAt = feed.FeedClock.MonoMillis();
-        feed.Refuse(feed.LastSnapshot(Harness.Live), 401);
+        feed.Refuse(feed.LastSnapshot(second), 401);
         Assert.True(secondRefusedAt > firstRefusedAt);
 
         feed.RunWithAlives(TimeSpan.FromMinutes(10) - TimeSpan.FromSeconds(2));
@@ -1224,7 +1237,10 @@ public class RecoveryRefusedCredentialsTests
         await RefusedByTheActorAsync(harness);
 
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        harness.Requests.OnCheck = _ => release.Task;
+        var secondRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int calls = 0;
+        harness.Requests.OnCheck = _ =>
+            Interlocked.Increment(ref calls) == 1 ? release.Task : secondRelease.Task;
         clock.Advance(TimeSpan.FromSeconds(30));
         harness.Actor.Wake();
         await harness.Requests.NextCheckAsync().OrHang("the first check");
@@ -1233,9 +1249,36 @@ public class RecoveryRefusedCredentialsTests
         clock.Advance(TimeSpan.FromSeconds(30));
         harness.Actor.Wake();
         await harness.Actor.Barrier().OrHang("the tick at the next cool-down");
-        release.TrySetResult();
-        await harness.Actor.Close().OrHang("the actor's close");
         Assert.Equal(1, harness.Requests.CheckCount);
+        release.TrySetResult();
+
+        Task<CancellationToken> second = harness.Requests.NextCheckAsync();
+        bool stop = false;
+        async Task WaitForTheSecondCheckAsync()
+        {
+            while (!stop && !second.IsCompleted)
+            {
+                clock.Advance(TimeSpan.FromSeconds(30));
+                long now = harness.Now();
+                harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+                harness.Actor.Wake();
+                await harness.Actor.Barrier();
+            }
+        }
+
+        try
+        {
+            await WaitForTheSecondCheckAsync().OrHang("the second check");
+        }
+        finally
+        {
+            stop = true;
+        }
+
+        Assert.Equal(2, harness.Requests.CheckCount);
+        secondRelease.TrySetResult();
+        await harness.Actor.Close().OrHang("the actor's close");
+        Assert.Equal(2, harness.Requests.CheckCount);
         Assert.Equal(1, harness.Actor.Counters().Requested());
     }
 
