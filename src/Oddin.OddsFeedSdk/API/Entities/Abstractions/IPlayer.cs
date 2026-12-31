@@ -10,13 +10,13 @@ public interface IPlayer
     URN Id { get; }
 
     /// <summary>The names of the player by culture.</summary>
-    IReadOnlyDictionary<CultureInfo, string>? Names { get; }
+    IReadOnlyDictionary<CultureInfo, string> Names { get; }
 
-    /// <summary>The full names of the player by culture.</summary>
-    IReadOnlyDictionary<CultureInfo, string>? FullNames { get; }
+    /// <summary>The full names of the player by culture; the value is null where the API has no full name.</summary>
+    IReadOnlyDictionary<CultureInfo, string?> FullNames { get; }
 
     /// <summary>The sport ids of the player by culture.</summary>
-    IReadOnlyDictionary<CultureInfo, string>? SportIDs { get; }
+    IReadOnlyDictionary<CultureInfo, string> SportIDs { get; }
 
     /// <summary>Whether the player is underage.</summary>
     UnderageStatus Underage { get; }

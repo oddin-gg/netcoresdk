@@ -14,7 +14,7 @@ public interface ISportSummary
     URN? RefId { get; }
 
     /// <summary>The names of the sport by culture.</summary>
-    IReadOnlyDictionary<CultureInfo, string>? Names { get; }
+    IReadOnlyDictionary<CultureInfo, string> Names { get; }
 
     /// <summary>The name of the sport in the given culture.</summary>
     string? GetName(CultureInfo culture);

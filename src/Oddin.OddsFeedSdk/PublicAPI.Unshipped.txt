@@ -1613,30 +1613,30 @@ static Oddin.OddsFeedSdk.AMQP.TopicParsingHelper.GetMessageType(string! topic) -
 static Oddin.OddsFeedSdk.AMQP.TopicParsingHelper.GetProducer(string! topic) -> string!
 static Oddin.OddsFeedSdk.AMQP.TopicParsingHelper.GetSportURN(string? topic) -> Oddin.OddsFeedSdk.Common.URN?
 Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor.Abbreviations.get -> System.Collections.Generic.IReadOnlyDictionary<System.Globalization.CultureInfo!, string!>?
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor.Countries.get -> System.Collections.Generic.IReadOnlyDictionary<System.Globalization.CultureInfo!, string!>?
+Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor.Abbreviations.get -> System.Collections.Generic.IReadOnlyDictionary<System.Globalization.CultureInfo!, string!>!
+Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor.Countries.get -> System.Collections.Generic.IReadOnlyDictionary<System.Globalization.CultureInfo!, string!>!
 Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor.CountryCode.get -> string?
 Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor.GetAbbreviation(System.Globalization.CultureInfo! culture) -> string?
 Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor.GetCountry(System.Globalization.CultureInfo! culture) -> string?
 Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor.GetName(System.Globalization.CultureInfo! culture) -> string?
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor.GetPlayers() -> System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.IPlayer!>?
+Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor.GetPlayers() -> System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.IPlayer!>!
 Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor.GetSportAsync() -> System.Threading.Tasks.Task<Oddin.OddsFeedSdk.API.Entities.Abstractions.ISport?>!
 Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor.GetSports() -> System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.ISport!>?
 Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor.IconPath.get -> string?
 Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor.Id.get -> Oddin.OddsFeedSdk.Common.URN!
 Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor.IsVirtual.get -> bool?
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor.Names.get -> System.Collections.Generic.IReadOnlyDictionary<System.Globalization.CultureInfo!, string!>?
+Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor.Names.get -> System.Collections.Generic.IReadOnlyDictionary<System.Globalization.CultureInfo!, string!>!
 Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor.RefId.get -> Oddin.OddsFeedSdk.Common.URN?
 Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor.ShortName.get -> string?
 Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor.Underage.get -> string?
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IPlayer
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IPlayer.FullNames.get -> System.Collections.Generic.IReadOnlyDictionary<System.Globalization.CultureInfo!, string!>?
+Oddin.OddsFeedSdk.API.Entities.Abstractions.IPlayer.FullNames.get -> System.Collections.Generic.IReadOnlyDictionary<System.Globalization.CultureInfo!, string?>!
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IPlayer.GetFullName(System.Globalization.CultureInfo! culture) -> string?
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IPlayer.GetName(System.Globalization.CultureInfo! culture) -> string?
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IPlayer.GetSportID(System.Globalization.CultureInfo! culture) -> string?
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IPlayer.Id.get -> Oddin.OddsFeedSdk.Common.URN!
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IPlayer.Names.get -> System.Collections.Generic.IReadOnlyDictionary<System.Globalization.CultureInfo!, string!>?
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IPlayer.SportIDs.get -> System.Collections.Generic.IReadOnlyDictionary<System.Globalization.CultureInfo!, string!>?
+Oddin.OddsFeedSdk.API.Entities.Abstractions.IPlayer.Names.get -> System.Collections.Generic.IReadOnlyDictionary<System.Globalization.CultureInfo!, string!>!
+Oddin.OddsFeedSdk.API.Entities.Abstractions.IPlayer.SportIDs.get -> System.Collections.Generic.IReadOnlyDictionary<System.Globalization.CultureInfo!, string!>!
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IPlayer.Underage.get -> Oddin.OddsFeedSdk.API.Entities.Abstractions.UnderageStatus
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer.ApiUrl.get -> string!
@@ -1673,7 +1673,7 @@ Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent.RefId.get -> Oddin.OddsF
 Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportSummary
 Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportSummary.GetName(System.Globalization.CultureInfo! culture) -> string?
 Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportSummary.Id.get -> Oddin.OddsFeedSdk.Common.URN!
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportSummary.Names.get -> System.Collections.Generic.IReadOnlyDictionary<System.Globalization.CultureInfo!, string!>?
+Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportSummary.Names.get -> System.Collections.Generic.IReadOnlyDictionary<System.Globalization.CultureInfo!, string!>!
 Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportSummary.RefId.get -> Oddin.OddsFeedSdk.Common.URN?
 Oddin.OddsFeedSdk.API.Entities.Abstractions.ITournament
 Oddin.OddsFeedSdk.API.Entities.Abstractions.ITournament.GetCompetitors() -> System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor!>?
@@ -1694,8 +1694,8 @@ static Oddin.OddsFeedSdk.Common.Timestamp.FromSeconds(int seconds) -> long
 static Oddin.OddsFeedSdk.Common.Timestamp.Now() -> long
 static Oddin.OddsFeedSdk.Common.Timestamp.ToEpochTimeMilliseconds(this System.DateTime dateTime) -> long
 Oddin.OddsFeedSdk.Exceptions.ItemNotFoundException
-Oddin.OddsFeedSdk.Exceptions.ItemNotFoundException.Id.get -> string!
-Oddin.OddsFeedSdk.Exceptions.ItemNotFoundException.ItemNotFoundException(string! id, string! message) -> void
-Oddin.OddsFeedSdk.Exceptions.ItemNotFoundException.ItemNotFoundException(string! id, string! message, System.Exception! innerException) -> void
+Oddin.OddsFeedSdk.Exceptions.ItemNotFoundException.Id.get -> string?
+Oddin.OddsFeedSdk.Exceptions.ItemNotFoundException.ItemNotFoundException(string? id, string! message) -> void
+Oddin.OddsFeedSdk.Exceptions.ItemNotFoundException.ItemNotFoundException(string? id, string! message, System.Exception! innerException) -> void
 Oddin.OddsFeedSdk.Exceptions.MappingException
 Oddin.OddsFeedSdk.Exceptions.MappingException.MappingException(string! message, System.Exception! innerException) -> void

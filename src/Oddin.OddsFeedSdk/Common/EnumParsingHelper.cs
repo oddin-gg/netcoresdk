@@ -7,7 +7,7 @@ public static class EnumParsingHelper
 {
     /// <summary>Returns the member of <typeparamref name="TEnum"/> with the given value.</summary>
     /// <exception cref="ArgumentException">
-    /// When <typeparamref name="TEnum"/> is not an enum or has no member with the value.
+    /// When <typeparamref name="TEnum"/> is not an enum, is not based on <see cref="int"/>, or has no member with the value.
     /// </exception>
     public static TEnum GetEnumFromInt<TEnum>(int value)
         where TEnum : Enum
