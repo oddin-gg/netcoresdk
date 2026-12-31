@@ -102,9 +102,5 @@ internal sealed class RecoveryRequests : IRecoveryRequests
     private static bool HoldsRangeAnswer(byte[] body) =>
         Encoding.UTF8.GetString(body).Contains(RangeAnswer, StringComparison.OrdinalIgnoreCase);
 
-    private string Message(RestResult result)
-    {
-        var text = "Failed to post data: " + result.Method.Method + " " + result.Uri.AbsoluteUri + ": " + result.Why;
-        return _mask.Text(text);
-    }
+    private string Message(RestResult result) => _mask.Text(result.FailureText());
 }

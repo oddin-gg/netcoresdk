@@ -1397,3 +1397,15 @@ static readonly Oddin.OddsFeedSdk.SdkDefaults.ProductionApiHost -> string!
 static readonly Oddin.OddsFeedSdk.SdkDefaults.ProductionHost -> string!
 static readonly Oddin.OddsFeedSdk.SdkDefaults.TestApiHost -> string!
 static readonly Oddin.OddsFeedSdk.SdkDefaults.TestHost -> string!
+Oddin.OddsFeedSdk.Exceptions.CommunicationException
+Oddin.OddsFeedSdk.Exceptions.CommunicationException.CommunicationException(string! message) -> void
+Oddin.OddsFeedSdk.Exceptions.CommunicationException.CommunicationException(string! message, string? url, System.Exception? innerException) -> void
+Oddin.OddsFeedSdk.Exceptions.CommunicationException.CommunicationException(string! message, string? url, System.Net.HttpStatusCode responseCode, System.Exception? innerException) -> void
+Oddin.OddsFeedSdk.Exceptions.CommunicationException.CommunicationException(string! message, string? url, System.Net.HttpStatusCode responseCode, string? response, System.Exception? innerException) -> void
+Oddin.OddsFeedSdk.Exceptions.CommunicationException.Url.get -> string?
+readonly Oddin.OddsFeedSdk.Exceptions.CommunicationException.Response -> string?
+readonly Oddin.OddsFeedSdk.Exceptions.CommunicationException.ResponseCode -> System.Net.HttpStatusCode
+override Oddin.OddsFeedSdk.Exceptions.CommunicationException.ToString() -> string!
+Oddin.OddsFeedSdk.Exceptions.SdkException
+Oddin.OddsFeedSdk.Exceptions.SdkException.SdkException(string! message) -> void
+Oddin.OddsFeedSdk.Exceptions.SdkException.SdkException(string! message, System.Exception? innerException) -> void

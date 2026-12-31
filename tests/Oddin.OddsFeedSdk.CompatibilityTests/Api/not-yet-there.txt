@@ -471,16 +471,6 @@ Oddin.OddsFeedSdk.Dispatch.EventArguments.FeedCloseEventArgs : System.EventArgs
 Oddin.OddsFeedSdk.Dispatch.EventArguments.FeedCloseEventArgs method System.String GetReason()
 Oddin.OddsFeedSdk.Dispatch.EventArguments.ProducerStatusChangeEventArgs : System.EventArgs
 Oddin.OddsFeedSdk.Dispatch.EventArguments.ProducerStatusChangeEventArgs method Oddin.OddsFeedSdk.Dispatch.Abstractions.IProducerStatusChange GetProducerStatusChange()
-Oddin.OddsFeedSdk.Exceptions.CommunicationException : Oddin.OddsFeedSdk.Exceptions.SdkException
-Oddin.OddsFeedSdk.Exceptions.CommunicationException : System.Exception
-Oddin.OddsFeedSdk.Exceptions.CommunicationException ctor (System.String message)
-Oddin.OddsFeedSdk.Exceptions.CommunicationException ctor (System.String message, System.String url, System.Exception innerException)
-Oddin.OddsFeedSdk.Exceptions.CommunicationException ctor (System.String message, System.String url, System.Net.HttpStatusCode responseCode, System.Exception innerException)
-Oddin.OddsFeedSdk.Exceptions.CommunicationException ctor (System.String message, System.String url, System.Net.HttpStatusCode responseCode, System.String response, System.Exception innerException)
-Oddin.OddsFeedSdk.Exceptions.CommunicationException field readonly System.Net.HttpStatusCode ResponseCode
-Oddin.OddsFeedSdk.Exceptions.CommunicationException field readonly System.String Response
-Oddin.OddsFeedSdk.Exceptions.CommunicationException method override System.String ToString()
-Oddin.OddsFeedSdk.Exceptions.CommunicationException property System.String Url get
 Oddin.OddsFeedSdk.Exceptions.ItemNotFoundException : Oddin.OddsFeedSdk.Exceptions.SdkException
 Oddin.OddsFeedSdk.Exceptions.ItemNotFoundException : System.Exception
 Oddin.OddsFeedSdk.Exceptions.ItemNotFoundException ctor (System.String id, System.String message)
@@ -489,9 +479,6 @@ Oddin.OddsFeedSdk.Exceptions.ItemNotFoundException property System.String Id get
 Oddin.OddsFeedSdk.Exceptions.MappingException : Oddin.OddsFeedSdk.Exceptions.SdkException
 Oddin.OddsFeedSdk.Exceptions.MappingException : System.Exception
 Oddin.OddsFeedSdk.Exceptions.MappingException ctor (System.String message, System.Exception innerException)
-Oddin.OddsFeedSdk.Exceptions.SdkException : System.Exception
-Oddin.OddsFeedSdk.Exceptions.SdkException ctor (System.String message)
-Oddin.OddsFeedSdk.Exceptions.SdkException ctor (System.String message, System.Exception innerException)
 Oddin.OddsFeedSdk.Feed : Oddin.OddsFeedSdk.Abstractions.IOddsFeed
 Oddin.OddsFeedSdk.Feed : Oddin.OddsFeedSdk.Dispatch.DispatcherBase
 Oddin.OddsFeedSdk.Feed : System.IDisposable
@@ -600,10 +587,8 @@ type class Oddin.OddsFeedSdk.Dispatch.EventArguments.ConnectionExceptionEventArg
 type class Oddin.OddsFeedSdk.Dispatch.EventArguments.EventRecoveryCompletedEventArgs
 type class Oddin.OddsFeedSdk.Dispatch.EventArguments.FeedCloseEventArgs
 type class Oddin.OddsFeedSdk.Dispatch.EventArguments.ProducerStatusChangeEventArgs
-type class Oddin.OddsFeedSdk.Exceptions.CommunicationException
 type class Oddin.OddsFeedSdk.Exceptions.ItemNotFoundException
 type class Oddin.OddsFeedSdk.Exceptions.MappingException
-type class Oddin.OddsFeedSdk.Exceptions.SdkException
 type class Oddin.OddsFeedSdk.Managers.Recovery.RecoveryInfo
 type class Oddin.OddsFeedSdk.ReplayFeed
 type class abstract Oddin.OddsFeedSdk.Dispatch.DispatcherBase

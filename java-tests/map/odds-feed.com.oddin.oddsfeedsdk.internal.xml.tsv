@@ -1,8 +1,22 @@
 odds-feed:com.oddin.oddsfeedsdk.internal.xml	part	feed-3
 odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedGoldenTest#everyFixtureDecodesToWhatItSays	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.xml.FeedGoldenTest#everyFixtureDirectoryIsCovered	twin	=
-odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestDecoderTest	part	feed-2
-odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestGoldenTest	part	feed-2
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestDecoderTest#aBodyOverTheLimitIsRefusedBeforeItIsParsed	difference	the transport refuses a body over its limit before the decoder sees it; ApiClientTests.ASuccessOverTheSizeLimitFailsAtOnceAndAnErrorIsCutShort tests it
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestDecoderTest#aCompetitorProfileListsItsPlayersAsZeroZeroXDid	difference	the generated classes have no 0.0.x accessors such as getPlayersElement or isVirtual; RestDecoderTests.ACompetitorProfileListsItsPlayers tests what holds
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestDecoderTest#aMissingScoreboardFlagReadsAsNoScoreboard	difference	the generated class has scoreboard_available and scoreboard_availableSpecified, not the 0.0.x getters; RestDecoderTests.AMissingScoreboardFlagIsNotSpecifiedAndFalse tests what holds
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestDecoderTest#aNilRootIsRefusedAsAMalformedResponseIs	twin	RestDecoderTests.ANilRootIsRefusedAsAMalformedResponseIs
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestDecoderTest#aPlayerProfileKeepsItsGenerationTimeAsText	difference	the generated member is a DateTime, not the text the Java class keeps; RestDecoderTests.APlayerProfileDecodesItsGenerationTimeAndUnderage tests what holds
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestDecoderTest#aResponseOfAnotherTypeIsRefused	twin	RestDecoderTests.AResponseOfAnotherTypeIsRefused
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestDecoderTest#aRootOfANamedTypeDecodesToTheTypeNotToAJaxbElement	twin	RestDecoderTests.ARootOfANamedTypeDecodesToTheTypeNotToAJaxbElement
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestDecoderTest#anAttributeTheClassesDoNotKnowIsSkippedAndOnlyStrictDecodingFailsOnIt	twin	RestDecoderTests.AnAttributeTheClassesDoNotKnowIsSkippedAndOnlyStrictDecodingFailsOnIt
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestDecoderTest#anElementTheClassesDoNotKnowIsSkippedAndOnlyStrictDecodingFailsOnIt	twin	RestDecoderTests.AnElementTheClassesDoNotKnowIsSkippedAndOnlyStrictDecodingFailsOnIt
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestDecoderTest#anErrorCodeThisSdkDoesNotKnowReadsAsNullAndKeepsItsText	difference	the response code is a string, so an unknown code keeps its text without a null enum; RestDecoderTests.AnErrorCodeThisSdkDoesNotKnowKeepsItsText tests what holds
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestDecoderTest#anErrorKeepsItsTextsAndReadsItsCode	twin	RestDecoderTests.AnErrorKeepsItsTextsAndReadsItsCode
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestDecoderTest#anInternalEntityIsNotExpanded	twin	RestDecoderTests.AnInternalEntityIsNotExpanded
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestDecoderTest#malformedTextInsideAnElementIsRefusedAsWellFormednessNotThrownPast	twin	RestDecoderTests.MalformedTextInsideAnElementIsRefusedAsWellFormednessNotThrownPast
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestDecoderTest#matchStatusDescriptionsAreStaticData	difference	the generated classes have no StaticData accessors; RestDecoderTests.MatchStatusDescriptionsAreDecoded tests what holds
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestDecoderTest#theStartTimeFlagReadsTheSameThroughBothGetters	difference	the generated class has one start_time_tbd flag with start_time_tbdSpecified, not two getters; RestDecoderTests.TheStartTimeFlagIsReadWhenPresentAndNotSpecifiedWhenMissing tests what holds
+odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestGoldenTest#everyFixtureDecodesStrictlyToItsClass	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestGoldenTest#everyFixtureDecodesToWhatItSays	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.xml.RestGoldenTest#everyFixtureDirectoryIsCovered	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.xml.ShadedJarIT#theDecoderInTheJarReadsWithItAndKeepsItsLimits	difference	Checks the shaded Java jar and its module name; the .NET package shades nothing.

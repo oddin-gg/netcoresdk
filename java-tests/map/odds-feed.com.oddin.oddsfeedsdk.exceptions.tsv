@@ -1,1 +1,2 @@
-odds-feed:com.oddin.oddsfeedsdk.exceptions	part	feed-2
+odds-feed:com.oddin.oddsfeedsdk.exceptions.ApiExceptionTest#theApiErrorTakesThePlaceOfTheMessage	twin	CommunicationExceptionTests.TheApiErrorTakesThePlaceOfTheMessage
+odds-feed:com.oddin.oddsfeedsdk.exceptions.ApiExceptionTest#withoutAnApiErrorTheMessageIsKept	twin	CommunicationExceptionTests.WithoutAnApiErrorTheMessageIsKept
