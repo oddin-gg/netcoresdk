@@ -18,6 +18,18 @@ public class RestDecoderTests
 
     private static string Fixtures => Path.Combine(XmlFixtures.Vendored(), "test", "fixtures", "rest");
 
+    [Theory]
+    [InlineData("<!DOCTYPE producers>")]
+    [InlineData("<!DOCTYPE producers [<!ENTITY unused \"x\">]>")]
+    [InlineData("<!DOCTYPE producers SYSTEM \"https://api.invalid/producers.dtd\">")]
+    public void ADocumentTypeIsRefusedEvenWhenNothingUsesIt(string doctype)
+    {
+        var failure = Assert.Throws<DecodeException>(
+            () => RestDecoder.Decode<producers>(Encoding.UTF8.GetBytes(doctype + Producers)));
+
+        Assert.Contains("DTD", failure.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void AnInternalEntityIsNotExpanded()
     {

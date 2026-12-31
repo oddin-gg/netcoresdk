@@ -38,7 +38,7 @@ public class ApiReaderTests
         var reader = new ApiReader(transport, settings, last);
 
         var failure = await Assert.ThrowsAsync<CommunicationException>(
-            () => reader.GetAsync<matchSummaryEndpoint>(Pool.Data, Summary, CancellationToken.None));
+            () => reader.GetAsync<matchSummaryEndpoint>(Pool.Data, Summary, CancellationToken.None).OrHang("the call"));
 
         Assert.Equal("ERROR. Invalid market ID.. Not Found - Invalid market ID.. Not Found", failure.Message);
         Assert.Equal(HttpStatusCode.NotFound, failure.ResponseCode);
@@ -65,11 +65,11 @@ public class ApiReaderTests
         var reader = new ApiReader(transport, settings, last);
 
         var heroes = await Assert.ThrowsAsync<CommunicationException>(
-            () => reader.GetAsync<heroes>(Pool.Catalog, Heroes, CancellationToken.None));
+            () => reader.GetAsync<heroes>(Pool.Catalog, Heroes, CancellationToken.None).OrHang("the call"));
         Assert.Equal("Not acceptable response code from API: SERVICE_UNAVAILABLE", heroes.Message);
 
         var voidReasons = await Assert.ThrowsAsync<CommunicationException>(
-            () => reader.GetAsync<void_reasons>(Pool.Catalog, VoidReasons, CancellationToken.None));
+            () => reader.GetAsync<void_reasons>(Pool.Catalog, VoidReasons, CancellationToken.None).OrHang("the call"));
         Assert.Equal("Not acceptable response code from API: SERVICE_UNAVAILABLE", voidReasons.Message);
         Assert.Equal(0, last.AtMono);
     }
@@ -88,11 +88,11 @@ public class ApiReaderTests
         var reader = new ApiReader(transport, settings, last);
 
         var forbidden = await Assert.ThrowsAsync<CommunicationException>(
-            () => reader.GetAsync<producers>(Pool.Catalog, Producers, CancellationToken.None));
+            () => reader.GetAsync<producers>(Pool.Catalog, Producers, CancellationToken.None).OrHang("the call"));
         Assert.Equal("Not acceptable response code from API: FORBIDDEN", forbidden.Message);
 
         var unreadable = await Assert.ThrowsAsync<CommunicationException>(
-            () => reader.GetAsync<matchSummaryEndpoint>(Pool.Data, Summary, CancellationToken.None));
+            () => reader.GetAsync<matchSummaryEndpoint>(Pool.Data, Summary, CancellationToken.None).OrHang("the call"));
         Assert.Contains("could not be read", unreadable.Message, StringComparison.Ordinal);
         Assert.IsType<DecodeException>(unreadable.InnerException);
         Assert.Equal(0, last.AtMono);
@@ -143,15 +143,15 @@ public class ApiReaderTests
         var reader = new ApiReader(transport, settings, last);
 
         await Assert.ThrowsAsync<CommunicationException>(
-            () => reader.GetAsync<producers>(Pool.Catalog, Producers, CancellationToken.None));
+            () => reader.GetAsync<producers>(Pool.Catalog, Producers, CancellationToken.None).OrHang("the call"));
         Assert.Equal(0, last.AtMono);
 
         await Assert.ThrowsAsync<CommunicationException>(
-            () => reader.GetAsync<matchSummaryEndpoint>(Pool.Data, Summary, CancellationToken.None));
+            () => reader.GetAsync<matchSummaryEndpoint>(Pool.Data, Summary, CancellationToken.None).OrHang("the call"));
         Assert.Equal(0, last.AtMono);
 
         await Assert.ThrowsAsync<CommunicationException>(
-            () => reader.GetAsync<bookmakerDetail>(Pool.Catalog, Whoami, CancellationToken.None));
+            () => reader.GetAsync<bookmakerDetail>(Pool.Catalog, Whoami, CancellationToken.None).OrHang("the call"));
         Assert.Equal(0, last.AtMono);
     }
 
@@ -166,7 +166,7 @@ public class ApiReaderTests
         await cancellation.CancelAsync();
 
         var failure = await Assert.ThrowsAsync<OperationCanceledException>(
-            () => reader.GetAsync<producers>(Pool.Catalog, Producers, cancellation.Token));
+            () => reader.GetAsync<producers>(Pool.Catalog, Producers, cancellation.Token).OrHang("the call"));
 
         Assert.Equal(cancellation.Token, failure.CancellationToken);
         Assert.Empty(api.Requests());
@@ -287,7 +287,7 @@ public class ApiReaderTests
         var reader = new ApiReader(transport, settings, new LastSuccess());
 
         var failure = await Assert.ThrowsAsync<CommunicationException>(
-            () => reader.SendAsync(HttpMethod.Post, Pool.Data, ReplayStop, false, CancellationToken.None));
+            () => reader.SendAsync(HttpMethod.Post, Pool.Data, ReplayStop, false, CancellationToken.None).OrHang("the call"));
 
         Assert.StartsWith(
             "Failed to post data: POST https://" + api.ApiHost + RestTestSupport.Route(ReplayStop) + ": ",
@@ -314,7 +314,7 @@ public class ApiReaderTests
         var reader = new ApiReader(transport, settings, new LastSuccess());
 
         var failure = await Assert.ThrowsAsync<CommunicationException>(
-            () => reader.GetAsync<bookmakerDetail>(Pool.Catalog, Whoami, CancellationToken.None));
+            () => reader.GetAsync<bookmakerDetail>(Pool.Catalog, Whoami, CancellationToken.None).OrHang("the call"));
 
         Assert.Equal(expected, failure.Message);
         Assert.Equal(HttpStatusCode.NotFound, failure.ResponseCode);
@@ -335,7 +335,7 @@ public class ApiReaderTests
         var reader = new ApiReader(transport, settings, new LastSuccess());
 
         var failure = await Assert.ThrowsAsync<CommunicationException>(
-            () => reader.GetAsync<bookmakerDetail>(Pool.Catalog, Whoami, CancellationToken.None));
+            () => reader.GetAsync<bookmakerDetail>(Pool.Catalog, Whoami, CancellationToken.None).OrHang("the call"));
 
         Assert.StartsWith(
             "Failed to get data: GET https://" + api.ApiHost + RestTestSupport.Route(Whoami) + ": answered 404",
@@ -380,7 +380,7 @@ public class ApiReaderTests
         var reader = new ApiReader(transport, settings, new LastSuccess());
 
         var failure = await Assert.ThrowsAsync<CommunicationException>(
-            () => reader.GetAsync<bookmakerDetail>(Pool.Catalog, Whoami, CancellationToken.None));
+            () => reader.GetAsync<bookmakerDetail>(Pool.Catalog, Whoami, CancellationToken.None).OrHang("the call"));
 
         Assert.StartsWith("Failed to get data: GET ", failure.Message, StringComparison.Ordinal);
         Assert.Contains("answered 403", failure.Message, StringComparison.Ordinal);
@@ -404,7 +404,7 @@ public class ApiReaderTests
         var reader = new ApiReader(transport, settings, new LastSuccess());
 
         var failure = await Assert.ThrowsAsync<CommunicationException>(
-            () => reader.SendAsync(new HttpMethod(methodName), Pool.Data, ReplayStop, false, CancellationToken.None));
+            () => reader.SendAsync(new HttpMethod(methodName), Pool.Data, ReplayStop, false, CancellationToken.None).OrHang("the call"));
 
         Assert.StartsWith(
             expected + ": " + methodName + " https://" + api.ApiHost + RestTestSupport.Route(ReplayStop) + ": ",
@@ -423,7 +423,7 @@ public class ApiReaderTests
         var uri = "https://" + api.ApiHost + RestTestSupport.Route(Summary);
 
         var failure = await Assert.ThrowsAsync<CommunicationException>(
-            () => reader.GetAsync<matchSummaryEndpoint>(Pool.Data, Summary, CancellationToken.None));
+            () => reader.GetAsync<matchSummaryEndpoint>(Pool.Data, Summary, CancellationToken.None).OrHang("the call"));
 
         Assert.Equal("Failed to get data: the answer to " + uri + " could not be read", failure.Message);
         Assert.IsType<DecodeException>(failure.InnerException);
@@ -446,7 +446,7 @@ public class ApiReaderTests
         var reader = new ApiReader(transport, settings, new LastSuccess());
 
         var failure = await Assert.ThrowsAsync<CommunicationException>(
-            () => reader.GetAsync<producers>(Pool.Catalog, Producers, CancellationToken.None));
+            () => reader.GetAsync<producers>(Pool.Catalog, Producers, CancellationToken.None).OrHang("the call"));
 
         Assert.Equal("Not acceptable response code from API: " + code, failure.Message);
         Assert.Equal((HttpStatusCode)200, failure.ResponseCode);
@@ -464,7 +464,7 @@ public class ApiReaderTests
         var reader = new ApiReader(transport, settings, new LastSuccess());
 
         var failure = await Assert.ThrowsAsync<CommunicationException>(
-            () => reader.GetAsync<bookmakerDetail>(Pool.Catalog, Whoami + "?start=0&limit=100", CancellationToken.None));
+            () => reader.GetAsync<bookmakerDetail>(Pool.Catalog, Whoami + "?start=0&limit=100", CancellationToken.None).OrHang("the call"));
 
         Assert.Equal("https://" + api.ApiHost + RestTestSupport.Route(Whoami), failure.Url);
         Assert.DoesNotContain("?", failure.Url, StringComparison.Ordinal);
@@ -484,7 +484,7 @@ public class ApiReaderTests
         var reader = new ApiReader(transport, settings, new LastSuccess());
 
         var failure = await Assert.ThrowsAsync<CommunicationException>(
-            () => reader.GetAsync<matchSummaryEndpoint>(Pool.Data, Summary, CancellationToken.None));
+            () => reader.GetAsync<matchSummaryEndpoint>(Pool.Data, Summary, CancellationToken.None).OrHang("the call"));
 
         Assert.Equal(1_048_576, ApiReader.MaxResponseText);
         Assert.NotNull(failure.Response);
@@ -508,18 +508,18 @@ public class ApiReaderTests
 
         Assert.Equal(
             200,
-            await reader.SendForStatusAsync(HttpMethod.Post, Pool.Data, ReplayStop, false, CancellationToken.None));
+            await reader.SendForStatusAsync(HttpMethod.Post, Pool.Data, ReplayStop, false, CancellationToken.None).OrHang("the call"));
         Assert.True(last.AtMono > 0);
         var afterSuccess = last.AtMono;
 
         Assert.Equal(
             404,
-            await reader.SendForStatusAsync(HttpMethod.Post, Pool.Data, ReplayStop, false, CancellationToken.None));
+            await reader.SendForStatusAsync(HttpMethod.Post, Pool.Data, ReplayStop, false, CancellationToken.None).OrHang("the call"));
         Assert.Equal(afterSuccess, last.AtMono);
 
         Assert.Equal(
             500,
-            await reader.SendForStatusAsync(HttpMethod.Post, Pool.Data, ReplayStop, false, CancellationToken.None));
+            await reader.SendForStatusAsync(HttpMethod.Post, Pool.Data, ReplayStop, false, CancellationToken.None).OrHang("the call"));
         Assert.Equal(afterSuccess, last.AtMono);
         Assert.Equal(3, api.Requests().Count);
     }
@@ -534,7 +534,7 @@ public class ApiReaderTests
         var reader = new ApiReader(transport, settings, new LastSuccess());
 
         var failure = await Assert.ThrowsAsync<CommunicationException>(
-            () => reader.SendForStatusAsync(HttpMethod.Post, Pool.Data, ReplayStop, false, CancellationToken.None));
+            () => reader.SendForStatusAsync(HttpMethod.Post, Pool.Data, ReplayStop, false, CancellationToken.None).OrHang("the call"));
 
         Assert.Equal((HttpStatusCode)0, failure.ResponseCode);
         Assert.StartsWith("Failed to post data: POST ", failure.Message, StringComparison.Ordinal);
@@ -555,7 +555,7 @@ public class ApiReaderTests
                 Pool.Data,
                 ReplayStop,
                 false,
-                cancellation.Token));
+                cancellation.Token).OrHang("the call"));
 
         Assert.Equal(cancellation.Token, failure.CancellationToken);
     }
@@ -574,7 +574,7 @@ public class ApiReaderTests
                 Pool.Data,
                 ReplayStop,
                 false,
-                CancellationToken.None));
+                CancellationToken.None).OrHang("the call"));
     }
 
     [Fact]
@@ -684,6 +684,84 @@ public class ApiReaderTests
         Assert.Equal(2, api.Requests().Count);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AWriteWhoseSuccessBrokeOffIsDoneAndNotRepeated(bool givesStatus)
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        api.Respond(RestTestSupport.Route(ReplayStop), new Reply(200, "<response response_code=\"OK\"/>").CutOffMidBody());
+        var settings = RestTestSupport.Settings(api.ApiHost);
+        using var transport = RestTestSupport.Transport(settings);
+        var last = new LastSuccess();
+        var reader = new ApiReader(transport, settings, last);
+
+        if (givesStatus)
+        {
+            Assert.Equal(
+                200,
+                await reader.SendForStatusAsync(HttpMethod.Post, Pool.Data, ReplayStop, true, CancellationToken.None)
+                    .OrHang("the call"));
+        }
+        else
+        {
+            await reader.SendAsync(HttpMethod.Post, Pool.Data, ReplayStop, true, CancellationToken.None)
+                .OrHang("the call");
+        }
+
+        Assert.Single(api.Requests());
+        Assert.True(last.AtMono > 0);
+    }
+
+    [Fact]
+    public async Task AWriteCancelledInTheBodyOfItsSuccessIsDone()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        var handler = new SignalingHandler(RestTestSupport.FakeHandler());
+        var settings = RestTestSupport.Settings(api.ApiHost, TimeSpan.FromSeconds(10));
+        using var transport = RestTestSupport.TransportWith(settings, handler, new FakeTimeProvider(Start));
+        var last = new LastSuccess();
+        var reader = new ApiReader(transport, settings, last);
+        api.Respond(RestTestSupport.Route(ReplayStop), new Reply(200, "done").StallingMidBody());
+        using var cancellation = new CancellationTokenSource();
+        try
+        {
+            var call = reader.SendAsync(HttpMethod.Post, Pool.Data, ReplayStop, false, cancellation.Token);
+            await api.AwaitRequestAsync("POST", RestTestSupport.Route(ReplayStop));
+            await handler.WaitForBodyReadsAsync(1).OrHang("the body read");
+            await cancellation.CancelAsync();
+
+            await call.OrHang("the cancelled call");
+            Assert.True(last.AtMono > 0);
+        }
+        finally
+        {
+            api.ReleaseStalls();
+        }
+    }
+
+    [Fact]
+    public async Task AReadGivesTheWholeAnswerWithAndWithoutACodeOfItsOwn()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        api.Respond(RestTestSupport.Route(Whoami), new Reply(200, Fixtures.Read("rest/whoami/bookmaker_details.xml")));
+        api.Respond(RestTestSupport.Route(Summary), new Reply(200, Fixtures.Read("rest/match_summary/match_summary.xml")));
+        var settings = RestTestSupport.Settings(api.ApiHost);
+        using var transport = RestTestSupport.Transport(settings);
+
+        var bookmaker = await new ApiReader(transport, settings, new LastSuccess())
+            .GetAsync<bookmakerDetail>(Pool.Catalog, Whoami, CancellationToken.None).OrHang("the bookmaker");
+        Assert.Equal("53", bookmaker.bookmaker_id);
+        Assert.Equal("/oddinfeed/53", bookmaker.virtual_host);
+
+        var last = new LastSuccess();
+        var summary = await new ApiReader(transport, settings, last)
+            .GetAsync<matchSummaryEndpoint>(Pool.Data, Summary, CancellationToken.None).OrHang("the summary");
+        Assert.Equal("od:match:198314", summary.sport_event?.id);
+        Assert.Equal("od:competitor:47214", summary.sport_event_status?.winner_id);
+        Assert.True(last.AtMono > 0);
+    }
+
     [Fact]
     public async Task AnErrorResponseGivesAPostFailureItsMessage()
     {
@@ -696,7 +774,7 @@ public class ApiReaderTests
         var reader = new ApiReader(transport, settings, new LastSuccess());
 
         var failure = await Assert.ThrowsAsync<CommunicationException>(
-            () => reader.SendAsync(HttpMethod.Post, Pool.Data, ReplayStop, false, CancellationToken.None));
+            () => reader.SendAsync(HttpMethod.Post, Pool.Data, ReplayStop, false, CancellationToken.None).OrHang("the call"));
 
         Assert.Equal("not allowed - stop", failure.Message);
         Assert.Equal(HttpStatusCode.Forbidden, failure.ResponseCode);
@@ -715,7 +793,7 @@ public class ApiReaderTests
         var path = "/users/" + EncodedSecret + "/whoami?token=" + Secret;
 
         var failure = await Assert.ThrowsAsync<CommunicationException>(
-            () => reader.GetAsync<bookmakerDetail>(Pool.Catalog, path, CancellationToken.None));
+            () => reader.GetAsync<bookmakerDetail>(Pool.Catalog, path, CancellationToken.None).OrHang("the call"));
 
         Assert.Equal(
             "bad <access token> and <access token> - act <access token>",
@@ -736,7 +814,7 @@ public class ApiReaderTests
         var reader = new ApiReader(transport, settings, new LastSuccess());
 
         var failure = await Assert.ThrowsAsync<CommunicationException>(
-            () => reader.GetAsync<producers>(Pool.Catalog, Producers, CancellationToken.None));
+            () => reader.GetAsync<producers>(Pool.Catalog, Producers, CancellationToken.None).OrHang("the call"));
 
         Assert.Equal(
             "Not acceptable response code from API: <access token> <access token>",
@@ -756,7 +834,7 @@ public class ApiReaderTests
         var reader = new ApiReader(transport, settings, new LastSuccess());
 
         var failure = await Assert.ThrowsAsync<CommunicationException>(
-            () => reader.GetAsync<producers>(Pool.Catalog, Producers, CancellationToken.None));
+            () => reader.GetAsync<producers>(Pool.Catalog, Producers, CancellationToken.None).OrHang("the call"));
 
         Assert.IsType<MaskedException>(failure.InnerException);
         Assert.Contains("<access token>", failure.InnerException.Message, StringComparison.Ordinal);
@@ -776,7 +854,7 @@ public class ApiReaderTests
         var reader = new ApiReader(transport, settings, new LastSuccess());
 
         var failure = await Assert.ThrowsAsync<CommunicationException>(
-            () => reader.GetAsync<bookmakerDetail>(Pool.Catalog, Whoami, CancellationToken.None));
+            () => reader.GetAsync<bookmakerDetail>(Pool.Catalog, Whoami, CancellationToken.None).OrHang("the call"));
 
         Assert.Equal("<access token>", failure.Message);
         Assert.Equal(
@@ -794,7 +872,7 @@ public class ApiReaderTests
         var reader = new ApiReader(transport, settings, new LastSuccess());
 
         var failure = await Assert.ThrowsAsync<CommunicationException>(
-            () => reader.SendAsync(HttpMethod.Post, Pool.Data, ReplayStop, false, CancellationToken.None));
+            () => reader.SendAsync(HttpMethod.Post, Pool.Data, ReplayStop, false, CancellationToken.None).OrHang("the call"));
 
         Assert.NotNull(failure.InnerException);
         Assert.IsType<MaskedException>(failure.InnerException);
@@ -813,7 +891,7 @@ public class ApiReaderTests
         var path = ReplayStop + "?token=" + Secret;
 
         var failure = await Assert.ThrowsAsync<CommunicationException>(
-            () => reader.SendAsync(HttpMethod.Post, Pool.Data, path, false, CancellationToken.None));
+            () => reader.SendAsync(HttpMethod.Post, Pool.Data, path, false, CancellationToken.None).OrHang("the call"));
 
         Assert.StartsWith("Failed to post data: POST ", failure.Message, StringComparison.Ordinal);
         Assert.Contains("<access token>", failure.Message, StringComparison.Ordinal);
@@ -831,7 +909,7 @@ public class ApiReaderTests
         var path = ReplayStop + "?token=" + EncodedSecret;
 
         var failure = await Assert.ThrowsAsync<OperationCanceledException>(
-            () => reader.SendAsync(HttpMethod.Post, Pool.Data, path, false, cancellation.Token));
+            () => reader.SendAsync(HttpMethod.Post, Pool.Data, path, false, cancellation.Token).OrHang("the call"));
 
         Assert.Contains("<access token>", failure.Message, StringComparison.Ordinal);
         AssertNoToken(failure, Secret);
@@ -847,7 +925,7 @@ public class ApiReaderTests
         var path = ReplayStop + "?token=" + EncodedSecret;
 
         var failure = await Assert.ThrowsAsync<ObjectDisposedException>(
-            () => reader.SendAsync(HttpMethod.Post, Pool.Data, path, false, CancellationToken.None));
+            () => reader.SendAsync(HttpMethod.Post, Pool.Data, path, false, CancellationToken.None).OrHang("the call"));
 
         Assert.Equal(nameof(Feed), failure.ObjectName);
         Assert.Contains("<access token>", failure.Message, StringComparison.Ordinal);
