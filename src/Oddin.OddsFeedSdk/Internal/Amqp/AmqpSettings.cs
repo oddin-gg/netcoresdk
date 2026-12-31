@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography.X509Certificates;
 using Oddin.OddsFeedSdk.Internal.Configuration;
 using Oddin.OddsFeedSdk.Internal.Logging;
+using Oddin.OddsFeedSdk.Internal.Rest;
 
 namespace Oddin.OddsFeedSdk.Internal.Amqp;
 
@@ -24,10 +25,10 @@ internal sealed record AmqpSettings(
     internal static readonly TimeSpan DefaultCloseGrace = TimeSpan.FromSeconds(1);
 
     /// <summary>
-    /// It must not be above 10 seconds: the library's own abort gives up after 10 seconds and returns as if it had
-    /// ended, and the close report would then say that everything ended.
+    /// The SDK's close limit is below the 10 seconds the library waits for an abort close and then returns as if
+    /// it had ended, so the SDK's limit always ends first and the report names what did not end.
     /// </summary>
-    internal static readonly TimeSpan DefaultCloseLimit = TimeSpan.FromSeconds(10);
+    internal static readonly TimeSpan DefaultCloseLimit = TimeSpan.FromSeconds(8);
 
     /// <summary>The settings with the access token left out: it is a credential, and printing it leaks it.</summary>
     public override string ToString() =>
@@ -48,7 +49,7 @@ internal sealed record AmqpSettings(
             connectionName,
             trusted,
             DefaultHeartbeat,
-            settings.HttpClientTimeout,
+            RestTransport.CutTimeout(settings.HttpClientTimeout),
             settings.Options.MaxMessageSize,
             DefaultCloseGrace,
             DefaultCloseLimit);

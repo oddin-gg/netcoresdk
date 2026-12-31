@@ -8,6 +8,9 @@ namespace Oddin.OddsFeedSdk.Internal.Amqp;
 /// <summary>One connection to the broker: opens channels, tells of its loss and closes leaving no socket.</summary>
 internal sealed class RabbitBrokerConnection : IBrokerConnection
 {
+    /// <summary>The longest the library waits for an abort close, and then returns as if it had ended.</summary>
+    private static readonly TimeSpan LibraryAbortLimit = TimeSpan.FromSeconds(10);
+
     private readonly IConnection _connection;
     private readonly SocketTracker _tracker;
     private readonly AmqpSettings _settings;
@@ -220,7 +223,7 @@ internal sealed class RabbitBrokerConnection : IBrokerConnection
 
         _tracker.Cut();
         long closeStarted = _time.GetTimestamp();
-        Task abort = StartLibraryClose(abort: true, _settings.CloseLimit);
+        Task abort = StartLibraryClose(abort: true, LibraryAbortLimit);
         bool closeEnded = await WaitWithinAsync(abort, closeStarted, _settings.CloseLimit, _time)
             .ConfigureAwait(false);
         if (!closeEnded)
@@ -252,34 +255,16 @@ internal sealed class RabbitBrokerConnection : IBrokerConnection
         return new CloseReport(closeEnded, disposeEnded);
     }
 
-    private Task StartLibraryClose(bool abort, TimeSpan timeout)
-    {
-        try
-        {
-            return _connection.CloseAsync(
-                200,
-                "Normal shutdown",
-                timeout,
-                abort,
-                CancellationToken.None);
-        }
-        catch (Exception exception)
-        {
-            return Task.FromException(exception);
-        }
-    }
+    private Task StartLibraryClose(bool abort, TimeSpan timeout) =>
+        Task.Run(() => _connection.CloseAsync(
+            200,
+            "Normal shutdown",
+            timeout,
+            abort,
+            CancellationToken.None));
 
-    private Task StartConnectionDispose()
-    {
-        try
-        {
-            return _connection.DisposeAsync().AsTask();
-        }
-        catch (Exception exception)
-        {
-            return Task.FromException(exception);
-        }
-    }
+    private Task StartConnectionDispose() =>
+        Task.Run(() => _connection.DisposeAsync().AsTask());
 
     internal static async Task<bool> WaitWithinAsync(Task task, long started, TimeSpan limit, TimeProvider time)
     {

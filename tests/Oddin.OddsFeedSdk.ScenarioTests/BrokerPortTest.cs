@@ -1,10 +1,13 @@
+using System.Globalization;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
+using Oddin.OddsFeedSdk.Configuration.Abstractions;
 using Oddin.OddsFeedSdk.Internal.Amqp;
+using Oddin.OddsFeedSdk.Internal.Configuration;
 using Oddin.OddsFeedSdk.TestFakes;
 using RabbitMQ.Client;
 using Xunit;
@@ -327,7 +330,7 @@ public class BrokerPortTest : ScenarioTest
     public async Task ASilentBrokerTimesOutADeclareAndTheConnectionGoesOn()
     {
         var time = new FakeTimeProvider(Start);
-        TimeSpan stepLimit = TimeSpan.FromSeconds(1);
+        TimeSpan stepLimit = TimeSpan.FromSeconds(30);
         var settings = Settings(stepLimit: stepLimit, heartbeat: TimeSpan.FromSeconds(10));
         var connection = await ConnectAsync(settings, new ConnectionListener(), time, ct: TestContext.Current.CancellationToken);
         var silentListener = new ChannelListener();
@@ -370,7 +373,7 @@ public class BrokerPortTest : ScenarioTest
     public async Task ASilentBrokerTimesOutAnOpenChannel()
     {
         var time = new FakeTimeProvider(Start);
-        TimeSpan stepLimit = TimeSpan.FromSeconds(1);
+        TimeSpan stepLimit = TimeSpan.FromSeconds(30);
         var settings = Settings(stepLimit: stepLimit);
         var connection = await ConnectAsync(settings, new ConnectionListener(), time, ct: TestContext.Current.CancellationToken);
         Broker.PauseForwarding();
@@ -395,7 +398,7 @@ public class BrokerPortTest : ScenarioTest
     public async Task ASilentBrokerTimesOutAChannelClose()
     {
         var time = new FakeTimeProvider(Start);
-        TimeSpan stepLimit = TimeSpan.FromSeconds(1);
+        TimeSpan stepLimit = TimeSpan.FromSeconds(30);
         var settings = Settings(stepLimit: stepLimit);
         var connection = await ConnectAsync(settings, new ConnectionListener(), time, ct: TestContext.Current.CancellationToken);
         var channel = await connection.OpenChannelAsync(new ChannelListener(), TestContext.Current.CancellationToken)
@@ -722,6 +725,54 @@ public class BrokerPortTest : ScenarioTest
     }
 
     [Fact]
+    public async Task TlsCannotBeSwitchedOffByTheConfiguration()
+    {
+        var configuration = new TestFeedConfiguration
+        {
+            Host = Broker.Host,
+            Port = Broker.Port,
+            AccessToken = Broker.Token,
+            UseSsl = false,
+            Options = new FeedOptions
+            {
+                MessagingTrustedCertificates = [TestCertificates.AuthorityCertificate()]
+            }
+        };
+        Assert.False(configuration.UseSsl);
+        AmqpSettings settings = AmqpSettings.Of(FeedSettings.From(configuration), "broker-port-test");
+        var connection = await ConnectAsync(
+            settings,
+            new ConnectionListener(),
+            new FakeTimeProvider(Start),
+            ct: TestContext.Current.CancellationToken);
+        CloseReport report = await connection.CloseAsync().OrHang("the close");
+        Assert.True(report.AllEnded);
+        await Broker.WhenRelayIdleAsync().OrHang("the relay to be idle");
+
+        await using var listener = new TlsListener(TestCertificates.ServerCertificate);
+        var untrusted = configuration with
+        {
+            Host = "127.0.0.1",
+            Port = listener.Port,
+            Options = new FeedOptions
+            {
+                MessagingTrustedCertificates = [TestCertificates.ForeignAuthorityCertificate()]
+            }
+        };
+        AmqpSettings untrustedSettings = AmqpSettings.Of(FeedSettings.From(untrusted), "broker-port-test");
+        BrokerException error = await Assert.ThrowsAsync<BrokerException>(() =>
+            ConnectAsync(
+                untrustedSettings,
+                new ConnectionListener(),
+                new FakeTimeProvider(Start),
+                ct: TestContext.Current.CancellationToken));
+        Assert.False(error.TimedOut);
+        Assert.Contains("certificate", error.Failure.Reason, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(0, listener.ApplicationBytes);
+        await listener.WhenNoConnectionsAsync().OrHang("the listener to have no connection");
+    }
+
+    [Fact]
     public async Task AConnectToAServerThatNeverSendsConnectionStartTimesOut()
     {
         await using var listener = new TlsListener(TestCertificates.ServerCertificate);
@@ -776,7 +827,38 @@ public class BrokerPortTest : ScenarioTest
             stepLimit ?? TimeSpan.FromSeconds(10),
             maxMessageSize,
             closeGrace ?? TimeSpan.FromSeconds(1),
-            closeLimit ?? TimeSpan.FromSeconds(10));
+            closeLimit ?? TimeSpan.FromSeconds(8));
+    }
+
+    private sealed record TestFeedConfiguration : IFeedConfiguration, IFeedOptionsConfiguration
+    {
+        public string AccessToken { get; init; } = "token";
+
+        public CultureInfo DefaultLocale { get; init; } = CultureInfo.GetCultureInfo("en");
+
+        public int MaxInactivitySeconds { get; init; } = 20;
+
+        public int MaxRecoveryExecutionMinutes { get; init; } = 360;
+
+        public int? NodeId { get; init; }
+
+        public ExceptionHandlingStrategy ExceptionHandlingStrategy { get; init; } = ExceptionHandlingStrategy.THROW;
+
+        public string Host { get; init; } = "mq.invalid";
+
+        public int Port { get; init; } = 5671;
+
+        public bool UseSsl { get; init; } = true;
+
+        public string ApiHost { get; init; } = "api.invalid";
+
+        public bool UseApiSsl { get; init; } = true;
+
+        public int HttpClientTimeout { get; init; } = 30;
+
+        public int InitialSnapshotTimeInMinutes { get; init; }
+
+        public FeedOptions Options { get; init; } = new();
     }
 
     private async Task<IBrokerConnection> ConnectAsync(
