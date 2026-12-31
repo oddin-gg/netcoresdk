@@ -25,8 +25,6 @@ internal static class RestDecoder
             };
             using var reader = XmlReader.Create(stream, settings);
             reader.MoveToContent();
-            if (reader.NodeType != XmlNodeType.Element)
-                throw new DecodeException("response is not a well-formed API response: no root element");
             var root = reader.LocalName;
             if (!serializer.CanDeserialize(reader))
                 throw new DecodeException($"response is not {typeof(T).Name} but {root}");

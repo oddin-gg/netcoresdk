@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Security;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -12,8 +13,8 @@ namespace Oddin.OddsFeedSdk.Tests.Internal.Logging;
 /// Every form an access token can come back in from the broker, a proxy or the client library, for a
 /// test to look for it in, made without the SDK's code and with the framework's encoders where one
 /// gives the form: as it is, backslash-escaped for a string (once, and again for a string that quotes one), form-encoded,
-/// percent-encoded with each set of bare characters, as System.Text.Json escapes it, in either case
-/// of the hex digits.
+/// percent-encoded with each set of bare characters, as System.Text.Json escapes it, as XML and
+/// HTML escape it, and with a reference for each special character; in either case of the hex digits.
 /// </summary>
 internal static class TokenForms
 {
@@ -54,6 +55,10 @@ internal static class TokenForms
         // both of them show some of the escaped characters bare again
         Add(new Uri("https://host/?k=" + percent).ToString()["https://host/?k=".Length..]);
         Add(new UriBuilder("https", "host") { UserName = token }.ToString()["https://".Length..^"@host/".Length]);
+        Add(SecurityElement.Escape(token));
+        Add(WebUtility.HtmlEncode(token));
+        Add(string.Concat(token.Select(c => char.IsAsciiLetterOrDigit(c) ? $"{c}" : $"&#{(int)c};")));
+        Add(string.Concat(token.Select(c => char.IsAsciiLetterOrDigit(c) ? $"{c}" : $"&#x{(int)c:X4};")));
         foreach (string form in forms.ToArray())
             Add(LowerHex(form));
         return forms;

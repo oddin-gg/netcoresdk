@@ -1,2 +1,2 @@
-odds-feed:com.oddin.oddsfeedsdk.exceptions.ApiExceptionTest#theApiErrorTakesThePlaceOfTheMessage	twin	CommunicationExceptionTests.TheApiErrorTakesThePlaceOfTheMessage
+odds-feed:com.oddin.oddsfeedsdk.exceptions.ApiExceptionTest#theApiErrorTakesThePlaceOfTheMessage	difference	the exception of 1.1.39 takes no API error, the reader makes the message from it; ApiReaderTests.AnErrorResponseGivesTheExceptionItsMessage tests what holds
 odds-feed:com.oddin.oddsfeedsdk.exceptions.ApiExceptionTest#withoutAnApiErrorTheMessageIsKept	twin	CommunicationExceptionTests.WithoutAnApiErrorTheMessageIsKept

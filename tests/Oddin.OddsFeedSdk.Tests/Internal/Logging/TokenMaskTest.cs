@@ -1,3 +1,4 @@
+using System.Globalization;
 using Oddin.OddsFeedSdk.Internal.Logging;
 using Xunit;
 
@@ -7,7 +8,7 @@ public class TokenMaskTest
 {
     private const string Special = "dummy-secret-7Qx9\"'\\%2f+/@";
     private const string Plain = "dummy-secret-7Qx9";
-    private static readonly string[] Repeated = { @"\", "%5C", "%", "%25", "25", @"\""", @"\'" };
+    private static readonly string[] Repeated = { @"\", "%5C", "%", "%25", "25", @"\""", @"\'", "&#92;", "&#0", "&" };
 
     [Theory]
     [InlineData(Special)]
@@ -19,6 +20,7 @@ public class TokenMaskTest
     [InlineData("dummy-secret-7Qx9\"'#|")]
     [InlineData("dummy-secret-7Qx9$=?^<\\")]
     [InlineData("dummy-secret-7Qx9%41%2541%5C%25x")]
+    [InlineData("dummy-secret-7Qx9&<x>&")]
     public void TextMasksEveryFormOfTheToken(string token)
     {
         var mask = new TokenMask(token);
@@ -55,6 +57,17 @@ public class TokenMaskTest
         string text = new Uri("https://host/?k=" + token).ToString();
         Assert.DoesNotContain(token, text);
         Assert.Equal("https://host/?k=<access token>", new TokenMask(token).Text(text));
+    }
+
+    [Theory]
+    [InlineData("&#{0};")]
+    [InlineData("&#00{0};")]
+    [InlineData("&#x{0:x};")]
+    [InlineData("&#x00{0:X};")]
+    public void TextMasksATokenOfXmlReferencesOnly(string reference)
+    {
+        string text = string.Concat(Plain.Select(c => string.Format(CultureInfo.InvariantCulture, reference, (int)c)));
+        Assert.Equal("a <access token> b", new TokenMask(Plain).Text("a " + text + " b"));
     }
 
     [Fact]
