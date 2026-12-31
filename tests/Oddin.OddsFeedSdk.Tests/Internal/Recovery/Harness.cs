@@ -41,6 +41,12 @@ internal sealed class Harness
     /// <summary>When the API last answered a call with success, monotonic millis; 0 for never.</summary>
     internal long LastSuccessAt { get; set; }
 
+    /// <summary>How many times the machine asked the outbox to check the credentials.</summary>
+    internal int Checks { get; private set; }
+
+    /// <summary>When each check of the credentials was asked for, monotonic millis, in order.</summary>
+    internal readonly List<long> CheckTimes = new();
+
     internal readonly List<int> Resets = new();
     internal readonly List<long> ResetNumbers = new();
 
@@ -444,6 +450,12 @@ internal sealed class Harness
         internal HarnessOutbox(Harness harness) => _harness = harness;
 
         public long LastSuccessAt => _harness.LastSuccessAt;
+
+        public void CheckCredentials()
+        {
+            _harness.Checks++;
+            _harness.CheckTimes.Add(_harness.FeedClock.MonoMillis());
+        }
 
         public void Request(IOutbox.Call call)
         {

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using Microsoft.Extensions.Logging;
+using Oddin.OddsFeedSdk.API.Models;
 using Oddin.OddsFeedSdk.Internal.Configuration;
 using Oddin.OddsFeedSdk.Internal.Logging;
 using Oddin.OddsFeedSdk.Internal.Recovery;
@@ -18,6 +19,7 @@ internal sealed class RecoveryRequests : IRecoveryRequests
     private readonly LastSuccess _lastSuccess;
     private readonly RestLog _log;
     private readonly TokenMask _mask;
+    private readonly ApiReader _reader;
 
     internal RecoveryRequests(
         RestTransport transport,
@@ -34,9 +36,17 @@ internal sealed class RecoveryRequests : IRecoveryRequests
         _lastSuccess = lastSuccess;
         _log = new RestLog(loggerFactory.CreateLogger(RestLog.Category));
         _mask = new TokenMask(settings.AccessToken);
+        _reader = new ApiReader(transport, settings, lastSuccess);
     }
 
     public long LastSuccessAt => _lastSuccess.AtMono;
+
+    public async Task CheckCredentialsAsync(CancellationToken cancellation)
+    {
+        await _reader
+            .GetAsync<bookmakerDetail>(Pool.Producer, "/users/whoami", cancellation)
+            .ConfigureAwait(false);
+    }
 
     public async Task<RequestOutcome> SendAsync(IOutbox.Call call, CancellationToken cancellation)
     {

@@ -155,7 +155,10 @@ internal sealed partial class RecoveryMachine
     private bool CanRequest(Track track, long mono) => track.ActiveRecovery == null && Askable(track, mono);
 
     /// <summary>Whether nothing else holds a request of the producer back, as it will not once the recovery it has ends.</summary>
-    private bool Askable(Track track, long mono)
+    private bool Askable(Track track, long mono) => !Refused(track) && AskableButForRefusal(track, mono);
+
+    /// <summary>Whether nothing but a refusal of the credentials holds a request of the producer back.</summary>
+    private bool AskableButForRefusal(Track track, long mono)
     {
         return _started
                && _connected
@@ -164,7 +167,6 @@ internal sealed partial class RecoveryMachine
                && AliveRecent(track, mono)
                && !track.AwaitsAlive
                && !AwaitsChannel(track)
-               && !Refused(track)
                && mono >= track.RetryAt
                && mono >= track.NotBefore
                && (track.CapSpentAt == 0

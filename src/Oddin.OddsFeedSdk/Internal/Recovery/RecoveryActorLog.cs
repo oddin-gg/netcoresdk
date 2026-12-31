@@ -47,4 +47,7 @@ internal sealed partial class RecoveryActorLog
 
     [LoggerMessage(EventId = 13, Level = LogLevel.Debug, Message = "The recovery events listener threw on undeliveredCompletions; none are counted")]
     internal partial void UndeliveredFailed(Exception exception);
+
+    [LoggerMessage(EventId = 14, Level = LogLevel.Debug, Message = "The check of the credentials failed")]
+    internal partial void CredentialsCheckFailed(Exception exception);
 }

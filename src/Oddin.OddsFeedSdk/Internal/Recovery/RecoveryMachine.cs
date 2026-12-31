@@ -123,6 +123,12 @@ internal sealed partial class RecoveryMachine
     /// <summary>The number of the last request sent: the order requests were sent in.</summary>
     private long _sentSeq;
 
+    /// <summary>
+    /// When a check of the credentials was last asked for, on the monotonic clock; 0 before the first.
+    /// The actor skips a check while the last one still runs.
+    /// </summary>
+    private long _checkedAt;
+
     internal RecoveryMachine(
         ProducersType producers,
         RecoverySettings settings,
@@ -517,9 +523,38 @@ internal sealed partial class RecoveryMachine
             MaybeRequest(track, mono);
         }
 
+        CheckCredentials(mono);
         // later (recovery-7): event recoveries expire
         // later (recovery-7): deferred event recoveries expire
         _statuses.Expire(mono);
+    }
+
+    /// <summary>
+    /// While a refusal of the credentials is all that a due request waits for, one who-am-I call per
+    /// cool-down, for the whole feed however many producers are refused: the first a cool-down after
+    /// the oldest such refusal. Nothing is called for a producer that misses nothing, is disabled or
+    /// silent, or while the feed is disconnected.
+    /// </summary>
+    private void CheckCredentials(long mono)
+    {
+        long oldest = 0;
+        foreach (Track track in _tracks.Values)
+        {
+            if (Refused(track)
+                && track.ActiveRecovery == null
+                && HasGaps(track)
+                && AskableButForRefusal(track, mono)
+                && (oldest == 0 || track.RefusedAt < oldest))
+            {
+                oldest = track.RefusedAt;
+            }
+        }
+
+        if (oldest != 0 && mono - Math.Max(oldest, _checkedAt) >= Millis(_settings.Cooldown))
+        {
+            _checkedAt = Mono();
+            _outbox.CheckCredentials();
+        }
     }
 
     /// <summary>
