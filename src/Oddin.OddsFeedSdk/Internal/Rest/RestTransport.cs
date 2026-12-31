@@ -67,8 +67,6 @@ internal sealed class RestTransport : IDisposable
         _http = new HttpClient(handler, disposeHandler: true)
         {
             Timeout = Timeout.InfiniteTimeSpan,
-            DefaultRequestVersion = HttpVersion.Version11,
-            DefaultVersionPolicy = HttpVersionPolicy.RequestVersionExact,
         };
     }
 
@@ -103,13 +101,26 @@ internal sealed class RestTransport : IDisposable
     {
         ArgumentNullException.ThrowIfNull(method);
         ArgumentNullException.ThrowIfNull(path);
-        var uri = new Uri(_base + path);
+        var result = await ExchangeAsync(method, pool, new Uri(_base + path), needsBody, cancellation)
+            .ConfigureAwait(false);
+        // A cancellation completes what waits for it on the thread that cancels. Without this hop the
+        // code of whoever awaits the call would run inside Dispose, the caller's Cancel or the timer of
+        // the deadline. It has to be here and not in a method that is awaited: such a method can be
+        // complete before its awaiter looks, and then nothing leaves the thread.
+        await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+        return result;
+    }
 
-        if (Volatile.Read(ref _closed) != 0)
-            return await YieldAndResultAsync(Empty(method, uri, RestEnd.Closed)).ConfigureAwait(false);
-
-        if (cancellation.IsCancellationRequested)
-            return await YieldAndResultAsync(Empty(method, uri, RestEnd.Cancelled)).ConfigureAwait(false);
+    private async Task<RestResult> ExchangeAsync(
+        HttpMethod method,
+        Pool pool,
+        Uri uri,
+        bool needsBody,
+        CancellationToken cancellation)
+    {
+        var limits = new CallLimits(_time, _timeout, cancellation, _closing.Token);
+        if (limits.Reached() is { } reached)
+            return Empty(method, uri, reached);
 
         if (!AccessTokens.IsVisibleAscii(_accessToken))
         {
@@ -119,11 +130,10 @@ internal sealed class RestTransport : IDisposable
             }
             catch (ArgumentException e)
             {
-                return await YieldAndResultAsync(Empty(method, uri, RestEnd.NoAnswer, e)).ConfigureAwait(false);
+                return Empty(method, uri, RestEnd.NoAnswer, e);
             }
         }
 
-        var started = _time.GetTimestamp();
         var permit = PermitFor(pool);
         using var deadline = CreateDeadline();
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation, _closing.Token, deadline.Token);
@@ -138,18 +148,10 @@ internal sealed class RestTransport : IDisposable
             }
             catch (OperationCanceledException e)
             {
-                var reason = EndOfCancellation(cancellation);
-                return await YieldAndResultAsync(Empty(method, uri, reason, e)).ConfigureAwait(false);
+                return Empty(method, uri, limits.Reached() ?? RestEnd.TimedOut, e);
             }
 
             acquired = true;
-
-            if (Volatile.Read(ref _closed) != 0)
-                return await YieldAndResultAsync(Empty(method, uri, RestEnd.Closed)).ConfigureAwait(false);
-            if (cancellation.IsCancellationRequested)
-                return await YieldAndResultAsync(Empty(method, uri, RestEnd.Cancelled)).ConfigureAwait(false);
-            if (_time.GetElapsedTime(started) >= _timeout)
-                return await YieldAndResultAsync(Empty(method, uri, RestEnd.TimedOut)).ConfigureAwait(false);
 
             var slot = new AttemptSlot();
             var http = _http;
@@ -157,7 +159,7 @@ internal sealed class RestTransport : IDisposable
             var maxBytes = _maxBytes;
             var maxErrorBytes = _maxErrorBytes;
             var attempt = Task.Run(
-                () => AttemptAsync(http, method, uri, accessToken, maxBytes, maxErrorBytes, slot, token),
+                () => AttemptAsync(http, method, uri, accessToken, maxBytes, maxErrorBytes, limits, slot, token),
                 CancellationToken.None);
 
             AttemptOutcome outcome;
@@ -172,15 +174,16 @@ internal sealed class RestTransport : IDisposable
 
             // Whatever broke the attempt off once the token was cancelled, the token's reason tells why
             // the call ended: the HTTP layer reports its cancellation with exceptions of several types.
-            var cancelled = token.IsCancellationRequested;
             RestEnd end;
-            if (cancelled && !outcome.Completed)
-                end = EndOfCancellation(cancellation);
+            if (outcome.Unsent is { } unsent)
+                end = unsent;
+            else if (token.IsCancellationRequested && !outcome.Completed)
+                end = limits.Reached() ?? RestEnd.TimedOut;
             else
                 end = outcome.Headers is not null ? RestEnd.Answered : RestEnd.NoAnswer;
 
             var succeeded = outcome.Status is >= 200 and < 300 && (!needsBody || outcome.Completed);
-            var result = new RestResult(
+            return new RestResult(
                 method,
                 uri,
                 outcome.Status,
@@ -189,7 +192,6 @@ internal sealed class RestTransport : IDisposable
                 end,
                 succeeded ? null : outcome.Failure,
                 succeeded);
-            return cancelled ? await YieldAndResultAsync(result).ConfigureAwait(false) : result;
         }
         finally
         {
@@ -200,17 +202,6 @@ internal sealed class RestTransport : IDisposable
 
     private static RestResult Empty(HttpMethod method, Uri uri, RestEnd end, Exception? failure = null) =>
         new(method, uri, 0, null, Array.Empty<byte>(), end, failure, false);
-
-    /// <summary>
-    /// Ends a call from a fresh pool thread. A cancellation completes what waits for it on the thread
-    /// that cancels, so without this the code of whoever awaits the call would run inside
-    /// <see cref="Dispose"/>, the caller's Cancel or the timer of the deadline.
-    /// </summary>
-    private static async Task<RestResult> YieldAndResultAsync(RestResult result)
-    {
-        await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
-        return result;
-    }
 
     /// <summary>What is known of an attempt nobody waits for any more: all of it when it has ended, else its status if that came.</summary>
     private static AttemptOutcome OutcomeAfterCancel(
@@ -234,12 +225,17 @@ internal sealed class RestTransport : IDisposable
         string accessToken,
         int maxBytes,
         int maxErrorBytes,
+        CallLimits limits,
         AttemptSlot slot,
         CancellationToken token)
     {
         try
         {
-            using var request = new HttpRequestMessage(method, uri);
+            using var request = new HttpRequestMessage(method, uri)
+            {
+                Version = HttpVersion.Version11,
+                VersionPolicy = HttpVersionPolicy.RequestVersionExact,
+            };
             request.Headers.TryAddWithoutValidation("Accept", "application/xml");
             request.Headers.TryAddWithoutValidation("x-access-token", accessToken);
             request.Headers.TryAddWithoutValidation("User-Agent", SdkVersion.UserAgent);
@@ -250,6 +246,12 @@ internal sealed class RestTransport : IDisposable
                 // closes the connection without an answer. An empty content keeps it from doing that.
                 request.Content = new ByteArrayContent(Array.Empty<byte>());
             }
+
+            // The last look before the request goes out. The wait for a permit and for a pool thread can
+            // take longer than the call has left, and the token may not know yet: it is cancelled by a
+            // timer or a callback that needs a thread as well.
+            if (limits.Reached() is { } reached)
+                return AttemptOutcome.NotSent(reached);
 
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token)
                 .ConfigureAwait(false);
@@ -349,13 +351,36 @@ internal sealed class RestTransport : IDisposable
 
     private CancellationTokenSource CreateDeadline() => new(_timeout, _time);
 
-    private RestEnd EndOfCancellation(CancellationToken caller)
+    /// <summary>
+    /// What ends a call, read from the source and not from the linked token. Holds nothing of the
+    /// transport, so an attempt nobody waits for any more does not keep it alive.
+    /// </summary>
+    private sealed class CallLimits
     {
-        if (Volatile.Read(ref _closed) != 0 || _closing.IsCancellationRequested)
-            return RestEnd.Closed;
-        if (caller.IsCancellationRequested)
-            return RestEnd.Cancelled;
-        return RestEnd.TimedOut;
+        private readonly TimeProvider _time;
+        private readonly long _started;
+        private readonly TimeSpan _timeout;
+        private readonly CancellationToken _caller;
+        private readonly CancellationToken _closing;
+
+        internal CallLimits(TimeProvider time, TimeSpan timeout, CancellationToken caller, CancellationToken closing)
+        {
+            _time = time;
+            _started = time.GetTimestamp();
+            _timeout = timeout;
+            _caller = caller;
+            _closing = closing;
+        }
+
+        /// <summary>Why the call has to end now, or null when it may go on.</summary>
+        internal RestEnd? Reached()
+        {
+            if (_closing.IsCancellationRequested)
+                return RestEnd.Closed;
+            if (_caller.IsCancellationRequested)
+                return RestEnd.Cancelled;
+            return _time.GetElapsedTime(_started) >= _timeout ? RestEnd.TimedOut : null;
+        }
     }
 
     private sealed class AttemptSlot
@@ -389,8 +414,10 @@ internal sealed class RestTransport : IDisposable
             HttpResponseHeaders? headers,
             byte[] body,
             Exception? failure,
-            bool completed)
+            bool completed,
+            RestEnd? unsent = null)
         {
+            Unsent = unsent;
             Status = status;
             Headers = headers;
             Body = body;
@@ -407,5 +434,11 @@ internal sealed class RestTransport : IDisposable
         internal Exception? Failure { get; }
 
         internal bool Completed { get; }
+
+        /// <summary>Why the request was not sent, or null when it was.</summary>
+        internal RestEnd? Unsent { get; }
+
+        internal static AttemptOutcome NotSent(RestEnd reason) =>
+            new(0, null, Array.Empty<byte>(), null, false, reason);
     }
 }

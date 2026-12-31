@@ -54,7 +54,7 @@ internal sealed class RestResult
     /// <summary>The response headers, or null when no answer arrived.</summary>
     internal HttpResponseHeaders? Headers { get; }
 
-    /// <summary>The body as far as it was read.</summary>
+    /// <summary>The body as far as it was read. May be empty when the deadline, a cancellation or the close ended the call.</summary>
     internal byte[] Body { get; }
 
     internal RestEnd End { get; }

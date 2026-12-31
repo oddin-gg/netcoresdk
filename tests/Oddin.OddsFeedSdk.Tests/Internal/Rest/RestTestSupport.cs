@@ -72,6 +72,17 @@ internal static class RestTestSupport
         return new RestTransport(settings, time ?? new FakeTimeProvider(), handler, maxBytes, maxErrorBytes);
     }
 
+    /// <summary>The transport with the TLS settings production builds: the machine's trust store decides on the server.</summary>
+    internal static RestTransport TransportWithProductionTls(
+        FeedSettings settings,
+        TimeProvider? time = null)
+    {
+        return new RestTransport(
+            settings,
+            time ?? new FakeTimeProvider(),
+            static handler => handler.UseProxy = false);
+    }
+
     internal static SocketsHttpHandler FakeHandler()
     {
         return new SocketsHttpHandler
@@ -185,6 +196,7 @@ internal sealed class SilentTimeProvider : TimeProvider
     private readonly DateTimeOffset _start;
     private long _elapsed;
     private long _wallStep;
+    private int _timestamps;
 
     internal SilentTimeProvider(DateTimeOffset start) => _start = start;
 
@@ -192,7 +204,15 @@ internal sealed class SilentTimeProvider : TimeProvider
 
     internal TimeSpan? DueTime { get; private set; }
 
-    public override long GetTimestamp() => Volatile.Read(ref _elapsed);
+    /// <summary>Runs on each read of the monotonic clock with the number of the read, starting at 1.</summary>
+    internal Action<int>? OnTimestamp { get; set; }
+
+    public override long GetTimestamp()
+    {
+        var read = Interlocked.Increment(ref _timestamps);
+        OnTimestamp?.Invoke(read);
+        return Volatile.Read(ref _elapsed);
+    }
 
     public override DateTimeOffset GetUtcNow() =>
         _start.AddTicks(Volatile.Read(ref _elapsed) + Volatile.Read(ref _wallStep));
