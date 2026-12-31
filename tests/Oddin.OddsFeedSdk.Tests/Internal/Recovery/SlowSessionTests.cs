@@ -64,6 +64,11 @@ public class SlowSessionTests
                     {
                         var call = pending[i].Call;
                         pending.RemoveAt(i);
+                        if (kind == Kind.RecoveryMakesLate && now > origin + 2 * CompletionDelayMillis && now <= hourEnd)
+                        {
+                            Assert.True(feed.Machine.LateFrom(2, Harness.Pre) != null, "late when the recovery completes");
+                        }
+
                         feed.Machine.SnapshotComplete(1, Harness.Pre, call.RequestId);
                         feed.Machine.SnapshotComplete(2, Harness.Pre, call.RequestId);
                         if (kind == Kind.RecoveryMakesLate)
@@ -86,6 +91,7 @@ public class SlowSessionTests
                     if (kind == Kind.RecoveryMakesLate)
                     {
                         lateFrom = now;
+                        lateUntil = long.MaxValue;
                     }
 
                     if (now > origin)
@@ -148,8 +154,11 @@ public class SlowSessionTests
         }
 
         // the last recovery completed
+        int rounds = 0;
         while (pending.Count > 0)
         {
+            Assert.True(++rounds <= 2, "a completed recovery asks for another one at once");
+            feed.Clock.Advance(TimeSpan.FromMilliseconds(CompletionDelayMillis));
             long now = feed.Now();
             foreach (var entry in pending)
             {
@@ -200,7 +209,7 @@ public class SlowSessionTests
     private static void AssertBounds(Course course, int maxFullSnapshots)
     {
         Assert.True(course.FullSnapshots <= maxFullSnapshots, $"full snapshots: {course.FullSnapshots}");
-        Assert.True(course.HourRequests <= 61, $"requests in the hour: {course.HourRequests}");
+        Assert.True(course.HourRequests <= HourSeconds * 1000L / IntervalMillis, $"requests in the hour: {course.HourRequests}");
         for (int i = 1; i < course.RequestTimes.Count; i++)
         {
             long apart = course.RequestTimes[i] - course.RequestTimes[i - 1];

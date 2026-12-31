@@ -401,6 +401,8 @@ public class DelayRulesTests
         feed.Advance(TimeSpan.FromSeconds(1));
         feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
         feed.Advance(TimeSpan.FromMilliseconds(10));
+        Assert.False(KeepsLateStart(1), "the late start went into the gap");
+        Assert.NotEqual(-1, feed.Machine.GapFrom(1, Harness.Pre));
         Assert.False(feed.Machine.DelayGapOnly(1, Harness.Pre));
     }
 
