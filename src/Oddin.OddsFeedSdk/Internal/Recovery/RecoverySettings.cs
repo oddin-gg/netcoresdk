@@ -33,7 +33,11 @@ internal sealed record RecoverySettings(
         internal const int EventRecoveries = 128;
         internal static readonly TimeSpan Tick = TimeSpan.FromSeconds(1);
     }
+}
 
+/// <summary>Maps the feed's configuration to the recovery machine's numbers; the machine never reads it.</summary>
+internal static class RecoverySettingsFactory
+{
     /// <summary>What the configuration sets, and the design's numbers for the rest.</summary>
     internal static RecoverySettings From(FeedSettings settings)
     {
@@ -42,18 +46,18 @@ internal sealed record RecoverySettings(
         return new RecoverySettings(
             settings.MaxInactivity,
             settings.MaxRecoveryTime,
-            Defaults.SnapshotCompleteTimeout,
+            RecoverySettings.Defaults.SnapshotCompleteTimeout,
             settings.InitialSnapshotInterval,
             settings.NodeId,
-            Defaults.Reissues,
-            Defaults.FirstReissueBackoff,
-            Defaults.Cooldown,
-            Defaults.AliveInterval,
+            RecoverySettings.Defaults.Reissues,
+            RecoverySettings.Defaults.FirstReissueBackoff,
+            RecoverySettings.Defaults.Cooldown,
+            RecoverySettings.Defaults.AliveInterval,
             settings.Options.StaleMessageLimit,
             settings.Options.StaleMessageWindow,
-            Defaults.Resets,
-            Defaults.FirstResetBackoff,
-            Defaults.EventRecoveries,
-            Defaults.Tick);
+            RecoverySettings.Defaults.Resets,
+            RecoverySettings.Defaults.FirstResetBackoff,
+            RecoverySettings.Defaults.EventRecoveries,
+            RecoverySettings.Defaults.Tick);
     }
 }

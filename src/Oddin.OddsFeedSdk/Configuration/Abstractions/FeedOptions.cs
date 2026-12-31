@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 
 namespace Oddin.OddsFeedSdk.Configuration.Abstractions;
@@ -30,6 +31,7 @@ public sealed record FeedOptions
     private TimeSpan _watchdogInterval = FeedOptionDefaults.WatchdogInterval;
     private TimeSpan _connectionDownLimit = FeedOptionDefaults.ConnectionDownLimit;
     private IReadOnlyList<CultureInfo> _preloadLocales = new PreloadLocalesList(Array.Empty<CultureInfo>());
+    private IReadOnlyList<X509Certificate2>? _messagingTrustedCertificates;
     private bool _eagerEntityPreload;
     private TimeSpan _futureStampMargin = FeedOptionDefaults.FutureStampMargin;
     private TimeSpan? _timelyMessageAge;
@@ -103,7 +105,10 @@ public sealed record FeedOptions
         }
     }
 
-    /// <summary>The largest message body decoded, in bytes. Default 1 048 576 (1 MiB); at least 1.</summary>
+    /// <summary>
+    /// The largest message body decoded, in bytes. Default 1 048 576 (1 MiB); at least 1. Over 127 MiB the client
+    /// library's own limit of 128 MiB applies.
+    /// </summary>
     public int MaxMessageSize
     {
         get => _maxMessageSize;
@@ -262,6 +267,22 @@ public sealed record FeedOptions
     }
 
     /// <summary>
+    /// The certificates that replace the system's store when the broker's certificate is checked. Default null, which
+    /// means the system's store. The list replaces the system's store and does not add to it; the host name is checked
+    /// in any case, and revocation is not checked. The certificates are copied without their private keys, from their
+    /// raw data. An empty list or one with a null entry is refused.
+    /// </summary>
+    public IReadOnlyList<X509Certificate2>? MessagingTrustedCertificates
+    {
+        get => _messagingTrustedCertificates;
+        init => _messagingTrustedCertificates = CopyTrustedCertificates(value, nameof(MessagingTrustedCertificates));
+    }
+
+    /// <summary>The raw data of <see cref="MessagingTrustedCertificates"/>, which equality and the adapter use.</summary>
+    internal IReadOnlyList<byte[]>? MessagingTrustedCertificateData =>
+        _messagingTrustedCertificates is TrustedCertificatesList list ? list.RawData : null;
+
+    /// <summary>
     /// Whether the match each feed message names is loaded in the background as the message arrives. Default false.
     /// </summary>
     public bool EagerEntityPreload
@@ -343,6 +364,71 @@ public sealed record FeedOptions
         }
 
         return new PreloadLocalesList(copy);
+    }
+
+    private static TrustedCertificatesList? CopyTrustedCertificates(
+        IReadOnlyList<X509Certificate2>? certificates,
+        string paramName)
+    {
+        if (certificates is null)
+            return null;
+        if (certificates.Count == 0)
+            throw new ArgumentException("messaging trusted certificates must not be empty", paramName);
+        if (certificates is TrustedCertificatesList existing)
+        {
+            IReadOnlyList<byte[]> existingRaw = existing.RawData;
+            var existingCopies = existingRaw.Select(raw => X509CertificateLoader.LoadCertificate(raw)).ToList();
+            return new TrustedCertificatesList(existingCopies, existingRaw);
+        }
+
+        var copies = new List<X509Certificate2>(certificates.Count);
+        var rawData = new List<byte[]>(certificates.Count);
+        foreach (X509Certificate2 certificate in certificates)
+        {
+            if (certificate is null)
+                throw new ArgumentNullException(paramName, "messaging trusted certificates must not contain null");
+            byte[] raw = certificate.RawData;
+            rawData.Add(raw);
+            copies.Add(X509CertificateLoader.LoadCertificate(raw));
+        }
+
+        return new TrustedCertificatesList(copies, rawData);
+    }
+
+    private sealed class TrustedCertificatesList : ReadOnlyCollection<X509Certificate2>
+    {
+        private readonly byte[][] _rawData;
+
+        internal TrustedCertificatesList(IList<X509Certificate2> items, IEnumerable<byte[]> rawData)
+            : base(items)
+        {
+            _rawData = [.. rawData];
+        }
+
+        internal IReadOnlyList<byte[]> RawData => _rawData;
+
+        public override bool Equals(object? obj)
+        {
+            if (ReferenceEquals(this, obj))
+                return true;
+            if (obj is not TrustedCertificatesList other || Count != other.Count)
+                return false;
+            for (var i = 0; i < Count; i++)
+            {
+                if (!_rawData[i].AsSpan().SequenceEqual(other._rawData[i]))
+                    return false;
+            }
+
+            return true;
+        }
+
+        public override int GetHashCode()
+        {
+            var hash = new HashCode();
+            foreach (byte[] raw in _rawData)
+                hash.AddBytes(raw);
+            return hash.ToHashCode();
+        }
     }
 
     private sealed class PreloadLocalesList : ReadOnlyCollection<CultureInfo>

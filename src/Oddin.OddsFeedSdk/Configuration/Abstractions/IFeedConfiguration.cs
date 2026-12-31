@@ -34,7 +34,7 @@ public interface IFeedConfiguration
     /// <summary>The broker port.</summary>
     public int Port { get; }
 
-    /// <summary>Whether the broker connection uses TLS.</summary>
+    /// <summary>The broker connection always uses TLS and ignores this value.</summary>
     public bool UseSsl { get; }
 
     /// <summary>The API host.</summary>
