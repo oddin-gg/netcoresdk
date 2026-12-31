@@ -1,1 +1,5 @@
-odds-feed:com.oddin.oddsfeedsdk.internal.log	part	feed-1
+odds-feed:com.oddin.oddsfeedsdk.internal.log.ThrottleTest#aTimeBasedThrottleLogsTheFirstThenAtMostOncePerInterval	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.log.ThrottleTest#countsDoNotLoseAnyFailureAcrossThreads	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.log.ThrottleTest#theCountIsOfThisThrottleOnly	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.log.ThrottleTest#theFirstFailureIsLoggedAndThenOneInAThousand	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.log.ThrottleTest#theTimeBasedFormKeepsItsOwnClock	twin	=

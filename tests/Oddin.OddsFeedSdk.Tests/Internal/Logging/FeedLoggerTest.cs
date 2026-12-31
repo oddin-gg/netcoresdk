@@ -20,6 +20,7 @@ public class FeedLoggerTest : IDisposable
     private readonly ClientRecorder _client = new();
     private readonly TestClientFactory _clientFactory;
     private readonly FakeTimeProvider _clock = new(Start);
+    private readonly TokenMask _mask = new("dummy-secret-7Qx9");
 
     public FeedLoggerTest() => _clientFactory = new TestClientFactory(_client);
 
@@ -352,7 +353,7 @@ public class FeedLoggerTest : IDisposable
     }
 
     private FeedLoggerFactory Create(int capacity = FeedLoggerFactory.Capacity)
-        => new(_clientFactory, _clock, capacity);
+        => new(_clientFactory, _mask, _clock, capacity);
 
     public void Dispose()
     {
