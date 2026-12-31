@@ -44,12 +44,12 @@ public sealed class BrokerSpace : IAsyncDisposable
     /// A test that closes a channel or a connection itself has to wait for its queue to be gone before it
     /// publishes, because the broker refuses a publish in between.
     /// </summary>
-    public Task PublishAsync(string message, string? node = null) =>
-        PublishAsync(message, node, expectRouted: true);
+    public Task PublishAsync(string message, string? node = null, bool lowPriority = false) =>
+        PublishAsync(message, node, lowPriority, expectRouted: true);
 
     /// <summary>Publishes a message that nobody is to get; throws when a queue takes it.</summary>
-    public Task PublishUnroutedAsync(string message, string? node = null) =>
-        PublishAsync(message, node, expectRouted: false);
+    public Task PublishUnroutedAsync(string message, string? node = null, bool lowPriority = false) =>
+        PublishAsync(message, node, lowPriority, expectRouted: false);
 
     /// <summary>
     /// Resets the connections of this test, without a goodbye from the broker.
@@ -206,12 +206,12 @@ public sealed class BrokerSpace : IAsyncDisposable
         }
     }
 
-    private async Task PublishAsync(string message, string? node, bool expectRouted)
+    private async Task PublishAsync(string message, string? node, bool lowPriority, bool expectRouted)
     {
         ArgumentNullException.ThrowIfNull(message);
         var now = _clock.GetUtcNow();
         var stamped = FeedMessages.Stamped(message, now.ToUnixTimeMilliseconds(), TimeSpan.Zero);
-        var routingKey = node is null ? FeedMessages.RoutingKey(stamped) : FeedMessages.RoutingKey(stamped, node);
+        var routingKey = FeedMessages.RoutingKey(stamped, node ?? "-", lowPriority);
         var path = $"api/exchanges/{Uri.EscapeDataString(VirtualHost)}/{Exchange}/publish";
         var (status, body) = await _broker.SendAsync(
             HttpMethod.Post,

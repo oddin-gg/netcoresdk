@@ -14,6 +14,23 @@ public class FakeFeedRoutingKeyTest
     }
 
     [Fact]
+    public void ALowPriorityMessageCarriesLo()
+    {
+        Assert.Equal(
+            "lo.pre.-.odds_change.-.od:match.7.-",
+            FeedMessages.RoutingKey(
+                "<odds_change product=\"1\" event_id=\"od:match:7\" timestamp=\"1\"/>",
+                "-",
+                lowPriority: true));
+        Assert.Equal(
+            "lo.-.live.odds_change.-.od:match.7.8",
+            FeedMessages.RoutingKey(
+                "<odds_change product=\"2\" event_id=\"od:match:7\" timestamp=\"1\"/>",
+                "8",
+                lowPriority: true));
+    }
+
+    [Fact]
     public void TheProducerDecidesPrematchOrLive()
     {
         Assert.Equal(

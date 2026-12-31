@@ -29,3 +29,10 @@ odds-feed:com.oddin.oddsfeedsdk.internal.amqp.GzipBodiesTest#theDecoderMakesNoMo
 odds-feed:com.oddin.oddsfeedsdk.internal.amqp.GzipBodiesTest#theInflaterIsEndedWhateverTheOutcome	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.amqp.GzipBodiesTest#theLargestMaximumMessageSizeDecodesABodyOfAnySizeThatFits	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.amqp.GzipBodiesTest#whatTheJdksGzipStreamDecodesIsWhatThisDecodesForSingleMemberBodies	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.amqp.RoutingKeysTest#aNegativeNodeIdBindsTheSnapshotCompletesOfNoNodeToo	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.amqp.RoutingKeysTest#aSnapshotCompleteIsToldByItsRoutingKey	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.amqp.RoutingKeysTest#anAliveSessionDoesNotBindTheAlivesTwice	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.amqp.RoutingKeysTest#anInterestBindsItsKeysTheSnapshotCompletionsAndTheAlives	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.amqp.RoutingKeysTest#nodeIdZeroBindsTheSnapshotCompletesOfNoNodeButTheMessagesOfItsOwn	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.amqp.RoutingKeysTest#specifiedMatchesBindOneKeyPerEvent	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.amqp.RoutingKeysTest#withANodeIdItBindsTheNodesOwnMessagesAndThoseForEveryNode	twin	=

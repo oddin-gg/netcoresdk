@@ -17,7 +17,7 @@ public static class FeedMessages
     public static string RoutingKey(string message, int nodeId) =>
         RoutingKey(message, nodeId.ToString(CultureInfo.InvariantCulture));
 
-    public static string RoutingKey(string message, string node)
+    public static string RoutingKey(string message, string node, bool lowPriority = false)
     {
         try
         {
@@ -46,7 +46,8 @@ public static class FeedMessages
             var eventId = reader.GetAttribute("event_id");
             var split = eventId?.LastIndexOf(':') ?? -1;
             var eventPart = split < 0 ? "-.-" : eventId![..split] + "." + eventId[(split + 1)..];
-            return $"hi.{scope}.{type}.-.{eventPart}.{node}";
+            var priority = lowPriority ? "lo" : "hi";
+            return $"{priority}.{scope}.{type}.-.{eventPart}.{node}";
         }
         catch (XmlException e)
         {
