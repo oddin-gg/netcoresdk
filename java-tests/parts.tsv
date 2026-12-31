@@ -19,7 +19,7 @@ recovery-2	finished	liveness and the first recovery, minimal actor
 recovery-3	finished	asking again, cool-down, give-up and both timers
 recovery-4	finished	window, start floor, refused start and full snapshot
 recovery-5	finished	disabled producer, delay gap and the late session
-recovery-6	open	safety net and clock rules
+recovery-6	finished	safety net and clock rules
 recovery-7	open	event recoveries
 recovery-8	open	close of the machine and the actor
 replay-health	open	replay, health and metrics

@@ -50,4 +50,19 @@ internal sealed partial class RecoveryActorLog
 
     [LoggerMessage(EventId = 14, Level = LogLevel.Debug, Message = "The check of the credentials failed")]
     internal partial void CredentialsCheckFailed(Exception exception);
+
+    [LoggerMessage(EventId = 15, Level = LogLevel.Warning, Message = "The safety net could not reset session {Session}")]
+    internal partial void ResetFailed(int session, Exception exception);
+
+    [LoggerMessage(EventId = 16, Level = LogLevel.Warning, Message = "The safety net could not read the channel of session {Session} before the reset; it is not replaced")]
+    internal partial void ResetReadFailed(int session, Exception exception);
+
+    [LoggerMessage(EventId = 17, Level = LogLevel.Warning, Message = "The safety net could not reset session {Session}: the session has no channel")]
+    internal partial void ResetNoChannel(int session);
+
+    [LoggerMessage(EventId = 18, Level = LogLevel.Warning, Message = "The safety net could not look at the reset of session {Session}; it looks again, {Count} so far")]
+    internal partial void ResetLookFailed(int session, long count, Exception exception);
+
+    [LoggerMessage(EventId = 19, Level = LogLevel.Debug, Message = "The safety net could not look at the reset of session {Session}; it looks again")]
+    internal partial void ResetLookFailedDebug(int session, Exception exception);
 }

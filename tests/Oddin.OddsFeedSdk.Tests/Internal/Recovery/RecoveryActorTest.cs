@@ -34,6 +34,7 @@ public class RecoveryActorTest
     };
 
     private static readonly string[] CompleteThenMessage = { "complete", "message" };
+    private static readonly string[] LaggedThenCaughtUp = { "session 1 lagging", "session 1 caught up" };
 
     [Fact]
     public async Task AnAliveLeadsToARequestOnAWorkerAndItsSnapshotCompleteToTheProducerUp()
@@ -2341,6 +2342,82 @@ public class RecoveryActorTest
 
         RecordedRequest asked = await harness.Requests.NextForAsync(Harness.Pre).OrHang("the recovery");
         Assert.True(asked.Producer == "pre", "the disabled time recovered at the next alive");
+    }
+
+    [Fact]
+    public async Task ASessionThatLagsWithTheResetsSpentAndCatchesUpIsTold()
+    {
+        var clock = new HarnessClock(false);
+        RecoverySettings settings = Settings() with { StaleWindow = TimeSpan.Zero, Resets = 0 };
+        await using var harness = new ActorHarness(settings, clock: clock);
+        ISessionFacts session = harness.Open(1, MessageInterest.PrematchMessagesOnly);
+        harness.StartUp();
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+        RecordedRequest first = await harness.Requests.NextAsync().OrHang("the first request");
+        session.SnapshotComplete(Harness.Pre, first.RequestId);
+        ProducerStatusChange up = await harness.Told.NextCauseAsync().OrHang("producer pre up");
+        Assert.False(up.Down);
+        Assert.Equal(StatusCause.FirstRecoveryCompleted, up.Cause);
+
+        long asked = harness.Actor.Counters().Requested();
+        Stale(harness, session);
+        Assert.Equal("session 1 lagging", await harness.Told.NextOtherAsync().OrHang("the lag told"));
+        clock.Advance(TimeSpan.FromMilliseconds(10));
+        harness.Actor.Wake();
+        await harness.Actor.Barrier().OrHang("the tick handled");
+        Assert.True(harness.Producers.IsProducerDown(Harness.Pre), "down while the session is late");
+        Assert.Equal(asked, harness.Actor.Counters().Requested());
+
+        long later = harness.Now();
+        session.Processed(Harness.Pre, later, Stamp.Of(later + 3), 0);
+        Assert.Equal("session 1 caught up", await harness.Told.NextOtherAsync().OrHang("the catch-up told"));
+        clock.Advance(TimeSpan.FromMilliseconds(10));
+        harness.Actor.Wake();
+        RecordedRequest recovery = await harness.Requests.NextAsync().OrHang("the recovery after the delay");
+        session.SnapshotComplete(Harness.Pre, recovery.RequestId);
+        await harness.Told.WaitForCauseAsync(Harness.Pre, false).OrHang("producer pre up");
+        clock.Advance(TimeSpan.FromMilliseconds(10));
+        harness.Actor.Wake();
+        await harness.Actor.Barrier().OrHang("everything handled");
+        Assert.Equal(asked + 1, harness.Actor.Counters().Requested());
+        Assert.False(harness.Producers.IsProducerDown(Harness.Pre), "up after the recovery");
+        Assert.Equal(LaggedThenCaughtUp, harness.Told.Others);
+    }
+
+    [Fact]
+    public async Task ASafetyNetRequestTheApiRefusedIsToldAndResetsNothing()
+    {
+        var clock = new HarnessClock(false);
+        RecoverySettings settings = Settings() with { StaleWindow = TimeSpan.Zero };
+        var transport = new FakeTransport();
+        await using var harness = new ActorHarness(settings, clock: clock);
+        ISessionFacts session = harness.Open(1, MessageInterest.PrematchMessagesOnly, transport);
+        harness.StartUp();
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+        RecordedRequest first = await harness.Requests.NextAsync().OrHang("the first request");
+        session.SnapshotComplete(Harness.Pre, first.RequestId);
+        ProducerStatusChange up = await harness.Told.NextCauseAsync().OrHang("producer pre up");
+        Assert.False(up.Down);
+        Assert.Equal(StatusCause.FirstRecoveryCompleted, up.Cause);
+
+        harness.Requests.OnSend = (_, _) =>
+            Task.FromResult<RequestOutcome>(new RequestOutcome.Failed(null, "503"));
+        Stale(harness, session);
+        await harness.Requests.NextAsync().OrHang("the net's request");
+        string told = await harness.Told.NextOtherAsync().OrHang("the refusal told");
+        Assert.StartsWith("session 1 not reset for producer 1: ", told);
+        await harness.Actor.Barrier().OrHang("the refusal handled");
+        Assert.Equal(0, transport.ResetAttempts);
+        Assert.Equal(1, harness.Actor.Counters().ResetRequestsFailed());
+    }
+
+    private static void Stale(ActorHarness harness, ISessionFacts session)
+    {
+        long later = harness.Now();
+        session.Processed(Harness.Pre, later - 300_000, Stamp.Of(later + 1), 0);
+        session.Processed(Harness.Pre, later - 300_000, Stamp.Of(later + 2), 0);
     }
 
     private static RecoverySettings Settings()

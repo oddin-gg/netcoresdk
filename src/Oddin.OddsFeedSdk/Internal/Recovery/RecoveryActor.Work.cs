@@ -1,10 +1,14 @@
 using System.Collections.Concurrent;
+using Oddin.OddsFeedSdk.Internal.Amqp;
 
 namespace Oddin.OddsFeedSdk.Internal.Recovery;
 
 internal sealed partial class RecoveryActor
 {
-    /// <summary>The machine's work, handed to the workers. Called on the actor's thread.</summary>
+    /// <summary>
+    /// The machine's work: requests go to the workers, a reset of a session's channel runs on the
+    /// actor's thread. Called on the actor's thread.
+    /// </summary>
     private sealed class Work : IOutbox
     {
         /// <summary>
@@ -158,13 +162,49 @@ internal sealed partial class RecoveryActor
         }
 
         /// <summary>
-        /// Replaces the channel on a worker, then reports it done, whatever came of it - but only once
-        /// the session has an open channel again.
+        /// Replaces the channel on the actor's thread, then reports it done, whatever came of it - but
+        /// only once the session has an open channel again. The transport's reset returns at once; the
+        /// actor looks at the waiting reset now and on every turn until the channel is open again.
         /// </summary>
         public void Reset(int session, long number)
         {
-            // later (recovery-6): replace the session's channel on a worker and report ResetDone
-            throw new NotImplementedException("the safety net's resets are not written yet");
+            if (_actor._closed)
+            {
+                return;
+            }
+
+            if (!_actor._transports.TryGetValue(session, out ISessionTransport? transport))
+            {
+                _actor._log.ResetNoChannel(session);
+                _actor.PostEssential(new Fact.ResetDone(session, number, false, 0, 0));
+                return;
+            }
+
+            long before = 0;
+            long droppedBefore;
+            try
+            {
+                before = transport.Epoch();
+                droppedBefore = transport.Dropped();
+            }
+            catch (Exception e)
+            {
+                _actor._log.ResetReadFailed(session, e);
+                _actor.PostEssential(new Fact.ResetDone(session, number, false, before, before));
+                return;
+            }
+
+            try
+            {
+                transport.Reset();
+            }
+            catch (Exception e)
+            {
+                _actor._log.ResetFailed(session, e);
+            }
+
+            _actor._waitingResets.Add(new WaitingReset(session, number, transport, before, droppedBefore));
+            _actor.LookWaitingResets();
         }
 
         public void Reply(TaskCompletionSource<long?> reply, long? requestId)

@@ -114,27 +114,128 @@ internal sealed class FakeRequests : IRecoveryRequests
     }
 }
 
-/// <summary>A session's channel that counts its resets.</summary>
+/// <summary>A session's channel that counts its resets and lets a test fail, delay or break a look at it.</summary>
 internal sealed class FakeTransport : ISessionTransport
 {
+    private readonly TaskCompletionSource _resetCalled = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private long _epoch;
+    private long _dropped;
+    private int _resets;
+    private int _resetAttempts;
+    private int _lookCalls;
     private volatile bool _open = true;
+
+    /// <summary>How many deliveries the queue holds when a reset drops them.</summary>
+    internal long DroppedMessages { get; set; } = 3;
+
+    /// <summary>The dropped count the transport starts with, which only grows.</summary>
+    internal long DroppedValue
+    {
+        get => Interlocked.Read(ref _dropped);
+        set => Interlocked.Exchange(ref _dropped, value);
+    }
+
+    /// <summary>The epoch the channel reads; each reset adds one.</summary>
+    internal long EpochValue
+    {
+        get => Interlocked.Read(ref _epoch);
+        set => Interlocked.Exchange(ref _epoch, value);
+    }
+
+    /// <summary>The channel's open state, which a test sets to open it later.</summary>
+    internal bool Open
+    {
+        get => _open;
+        set => _open = value;
+    }
+
+    /// <summary>What the next reset fails with before it replaces anything; null for nothing.</summary>
+    internal Exception? FailWith { get; set; }
+
+    /// <summary>What a reset fails with once it has moved the epoch; null for nothing.</summary>
+    internal Exception? FailAfterMoving { get; set; }
+
+    /// <summary>Whether a reset leaves the channel closed, for the transport to open later.</summary>
+    internal bool ReopenLater { get; set; }
+
+    /// <summary>How many resets moved the epoch.</summary>
+    internal int ResetCount => Volatile.Read(ref _resets);
+
+    /// <summary>How many resets were called, also those that failed.</summary>
+    internal int ResetAttempts => Volatile.Read(ref _resetAttempts);
+
+    /// <summary>The name of the thread that ran the last reset.</summary>
+    internal string? ResetThread { get; private set; }
+
+    /// <summary>Completes when a reset moves the epoch.</summary>
+    internal Task ResetCalled => _resetCalled.Task;
+
+    /// <summary>How many looks at the channel there were.</summary>
+    internal int LookCalls => Volatile.Read(ref _lookCalls);
+
+    /// <summary>Returns an exception to throw for a look at the named member ("Epoch", "Dropped", "IsOpen"); null for none.</summary>
+    internal Func<string, Exception?>? FailLook { get; set; }
 
     public void Reset()
     {
+        Interlocked.Increment(ref _resetAttempts);
+        Exception? failure = FailWith;
+        if (failure != null)
+        {
+            throw failure;
+        }
+
+        ResetThread = Thread.CurrentThread.Name;
+        if (ReopenLater)
+        {
+            _open = false;
+        }
+
         Interlocked.Increment(ref _epoch);
-        _open = false;
+        Interlocked.Add(ref _dropped, DroppedMessages);
+        Interlocked.Increment(ref _resets);
+        _resetCalled.TrySetResult();
+        Exception? late = FailAfterMoving;
+        if (late != null)
+        {
+            throw late;
+        }
     }
 
-    public bool IsOpen() => _open;
+    public bool IsOpen()
+    {
+        Look(nameof(IsOpen));
+        return _open;
+    }
 
-    public long Epoch() => Interlocked.Read(ref _epoch);
+    public long Epoch()
+    {
+        Look(nameof(Epoch));
+        return Interlocked.Read(ref _epoch);
+    }
+
+    public long Dropped()
+    {
+        Look(nameof(Dropped));
+        return Interlocked.Read(ref _dropped);
+    }
+
+    private void Look(string which)
+    {
+        Interlocked.Increment(ref _lookCalls);
+        Exception? failure = FailLook?.Invoke(which);
+        if (failure != null)
+        {
+            throw failure;
+        }
+    }
 }
 
 /// <summary>Every event the actor tells, with the order of the causes and the public statuses.</summary>
 internal sealed class Told : IRecoveryEvents
 {
     private readonly Channel<ProducerStatusChange> _causes = Channel.CreateUnbounded<ProducerStatusChange>();
+    private readonly Channel<string> _others = Channel.CreateUnbounded<string>();
     private readonly ConcurrentQueue<ProducerStatusChange> _causeHistory = new();
     private readonly ConcurrentQueue<ProducerStatusChange> _statusHistory = new();
     private readonly ConcurrentQueue<string> _otherHistory = new();
@@ -207,6 +308,9 @@ internal sealed class Told : IRecoveryEvents
 
     internal Task<ProducerStatusChange> NextCauseAsync() => _causes.Reader.ReadAsync().AsTask();
 
+    /// <summary>The next event other than a status change, as it is told.</summary>
+    internal Task<string> NextOtherAsync() => _others.Reader.ReadAsync().AsTask();
+
     /// <summary>Completes with the producer's cause once its last cause is the given down flag.</summary>
     internal Task<ProducerStatusChange> WaitForCauseAsync(long producerId, bool down)
     {
@@ -239,7 +343,11 @@ internal sealed class Told : IRecoveryEvents
         }
     }
 
-    private void AddOther(string text) => _otherHistory.Enqueue(text);
+    private void AddOther(string text)
+    {
+        _otherHistory.Enqueue(text);
+        _others.Writer.TryWrite(text);
+    }
 }
 
 /// <summary>An actor with a clock the test moves, a fake API, the told events and a capturing log.</summary>
@@ -288,6 +396,9 @@ internal sealed class ActorHarness : IAsyncDisposable
 
     internal ISessionFacts Open(int session, MessageInterest interest, bool takesSnapshotComplete = true)
         => Actor.OpenSession(new SessionInfo(session, interest, takesSnapshotComplete), new FakeTransport());
+
+    internal ISessionFacts Open(int session, MessageInterest interest, ISessionTransport transport, bool takesSnapshotComplete = true)
+        => Actor.OpenSession(new SessionInfo(session, interest, takesSnapshotComplete), transport);
 
     internal ISessionFacts Open(SessionInfo info) => Actor.OpenSession(info, new FakeTransport());
 
