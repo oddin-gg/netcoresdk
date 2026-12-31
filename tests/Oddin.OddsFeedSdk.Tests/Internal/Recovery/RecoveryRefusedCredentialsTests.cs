@@ -774,7 +774,7 @@ public class RecoveryRefusedCredentialsTests
     }
 
     [Fact]
-    public void NoCheckRunsForAProducerWhoseRefusalWasReleasedEvenIfEnabledBetweenTwoReadings()
+    public void NoCheckRunsOnceASuccessReleasedTheRefusal()
     {
         feed.Open(1, MessageInterest.AllMessages);
         feed.Start();
@@ -854,15 +854,19 @@ public class RecoveryRefusedCredentialsTests
         Assert.Equal(4, failures.Count);
         Assert.StartsWith("WARN ", failures[0]);
         Assert.Contains("no other request until a call to the API succeeds", failures[0]);
+        Assert.Equal(1, CountOccurrences(failures[0], "no other request until a call to the API succeeds"));
         Assert.DoesNotContain("asked for again in", failures[0]);
         Assert.StartsWith("DEBUG ", failures[1]);
         Assert.Contains("no other request until a call to the API succeeds", failures[1]);
+        Assert.Equal(1, CountOccurrences(failures[1], "no other request until a call to the API succeeds"));
         Assert.DoesNotContain("asked for again in", failures[1]);
         Assert.StartsWith("DEBUG ", failures[2]);
+        Assert.Equal(1, CountOccurrences(failures[2], "no other request until a call to the API succeeds"));
         Assert.DoesNotContain("asked for again in", failures[2]);
         Assert.StartsWith("WARN ", failures[3]);
         Assert.Contains("the producer stays down for", failures[3]);
         Assert.Contains("no other request until a call to the API succeeds", failures[3]);
+        Assert.Equal(1, CountOccurrences(failures[3], "no other request until a call to the API succeeds"));
         Assert.Empty(HoldLines(feed));
     }
 
@@ -979,6 +983,19 @@ public class RecoveryRefusedCredentialsTests
             firstRefusedAt);
 
         Assert.Empty(HoldLines(feed));
+    }
+
+    private static int CountOccurrences(string line, string text)
+    {
+        int count = 0;
+        int index = 0;
+        while ((index = line.IndexOf(text, index, StringComparison.Ordinal)) >= 0)
+        {
+            count++;
+            index += text.Length;
+        }
+
+        return count;
     }
 
     private static List<string> HoldLines(Harness harness)
@@ -1251,7 +1268,7 @@ public class RecoveryRefusedCredentialsTests
     }
 
     [Fact]
-    public async Task ClosingTheActorCancelsARunningCheckAndTheCloseEnds()
+    public async Task ClosingTheActorCancelsARunningCheckAndWaitsForItsEnd()
     {
         var clock = new HarnessClock(false);
         await using var harness = new ActorHarness(ActorSettings(), clock: clock);
@@ -1259,6 +1276,7 @@ public class RecoveryRefusedCredentialsTests
 
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var end = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         harness.Requests.OnCheck = async cancellation =>
         {
             started.TrySetResult();
@@ -1271,6 +1289,7 @@ public class RecoveryRefusedCredentialsTests
             catch (OperationCanceledException)
             {
                 cancelled.TrySetResult();
+                await end.Task;
                 throw;
             }
         };
@@ -1279,8 +1298,20 @@ public class RecoveryRefusedCredentialsTests
         await harness.Requests.NextCheckAsync().OrHang("the check");
         await started.Task.OrHang("the check started");
 
-        await harness.Actor.Close().OrHang("the actor's close");
-        await cancelled.Task.OrHang("the check cancelled");
+        try
+        {
+            Task closing = harness.Actor.Close();
+            await cancelled.Task.OrHang("the check cancelled");
+            await harness.Actor.Barrier().OrHang("the loop's end");
+            Assert.False(closing.IsCompleted, "closed with a check under way");
+            end.TrySetResult();
+            await closing.OrHang("the actor's close");
+        }
+        finally
+        {
+            end.TrySetResult();
+        }
+
         Assert.False(harness.Actor.Running());
         Assert.Equal(1, harness.Actor.Counters().Requested());
         Assert.DoesNotContain(

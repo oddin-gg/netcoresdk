@@ -3,7 +3,10 @@ using Microsoft.Extensions.Logging;
 
 namespace Oddin.OddsFeedSdk.Internal.Recovery;
 
-/// <summary>The recovery machine's log lines, with the Java SDK's text and level.</summary>
+/// <summary>
+/// The recovery machine's log lines, with the Java SDK's text and level. The lines about the hold after
+/// refused credentials do not exist in the Java SDK.
+/// </summary>
 internal sealed partial class RecoveryLog
 {
     private readonly ILogger _logger;
