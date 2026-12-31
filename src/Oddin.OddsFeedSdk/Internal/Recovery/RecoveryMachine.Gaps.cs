@@ -603,7 +603,7 @@ internal sealed partial class RecoveryMachine
             largest = Math.Max(largest, measured.Offset.At(now));
         }
 
-        return now.Wall - largest;
+        return ReadBy(now, largest);
     }
 
     /// <summary>
@@ -651,8 +651,15 @@ internal sealed partial class RecoveryMachine
             smallest = Math.Min(smallest, measured.Offset.At(now));
         }
 
-        return smallest < 0 && now.Wall > long.MaxValue + smallest ? long.MaxValue : now.Wall - smallest;
+        return ReadBy(now, smallest);
     }
+
+    /// <summary>
+    /// The producer's clock at <paramref name="now"/> by an alive's <paramref name="offset"/>; <see cref="long.MaxValue"/>
+    /// where an alive stamped near the end of time, read forward, shows one later than a long can say.
+    /// </summary>
+    private static long ReadBy(Stamp now, long offset)
+        => offset < 0 && now.Wall > long.MaxValue + offset ? long.MaxValue : now.Wall - offset;
 
     /// <summary>
     /// Whether the next recovery of the producer is a full snapshot: the client's start was refused as

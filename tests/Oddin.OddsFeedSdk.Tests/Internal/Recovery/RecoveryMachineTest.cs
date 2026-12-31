@@ -5695,8 +5695,8 @@ public class RecoveryMachineTest
     }
 
     /// <summary>
-    /// A start inside the window that the cap at the SDK's clock moves back is raised again as far as the edge
-    /// past the window's start, no further than where it was.
+    /// A recovery clamped to the window and given up at a deadline, the maximum recovery time or the one for its
+    /// snapshot complete, is asked for again from the start it asked from, not from the edge as it lies by then.
     /// </summary>
     [Theory]
     [InlineData(6 * 60 * 60, 35, false)]
@@ -5736,6 +5736,10 @@ public class RecoveryMachineTest
         Assert.Equal(clamped.After, again.After);
     }
 
+    /// <summary>
+    /// A start inside the window that the cap at the SDK's clock moves back is raised again as far as the edge
+    /// past the window's start, no further than where it was.
+    /// </summary>
     [Fact]
     public void ACappedStartInsideTheWindowIsRaisedAsFarAsTheEdge()
     {
