@@ -5,9 +5,9 @@ namespace Oddin.OddsFeedSdk.Internal.Recovery;
 internal sealed partial class RecoveryMachine
 {
     /// <summary>
-    /// A session has finished a message of the producer. A live one moves the session's checkpoint;
-    /// a snapshot one, from a recovery, does neither. One without a positive timestamp moves none of
-    /// that, though it was delivered: the stamp would publish 0 or less as the last processed timestamp.
+    /// A session has finished a message of the producer. A live one moves the session's checkpoint and
+    /// says how late the session is; a snapshot one, from a recovery, does neither, and counts as the session's replay
+    /// time. One without a positive timestamp moves none of that, though it was delivered: the stamp would publish 0 or less as the last processed timestamp.
     /// </summary>
     /// <param name="id">The session that finished the message.</param>
     /// <param name="producerId">The producer the message is of.</param>
@@ -22,7 +22,8 @@ internal sealed partial class RecoveryMachine
     /// producer's clock, the monotonic one is the sample's reading.
     /// </param>
     /// <param name="queueEpoch">
-    /// The epoch of the queue it came from: one of a queue lost or replaced is handled the same.
+    /// The epoch of the queue it came from: one of a queue lost or replaced is handled the same, but is no evidence of
+    /// how late the session is now.
     /// </param>
     /// <param name="requestId">The recovery's request id a snapshot message carries, 0 for a live one.</param>
     /// <param name="done">When its handling ended, the client's callback included, on the monotonic clock.</param>

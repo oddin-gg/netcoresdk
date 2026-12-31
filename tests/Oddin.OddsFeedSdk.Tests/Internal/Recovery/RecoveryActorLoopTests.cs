@@ -132,7 +132,9 @@ public class RecoveryActorLoopTests
         await harness.Actor.Barrier().OrHang("the facts handled");
 
         // the session took nothing for 21 s: down for the processing delay, not for silence
-        Assert.Contains(harness.Told.Causes, change => change.Cause == StatusCause.ProcessingDelay);
+        Assert.Contains(
+            harness.Told.Causes,
+            change => change.ProducerId == Harness.Pre && change.Cause == StatusCause.ProcessingDelay);
         Assert.DoesNotContain(harness.Told.Causes, change => change.Cause == StatusCause.AliveIntervalViolation);
         int aliveAt = facts.FindIndex(fact => fact is Fact.Alives);
         int tickAt = facts.FindIndex(fact => fact is Fact.Tick);

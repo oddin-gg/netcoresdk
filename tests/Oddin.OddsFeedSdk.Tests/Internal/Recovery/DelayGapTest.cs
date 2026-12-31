@@ -1437,10 +1437,10 @@ public class DelayGapTest
     public void ADisabledProducerKeepsTheStartAndAsksWhenEnabledAndOnTime()
     {
         long from = LateLane();
+        int before = Snapshots();
         feed.Producers.SetProducerState(Harness.Pre, false);
         feed.Advance(TimeSpan.FromSeconds(1));
         feed.Advance(TimeSpan.FromSeconds(1));
-        int before = Snapshots();
         Assert.True(feed.Machine.GapFrom(1, Harness.Pre) == -1, "no gap while disabled");
         Assert.True(LateFrom(1) == from);
         Assert.True(Snapshots() == before);
