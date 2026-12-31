@@ -355,6 +355,30 @@ public class ApiResultsTests
         subscription.Dispose();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnIdleStreamDoesNotKeepTheLastDeliveredResult(bool unsubscribe)
+    {
+        using var results = new ApiResults(NullLoggerFactory.Instance);
+        var delivered = new TaskCompletionSource<Thread>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var observer = new CallbackObserver<IRequestResult<string>>(_ => delivered.TrySetResult(Thread.CurrentThread));
+        var subscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(observer);
+
+        var last = PublishOne(results);
+        var thread = await delivered.Task.OrHang("the delivery");
+        if (unsubscribe)
+            subscription.Dispose();
+        await Task.Run(
+            () => SpinWait.SpinUntil(() => (thread.ThreadState & ThreadState.WaitSleepJoin) != 0),
+            TestContext.Current.CancellationToken).OrHang("the idle thread");
+
+        AssertCollected(last, "the delivered result");
+        subscription.Dispose();
+        results.Dispose();
+        await results.Ended.OrHang("the stream end");
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static WeakReference PublishOne(ApiResults results)
     {
