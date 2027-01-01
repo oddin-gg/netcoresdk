@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.IO.Compression;
 using System.Text;
@@ -419,6 +420,71 @@ public class AmqpTransportTest
         }
         finally
         {
+            dispatcher.Stop();
+            await dispatcher.Ended.OrHang("the alive dispatcher ended");
+            await CloseAsync(transport);
+        }
+    }
+
+    [Fact]
+    public async Task TheAliveConsumersCallbackNeitherWaitsForTheActorNorRunsAnythingOfTheDispatchers()
+    {
+        BrokerTransport transport = Transport();
+        transport.AddSession(["nothing.for.this.session"], new RecordingSessionEvents());
+        var cancellation = TestContext.Current.CancellationToken;
+        using var release = new ManualResetEventSlim(false);
+        var inTheActor = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var threads = new ConcurrentQueue<Thread>();
+        var told = Channel.CreateUnbounded<long>();
+        var dispatcher = new AliveDispatcher(
+            transport.AliveQueue,
+            1 << 20,
+            new ClockOffsets(id =>
+            {
+                threads.Enqueue(Thread.CurrentThread);
+                return id == 1;
+            }),
+            new DelegateAliveFacts((producerId, generatedAt, markAt, received, subscribed, changes) =>
+            {
+                threads.Enqueue(Thread.CurrentThread);
+                inTheActor.TrySetResult();
+                release.Wait(cancellation);
+                told.Writer.TryWrite(generatedAt);
+            }),
+            FeedClock.Of(_time));
+        dispatcher.Start();
+        try
+        {
+            await transport.OpenAsync("/vhost", cancellation).OrHang("the open");
+            byte[] alive = Encoding.UTF8.GetBytes(Fixtures.Read("feed/alive/alive.xml"));
+            AliveChannel().Deliver(1, "-.-.-.alive.-.-.-.-", alive);
+            await inTheActor.Task.OrHang("the first alive held in the actor");
+
+            // the actor holds the dispatcher's thread: what the consumer's callback would wait for is not free
+            Thread consumer = await Task.Run(
+                () =>
+                {
+                    AliveChannel().Deliver(2, "-.-.-.alive.-.-.-.-", alive);
+                    AliveChannel().Deliver(3, "-.-.-.alive.-.-.-.-", Encoding.UTF8.GetBytes("<alive"));
+                    AliveChannel().Deliver(4, "-.-.-.alive.-.-.-.-", alive);
+                    return Thread.CurrentThread;
+                },
+                cancellation).OrHang("the consumer's callbacks");
+            Assert.Equal(3, transport.AliveQueue.Size);
+            Assert.DoesNotContain(consumer, threads);
+
+            release.Set();
+            for (int i = 0; i < 3; i++)
+            {
+                await told.Reader.ReadAsync(cancellation).AsTask().OrHang("the alives told");
+            }
+
+            Assert.Equal(1, dispatcher.Unreadable);
+            Assert.Single(threads.Distinct());
+        }
+        finally
+        {
+            release.Set();
             dispatcher.Stop();
             await dispatcher.Ended.OrHang("the alive dispatcher ended");
             await CloseAsync(transport);
