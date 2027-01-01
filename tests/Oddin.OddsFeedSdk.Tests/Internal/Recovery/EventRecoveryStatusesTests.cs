@@ -32,29 +32,36 @@ public class EventRecoveryStatusesTests
     }
 
     [Fact]
-    public void WithAStatusKeptForgettingIsNotWrittenYet()
+    public void PendingAndEndedRecordTheStatus()
     {
-        var status = EventRecoveryStatus.Pending(1, 2, new URN("od:match:1"), DateTimeOffset.UnixEpoch);
-        var kept = new Dictionary<long, EventRecoveryStatuses.Kept> { [1] = new(status, 0) };
-        var statuses = new EventRecoveryStatuses(
-            FeedClock.Following(new FixedTimeProvider()), new RecoveryCounters(), 10, kept);
+        var statuses = new EventRecoveryStatuses(FeedClock.Following(new FixedTimeProvider()), new RecoveryCounters());
+        var at = DateTimeOffset.UnixEpoch;
 
-        Assert.Equal(1, statuses.Size());
-        Assert.Throws<NotImplementedException>(() => statuses.Expire(0));
+        statuses.Pending(1, 2, new URN("od:match:1"), at);
+        EventRecoveryStatus pending = statuses.Get(1)!;
+        Assert.Equal(EventRecoveryStatus.State.Pending, pending.StateValue);
+        Assert.Null(pending.EndedAt);
+
+        statuses.Ended(1, EventRecoveryStatus.State.Completed, at, null, 0);
+        EventRecoveryStatus ended = statuses.Get(1)!;
+        Assert.Equal(EventRecoveryStatus.State.Completed, ended.StateValue);
+        Assert.Equal(at, ended.EndedAt);
     }
 
     [Fact]
-    public void WhatTheEventRecoveriesNeedIsNotWrittenYet()
+    public void ExpireForgetsAnEndedStatusPastRetention()
     {
-        var statuses = new EventRecoveryStatuses(
-            FeedClock.Following(new FixedTimeProvider()), new RecoveryCounters(), 10);
+        var statuses = new EventRecoveryStatuses(FeedClock.Following(new FixedTimeProvider()), new RecoveryCounters());
+        var at = DateTimeOffset.UnixEpoch;
+        statuses.Pending(1, 2, new URN("od:match:1"), at);
+        statuses.Ended(1, EventRecoveryStatus.State.Failed, at, "refused", 0);
 
-        Assert.Throws<NotImplementedException>(() => statuses.Get(1));
-        Assert.Throws<NotImplementedException>(statuses.Abandon);
-        Assert.Throws<NotImplementedException>(
-            () => statuses.Pending(1, 2, new URN("od:match:1"), DateTimeOffset.UnixEpoch));
-        Assert.Throws<NotImplementedException>(
-            () => statuses.Ended(1, EventRecoveryStatus.State.Failed, DateTimeOffset.UnixEpoch, null, 0));
+        statuses.Expire(EventRecoveryStatuses.Retention.Ticks / TimeSpan.TicksPerMillisecond);
+        Assert.Equal(1, statuses.Size());
+
+        statuses.Expire(EventRecoveryStatuses.Retention.Ticks / TimeSpan.TicksPerMillisecond + 1);
+        Assert.Equal(0, statuses.Size());
+        Assert.Null(statuses.Get(1));
     }
 
     [Fact]

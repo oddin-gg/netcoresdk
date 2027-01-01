@@ -207,11 +207,8 @@ internal sealed partial class RecoveryActor
             _actor.LookWaitingResets();
         }
 
-        public void Reply(TaskCompletionSource<long?> reply, long? requestId)
-            => _actor.Answer(reply, requestId);
-
-        public void Fail(TaskCompletionSource<long?> reply, Exception failure)
-            => _actor.TrackTask(Task.Run(() => reply.TrySetException(failure)));
+        public void Reply(TaskCompletionSource<EventRecoveryReply> reply, EventRecoveryReply answer)
+            => _actor.Answer(reply, answer);
 
         /// <summary>On a worker: the call, then its answer back to the actor, whatever came of it.</summary>
         private async Task SendAsync(IOutbox.Call call, CancellationTokenSource cancellation)
@@ -233,7 +230,9 @@ internal sealed partial class RecoveryActor
                 RemoveCall(call.RequestId, cancellation);
             }
 
-            _actor.PostEssential(new Fact.Answered(call.ProducerId, call.RequestId, outcome, at));
+            _actor.PostEssential(call is IOutbox.Call.Event
+                ? new Fact.EventAnswered(call.RequestId, outcome)
+                : new Fact.Answered(call.ProducerId, call.RequestId, outcome, at));
         }
 
         private void RemoveCall(long requestId, CancellationTokenSource cancellation)

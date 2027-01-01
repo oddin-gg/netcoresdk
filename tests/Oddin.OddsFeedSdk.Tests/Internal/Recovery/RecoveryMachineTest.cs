@@ -6433,6 +6433,666 @@ public class RecoveryMachineTest
         Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(edge), stepped.LastSnapshot(Harness.Pre).After);
     }
 
+    // ---- event recoveries
+
+    [Fact]
+    public void NothingIsAskedForBeforeTheTransportHasBoundEverySessionsChannel()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Machine.Start();
+        feed.Alive(Harness.Pre);
+        feed.Advance(TimeSpan.FromSeconds(5));
+        feed.Alive(Harness.Pre);
+        Assert.Empty(feed.Calls);
+        Assert.IsType<EventRecoveryReply.Refused>(Harness.Done(feed.RecoverEvent(Harness.Live)));
+
+        // the transport tells up once every session's channel is open
+        feed.Machine.ConnectionUp();
+        Assert.Single(feed.Snapshots(Harness.Pre));
+        Assert.Empty(feed.Snapshots(Harness.Live));
+        feed.Alive(Harness.Live);
+        Assert.Single(feed.Snapshots(Harness.Live));
+        feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+        Assert.False(feed.Producers.IsProducerDown(Harness.Pre));
+        Assert.Equal(0, feed.Counters.Failed());
+    }
+
+    [Fact]
+    public void ACallerWhoStoppedWaitingGetsNoInfoLine()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        var gone = Harness.NewReply();
+        gone.TrySetResult(new EventRecoveryReply.Refused("the caller stopped waiting"));
+        int before = feed.Log.Lines.Count;
+        feed.Machine.RecoverEvent(Harness.Pre, Harness.Match, false, gone);
+        Assert.DoesNotContain(
+            feed.Log.Lines.Skip(before),
+            line => line.StartsWith("INFO ", StringComparison.Ordinal)
+                    || line.StartsWith("WARN ", StringComparison.Ordinal)
+                    || line.StartsWith("ERROR ", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ALostChannelHoldsTheRecoveryOfItsSessionsProducersUntilItsNewOneIsBound()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Open(2, MessageInterest.LiveMessagesOnly);
+        feed.Start();
+        feed.BothUp(1, 2);
+        int before = feed.Calls.Count;
+
+        feed.Machine.ChannelLost(2);
+        feed.RunWithAlives(TimeSpan.FromMinutes(1));
+        Assert.True(feed.Calls.Count == before, "nothing for the live producer, whose snapshot would reach no queue of session 2");
+        var reply = feed.RecoverEvent(Harness.Live);
+        Assert.False(reply.Task.IsCompleted, "an event recovery waits too");
+        Assert.True(feed.Calls.Count == before);
+        // the prematch producer is not session 2's: nothing held it, and nothing was missing
+        Assert.False(feed.Producers.IsProducerDown(Harness.Pre));
+        Assert.Equal(0, feed.Counters.TimedOut());
+
+        feed.Machine.ChannelReopened(2);
+        Assert.Equal(2, feed.Snapshots(Harness.Live).Count);
+        var eventCall = feed.Calls.OfType<IOutbox.Call.Event>().First();
+        feed.Accept(eventCall);
+        Assert.Equal(eventCall.RequestId, Assert.IsType<EventRecoveryReply.Accepted>(Harness.Done(reply)).RequestId);
+        feed.Complete(feed.LastSnapshot(Harness.Live), 1, 2);
+        Assert.False(feed.Producers.IsProducerDown(Harness.Live));
+        // a second report of the same new channel changes nothing
+        feed.Machine.ChannelReopened(2);
+        Assert.Equal(2, feed.Snapshots(Harness.Live).Count);
+    }
+
+    [Fact]
+    public void AnEventRecoveryAnswersWithItsRequestIdAndCompletesOnceItsSnapshotCompleteIsSeen()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Open(2, MessageInterest.LiveMessagesOnly);
+        feed.Start();
+        var reply = feed.RecoverEvent(Harness.Live);
+        var call = Assert.IsType<IOutbox.Call.Event>(feed.Calls[^1]);
+        Assert.Equal("live", call.Producer);
+        Assert.Equal(Harness.Match, call.EventId);
+        Assert.False(call.Stateful);
+        Assert.False(reply.Task.IsCompleted, "before the API answers");
+        feed.Accept(call);
+        Assert.Equal(call.RequestId, Assert.IsType<EventRecoveryReply.Accepted>(Harness.Done(reply)).RequestId);
+
+        feed.Machine.SnapshotComplete(1, Harness.Live, call.RequestId);
+        Assert.Empty(feed.Events);
+        feed.Machine.SnapshotComplete(2, Harness.Live, call.RequestId);
+        Assert.Equal(
+            new[] { "event recovery " + call.RequestId + " of " + Harness.Match + " completed" },
+            feed.Events);
+        feed.Machine.SnapshotComplete(2, Harness.Live, call.RequestId);
+        Assert.Single(feed.Events);
+        Assert.Equal(1, feed.Counters.UnknownCompletions());
+    }
+
+    [Fact]
+    public void AnEventRecoveryTheApiRefusedAnswersNull()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        var reply = feed.RecoverEvent(Harness.Pre);
+        IOutbox.Call call = feed.Calls[^1];
+        feed.Refuse(call);
+        var answer = Assert.IsType<EventRecoveryReply.Failed>(Harness.Done(reply));
+        Assert.Equal("the API did not accept it: 503", answer.Reason);
+        Assert.Null(answer.HttpStatus);
+        Assert.Equal(1, feed.Counters.EventRefused());
+        feed.Machine.SnapshotComplete(1, Harness.Pre, call.RequestId);
+        Assert.Empty(feed.Events);
+    }
+
+    [Fact]
+    public void AnEventRecoveryOfAnUnknownProducerFails()
+    {
+        var reply = feed.RecoverEvent(9);
+        var answer = Assert.IsType<EventRecoveryReply.Refused>(Harness.Done(reply));
+        Assert.Equal("unknown producer 9", answer.Reason);
+        Assert.Empty(feed.Calls);
+    }
+
+    [Fact]
+    public void EventRecoveriesInFlightAreBoundedPerProducerAndOnesTheApiNeverAnsweredExpireAtTheMaximumRecoveryTime()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        for (int i = 0; i < 128; i++)
+        {
+            // none answered: the REST worker has its own deadlines, and the maximum recovery time bounds it
+            Assert.False(feed.RecoverEvent(Harness.Live).Task.IsCompleted);
+        }
+
+        Assert.IsType<EventRecoveryReply.Refused>(Harness.Done(feed.RecoverEvent(Harness.Live)));
+        Assert.False(feed.RecoverEvent(Harness.Pre).Task.IsCompleted);
+        feed.Advance(TimeSpan.FromHours(6));
+        Assert.Equal(0, feed.Counters.EventExpired());
+        feed.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(129, feed.Counters.EventExpired());
+        Assert.False(feed.RecoverEvent(Harness.Live).Task.IsCompleted);
+    }
+
+    private EventRecoveryStatus StatusOf(IOutbox.Call call)
+    {
+        EventRecoveryStatus? status = feed.RecoveryStatuses.Get(call.RequestId);
+        Assert.NotNull(status);
+        return status;
+    }
+
+    [Fact]
+    public void AnAcceptedEventRecoveryWhoseSnapshotCompleteNeverComesGivesUpItsSlotAfterTheDeadline()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        Assert.False(feed.RecoverEvent(Harness.Live).Task.IsCompleted);
+        var first = feed.Calls[^1];
+        feed.Accept(first);
+        for (int i = 1; i < 128; i++)
+        {
+            Assert.False(feed.RecoverEvent(Harness.Live).Task.IsCompleted);
+            feed.Accept(feed.Calls[^1]);
+        }
+
+        feed.Advance(feed.ConfiguredSettings.SnapshotCompleteTimeout);
+        Assert.Equal(0, feed.Counters.EventExpired());
+        Assert.IsType<EventRecoveryReply.Refused>(Harness.Done(feed.RecoverEvent(Harness.Live)));
+        feed.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(128, feed.Counters.EventExpired());
+        Assert.False(feed.RecoverEvent(Harness.Live).Task.IsCompleted);
+        var status = StatusOf(first);
+        Assert.Equal(EventRecoveryStatus.State.TimedOut, status.StateValue);
+        Assert.Contains("PT5M", status.Reason);
+        Assert.Empty(feed.Events);
+    }
+
+    [Fact]
+    public void TheDeadlineOfAnEventRecoveryCountsFromTheApisAcceptanceNotFromTheRequest()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        Assert.False(feed.RecoverEvent(Harness.Live).Task.IsCompleted);
+        var call = feed.Calls[^1];
+        feed.Advance(TimeSpan.FromMinutes(4));
+        feed.Accept(call);
+        feed.Advance(feed.ConfiguredSettings.SnapshotCompleteTimeout);
+        Assert.Equal(0, feed.Counters.EventExpired());
+        feed.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(1, feed.Counters.EventExpired());
+    }
+
+    // ---- the maximum recovery time of an event recovery that waited for a channel
+
+    /// <summary>An event recovery asked for while session 1's channel is lost, and the channel back after <paramref name="wait"/>.</summary>
+    private IOutbox.Call.Event AskedLostAndReleasedAfter(TimeSpan wait)
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Machine.ChannelLost(1);
+        Assert.False(feed.RecoverEvent(Harness.Live).Task.IsCompleted, "waits for the channel");
+        feed.Advance(wait);
+        feed.Machine.ChannelReopened(1);
+        return Assert.IsType<IOutbox.Call.Event>(feed.Calls[^1]);
+    }
+
+    [Fact]
+    public void TheMaximumRecoveryTimeOfAnEventRecoveryThatWaitedForAChannelCountsFromWhenItWasAskedFor()
+    {
+        var call = AskedLostAndReleasedAfter(TimeSpan.FromHours(5) + TimeSpan.FromMinutes(59));
+        feed.Accept(call);
+        // its snapshot keeps arriving, three minutes apart, past six hours since it was asked for
+        feed.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(0, feed.Counters.EventExpired());
+        for (int i = 0; i < 2; i++)
+        {
+            feed.Advance(TimeSpan.FromMinutes(3));
+            feed.Machine.Processed(1, Harness.Live, feed.Now(), feed.FeedClock.Stamp(), call.RequestId);
+        }
+
+        Assert.Equal(1, feed.Counters.EventExpired());
+        Assert.Equal(EventRecoveryStatus.State.TimedOut, StatusOf(call).StateValue);
+        Assert.Contains("PT6H", StatusOf(call).Reason);
+    }
+
+    [Fact]
+    public void TheSilenceDeadlineOfAnEventRecoveryThatWaitedForAChannelCountsFromWhenItWasSent()
+    {
+        var call = AskedLostAndReleasedAfter(TimeSpan.FromHours(5));
+        feed.Accept(call);
+        feed.Advance(feed.ConfiguredSettings.SnapshotCompleteTimeout);
+        Assert.Equal(0, feed.Counters.EventExpired());
+        Assert.Equal(EventRecoveryStatus.State.Pending, StatusOf(call).StateValue);
+        feed.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(1, feed.Counters.EventExpired());
+        Assert.Contains("nor anything of it heard", StatusOf(call).Reason);
+    }
+
+    [Fact]
+    public void AnEventRecoveryPastTheMaximumRecoveryTimeWhenItsChannelReturnsIsNotSentAndExpires()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Machine.ChannelLost(1);
+        var reply = feed.RecoverEvent(Harness.Live);
+        feed.Advance(TimeSpan.FromHours(6));
+        Assert.False(reply.Task.IsCompleted, "at the maximum recovery time");
+        // the channel is back before the tick that would expire it
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        int before = feed.Log.Lines.Count;
+        feed.Machine.ChannelReopened(1);
+        var lines = feed.Log.Lines.Skip(before).ToList();
+        Assert.Single(lines);
+        Assert.StartsWith(
+            "WARN Event recovery of " + Harness.Match + " waited for a reset longer than PT6H",
+            lines[0]);
+        Assert.IsType<EventRecoveryReply.Refused>(Harness.Done(reply));
+        Assert.Equal(1, feed.Counters.EventExpired());
+        Assert.DoesNotContain(feed.Calls, call => call is IOutbox.Call.Event);
+        feed.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(1, feed.Counters.EventExpired());
+    }
+
+    [Fact]
+    public void AnEventRecoveryThatWaitedForAChannelIsStillRefusedWhileTheConnectionIsDown()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Machine.ChannelLost(1);
+        var reply = feed.RecoverEvent(Harness.Live);
+        feed.Machine.ConnectionDown();
+        feed.Machine.ChannelReopened(1);
+        Assert.IsType<EventRecoveryReply.Refused>(Harness.Done(reply));
+        Assert.Equal(1, feed.Counters.EventRefused());
+        Assert.DoesNotContain(feed.Calls, call => call is IOutbox.Call.Event);
+    }
+
+    [Fact]
+    public void AnEventRecoveryThatWaitedForAChannelIsNotSentOnceItsCallerStoppedWaiting()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Machine.ChannelLost(1);
+        var reply = feed.RecoverEvent(Harness.Live);
+        reply.TrySetResult(new EventRecoveryReply.Refused("the caller stopped waiting"));
+        feed.Machine.ChannelReopened(1);
+        Assert.Equal(1, feed.Counters.EventCallerGone());
+        Assert.DoesNotContain(feed.Calls, call => call is IOutbox.Call.Event);
+    }
+
+    [Fact]
+    public void AnEventRecoveryThatWaitedForAChannelCountsAgainstTheCapOnceItIsSent()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Machine.ChannelLost(1);
+        for (int i = 0; i < 128; i++)
+        {
+            Assert.False(feed.RecoverEvent(Harness.Live).Task.IsCompleted);
+        }
+
+        feed.Machine.ChannelReopened(1);
+        Assert.Equal(128, feed.Calls.OfType<IOutbox.Call.Event>().Count());
+        Assert.Equal(0, feed.Counters.EventRefused());
+        Assert.IsType<EventRecoveryReply.Refused>(Harness.Done(feed.RecoverEvent(Harness.Live)));
+        Assert.Equal(1, feed.Counters.EventRefused());
+    }
+
+    // ---- the order requests were sent in
+
+    /// <summary>
+    /// Twenty event recoveries the API has not answered, asked for at one clock reading, and the
+    /// order the machine hands their callers' futures to the outbox in once <paramref name="end"/> ends them:
+    /// the order sent. The order in which separate callers hear their futures complete is the
+    /// actor's, one thread each, and is not asserted.
+    /// </summary>
+    private void TheMachineEndsThemInTheOrderSent(Action end)
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        var sent = new List<TaskCompletionSource<EventRecoveryReply>>();
+        for (int i = 0; i < 20; i++)
+        {
+            sent.Add(feed.RecoverEvent(Harness.Live));
+        }
+
+        Assert.Empty(feed.Replied);
+        end();
+        Assert.Equal(sent, feed.Replied);
+    }
+
+    [Fact]
+    public void TheMachineEndsEventRecoveriesGivenUpWithTheConnectionInTheOrderSent()
+        => TheMachineEndsThemInTheOrderSent(feed.Machine.ConnectionDown);
+
+    [Fact]
+    public void TheMachineEndsEventRecoveriesThatExpireTogetherInTheOrderSent()
+        => TheMachineEndsThemInTheOrderSent(() => feed.Advance(TimeSpan.FromHours(6) + TimeSpan.FromSeconds(1)));
+
+    [Fact]
+    public void ASnapshotCompleteAfterAnEventRecoveryWasGivenUpIsCountedAndIgnored()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        Assert.False(feed.RecoverEvent(Harness.Live).Task.IsCompleted);
+        var call = feed.Calls[^1];
+        feed.Accept(call);
+        feed.Advance(feed.ConfiguredSettings.SnapshotCompleteTimeout + TimeSpan.FromSeconds(1));
+        Assert.Equal(1, feed.Counters.EventExpired());
+        long unknown = feed.Counters.UnknownCompletions();
+        feed.Machine.SnapshotComplete(1, Harness.Live, call.RequestId);
+        Assert.Empty(feed.Events);
+        Assert.Equal(unknown + 1, feed.Counters.UnknownCompletions());
+        Assert.Equal(EventRecoveryStatus.State.TimedOut, StatusOf(call).StateValue);
+    }
+
+    [Fact]
+    public void ALostConnectionGivesUpTheEventRecoveriesInFlightAndAnswersThoseStillWaiting()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        var answered = feed.RecoverEvent(Harness.Live);
+        IOutbox.Call call = feed.Calls[^1];
+        feed.Accept(call);
+        var waiting = feed.RecoverEvent(Harness.Live);
+        feed.Machine.ConnectionDown();
+        Assert.Equal(call.RequestId, Assert.IsType<EventRecoveryReply.Accepted>(Harness.Done(answered)).RequestId);
+        Assert.IsType<EventRecoveryReply.Failed>(Harness.Done(waiting));
+        Assert.Equal(2, feed.Counters.EventAbandoned());
+        feed.Machine.ConnectionUp();
+        feed.Machine.SnapshotComplete(1, Harness.Live, call.RequestId);
+        Assert.Empty(feed.Events);
+    }
+
+    [Fact]
+    public void ASessionsLostChannelGivesUpTheEventRecoveriesWaitingForIt()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Open(2, MessageInterest.AllMessages);
+        feed.Start();
+        Assert.False(feed.RecoverEvent(Harness.Live).Task.IsCompleted);
+        IOutbox.Call seenByBoth = feed.Calls[^1];
+        Assert.False(feed.RecoverEvent(Harness.Live).Task.IsCompleted);
+        IOutbox.Call seenByOne = feed.Calls[^1];
+        feed.Accept(seenByBoth);
+        feed.Accept(seenByOne);
+        feed.Machine.SnapshotComplete(2, Harness.Live, seenByBoth.RequestId);
+        feed.Machine.SnapshotComplete(1, Harness.Live, seenByOne.RequestId);
+
+        feed.Machine.ChannelLost(2);
+        Assert.Equal(1, feed.Counters.EventAbandoned());
+        feed.Machine.SnapshotComplete(1, Harness.Live, seenByBoth.RequestId);
+        Assert.Equal(
+            new[] { "event recovery " + seenByBoth.RequestId + " of " + Harness.Match + " completed" },
+            feed.Events);
+    }
+
+    [Fact]
+    public void AnEventRecoveryWhoseCallerStoppedWaitingIsNeverAskedForAndTakesNoRoom()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Machine.ChannelLost(1);
+        // the caller of each stopped waiting while it waited for the session's channel
+        for (int i = 0; i < 128; i++)
+        {
+            var reply = feed.RecoverEvent(Harness.Live);
+            Assert.False(reply.Task.IsCompleted, "waiting for the session's channel");
+            reply.TrySetResult(new EventRecoveryReply.Refused("the caller stopped waiting"));
+        }
+
+        var waiting = feed.RecoverEvent(Harness.Live);
+        Assert.False(waiting.Task.IsCompleted, "one more, with room: the abandoned take none");
+        feed.Machine.ChannelReopened(1);
+
+        Assert.Single(feed.Calls.OfType<IOutbox.Call.Event>());
+        Assert.Equal(128, feed.Counters.EventCallerGone());
+        Assert.False(waiting.Task.IsCompleted);
+
+        // and one whose caller stopped waiting before the actor took it
+        var gone = Harness.NewReply();
+        gone.TrySetResult(new EventRecoveryReply.Refused("the caller stopped waiting"));
+        feed.Machine.RecoverEvent(Harness.Live, Harness.Match, false, gone);
+        Assert.Single(feed.Calls.OfType<IOutbox.Call.Event>());
+        Assert.Equal(129, feed.Counters.EventCallerGone());
+    }
+
+    [Fact]
+    public void AnEventRecoveryWhileTheConnectionIsDownIsRefused()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Machine.ConnectionDown();
+        Assert.IsType<EventRecoveryReply.Refused>(Harness.Done(feed.RecoverEvent(Harness.Live)));
+        Assert.Empty(feed.Calls);
+        Assert.Equal(1, feed.Counters.EventRefused());
+        feed.Machine.ConnectionUp();
+        Assert.False(feed.RecoverEvent(Harness.Live).Task.IsCompleted);
+        Assert.Single(feed.Calls);
+    }
+
+    /// <summary>
+    /// A recovery of the producer no session takes snapshot completes for completes when the API
+    /// accepts it, since nothing else would ever complete it. An event recovery is the client's own:
+    /// nothing says its snapshot reached the client, so it is not reported completed. It is asked for,
+    /// and its caller hears its request id, as in 0.0.x; it ends as failed, with no completion.
+    /// </summary>
+    [Fact]
+    public void ARecoveryNoSessionTakesSnapshotCompletesForCompletesWhenTheApiAcceptsItAnEventRecoveryFails()
+    {
+        feed.Open(1, MessageInterest.HighPriorityMessages);
+        feed.Open(new SessionInfo(2, MessageInterest.LowPriorityMessages, false));
+        feed.Start();
+        feed.Close(1);
+        feed.Alive(Harness.Pre);
+        var recovery = feed.LastSnapshot(Harness.Pre);
+        feed.Accept(recovery);
+        Assert.False(feed.Producers.IsProducerDown(Harness.Pre));
+
+        var reply = feed.RecoverEvent(Harness.Live);
+        var eventCall = Assert.IsType<IOutbox.Call.Event>(feed.Calls[^1]);
+        feed.Accept(eventCall);
+        Assert.Equal(eventCall.RequestId, Assert.IsType<EventRecoveryReply.Accepted>(Harness.Done(reply)).RequestId);
+        Assert.Empty(feed.Events);
+        AssertNotAwaited(StatusOf(eventCall));
+        Assert.Equal(1, feed.Counters.EventAbandoned());
+    }
+
+    /// <summary>
+    /// A live-only feed: the prematch producer is disabled, as the open disables it when no session
+    /// asks for it, and no session receives it. An event recovery of it is refused before the API is
+    /// asked: no session can receive its messages, so the caller hears null, and nothing is sent or tracked.
+    /// </summary>
+    [Fact]
+    public void AnEventRecoveryNoSessionReceivesIsRefusedAndNeverSent()
+    {
+        feed.Producers.SetProducerState(Harness.Pre, false);
+        feed.Open(1, MessageInterest.LiveMessagesOnly);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        feed.Alive(Harness.Live);
+        feed.Complete(feed.LastSnapshot(Harness.Live), 1);
+        Assert.Empty(feed.Snapshots(Harness.Pre));
+
+        var reply = feed.RecoverEvent(Harness.Pre);
+        Assert.IsType<EventRecoveryReply.Refused>(Harness.Done(reply));
+        Assert.DoesNotContain(feed.Calls, call => call is IOutbox.Call.Event);
+        Assert.Equal(1, feed.Counters.EventRefused());
+        Assert.Empty(feed.Events);
+        Assert.Equal(0, feed.RecoveryStatuses.Size());
+    }
+
+    /// <summary>
+    /// The only session an event recovery awaited closes before its snapshot complete, after the API
+    /// accepted it, or before the API's answer: no session saw its snapshot complete, and none is left
+    /// to, so it ends as failed, with no completion, and its caller hears its request id once the API
+    /// accepts it.
+    /// </summary>
+    [Fact]
+    public void AnEventRecoveryWhoseOnlyAwaitedSessionClosesBeforeItsSnapshotCompleteFails()
+    {
+        foreach (bool answeredFirst in new[] { true, false })
+        {
+            var feed = new Harness();
+            feed.Open(1, MessageInterest.HighPriorityMessages);
+            feed.Open(new SessionInfo(2, MessageInterest.LowPriorityMessages, false));
+            feed.Start();
+            feed.BothUp(1);
+            var reply = feed.RecoverEvent(Harness.Live);
+            IOutbox.Call eventCall = feed.Calls[^1];
+            if (answeredFirst)
+            {
+                feed.Accept(eventCall);
+                Assert.Equal(eventCall.RequestId, Assert.IsType<EventRecoveryReply.Accepted>(Harness.Done(reply)).RequestId);
+            }
+
+            feed.Close(1);
+            if (!answeredFirst)
+            {
+                feed.Accept(eventCall);
+                Assert.Equal(eventCall.RequestId, Assert.IsType<EventRecoveryReply.Accepted>(Harness.Done(reply)).RequestId);
+            }
+
+            Assert.Empty(feed.Events);
+            AssertNotAwaited(feed.RecoveryStatuses.Get(eventCall.RequestId)!);
+        }
+    }
+
+    /// <summary>
+    /// Two sessions await an event recovery; the one that saw its snapshot complete closes, then the
+    /// other closes without one. A session got the snapshot: it completes.
+    /// </summary>
+    [Fact]
+    public void AnEventRecoveryASessionSawBeforeItClosedCompletesWhenTheLastAwaitedCloses()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Open(2, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1, 2);
+        var reply = feed.RecoverEvent(Harness.Live);
+        IOutbox.Call eventCall = feed.Calls[^1];
+        feed.Accept(eventCall);
+        feed.Machine.SnapshotComplete(1, Harness.Live, eventCall.RequestId);
+        feed.Close(1);
+        Assert.Equal(EventRecoveryStatus.State.Pending, StatusOf(eventCall).StateValue);
+        feed.Close(2);
+        Assert.Equal(eventCall.RequestId, Assert.IsType<EventRecoveryReply.Accepted>(Harness.Done(reply)).RequestId);
+        Assert.Equal(EventRecoveryStatus.State.Completed, StatusOf(eventCall).StateValue);
+        Assert.Equal(
+            new[] { "event recovery " + eventCall.RequestId + " of " + Harness.Match + " completed" },
+            feed.Events);
+    }
+
+    private static void AssertNotAwaited(EventRecoveryStatus status)
+    {
+        Assert.Equal(EventRecoveryStatus.State.Failed, status.StateValue);
+        Assert.Equal(EventRecoveryStatuses.NotAwaited, status.Reason);
+        Assert.NotNull(status.EndedAt);
+    }
+
+    [Fact]
+    public void ASessionClosingBeforeTheApiAnswersAnEventRecoveryLeavesTheAnswerToDecide()
+    {
+        feed.Open(1, MessageInterest.HighPriorityMessages);
+        feed.Open(new SessionInfo(2, MessageInterest.LowPriorityMessages, false));
+        feed.Start();
+        var accepted = feed.RecoverEvent(Harness.Live);
+        IOutbox.Call acceptedCall = feed.Calls[^1];
+        var refused = feed.RecoverEvent(Harness.Live);
+        IOutbox.Call refusedCall = feed.Calls[^1];
+        feed.Close(1);
+        Assert.Empty(feed.Events);
+
+        feed.Refuse(refusedCall);
+        Assert.IsType<EventRecoveryReply.Failed>(Harness.Done(refused));
+        Assert.Empty(feed.Events);
+        feed.Accept(acceptedCall);
+        Assert.Equal(acceptedCall.RequestId, Assert.IsType<EventRecoveryReply.Accepted>(Harness.Done(accepted)).RequestId);
+        // the only session it awaited closed: nothing says its snapshot reached the client
+        Assert.Empty(feed.Events);
+        AssertNotAwaited(StatusOf(acceptedCall));
+    }
+
+    [Fact]
+    public void AnEventRecoveryThatExpiresBeforeTheApiAnswersAnswersItsCallerNull()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        var reply = feed.RecoverEvent(Harness.Live);
+        IOutbox.Call call = feed.Calls[^1];
+        feed.Advance(TimeSpan.FromHours(6) + TimeSpan.FromSeconds(1));
+        Assert.Equal(1, feed.Counters.EventExpired());
+        var answer = Assert.IsType<EventRecoveryReply.Failed>(Harness.Done(reply));
+        Assert.Equal("no snapshot complete within PT6H", answer.Reason);
+        Assert.Null(answer.HttpStatus);
+        // a late answer finds nothing to answer
+        feed.Accept(call);
+        Assert.Same(answer, Harness.Done(reply));
+    }
+
+    [Fact]
+    public void AnEventRecoverysSnapshotCompleteBeforeTheApisAnswerSettlesItsCallerWithTheId()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        var reply = feed.RecoverEvent(Harness.Live);
+        IOutbox.Call call = feed.Calls[^1];
+        feed.Machine.SnapshotComplete(1, Harness.Live, call.RequestId);
+        Assert.Single(feed.Events);
+        Assert.Equal(call.RequestId, Assert.IsType<EventRecoveryReply.Accepted>(Harness.Done(reply)).RequestId);
+        // the API's answer, late, and a failure: what the caller heard stands
+        feed.Refuse(call);
+        Assert.Equal(call.RequestId, Assert.IsType<EventRecoveryReply.Accepted>(Harness.Done(reply)).RequestId);
+        Assert.Equal(0, feed.Counters.EventRefused());
+        feed.Advance(TimeSpan.FromHours(7));
+        Assert.Equal(0, feed.Counters.EventExpired());
+    }
+
+    [Fact]
+    public void TheFirstSessionsSnapshotCompleteOfAnEventRecoveryAnswersItsCallerAtOnce()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Open(2, MessageInterest.AllMessages);
+        feed.Start();
+        var refusedLate = feed.RecoverEvent(Harness.Live);
+        IOutbox.Call refusedCall = feed.Calls[^1];
+        var acceptedLate = feed.RecoverEvent(Harness.Live);
+        IOutbox.Call acceptedCall = feed.Calls[^1];
+        feed.Machine.SnapshotComplete(1, Harness.Live, refusedCall.RequestId);
+        feed.Machine.SnapshotComplete(1, Harness.Live, acceptedCall.RequestId);
+        Assert.Equal(refusedCall.RequestId, Assert.IsType<EventRecoveryReply.Accepted>(Harness.Done(refusedLate)).RequestId);
+        Assert.Equal(acceptedCall.RequestId, Assert.IsType<EventRecoveryReply.Accepted>(Harness.Done(acceptedLate)).RequestId);
+        Assert.Empty(feed.Events);
+
+        feed.Refuse(refusedCall);
+        feed.Accept(acceptedCall);
+        Assert.Equal(0, feed.Counters.EventRefused());
+        feed.Machine.SnapshotComplete(2, Harness.Live, refusedCall.RequestId);
+        feed.Machine.SnapshotComplete(2, Harness.Live, acceptedCall.RequestId);
+        Assert.Equal(
+            new[]
+            {
+                "event recovery " + refusedCall.RequestId + " of " + Harness.Match + " completed",
+                "event recovery " + acceptedCall.RequestId + " of " + Harness.Match + " completed"
+            },
+            feed.Events);
+    }
+
+    [Fact]
+    public void RequestIdsAreUniqueAmongThoseInFlight()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        feed.Alive(Harness.Live);
+        Assert.False(feed.RecoverEvent(Harness.Pre).Task.IsCompleted);
+        var ids = feed.Calls.Select(call => call.RequestId).ToList();
+        Assert.Equal(ids.Count, ids.Distinct().Count());
+        Assert.All(ids, id => Assert.InRange(id, 1, RequestIds.Max));
+    }
+
     private static string ClampLine(string level, IOutbox.Call.Snapshot recovery, long gapStart)
     {
         long after = recovery.After!.Value.ToUnixTimeMilliseconds();

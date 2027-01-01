@@ -4,6 +4,7 @@ using Oddin.OddsFeedSdk.Internal.Clock;
 using Oddin.OddsFeedSdk.Internal.Producers;
 using Oddin.OddsFeedSdk.Internal.Recovery;
 using Oddin.OddsFeedSdk.Sessions;
+using Xunit;
 using ClockType = Oddin.OddsFeedSdk.Internal.Clock.FeedClock;
 using ProducersType = Oddin.OddsFeedSdk.Internal.Producers.Producers;
 
@@ -50,8 +51,8 @@ internal sealed class Harness
     internal readonly List<int> Resets = new();
     internal readonly List<long> ResetNumbers = new();
 
-    /// <summary>The callers' sources the machine handed to the outbox, completed or failed, in that order.</summary>
-    internal readonly List<TaskCompletionSource<long?>> Replied = new();
+    /// <summary>The callers' sources the machine handed to the outbox, answered, in that order.</summary>
+    internal readonly List<TaskCompletionSource<EventRecoveryReply>> Replied = new();
 
     /// <summary>Every status change, with its cause.</summary>
     internal readonly List<ProducerStatusChange> Statuses = new();
@@ -130,7 +131,7 @@ internal sealed class Harness
         Clock = new HarnessClock(split);
         FeedClock = split ? ClockType.Of(Clock) : ClockType.Following(Clock);
         Producers = new ProducersType(List(statefulWindowMinutes), Clock);
-        RecoveryStatuses = new EventRecoveryStatuses(FeedClock, Counters);
+        RecoveryStatuses = new EventRecoveryStatuses(FeedClock, Counters, new RecoveryLog(Log));
         IOutbox outbox = new HarnessOutbox(this);
         Outbox = wrapOutbox == null ? outbox : wrapOutbox(outbox);
         var recorded = new HarnessEvents(this);
@@ -355,12 +356,36 @@ internal sealed class Harness
     /// <summary>The transport reports it could not take the last reset at all.</summary>
     internal void ResetRefused() => Machine.ResetDone(Resets[^1], ResetNumbers[^1], false);
 
-    internal void Accept(IOutbox.Call call)
-        => Machine.Answered(call.ProducerId, call.RequestId, new RequestOutcome.Accepted(null), FeedClock.MonoMillis());
+    internal void Accept(IOutbox.Call call) => Accept(call, null);
+
+    internal void Accept(IOutbox.Call call, int? status)
+    {
+        var outcome = new RequestOutcome.Accepted(status);
+        long now = FeedClock.MonoMillis();
+        if (call is IOutbox.Call.Event)
+        {
+            Machine.EventAnswered(call.RequestId, outcome);
+        }
+        else
+        {
+            Machine.Answered(call.ProducerId, call.RequestId, outcome, now);
+        }
+    }
 
     /// <summary>The request failed with no answer the API gave a status with.</summary>
     internal void Refuse(IOutbox.Call call)
-        => Machine.Answered(call.ProducerId, call.RequestId, new RequestOutcome.Failed(null, "503"), FeedClock.MonoMillis());
+    {
+        var outcome = new RequestOutcome.Failed(null, "503");
+        long now = FeedClock.MonoMillis();
+        if (call is IOutbox.Call.Event)
+        {
+            Machine.EventAnswered(call.RequestId, outcome);
+        }
+        else
+        {
+            Machine.Answered(call.ProducerId, call.RequestId, outcome, now);
+        }
+    }
 
     /// <summary>The API answered the request with <paramref name="status"/>, as the transport reports it: a 404 with its range answer.</summary>
     internal void Refuse(IOutbox.Call call, int status) => Refuse(call, status, status == 404);
@@ -373,14 +398,30 @@ internal sealed class Harness
     {
         long now = FeedClock.MonoMillis();
         long notBefore = fromNow > long.MaxValue - now ? long.MaxValue : now + fromNow;
-        Machine.Answered(call.ProducerId, call.RequestId, new RequestOutcome.RateLimited(429, "answered 429", notBefore), now);
+        var outcome = new RequestOutcome.RateLimited(429, "answered 429", notBefore);
+        if (call is IOutbox.Call.Event)
+        {
+            Machine.EventAnswered(call.RequestId, outcome);
+        }
+        else
+        {
+            Machine.Answered(call.ProducerId, call.RequestId, outcome, now);
+        }
     }
 
     /// <summary>The API answered the request with <paramref name="status"/>, and a body that is its range answer when <paramref name="range"/>.</summary>
     internal void Refuse(IOutbox.Call call, int status, bool range)
     {
         long now = FeedClock.MonoMillis();
-        Machine.Answered(call.ProducerId, call.RequestId, Refusal(status, range, now), now);
+        RequestOutcome outcome = Refusal(status, range, now);
+        if (call is IOutbox.Call.Event)
+        {
+            Machine.EventAnswered(call.RequestId, outcome);
+        }
+        else
+        {
+            Machine.Answered(call.ProducerId, call.RequestId, outcome, now);
+        }
     }
 
     /// <summary>
@@ -442,9 +483,9 @@ internal sealed class Harness
         Complete(LastSnapshot(Live), sessions);
     }
 
-    internal TaskCompletionSource<long?> RecoverEvent(long producer) => RecoverEvent(producer, Match);
+    internal TaskCompletionSource<EventRecoveryReply> RecoverEvent(long producer) => RecoverEvent(producer, Match);
 
-    internal TaskCompletionSource<long?> RecoverEvent(long producer, URN eventId)
+    internal TaskCompletionSource<EventRecoveryReply> RecoverEvent(long producer, URN eventId)
     {
         var reply = NewReply();
         Machine.RecoverEvent(producer, eventId, false, reply);
@@ -455,7 +496,16 @@ internal sealed class Harness
     /// A continuation with ExecuteSynchronously runs before the completing call returns, as in Java: it reads the
     /// state at the moment the caller is told.
     /// </summary>
-    internal static TaskCompletionSource<long?> NewReply() => new();
+    internal static TaskCompletionSource<EventRecoveryReply> NewReply() => new();
+
+    /// <summary>The answer of a reply that must be complete by now: the machine answers on its own thread.</summary>
+    internal static EventRecoveryReply Done(TaskCompletionSource<EventRecoveryReply> reply)
+    {
+        Assert.True(reply.Task.IsCompleted, "answered");
+#pragma warning disable VSTHRD002 // The outbox answers the caller at once, on this thread.
+        return reply.Task.GetAwaiter().GetResult();
+#pragma warning restore VSTHRD002
+    }
 
     private sealed class HarnessOutbox : IOutbox
     {
@@ -486,16 +536,10 @@ internal sealed class Harness
             _harness.ResetNumbers.Add(number);
         }
 
-        public void Reply(TaskCompletionSource<long?> reply, long? requestId)
+        public void Reply(TaskCompletionSource<EventRecoveryReply> reply, EventRecoveryReply answer)
         {
             _harness.Replied.Add(reply);
-            reply.TrySetResult(requestId);
-        }
-
-        public void Fail(TaskCompletionSource<long?> reply, Exception failure)
-        {
-            _harness.Replied.Add(reply);
-            reply.TrySetException(failure);
+            reply.TrySetResult(answer);
         }
     }
 

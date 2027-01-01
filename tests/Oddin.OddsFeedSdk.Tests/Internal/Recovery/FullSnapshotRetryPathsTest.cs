@@ -939,4 +939,63 @@ public class FullSnapshotRetryPathsTest
         feed.Accept(preflight);
         Assert.Equal(new List<int> { 2 }, feed.Resets);
     }
+
+    // ---- an event recovery on the same producer during the ladder
+
+    [Fact]
+    public void AnEventRecoveryAnsweredWithA404DuringTheLadderCountsNoStep()
+    {
+        feed = new Harness(Harness.Settings(), false, 0);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.Advance(TimeSpan.FromDays(10));
+        feed.Alive(Harness.Pre);
+        var first = feed.LastSnapshot(Harness.Pre);
+        feed.Refuse(first, 404);
+        var eventReply = feed.RecoverEvent(Harness.Pre);
+        var call = feed.Calls[^1];
+        Assert.IsType<IOutbox.Call.Event>(call);
+        feed.Refuse(call, 404);
+        Assert.IsType<EventRecoveryReply.Failed>(Harness.Done(eventReply));
+        var second = ReissuedAfter(first);
+        Assert.Null(second.After);
+        feed.Refuse(second, 404);
+        var again = feed.RecoverEvent(Harness.Pre);
+        var secondEvent = feed.Calls[^1];
+        feed.Accept(secondEvent);
+        feed.Machine.SnapshotComplete(1, Harness.Pre, secondEvent.RequestId);
+        Assert.IsType<EventRecoveryReply.Accepted>(Harness.Done(again));
+        var third = ReissuedAfter(second);
+        Assert.Null(third.After);
+        feed.Complete(third, 1);
+        Assert.False(feed.Producers.IsProducerDown(Harness.Pre));
+    }
+
+    /// <summary>An event recovery answered with a 404 during the ladder counts no step, for a producer with a window.</summary>
+    [Fact]
+    public void AnEventRecoveryAnsweredWithA404DuringTheLadderCountsNoStepWithPlannedSessions()
+    {
+        feed = new Harness(Harness.Settings(), false, 1);
+        Open(feed, Planned(MessageInterest.AllMessages));
+        feed.Start();
+        feed.BothUp(1);
+        feed.Advance(TimeSpan.FromDays(10));
+        feed.Alive(Harness.Pre);
+        var first = feed.LastSnapshot(Harness.Pre);
+        Assert.NotNull(first.After);
+        feed.Refuse(first, 404);
+        var eventReply = feed.RecoverEvent(Harness.Pre);
+        var call = feed.Calls[^1];
+        Assert.IsType<IOutbox.Call.Event>(call);
+        feed.Refuse(call, 404);
+        Assert.IsType<EventRecoveryReply.Failed>(Harness.Done(eventReply));
+        var second = ReissuedAfter(first);
+        Assert.NotNull(second.After);
+        feed.Refuse(second, 404);
+        var third = ReissuedAfter(second);
+        Assert.Null(third.After);
+        feed.Complete(third, 1);
+        Assert.False(feed.Producers.IsProducerDown(Harness.Pre));
+    }
 }

@@ -265,7 +265,7 @@ internal sealed partial class RecoveryActor
         _samplesPerTurn = samplesPerTurn;
         _nodeId = settings.NodeId;
         _tickNanos = Math.Max(1, settings.Tick.Ticks * 100);
-        _statuses = new EventRecoveryStatuses(clock, _counters);
+        _statuses = new EventRecoveryStatuses(clock, _counters, new RecoveryLog(logger));
         _log = new RecoveryActorLog(logger);
         // not told that it has a single reader: such a channel does not count what waits in it, and a count kept
         // beside it would lag behind a fact already queued, which a sample posted after it could then overtake
@@ -460,15 +460,16 @@ internal sealed partial class RecoveryActor
     /// Asks for one event's odds, or with <paramref name="stateful"/> its stateful messages, again.
     /// </summary>
     /// <remarks>
-    /// Answers null until the event recoveries are written; the reply completes on a thread of
-    /// the pool, so what a caller chains to it never runs on the actor.
+    /// The reply completes on a thread of the pool, so what a caller chains to it never runs on the
+    /// actor.
     /// </remarks>
-    internal Task<long?> RecoverEvent(long producerId, URN eventId, bool stateful)
+    internal Task<EventRecoveryReply> RecoverEvent(long producerId, URN eventId, bool stateful)
     {
-        var reply = new TaskCompletionSource<long?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reply = new TaskCompletionSource<EventRecoveryReply>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (!Post(_control, new Fact.RecoverEvent(producerId, eventId, stateful, reply)))
         {
-            reply.TrySetResult(null);
+            reply.TrySetResult(new EventRecoveryReply.Refused(
+                _closed ? "the recovery actor is closed" : "the recovery actor's queue is full"));
         }
 
         return reply.Task;
@@ -514,7 +515,7 @@ internal sealed partial class RecoveryActor
 
     /// <summary>
     /// Stops the actor. Posts from now on are refused; a waiting or held event recovery is answered
-    /// null; the calls in flight are cancelled and waited for, and the machine is not told.
+    /// as refused; the calls in flight are cancelled and waited for, and the machine is not told.
     /// </summary>
     /// <remarks>
     /// Never started, the actor is ended here; started, its thread ends it as its loop ends. The
@@ -571,7 +572,7 @@ internal sealed partial class RecoveryActor
     }
 
     /// <summary>
-    /// The actor's end: answers the event recoveries that wait with null, cancels the
+    /// The actor's end: answers the event recoveries that wait as refused, cancels the
     /// calls and marks the loop ended, without waiting for anything.
     /// </summary>
     private void Finish()
@@ -583,7 +584,7 @@ internal sealed partial class RecoveryActor
             {
                 if (waiting is Fact.RecoverEvent recover && recover.Reply is not null)
                 {
-                    Answer(recover.Reply, null);
+                    Answer(recover.Reply, new EventRecoveryReply.Refused("the recovery actor is closed"));
                 }
             }
 
@@ -639,8 +640,8 @@ internal sealed partial class RecoveryActor
     /// chains to its task cannot hold up another's reply, nor the actor. The order in which separate
     /// callers hear their replies is therefore not defined, whatever order the machine handed them over in.
     /// </summary>
-    private void Answer(TaskCompletionSource<long?> reply, long? requestId)
-        => TrackTask(Task.Run(() => reply.TrySetResult(requestId)));
+    private void Answer(TaskCompletionSource<EventRecoveryReply> reply, EventRecoveryReply answer)
+        => TrackTask(Task.Run(() => reply.TrySetResult(answer)));
 
     private void TrackTask(Task task)
     {

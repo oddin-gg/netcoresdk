@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Oddin.OddsFeedSdk.Common;
 
 namespace Oddin.OddsFeedSdk.Internal.Recovery;
 
@@ -189,6 +190,59 @@ internal sealed partial class RecoveryMachine
         return receivers;
     }
 
+    /// <summary>
+    /// The sessions that can receive the messages of one event of the producer: those that receive the producer and
+    /// are not of specified matches, or are and were given the event. A session that is not among them gets no
+    /// replay of the event, so its snapshot complete says nothing of it.
+    /// </summary>
+    private HashSet<int> Receivers(Track track, URN eventId)
+    {
+        var receivers = new HashSet<int>();
+        foreach (SessionState session in _sessions.Values)
+        {
+            if (session.Lanes.ContainsKey(track.Id) && session.Info.Receives(eventId))
+            {
+                receivers.Add(session.Info.Id());
+            }
+        }
+
+        return receivers;
+    }
+
+    /// <summary>The sessions an event recovery waits for: those among its receivers that take snapshot completes.</summary>
+    private HashSet<int> Awaited(HashSet<int> receivers)
+    {
+        var awaited = new HashSet<int>();
+        foreach (int id in receivers)
+        {
+            if (_sessions[id].Info.TakesSnapshotComplete())
+            {
+                awaited.Add(id);
+            }
+        }
+
+        return awaited;
+    }
+
+    /// <summary>
+    /// Whether a session among <paramref name="receivers"/>, the ones the event's messages can reach, has no bound queue
+    /// to send to yet: its reset is with the transport, or its lost channel has not been opened again. One that
+    /// cannot receive the event does not hold it back.
+    /// </summary>
+    private bool AwaitsChannel(Track track, HashSet<int> receivers)
+    {
+        foreach (int id in receivers)
+        {
+            SessionState? session = _sessions.GetValueOrDefault(id);
+            if (session != null && (session.Underway != 0 || session.Lost) && session.Lanes.ContainsKey(track.Id))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>The sessions a recovery of the producer waits for: those that receive it and take completions.</summary>
     private HashSet<int> Awaited(Track track)
     {
@@ -242,7 +296,7 @@ internal sealed partial class RecoveryMachine
     private static long Millis(TimeSpan duration) => duration.Ticks / TimeSpan.TicksPerMillisecond;
 
     /// <summary>A duration as Java's <c>Duration.toString</c> writes it: zeros at the end of the fraction are dropped.</summary>
-    private static string JavaDuration(TimeSpan duration) => JavaDuration(Millis(duration));
+    internal static string JavaDuration(TimeSpan duration) => JavaDuration(Millis(duration));
 
     /// <summary>As above, from a duration in millis.</summary>
     private static string JavaDuration(long totalMillis)

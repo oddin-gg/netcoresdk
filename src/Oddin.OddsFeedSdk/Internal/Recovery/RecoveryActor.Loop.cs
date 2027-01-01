@@ -110,7 +110,7 @@ internal sealed partial class RecoveryActor
             else if (fact is Fact.RecoverEvent recover && recover.Reply is not null)
             {
                 // taken from the queue the close drains: answered here instead
-                Answer(recover.Reply, null);
+                Answer(recover.Reply, new EventRecoveryReply.Refused("the recovery actor is closed"));
             }
         }
 
@@ -241,25 +241,14 @@ internal sealed partial class RecoveryActor
                 case Fact.Answered answered:
                     _machine.Answered(answered.ProducerId, answered.RequestId, answered.Outcome, answered.At);
                     break;
+                case Fact.EventAnswered answered:
+                    _machine.EventAnswered(answered.RequestId, answered.Outcome);
+                    break;
                 case Fact.ResetDone reset:
                     _machine.ResetDone(reset.Session, reset.Number, reset.Replaced, reset.Ended, reset.QueueEpoch);
                     break;
                 case Fact.RecoverEvent recover:
-                    try
-                    {
-                        _machine.RecoverEvent(recover.ProducerId, recover.EventId, recover.Stateful, recover.Reply);
-                    }
-                    catch (NotImplementedException)
-                    {
-                        // later (recovery-7): the machine answers event recoveries
-                        if (recover.Reply is not null)
-                        {
-                            Answer(recover.Reply, null);
-                        }
-
-                        throw;
-                    }
-
+                    _machine.RecoverEvent(recover.ProducerId, recover.EventId, recover.Stateful, recover.Reply);
                     break;
                 case Fact.StateChanged changed:
                     try

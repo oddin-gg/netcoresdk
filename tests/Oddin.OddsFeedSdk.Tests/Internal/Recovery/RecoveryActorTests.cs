@@ -16,7 +16,7 @@ public class RecoveryActorTests
     public async Task EveryFactTypeHasACaseInTheSwitch()
     {
         var types = FactTypes(typeof(Fact).Assembly);
-        Assert.Equal(17, types.Length);
+        Assert.Equal(18, types.Length);
 
         await using var harness = new ActorHarness();
         CheckEveryFactHandled(types, harness.Actor.Handle);
@@ -86,19 +86,16 @@ public class RecoveryActorTests
     }
 
     [Fact]
-    public async Task ARecoverEventGoesToTheMachineAndIsAnsweredNullWhileItIsNotWritten()
+    public async Task ARecoverEventGoesToTheMachineAndIsAnsweredRefusedWhenTheConnectionIsNotUp()
     {
         await using var harness = new ActorHarness();
-        var reply = new TaskCompletionSource<long?>();
+        var reply = new TaskCompletionSource<EventRecoveryReply>();
 
         harness.Actor.Handle(new Fact.RecoverEvent(Harness.Pre, Harness.Match, false, reply));
 
-        Assert.Equal(1, harness.Actor.Counters().FactsFailed());
-        Assert.Null(await reply.Task.OrHang("the reply"));
-        Exception exception = Assert.Single(harness.Log.Exceptions.OfType<Exception>());
-        Assert.IsType<NotImplementedException>(exception);
-        Assert.Equal(typeof(RecoveryMachine), exception.TargetSite?.DeclaringType);
-        Assert.Equal(nameof(RecoveryMachine.RecoverEvent), exception.TargetSite?.Name);
+        Assert.Equal(0, harness.Actor.Counters().FactsFailed());
+        Assert.IsType<EventRecoveryReply.Refused>(await reply.Task.OrHang("the reply"));
+        Assert.All(harness.Log.Exceptions, exception => Assert.Null(exception));
     }
 
     [Fact]
@@ -406,9 +403,9 @@ public class RecoveryActorTests
             return new FakeTransport();
         }
 
-        if (type == typeof(TaskCompletionSource<long?>))
+        if (type == typeof(TaskCompletionSource<EventRecoveryReply>))
         {
-            return new TaskCompletionSource<long?>();
+            return new TaskCompletionSource<EventRecoveryReply>();
         }
 
         if (type == typeof(URN))

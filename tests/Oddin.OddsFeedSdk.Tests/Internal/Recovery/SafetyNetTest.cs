@@ -1447,4 +1447,112 @@ public partial class SafetyNetTest
             "seconds to the net's request: stale all along, with no backoff of its own");
         Assert.True(feed.Calls.Count == after + 2, "both producers asked for");
     }
+
+    [Fact]
+    public void AnEventRecoveryAskedForWhileAResetIsUnderWayGoesOutOnceItIsDone()
+    {
+        Harness feed = Harness.UpWith(MessageInterest.AllMessages);
+        int before = feed.Calls.Count;
+        Stale(feed, 1, Old, TimeSpan.FromMinutes(5), () => feed.Calls.Count > before);
+        feed.Accept(feed.LastSnapshot(Harness.Pre));
+        feed.Accept(feed.LastSnapshot(Harness.Live));
+        Assert.Equal(new List<int> { 1 }, feed.Resets);
+
+        var reply = feed.RecoverEvent(Harness.Live);
+        Assert.True(feed.Calls.Count == before + 2, "its snapshot could go to either channel");
+        feed.ResetDone();
+        var eventCall = feed.Calls.OfType<IOutbox.Call.Event>().First();
+        feed.Accept(eventCall);
+        Assert.Equal(eventCall.RequestId, Assert.IsType<EventRecoveryReply.Accepted>(Harness.Done(reply)).RequestId);
+        feed.Machine.SnapshotComplete(1, Harness.Live, eventCall.RequestId);
+        Assert.Equal(
+            "event recovery " + eventCall.RequestId + " of " + Harness.Match + " completed",
+            feed.Events[^1]);
+    }
+
+    [Fact]
+    public void DeferredEventRecoveriesCountAgainstTheCap()
+    {
+        Harness feed = ResetUnderWay();
+        int calls = feed.Calls.Count;
+        for (int i = 0; i < 128; i++)
+        {
+            Assert.False(feed.RecoverEvent(Harness.Live).Task.IsCompleted);
+        }
+
+        var over = feed.RecoverEvent(Harness.Live);
+        Assert.True(over.Task.IsCompleted, "the 129th, refused");
+        Assert.IsType<EventRecoveryReply.Refused>(Harness.Done(over));
+        Assert.Equal(1, feed.Counters.EventRefused());
+        Assert.True(feed.Calls.Count == calls, "all of them wait for the reset");
+    }
+
+    [Fact]
+    public void ADeferredEventRecoveryGoesOutWhenTheResettingSessionCloses()
+    {
+        Harness feed = ResetUnderWay();
+        // a session that stays: with none left to receive it, the request would be refused instead
+        feed.Open(2, MessageInterest.AllMessages);
+        Assert.False(feed.RecoverEvent(Harness.Live).Task.IsCompleted);
+        feed.Close(1);
+        Assert.IsType<IOutbox.Call.Event>(feed.Calls[^1]);
+    }
+
+    [Fact]
+    public void ADeferredEventRecoveryIsRefusedWhenTheResettingSessionWasTheLastToReceiveIt()
+    {
+        Harness feed = ResetUnderWay();
+        var reply = feed.RecoverEvent(Harness.Live);
+        Assert.False(reply.Task.IsCompleted);
+        int calls = feed.Calls.Count;
+
+        feed.Close(1);
+
+        Assert.IsType<EventRecoveryReply.Refused>(Harness.Done(reply));
+        Assert.True(feed.Calls.Count == calls, "nothing sent");
+        Assert.Equal(1, feed.Counters.EventRefused());
+    }
+
+    [Fact]
+    public void ADeferredEventRecoveryGoesOutWhenTheResetIsTurnedAway()
+    {
+        Harness feed = ResetUnderWay();
+        Assert.False(feed.RecoverEvent(Harness.Live).Task.IsCompleted);
+        feed.ResetRefused();
+        Assert.Single(feed.Calls.OfType<IOutbox.Call.Event>());
+    }
+
+    [Fact]
+    public void ADeferredEventRecoveryExpiresAsOneAskedForWould()
+    {
+        Harness feed = ResetUnderWay();
+        var reply = feed.RecoverEvent(Harness.Live);
+        feed.Advance(TimeSpan.FromHours(6));
+        Assert.False(reply.Task.IsCompleted, "at the maximum recovery time");
+        feed.Advance(TimeSpan.FromSeconds(1));
+        Assert.True(reply.Task.IsCompleted);
+        Assert.IsType<EventRecoveryReply.Refused>(Harness.Done(reply));
+        Assert.Equal(1, feed.Counters.EventExpired());
+        feed.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(1, feed.Counters.EventExpired());
+        feed.ResetDone();
+        Assert.DoesNotContain(feed.Calls, call => call is IOutbox.Call.Event);
+    }
+
+    [Fact]
+    public void ExpiredDeferredEventRecoveriesFreeTheirPlaces()
+    {
+        Harness feed = ResetUnderWay();
+        for (int i = 0; i < 128; i++)
+        {
+            Assert.False(feed.RecoverEvent(Harness.Live).Task.IsCompleted);
+        }
+
+        feed.Advance(TimeSpan.FromHours(6) + TimeSpan.FromSeconds(1));
+        Assert.Equal(128, feed.Counters.EventExpired());
+        Assert.False(feed.RecoverEvent(Harness.Live).Task.IsCompleted);
+        Assert.Equal(0, feed.Counters.EventRefused());
+        feed.ResetDone();
+        Assert.Single(feed.Calls.OfType<IOutbox.Call.Event>());
+    }
 }

@@ -417,6 +417,22 @@ public class RejectedLadderBreakerTest
         return next;
     }
 
+    /// <summary>An event recovery of the producer during its ladder asks no start and counts no rejection.</summary>
+    [Fact]
+    public void EventRecoveriesDuringTheLadderAreNotPartOfIt()
+    {
+        var feed = Quiet(0);
+        var r1 = feed.LastSnapshot(Harness.Pre);
+        feed.Refuse(r1, 503);
+        // an event recovery is refused by a 404 range answer: it is no rejection of the producer's start
+        var reply = feed.RecoverEvent(Harness.Pre);
+        var eventCall = feed.Calls.OfType<IOutbox.Call.Event>().Last();
+        feed.Refuse(eventCall, 404);
+        Assert.IsType<EventRecoveryReply.Failed>(Harness.Done(reply));
+        var r2 = Reissued(feed, r1, 5);
+        Assert.Equal(r1.After, r2.After);
+    }
+
     [Fact]
     public void TwoProducersHaveIndependentLadders()
     {

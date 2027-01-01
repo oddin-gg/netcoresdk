@@ -182,7 +182,6 @@ internal sealed partial class RecoveryMachine
     /// </summary>
     internal void Answered(long producerId, long requestId, RequestOutcome outcome, long at)
     {
-        // later (recovery-7): an event recovery's reply and its answer
         if (!_tracks.TryGetValue(producerId, out Track? track))
         {
             _log.AnsweredAfterGivenUp(requestId);
@@ -268,10 +267,419 @@ internal sealed partial class RecoveryMachine
         return reason;
     }
 
-    internal void RecoverEvent(long producerId, URN eventId, bool stateful, TaskCompletionSource<long?> reply)
-        => throw new NotImplementedException();
+    internal void RecoverEvent(long producerId, URN eventId, bool stateful, TaskCompletionSource<EventRecoveryReply> reply)
+        => RecoverEvent(producerId, eventId, stateful, reply, Mono());
 
-    internal int PendingCompletions() => throw new NotImplementedException();
+    /// <summary>
+    /// <paramref name="askedAt"/>, on the monotonic clock, is when the client asked: now, or for one that waited
+    /// for a session's channel, when it began to wait. The maximum recovery time counts from it; the
+    /// snapshot complete's silence deadline and the request's place in the order count from the
+    /// request going out.
+    /// </summary>
+    private void RecoverEvent(
+        long producerId, URN eventId, bool stateful, TaskCompletionSource<EventRecoveryReply> reply, long askedAt)
+    {
+        if (reply.Task.IsCompleted)
+        {
+            // the caller stopped waiting: a request sent now would carry an id it never got
+            _counters.IncrementEventCallerGone();
+            _log.EventCallerGone(eventId);
+            return;
+        }
+
+        Track? track = Known(producerId);
+        if (track == null)
+        {
+            _outbox.Reply(reply, new EventRecoveryReply.Refused("unknown producer " + producerId));
+            return;
+        }
+
+        if (!_connected)
+        {
+            // its snapshot would go to queues that are gone, or not bound yet, and nothing would give
+            // it up
+            _counters.IncrementEventRefused();
+            _log.EventNotConnected(eventId);
+            _outbox.Reply(reply, new EventRecoveryReply.Refused("the connection is not up"));
+            return;
+        }
+
+        HashSet<int> receivers = Receivers(track, eventId);
+        if (receivers.Count == 0)
+        {
+            // no session could take its replay, and no snapshot complete would say anything: the request would
+            // load the API for nothing, and the caller could not tell from its end
+            _counters.IncrementEventRefused();
+            long refusals = _refusedForNoReceiver.Count();
+            if (Throttle.Due(refusals))
+            {
+                _log.EventNoReceiverWarn(eventId, producerId, refusals);
+            }
+            else
+            {
+                _log.EventNoReceiverDebug(eventId);
+            }
+
+            _outbox.Reply(reply, new EventRecoveryReply.Refused("no session can receive it"));
+            return;
+        }
+
+        // a deferred one whose caller stopped waiting will not be asked for, and takes no room
+        for (int i = _deferred.Count - 1; i >= 0; i--)
+        {
+            DeferredEvent waiting = _deferred[i];
+            if (waiting.Reply.Task.IsCompleted)
+            {
+                _counters.IncrementEventCallerGone();
+                _deferred.RemoveAt(i);
+            }
+        }
+
+        long inFlight = 0;
+        foreach (EventRecovery one in _eventRecoveries.Values)
+        {
+            if (one.ProducerId == producerId)
+            {
+                inFlight++;
+            }
+        }
+
+        foreach (DeferredEvent waiting in _deferred)
+        {
+            if (waiting.ProducerId == producerId)
+            {
+                inFlight++;
+            }
+        }
+
+        if (inFlight >= _settings.EventRecoveries)
+        {
+            _counters.IncrementEventRefused();
+            _log.EventTooManyInFlight(eventId, inFlight, producerId);
+            _outbox.Reply(
+                reply,
+                new EventRecoveryReply.Refused("too many event recoveries in flight for producer " + producerId));
+            return;
+        }
+
+        long pending = PendingCompletions();
+        if (pending >= _completionCapacity)
+        {
+            // its completion could not be queued without bound, and one accepted is never dropped
+            _counters.IncrementEventRefused();
+            long refusals = _refusedForCompletions.Count();
+            if (Throttle.Due(refusals))
+            {
+                _log.EventCompletionsWarn(eventId, pending, refusals);
+            }
+            else
+            {
+                _log.EventCompletionsDebug(eventId, pending);
+            }
+
+            _outbox.Reply(reply, new EventRecoveryReply.Refused("too many completions are waiting to be told"));
+            return;
+        }
+
+        if (AwaitsChannel(track, receivers))
+        {
+            // a session that receives it is being reset, or has lost its channel: its snapshot could
+            // go to either channel, or to none
+            _log.EventWaitsForChannel(eventId);
+            _deferred.Add(new DeferredEvent(producerId, eventId, stateful, reply, askedAt));
+            return;
+        }
+
+        long requestId = _ids.Next(InFlight);
+        long wall = Wall();
+        var recovery = new EventRecovery(
+            requestId,
+            ++_sentSeq,
+            producerId,
+            eventId,
+            wall,
+            askedAt,
+            Mono(),
+            ProducerNow(track),
+            receivers,
+            Awaited(receivers),
+            reply);
+        _eventRecoveries.Add(requestId, recovery);
+        _statuses.Pending(requestId, producerId, eventId, DateTimeOffset.FromUnixTimeMilliseconds(recovery.IssuedWall));
+        _counters.IncrementEventRequested();
+        _outbox.Request(new IOutbox.Call.Event(producerId, track.Producer.Name, requestId, eventId, stateful));
+    }
+
+    /// <summary>
+    /// The event recoveries whose completion the client has not heard yet, counted from the data that holds them, so
+    /// that no path out of one can leave a count behind: those in flight, those waiting for a channel, and the
+    /// completions the events thread has not delivered. An event recovery that completed on the last of its
+    /// sessions' markers is told at once, so none waits here for a session. See <see cref="MaxPendingCompletions"/>.
+    /// </summary>
+    internal int PendingCompletions()
+        => _eventRecoveries.Count + _deferred.Count + _events.UndeliveredCompletions();
+
+    /// <summary>
+    /// The outcome of an event recovery's request. An answer for an id that is not in flight, or whose
+    /// caller has been answered, changes nothing: no hold of a producer, whatever the outcome.
+    /// </summary>
+    internal void EventAnswered(long requestId, RequestOutcome outcome)
+    {
+        EventRecovery? recovery = _eventRecoveries.GetValueOrDefault(requestId);
+        TaskCompletionSource<EventRecoveryReply>? reply = recovery?.Reply;
+        if (recovery == null || reply == null)
+        {
+            _log.AnsweredAfterGivenUp(requestId);
+            return;
+        }
+
+        if (outcome is RequestOutcome.Accepted accepted)
+        {
+            recovery.Reply = null;
+            EventAccepted(requestId, recovery, reply, accepted.HttpStatus, Mono());
+            return;
+        }
+
+        string message = FailureMessage(outcome);
+        string reason = "the API did not accept it: " + message;
+        End(
+            recovery,
+            EventRecoveryStatus.State.Failed,
+            reason,
+            new EventRecoveryReply.Failed(reason, HttpStatusOf(outcome)),
+            EventEnd.Refused);
+        long refusals = _refusedByApi.Count();
+        if (Throttle.Due(refusals))
+        {
+            _log.EventNotAcceptedWarn(requestId, message, refusals);
+        }
+        else
+        {
+            _log.EventNotAcceptedDebug(requestId, message);
+        }
+    }
+
+    /// <summary>
+    /// The API took the event recovery, as its answer, or a marker of a session it does not wait for, says: the
+    /// deadline for its snapshot complete counts from now, and the caller hears its request id, which a later
+    /// answer of the API no longer changes.
+    /// </summary>
+    private void EventAccepted(
+        long requestId, EventRecovery recovery, TaskCompletionSource<EventRecoveryReply> reply, int? httpStatus,
+        long mono)
+    {
+        recovery.HeardAt = mono;
+        if (recovery.Awaited.Count == 0)
+        {
+            // no session takes snapshot completes: nothing will say it arrived, so it ends here. Its
+            // status ends first: a caller that reads it once the future completes sees it ended
+            AwaitsNoMore(recovery);
+        }
+
+        _outbox.Reply(reply, new EventRecoveryReply.Accepted(requestId, httpStatus));
+    }
+
+    /// <summary>
+    /// The event recoveries that waited for a session's channel are asked for once none waits. The
+    /// maximum recovery time counts from when the client asked, the wait included: one past it expires
+    /// as at a tick, and is not sent.
+    /// </summary>
+    private void ReleaseDeferred()
+    {
+        foreach (DeferredEvent waiting in new List<DeferredEvent>(_deferred))
+        {
+            Track track = TrackOf(waiting.ProducerId);
+            if (!AwaitsChannel(track, Receivers(track, waiting.EventId)))
+            {
+                if (!_deferred.Remove(waiting))
+                {
+                    // its caller stopped waiting, and the ask before it made its room free
+                    continue;
+                }
+
+                if (PastMaximum(waiting.DeferredAt, Mono()))
+                {
+                    Expired(waiting);
+                }
+                else
+                {
+                    RecoverEvent(
+                        waiting.ProducerId, waiting.EventId, waiting.Stateful, waiting.Reply, waiting.DeferredAt);
+                }
+            }
+        }
+    }
+
+    /// <summary>A deferred event recovery whose reset never ended in time: its caller hears it was not accepted.</summary>
+    private void Expired(DeferredEvent waiting)
+    {
+        _counters.IncrementEventExpired();
+        _outbox.Reply(
+            waiting.Reply,
+            new EventRecoveryReply.Refused("waited for a session's channel longer than the maximum recovery time"));
+        long expired = _expiredDeferred.Count();
+        string limit = JavaDuration(_settings.MaxRecoveryTime);
+        if (Throttle.Due(expired))
+        {
+            _log.EventDeferredExpiredWarn(waiting.EventId, limit, expired);
+        }
+        else
+        {
+            _log.EventDeferredExpiredDebug(waiting.EventId, limit);
+        }
+    }
+
+    /// <summary>Whether a request the client made at <paramref name="askedAt"/> has waited longer than the maximum recovery time.</summary>
+    private bool PastMaximum(long askedAt, long mono) => mono - askedAt > Millis(_settings.MaxRecoveryTime);
+
+    /// <summary>
+    /// Gives up the event recoveries whose snapshot complete went with a lost queue: every one, for
+    /// <paramref name="session"/> null, else those waiting for that session. Whoever still waits for the API's
+    /// answer hears it failed.
+    /// </summary>
+    private void GiveUpEvents(int? session)
+    {
+        foreach (EventRecovery recovery in new List<EventRecovery>(_eventRecoveries.Values))
+        {
+            if (session == null || (recovery.Awaited.Contains(session.Value) && !recovery.Seen.Contains(session.Value)))
+            {
+                End(
+                    recovery,
+                    EventRecoveryStatus.State.Failed,
+                    "its snapshot went with a lost queue",
+                    new EventRecoveryReply.Failed("its snapshot went with a lost queue", null),
+                    EventEnd.Abandoned);
+                _log.EventGivenUp(recovery.RequestId, recovery.EventId);
+            }
+        }
+    }
+
+    /// <summary>
+    /// No session the event recovery awaits is left without its snapshot complete: it ends. It completed
+    /// when a session it awaited saw the snapshot complete, also one that closed since; with none - no
+    /// session took snapshot completes of its producer when it was asked for, as a producer no session
+    /// receives, or the sessions awaited closed before it - nothing says its snapshot reached the client,
+    /// and it ends as failed, with no completion reported. The API took it, as the caller hears.
+    /// </summary>
+    private void AwaitsNoMore(EventRecovery recovery)
+    {
+        if (recovery.SawComplete)
+        {
+            EventCompleted(recovery);
+        }
+        else
+        {
+            NotAwaited(recovery);
+        }
+    }
+
+    /// <summary>
+    /// While the feed runs, the last session that could receive the event has closed with no awaited session's
+    /// snapshot complete taken without a discard: it ends as failed. The caller hears it failed if the API has not
+    /// answered and no session's marker had already claimed the reply, as for a lost queue.
+    /// </summary>
+    private void ReceiversGone(EventRecovery recovery)
+    {
+        End(
+            recovery,
+            EventRecoveryStatus.State.Failed,
+            EventRecoveryStatuses.ReceiversGone,
+            new EventRecoveryReply.Failed(EventRecoveryStatuses.ReceiversGone, null),
+            EventEnd.Abandoned);
+        _log.EventEndedNotCompleted(recovery.RequestId, recovery.EventId, EventRecoveryStatuses.ReceiversGone);
+    }
+
+    private void NotAwaited(EventRecovery recovery)
+    {
+        End(
+            recovery,
+            EventRecoveryStatus.State.Failed,
+            EventRecoveryStatuses.NotAwaited,
+            new EventRecoveryReply.Accepted(recovery.RequestId, null),
+            EventEnd.Abandoned);
+        _log.EventEndedNotCompleted(recovery.RequestId, recovery.EventId, EventRecoveryStatuses.NotAwaited);
+    }
+
+    private void EventCompleted(EventRecovery recovery)
+    {
+        End(
+            recovery,
+            EventRecoveryStatus.State.Completed,
+            null,
+            new EventRecoveryReply.Accepted(recovery.RequestId, null),
+            EventEnd.Completed);
+        _log.EventCompleted(recovery.RequestId, recovery.EventId);
+        _events.EventRecoveryCompleted(recovery.ProducerId, recovery.EventId, recovery.RequestId);
+    }
+
+    /// <summary>Which counter an end of an event recovery counts.</summary>
+    private enum EventEnd
+    {
+        Completed,
+        Refused,
+        Abandoned,
+        Expired
+    }
+
+    /// <summary>
+    /// Ends an event recovery, whichever way: it frees its place, cancels its call, ends its status,
+    /// counts, and then answers a caller still waiting.
+    /// </summary>
+    private void End(
+        EventRecovery recovery,
+        EventRecoveryStatus.State state,
+        string? reason,
+        EventRecoveryReply answer,
+        EventEnd counted)
+    {
+        // later (recovery-7): what it sent may still be ahead of a later one, whether it completed or not: RememberEnded
+        _eventRecoveries.Remove(recovery.RequestId);
+        _outbox.Cancel(recovery.RequestId);
+        _statuses.Ended(
+            recovery.RequestId,
+            state,
+            DateTimeOffset.FromUnixTimeMilliseconds(Wall()),
+            reason,
+            Mono());
+        switch (counted)
+        {
+            case EventEnd.Refused:
+                _counters.IncrementEventRefused();
+                break;
+            case EventEnd.Abandoned:
+                _counters.IncrementEventAbandoned();
+                break;
+            case EventEnd.Expired:
+                _counters.IncrementEventExpired();
+                break;
+        }
+
+        TaskCompletionSource<EventRecoveryReply>? reply = recovery.Reply;
+        recovery.Reply = null;
+        if (reply != null)
+        {
+            _outbox.Reply(reply, answer);
+        }
+    }
+
+    private static int? HttpStatusOf(RequestOutcome outcome) => outcome switch
+    {
+        RequestOutcome.StartRejected rejected => rejected.HttpStatus,
+        RequestOutcome.CredentialsRejected rejected => rejected.HttpStatus,
+        RequestOutcome.RateLimited limited => limited.HttpStatus,
+        RequestOutcome.Failed failed => failed.HttpStatus,
+        _ => null
+    };
+
+    /// <summary>Counts repeated failures, so the log shows the first and every thousandth.</summary>
+    private sealed class Throttle
+    {
+        private long _failures;
+
+        internal long Count() => Interlocked.Increment(ref _failures);
+
+        internal static bool Due(long count) => count == 1 || count % 1_000 == 0;
+    }
 
     /// <summary>
     /// How far past the window's start a recovery clamped or raised to it asks from, in millis: the

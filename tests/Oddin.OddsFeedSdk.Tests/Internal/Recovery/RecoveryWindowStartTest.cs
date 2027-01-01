@@ -1705,6 +1705,29 @@ public class RecoveryWindowStartTest
     }
 
     /// <summary>
+    /// As above, an event recovery of the producer refused with a 404 while the clamped recovery is out: a 404 is
+    /// a rejection of a start for a request that asks from one, and an event recovery asks from none. When the clamped
+    /// recovery then fails with a 503, the one asked for again asks from where it asked.
+    /// </summary>
+    [Fact]
+    public void AMissingEventDoesNotRejectTheStartOfARecoveryOfTheProducer()
+    {
+        var refused = new Harness(Harness.Settings(), false, 60);
+        var clamped = ClampedRecoveryOfADisabledTimeThenADisableAndAnEnable(refused);
+        Assert.False(refused.RecoverEvent(Harness.Pre).Task.IsCompleted);
+        var eventCall = refused.Calls[^1];
+        Assert.NotSame(clamped, eventCall);
+
+        refused.Refuse(eventCall, 404);
+        refused.Refuse(clamped, 503);
+        refused.Advance(TimeSpan.FromSeconds(5));
+
+        var again = refused.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(clamped.RequestId, again.RequestId);
+        Assert.Equal(clamped.After, again.After);
+    }
+
+    /// <summary>
     /// One session, both producers up, prematch disabled for seventy minutes and enabled again: the session's gap from
     /// its disabled start is older than the window, and the recovery for it is clamped to the window, from its start and
     /// the edge's minute. The API takes the request. Returns it.
