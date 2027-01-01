@@ -587,6 +587,58 @@ public class ClosingRulesTests
 
         Assert.Equal(0, feed.Counters.Completed());
         Assert.Equal(0, feed.Counters.Abandoned());
+
+        // without a marker seen before the close, the discards take both sessions out of the recovery: it delivered
+        // nothing, and the API's answer completes no recovery
+        var unseen = new Harness();
+        unseen.Open(1, MessageInterest.AllMessages);
+        unseen.Open(2, MessageInterest.AllMessages);
+        unseen.Start();
+        unseen.Alive(Harness.Pre);
+        var dropped = unseen.LastSnapshot(Harness.Pre);
+        unseen.Machine.Closing();
+        unseen.Close(1);
+        unseen.Close(2);
+        unseen.Machine.RecoveryDiscarded(1, Harness.Pre, dropped.RequestId);
+        unseen.Machine.RecoveryDiscarded(2, Harness.Pre, dropped.RequestId);
+        unseen.Accept(dropped);
+
+        Assert.Equal(0, unseen.Counters.Completed());
+        Assert.Equal(1, unseen.Counters.Abandoned());
+    }
+
+    /// <summary>
+    /// An event recovery one session saw the marker of, with both sessions closed and a discard for each: the session
+    /// that saw the marker takes none of it out, so it stays pending until the close fails it, and the discards count
+    /// no abandoned recovery.
+    /// </summary>
+    [Fact]
+    public void AnEventDiscardAfterOneSessionSawTheMarkerLeavesItPendingUntilClose()
+    {
+        var feed = new Harness();
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Open(2, MessageInterest.AllMessages);
+        feed.Start();
+        var reply = feed.RecoverEvent(Harness.Pre);
+        var call = (IOutbox.Call.Event)feed.Calls[^1];
+        feed.Machine.SnapshotComplete(1, Harness.Pre, call.RequestId);
+        Assert.Equal(call.RequestId, Assert.IsType<EventRecoveryReply.Accepted>(Harness.Done(reply)).RequestId);
+
+        feed.Machine.Closing();
+        feed.Close(1);
+        feed.Close(2);
+        feed.Machine.RecoveryDiscarded(1, Harness.Pre, call.RequestId, true);
+        feed.Machine.RecoveryDiscarded(2, Harness.Pre, call.RequestId, true);
+
+        // session 1 saw the marker: its discard does not take it out, and session 2's leaves session 1 awaited
+        Assert.Equal(EventRecoveryStatus.State.Pending, feed.RecoveryStatuses.Get(call.RequestId)!.StateValue);
+        Assert.Equal(0, feed.Counters.EventAbandoned());
+
+        feed.Machine.Close();
+        EventRecoveryStatus status = feed.RecoveryStatuses.Get(call.RequestId)!;
+        Assert.Equal(EventRecoveryStatus.State.Failed, status.StateValue);
+        Assert.Equal(EventRecoveryStatuses.FeedClosed, status.Reason);
+        Assert.Equal(0, feed.Counters.EventAbandoned());
     }
 
     [Fact]
@@ -738,8 +790,12 @@ public class ClosingRulesTests
     /// what a completed recovery sent holds from where that recovery began, though its checkpoint has passed it.
     /// Java does not do this.
     /// </summary>
-    [Fact]
-    public void AReplayedMessageLeftAtTheCloseGoesBackToWhereTheCompletedRecoveryBegan()
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void AReplayedMessageLeftAtTheCloseGoesBackToWhereTheCompletedRecoveryBegan(
+        bool zeroTimestamp, bool obsoleteQueue)
     {
         long recoveredFrom = 0;
         DateTimeOffset? handled = Run(false, out long handledRequest);
@@ -759,16 +815,17 @@ public class ClosingRulesTests
             var feed = LowPriorityHoldingACompletedRecovery(out long from, out requestId);
             recoveredFrom = from;
             Stamp taken = feed.FeedClock.Stamp();
-            long generated = from;
+            long generated = zeroTimestamp ? 0 : from;
+            long queueEpoch = obsoleteQueue ? 0 : RecoveryMachine.NewestQueue;
             feed.Machine.Closing();
             if (leave)
             {
-                feed.Machine.SampleAtClose(2, Harness.Pre, generated, taken, RecoveryMachine.NewestQueue, requestId);
+                feed.Machine.SampleAtClose(2, Harness.Pre, generated, taken, queueEpoch, requestId);
                 feed.Machine.PublishResumePoints();
             }
             else
             {
-                feed.Machine.Processed(2, Harness.Pre, generated, taken, requestId);
+                feed.Machine.Processed(2, Harness.Pre, generated, generated, taken, queueEpoch, requestId);
                 feed.Machine.PublishResumePoints();
             }
 
@@ -1004,18 +1061,24 @@ public class ClosingRulesTests
         EventRecoveryStatus status = feed.RecoveryStatuses.Get(call.RequestId)!;
         Assert.Equal(EventRecoveryStatus.State.Failed, status.StateValue);
         Assert.Equal("its snapshot was discarded while the producer was disabled", status.Reason);
+        Assert.NotNull(status.EndedAt);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(feed.Now()), status.EndedAt.Value);
         Assert.Equal(1, feed.Counters.EventAbandoned());
 
         feed.Machine.Close();
         Assert.Single(feed.Replied);
         Assert.Equal(new[] { call.RequestId }, feed.Cancelled);
-        Assert.Equal(EventRecoveryStatus.State.Failed, status.StateValue);
+        EventRecoveryStatus? afterClose = feed.RecoveryStatuses.Get(call.RequestId);
+        Assert.NotNull(afterClose);
+        Assert.Equal(status, afterClose);
 
         // a late API answer changes nothing
         feed.Accept(call);
         Assert.Single(feed.Replied);
         Assert.Equal(new[] { call.RequestId }, feed.Cancelled);
-        Assert.Equal(EventRecoveryStatus.State.Failed, status.StateValue);
+        EventRecoveryStatus? afterAnswer = feed.RecoveryStatuses.Get(call.RequestId);
+        Assert.NotNull(afterAnswer);
+        Assert.Equal(status, afterAnswer);
         Assert.Equal(call.RequestId, Assert.IsType<EventRecoveryReply.Accepted>(Harness.Done(reply)).RequestId);
     }
 
@@ -1045,5 +1108,78 @@ public class ClosingRulesTests
         feed.Machine.SampleAtClose(2, Harness.Pre, taken.Wall, taken, RecoveryMachine.NewestQueue, 0);
         Assert.Null(feed.Machine.LateFrom(1, Harness.Pre));
         Assert.Equal(before, feed.TimestampForRecovery(Harness.Pre));
+    }
+
+    /// <summary>
+    /// A sample read at the close with a fresh clock offset is judged by the producer's age as a handled one is: a
+    /// producer ahead of the SDK makes a delivery late that looks on time by the SDK's clock, and one behind makes a
+    /// delivery on time that looks late. The late start and the resume point match the handled path.
+    /// </summary>
+    [Theory]
+    [InlineData(-15_000L, 10_000L)]
+    [InlineData(15_000L, 30_000L)]
+    public void ASampleLeftAtTheCloseWithAFreshClockOffsetIsJudgedByTheCorrectedAge(long offset, long rawAge)
+    {
+        long limit = (long)Harness.Settings().MaxInactivity.TotalMilliseconds;
+        long corrected = rawAge - offset;
+        // the raw and corrected ages lie on opposite sides of the maximum inactivity
+        Assert.NotEqual(rawAge > limit, corrected > limit);
+        bool late = corrected > limit;
+
+        DateTimeOffset? handledPoint = Run(false, out long? handledLate);
+        DateTimeOffset? leftPoint = Run(true, out long? leftLate);
+
+        Assert.Equal(late, handledLate != null);
+        Assert.Equal(handledLate, leftLate);
+        Assert.NotNull(handledPoint);
+        Assert.NotNull(leftPoint);
+        Assert.Equal(handledPoint, leftPoint);
+
+        DateTimeOffset? Run(bool leave, out long? lateFrom)
+        {
+            var feed = Harness.UpWith(MessageInterest.AllMessages);
+            feed.Machine.PublishResumePoints();
+            feed.Clock.Advance(TimeSpan.FromSeconds(30));
+            long now = feed.Now();
+            // the producer's clock behind the SDK's by the offset, or ahead of it, as its alive says
+            feed.Machine.Alive(Harness.Pre, now - offset, Stamp.Of(now), true);
+            Stamp taken = feed.FeedClock.Stamp();
+            long generated = taken.Wall - rawAge;
+            feed.Machine.Closing();
+            if (leave)
+            {
+                feed.Machine.SampleAtClose(1, Harness.Pre, generated, taken, RecoveryMachine.NewestQueue, 0);
+            }
+            else
+            {
+                feed.Machine.Processed(1, Harness.Pre, generated, taken, 0);
+            }
+
+            lateFrom = feed.Machine.LateFrom(1, Harness.Pre);
+            return feed.TimestampForRecovery(Harness.Pre);
+        }
+    }
+
+    [Fact]
+    public void ClosingKeepsNoLateStartForAQuietLaneOfADisabledProducer()
+    {
+        Assert.Null(QuietLaneAtClose(disabled: true).Machine.LateFrom(1, Harness.Pre));
+        // the lane was quiet: without the disable the close keeps its late start
+        Assert.NotNull(QuietLaneAtClose(disabled: false).Machine.LateFrom(1, Harness.Pre));
+
+        static Harness QuietLaneAtClose(bool disabled)
+        {
+            var feed = Harness.UpWith(MessageInterest.AllMessages);
+            feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+            feed.Advance(TimeSpan.FromSeconds(25));
+            feed.Alive(Harness.Pre);
+            if (disabled)
+            {
+                feed.Producers.SetProducerState(Harness.Pre, false);
+            }
+
+            feed.Machine.Closing();
+            return feed;
+        }
     }
 }

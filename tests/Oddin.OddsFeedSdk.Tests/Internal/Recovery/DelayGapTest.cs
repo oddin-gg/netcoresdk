@@ -3042,7 +3042,14 @@ public class DelayGapTest
                     closing.Machine.Closing();
                     break;
                 case CloseFact.SampleAtClose:
-                    closing.Machine.SampleAtClose(1, Harness.Pre, taken - 30_000, stamp, 0, 0);
+                    closing.Machine.SampleAtClose(
+                        1, Harness.Pre, taken - 30_000, stamp, RecoveryMachine.NewestQueue, 0);
+                    // the late sample is of the current queue and sets the late start before the session leaves
+                    if (closing.Machine.LateFrom(1, Harness.Pre) != checkpoint)
+                    {
+                        return "the late sample set no late start at the checkpoint before it";
+                    }
+
                     break;
                 case CloseFact.Alive:
                     closing.Alive(Harness.Pre);

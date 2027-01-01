@@ -1644,16 +1644,19 @@ public partial class SafetyNetTest
     public void AReplacedResetLeftUnhandledAtTheCloseLeavesThePointNoLaterThanHandlingIt()
     {
         Harness handled = ResetUnderWay();
+        handled.Machine.PublishResumePoints();
         handled.Machine.Closing();
         handled.ResetDone();
         Harness left = ResetUnderWay();
+        left.Machine.PublishResumePoints();
         left.Machine.Closing();
         left.Machine.UnhandledAtClose(new Dictionary<long, long>());
 
         foreach (long producer in new[] { Harness.Pre, Harness.Live })
         {
-            var leftPoint = left.TimestampForRecovery(producer);
             var handledPoint = handled.TimestampForRecovery(producer);
+            // read as the actor leaves it: nothing publishes after the fallback
+            var leftPoint = left.Producers.GetProducer(producer)!.GetTimestampForRecovery();
             Assert.NotNull(leftPoint);
             Assert.NotNull(handledPoint);
             Assert.True(leftPoint.Value <= handledPoint.Value);
