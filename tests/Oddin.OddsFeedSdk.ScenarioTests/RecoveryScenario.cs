@@ -83,7 +83,8 @@ internal sealed class RecoveryScenario : IAsyncDisposable
         FakeRestServer restServer,
         RunningClock runningClock,
         bool recovery,
-        IReadOnlyList<MessageInterest> interests)
+        IReadOnlyList<MessageInterest> interests,
+        int? sampleCapacity = null)
     {
         _broker = broker;
         _restServer = restServer;
@@ -174,7 +175,8 @@ internal sealed class RecoveryScenario : IAsyncDisposable
             recovery,
             firstBackoff: FirstBackoff,
             maxBackoff: MaxBackoff,
-            resourceBackoff: ResourceBackoff);
+            resourceBackoff: ResourceBackoff,
+            sampleCapacity: sampleCapacity);
         if (_open.Actor is { } actor)
         {
             actor.BeforeHandle = fact =>

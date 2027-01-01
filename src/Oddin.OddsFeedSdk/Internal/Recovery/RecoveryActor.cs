@@ -321,6 +321,7 @@ internal sealed partial class RecoveryActor : IAliveFacts
     /// <remarks>
     /// <paramref name="logger"/> is called on the actor's thread and on whichever thread posts: it must
     /// neither block nor throw, so the client's own logger is never handed in as it is.
+    /// <paramref name="sampleCapacity"/> is the capacity of the samples' queue, the feed's when null.
     /// </remarks>
     internal RecoveryActor(
         ProducersType producers,
@@ -328,7 +329,8 @@ internal sealed partial class RecoveryActor : IAliveFacts
         IRecoveryRequests requests,
         IRecoveryEvents events,
         FeedClock clock,
-        ILogger logger)
+        ILogger logger,
+        int? sampleCapacity = null)
         : this(
             producers,
             settings,
@@ -338,7 +340,7 @@ internal sealed partial class RecoveryActor : IAliveFacts
             logger,
             new Random(),
             ControlCapacity,
-            SampleCapacity,
+            sampleCapacity ?? SampleCapacity,
             IssuedKept,
             RequestsPerTurn,
             SamplesPerTurn)

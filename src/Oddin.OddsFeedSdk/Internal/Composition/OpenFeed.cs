@@ -132,6 +132,7 @@ internal sealed class OpenFeed
     /// <param name="maxBackoff">The longest pause of a reconnect or a reopen; a test's.</param>
     /// <param name="resourceBackoff">The pause while the broker is out of resources; a test's.</param>
     /// <param name="refusalWindow">How long refusals must go on before they end the reconnecting; a test's.</param>
+    /// <param name="sampleCapacity">The capacity of the recovery actor's samples queue; a test's.</param>
     internal static OpenFeed Build(
         FeedCore core,
         SessionRules.PlanResult plan,
@@ -144,7 +145,8 @@ internal sealed class OpenFeed
         TimeSpan? firstBackoff = null,
         TimeSpan? maxBackoff = null,
         TimeSpan? resourceBackoff = null,
-        TimeSpan? refusalWindow = null)
+        TimeSpan? refusalWindow = null,
+        int? sampleCapacity = null)
     {
         ArgumentNullException.ThrowIfNull(core);
         ArgumentNullException.ThrowIfNull(plan);
@@ -185,7 +187,8 @@ internal sealed class OpenFeed
                 core.RecoveryRequests,
                 core.EventsDispatcher,
                 core.Clock,
-                core.LoggerFactory.CreateLogger(RecoveryCategory));
+                core.LoggerFactory.CreateLogger(RecoveryCategory),
+                sampleCapacity: sampleCapacity);
         }
 
         // the actor first, so a producer's state follows the connection before the client hears of it
@@ -272,6 +275,7 @@ internal sealed class OpenFeed
     internal async Task StartAsync(CancellationToken cancellationToken)
     {
         CancellationTokenSource open;
+        Exception? startFailure = null;
         lock (_lock)
         {
             if (_state is State.Opening or State.Open)
@@ -287,9 +291,23 @@ internal sealed class OpenFeed
             _state = State.Opening;
             open = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             _openCts = open;
-            _alives?.Start();
-            // before the transport tells it anything; a loss told before replaces no recovery point
-            _actor?.Start();
+            try
+            {
+                _alives?.Start();
+                // before the transport tells it anything; a loss told before replaces no recovery point
+                _actor?.Start();
+            }
+            catch (Exception exception)
+            {
+                startFailure = exception;
+            }
+        }
+
+        if (startFailure is not null)
+        {
+            // what started before the failure is closed, as for a failed open; the first exception is thrown
+            await CloseAfterFailedStartAsync().ConfigureAwait(false);
+            ExceptionDispatchInfo.Capture(startFailure).Throw();
         }
 
         try
@@ -406,13 +424,14 @@ internal sealed class OpenFeed
 
     /// <summary>
     /// The second half: waits for the alives, then each session's dispatcher and right after it that
-    /// session's closure to the recovery actor, then closes the actor, then the connection, all within
-    /// <paramref name="deadline"/>. A dispatcher called from a session's own callback is not waited for.
-    /// A session is closed to the actor only after its dispatcher has stopped, so the sample of a
-    /// delivery whose callback was still running when the close began reaches the actor ahead of the
-    /// closure, which reads it before the session's lanes go. When a dispatcher does not stop in time,
-    /// or is the caller's own, the session is closed all the same. The connection closes last, also
-    /// when a step before it failed. A step that fails is logged, and the next still runs.
+    /// session's closure to the recovery actor, then closes the actor, all within
+    /// <paramref name="deadline"/>. The connection closes last, also when a step before it failed,
+    /// within the transport's own close limit rather than <paramref name="deadline"/>. A dispatcher
+    /// called from a session's own callback is not waited for. A session is closed to the actor only
+    /// after its dispatcher has stopped, so the sample of a delivery whose callback was still running
+    /// when the close began reaches the actor ahead of the closure, which reads it before the
+    /// session's lanes go. When a dispatcher does not stop in time, or is the caller's own, the
+    /// session is closed all the same. A step that fails is logged, and the next still runs.
     /// </summary>
     /// <returns>Whether every thread ended in time.</returns>
     internal async Task<bool> AwaitStopAsync(Deadline deadline, Thread caller)
