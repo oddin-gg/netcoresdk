@@ -583,16 +583,7 @@ internal sealed class EventsDispatcher : IRecoveryEvents, IConnectionEvents
     /// Consumes an interrupt a callback left behind, before the next wait or lock: a wait of zero
     /// length on a handle that is always signaled throws the pending interrupt and clears it.
     /// </summary>
-    private void ConsumeInterrupt()
-    {
-        try
-        {
-            _interruptProbe.WaitOne();
-        }
-        catch (ThreadInterruptedException)
-        {
-        }
-    }
+    private void ConsumeInterrupt() => Interrupts.Consume(_interruptProbe);
 
     // ------------------------------------------------------------------ what the queues hold
 

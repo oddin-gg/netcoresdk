@@ -620,7 +620,7 @@ public class BrokerPortTest : ScenarioTest
                 Encoding.UTF8.GetBytes(BrokerClient.EventMessage("od:match:501")),
                 TestContext.Current.CancellationToken);
             ReceivedDelivery withTimestamp = await listener.NextAsync("the delivery with a timestamp");
-            Assert.Equal(1_700_000_000L, withTimestamp.SentAt);
+            Assert.Equal(1_700_000_000_000L, withTimestamp.SentAt);
             await channel.AckAsync(withTimestamp.DeliveryTag, TestContext.Current.CancellationToken)
                 .OrHang("the first ack");
 
@@ -644,9 +644,25 @@ public class BrokerPortTest : ScenarioTest
                 Encoding.UTF8.GetBytes(BrokerClient.EventMessage("od:match:503")),
                 TestContext.Current.CancellationToken);
             ReceivedDelivery outOfRange = await listener.NextAsync("the delivery with a timestamp out of range");
-            Assert.Equal(253_402_300_800L, outOfRange.SentAt);
+            Assert.Equal(253_402_300_800_000L, outOfRange.SentAt);
             await channel.AckAsync(outOfRange.DeliveryTag, TestContext.Current.CancellationToken)
                 .OrHang("the third ack");
+
+            await publishing.BasicPublishAsync(
+                "oddinfeed",
+                "od:match:504",
+                mandatory: false,
+                new BasicProperties
+                {
+                    Timestamp = new AmqpTimestamp(1_700_000_000L),
+                    Headers = new Dictionary<string, object?> { ["timestamp_in_ms"] = 1_700_000_123_456L },
+                },
+                Encoding.UTF8.GetBytes(BrokerClient.EventMessage("od:match:504")),
+                TestContext.Current.CancellationToken);
+            ReceivedDelivery withHeader = await listener.NextAsync("the delivery with the header");
+            Assert.Equal(1_700_000_123_456L, withHeader.SentAt);
+            await channel.AckAsync(withHeader.DeliveryTag, TestContext.Current.CancellationToken)
+                .OrHang("the fourth ack");
         }
 
         await channel.CloseAsync().OrHang("the channel close");

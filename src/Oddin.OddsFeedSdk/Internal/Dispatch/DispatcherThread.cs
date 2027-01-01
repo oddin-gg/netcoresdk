@@ -47,6 +47,9 @@ internal sealed class DispatcherThread
     /// <summary>The thread itself, for a test that interrupts it.</summary>
     internal Thread Thread => _thread;
 
+    /// <summary>Whether <see cref="Start"/> has been called.</summary>
+    internal bool Started => Volatile.Read(ref _started) != 0;
+
     /// <summary>Starts the thread once.</summary>
     internal void Start()
     {

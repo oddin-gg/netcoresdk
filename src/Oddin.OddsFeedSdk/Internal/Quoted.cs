@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace Oddin.OddsFeedSdk.Internal;
 
 /// <summary>Text of a message as an error text quotes it: a value may be as long as the message.</summary>
@@ -6,14 +8,41 @@ internal static class Quoted
     /// <summary>The longest single value.</summary>
     internal const int MaxValueLength = 100;
 
-    /// <summary>At most <paramref name="max"/> characters, the last one an ellipsis when it is cut.</summary>
+    /// <summary>
+    /// At most <paramref name="max"/> characters, the last one an ellipsis when it is cut. Control
+    /// characters and the line and paragraph separators become <c>?</c>, so a value from the wire
+    /// cannot write lines into a log; a value with nothing to replace is returned as it is.
+    /// </summary>
     internal static string Short(string text, int max = MaxValueLength)
     {
-        if (text.Length <= max)
-            return text;
-        var length = max - 1;
-        if (char.IsHighSurrogate(text[length - 1]))
+        bool cut = text.Length > max;
+        int length = cut ? max - 1 : text.Length;
+        if (cut && length > 0 && char.IsHighSurrogate(text[length - 1]))
             length--;
-        return string.Concat(text.AsSpan(0, length), "…");
+        bool changed = false;
+        for (int i = 0; i < length; i++)
+        {
+            if (NeedsReplacing(text[i]))
+            {
+                changed = true;
+                break;
+            }
+        }
+
+        if (!cut && !changed)
+            return text;
+        var shown = new StringBuilder(length + (cut ? 1 : 0));
+        for (int i = 0; i < length; i++)
+        {
+            char c = text[i];
+            shown.Append(NeedsReplacing(c) ? '?' : c);
+        }
+
+        if (cut)
+            shown.Append('…');
+        return shown.ToString();
     }
+
+    private static bool NeedsReplacing(char c)
+        => char.IsControl(c) || c == '\u2028' || c == '\u2029';
 }

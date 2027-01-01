@@ -201,7 +201,7 @@ internal class ClockOffsets
     /// <param name="producerId">The message's producer.</param>
     /// <param name="generatedAt">The message's timestamp, epoch millis by the producer's clock.</param>
     /// <param name="received">When the SDK received it, both readings of its clock.</param>
-    internal long Mark(long producerId, long generatedAt, Stamp received)
+    internal virtual long Mark(long producerId, long generatedAt, Stamp received)
         => Math.Min(Clamp(producerId, generatedAt, ProducerNow(producerId, received), received), received.Wall);
 
     /// <summary>
@@ -244,7 +244,7 @@ internal class ClockOffsets
     /// <param name="producerId">The alive's producer.</param>
     /// <param name="generatedAt">The alive's timestamp, epoch millis by the producer's clock.</param>
     /// <param name="received">When the SDK received the copy, both readings of its clock.</param>
-    internal long MarkAliveCopy(long producerId, long generatedAt, Stamp received)
+    internal virtual long MarkAliveCopy(long producerId, long generatedAt, Stamp received)
     {
         long now = ProducerNow(producerId, received);
         bool found = false;

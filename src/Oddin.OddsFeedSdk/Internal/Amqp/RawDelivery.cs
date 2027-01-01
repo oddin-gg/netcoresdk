@@ -51,7 +51,7 @@ internal sealed class RawDelivery
     /// <summary>Both readings of the feed clock at receipt.</summary>
     internal Stamp ReceivedAt { get; }
 
-    /// <summary>The message's AMQP timestamp as raw seconds, when it has one.</summary>
+    /// <summary>When the message was sent, in epoch milliseconds, when it has one.</summary>
     internal long? SentAt { get; }
 
     /// <summary>What the alive consumer read at receipt; 0 when nothing was read.</summary>

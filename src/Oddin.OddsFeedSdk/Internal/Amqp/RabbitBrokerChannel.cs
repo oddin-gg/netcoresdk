@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using Oddin.OddsFeedSdk.Internal.Logging;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
@@ -364,6 +366,46 @@ internal sealed class RabbitBrokerChannel : IBrokerChannel
         }
     }
 
+    /// <summary>
+    /// When the message was sent, in epoch milliseconds: the broker's <c>timestamp_in_ms</c> header
+    /// when it carries one, else the AMQP timestamp property in seconds times 1000, else null. A
+    /// header that is null or no number, and a property whose product does not fit a long, are
+    /// treated as absent.
+    /// </summary>
+    internal static long? SentAt(IReadOnlyBasicProperties properties)
+    {
+        ArgumentNullException.ThrowIfNull(properties);
+        if (properties.Headers is { } headers
+            && headers.TryGetValue("timestamp_in_ms", out object? value)
+            && value is not null)
+        {
+            string text = value switch
+            {
+                string s => s,
+                byte[] bytes => Encoding.UTF8.GetString(bytes),
+                _ => Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty,
+            };
+            if (long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out long millis))
+            {
+                return millis;
+            }
+        }
+
+        if (!properties.IsTimestampPresent())
+        {
+            return null;
+        }
+
+        try
+        {
+            return checked(properties.Timestamp.UnixTime * 1000);
+        }
+        catch (OverflowException)
+        {
+            return null;
+        }
+    }
+
     private sealed class ChannelConsumer : IAsyncBasicConsumer
     {
         private readonly RabbitBrokerChannel _owner;
@@ -394,7 +436,7 @@ internal sealed class RabbitBrokerChannel : IBrokerChannel
             ReadOnlyMemory<byte> body,
             CancellationToken cancellationToken = default)
         {
-            long? sentAt = properties.IsTimestampPresent() ? properties.Timestamp.UnixTime : null;
+            long? sentAt = SentAt(properties);
             _owner.OnDelivered(deliveryTag, routingKey, properties.ContentEncoding, sentAt, body);
             return Task.CompletedTask;
         }
