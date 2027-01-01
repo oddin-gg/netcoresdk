@@ -40,9 +40,15 @@ internal sealed class Relay : IAsyncDisposable
     public void Cut()
     {
         Socket[] sockets;
+        Connection[] open;
         lock (_lock)
+        {
             sockets = [.. _sockets];
+            open = [.. _open];
+        }
+
         ResetAll(sockets);
+        ClientsEnded(open);
     }
 
     private static void ResetAll(Socket[] sockets)
@@ -83,18 +89,26 @@ internal sealed class Relay : IAsyncDisposable
     /// </summary>
     public void CutClientsOnly()
     {
-        Socket[] clients;
+        Connection[] open;
         lock (_lock)
         {
-            clients = [.. _open.Select(connection => connection.Client)];
-            foreach (Connection connection in _open)
+            open = [.. _open];
+            foreach (Connection connection in open)
             {
                 connection.KeepBroker = true;
                 connection.Freeze();
             }
         }
 
-        ResetAll(clients);
+        ResetAll([.. open.Select(connection => connection.Client)]);
+        ClientsEnded(open);
+    }
+
+    /// <summary>A copy loop that holds bytes back does not read, so it would not see the end the relay made itself.</summary>
+    private void ClientsEnded(Connection[] cut)
+    {
+        foreach (Connection connection in cut)
+            ClientEnded(connection);
     }
 
     /// <summary>
@@ -151,7 +165,8 @@ internal sealed class Relay : IAsyncDisposable
 
     /// <summary>
     /// Completes once every client has ended its connection; a new one makes it wait again. The broker's side
-    /// does not count: a broker that misses the end of a connection it is closing keeps it for 30 s.
+    /// does not count: a broker that misses the end of a connection it is closing keeps it for 30 s. A client
+    /// that ends by itself while its bytes are held back is seen once they are forwarded.
     /// </summary>
     public Task WhenNoClientsAsync()
     {
