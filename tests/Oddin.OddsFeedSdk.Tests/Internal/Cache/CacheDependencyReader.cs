@@ -7,7 +7,8 @@ namespace Oddin.OddsFeedSdk.Tests.Internal.Cache;
 /// Reads the metadata and IL of the given types, their nested and compiler-made types included, and
 /// reports every reference to a type of a forbidden namespace: in a base type, an interface, a
 /// generic argument or constraint, a field, a property, an event, a method's signature, a local, a
-/// catch clause or an IL token.
+/// catch clause or an IL token. It also lists every member the IL refers to, with the type whose
+/// code refers to it, for a test that asks which members are used.
 /// </summary>
 internal sealed class CacheDependencyReader
 {
@@ -24,6 +25,7 @@ internal sealed class CacheDependencyReader
 
     private readonly List<string> _violations = new();
     private readonly HashSet<string> _checked = new(StringComparer.Ordinal);
+    private readonly HashSet<CacheDependencyMember> _members = new();
 
     private CacheDependencyReader()
     {
@@ -37,7 +39,7 @@ internal sealed class CacheDependencyReader
             reader.WalkType(root);
         }
 
-        return new CacheDependencyReadResult(reader._violations, reader._checked);
+        return new CacheDependencyReadResult(reader._violations, reader._checked, reader._members);
     }
 
     private void WalkType(Type type)
@@ -125,7 +127,8 @@ internal sealed class CacheDependencyReader
 
     private void WalkMethod(Type owner, MethodBase method)
     {
-        var origin = $"{owner.FullName ?? owner.Name}.{method.Name}";
+        var ownerName = owner.FullName ?? owner.Name;
+        var origin = $"{ownerName}.{method.Name}";
         if (method.IsGenericMethod)
         {
             foreach (var argument in method.GetGenericArguments())
@@ -171,7 +174,7 @@ internal sealed class CacheDependencyReader
 
         var typeArguments = owner.IsGenericType ? owner.GetGenericArguments() : null;
         var methodArguments = method.IsGenericMethod ? method.GetGenericArguments() : null;
-        DecodeIl(il, method.Module, typeArguments, methodArguments, origin);
+        DecodeIl(il, method.Module, typeArguments, methodArguments, origin, ownerName);
     }
 
     private void CheckConstraints(Type genericParameter, string origin)
@@ -188,7 +191,7 @@ internal sealed class CacheDependencyReader
     }
 
     private void DecodeIl(
-        byte[] il, Module module, Type[]? typeArguments, Type[]? methodArguments, string origin)
+        byte[] il, Module module, Type[]? typeArguments, Type[]? methodArguments, string origin, string ownerName)
     {
         var position = 0;
         while (position < il.Length)
@@ -234,7 +237,7 @@ internal sealed class CacheDependencyReader
                 case OperandType.InlineTok:
                     var token = BitConverter.ToInt32(il, position);
                     position += 4;
-                    ResolveAndCheck(module, token, typeArguments, methodArguments, origin);
+                    ResolveAndCheck(module, token, typeArguments, methodArguments, origin, ownerName);
                     break;
                 case OperandType.InlineSig:
                 case OperandType.InlineString:
@@ -249,7 +252,7 @@ internal sealed class CacheDependencyReader
     }
 
     private void ResolveAndCheck(
-        Module module, int token, Type[]? typeArguments, Type[]? methodArguments, string origin)
+        Module module, int token, Type[]? typeArguments, Type[]? methodArguments, string origin, string ownerName)
     {
         MemberInfo? member;
         try
@@ -277,9 +280,11 @@ internal sealed class CacheDependencyReader
                 break;
             case MethodBase method:
                 CheckMethod(method, origin);
+                RecordMethod(method, ownerName);
                 break;
             case FieldInfo field:
                 CheckField(field, origin);
+                RecordField(field, ownerName);
                 break;
             default:
                 _violations.Add($"{origin} references unknown member {member}");
@@ -315,6 +320,61 @@ internal sealed class CacheDependencyReader
         {
             CheckType(parameter.ParameterType, origin, "uses forbidden type");
         }
+    }
+
+    private void RecordMethod(MethodBase method, string ownerName)
+    {
+        var declaring = method.DeclaringType;
+        if (declaring == null)
+        {
+            return;
+        }
+
+        var parameters = string.Join(
+            ",",
+            method.GetParameters().Select(parameter => TypeName(parameter.ParameterType)));
+        _members.Add(new CacheDependencyMember(ownerName, TypeName(declaring), method.Name, parameters));
+    }
+
+    private void RecordField(FieldInfo field, string ownerName)
+    {
+        var declaring = field.DeclaringType;
+        if (declaring == null)
+        {
+            return;
+        }
+
+        _members.Add(new CacheDependencyMember(ownerName, TypeName(declaring), field.Name, string.Empty));
+    }
+
+    private static string TypeName(Type type)
+    {
+        if (type.IsGenericParameter)
+        {
+            return type.Name;
+        }
+
+        if (type.IsArray)
+        {
+            return TypeName(type.GetElementType()!) + "[]";
+        }
+
+        if (type.IsByRef)
+        {
+            return TypeName(type.GetElementType()!) + "&";
+        }
+
+        if (type.IsPointer)
+        {
+            return TypeName(type.GetElementType()!) + "*";
+        }
+
+        if (type.IsGenericType)
+        {
+            type = type.GetGenericTypeDefinition();
+        }
+
+        return type.FullName ?? type.Name;
     }
 
     private void CheckField(FieldInfo field, string origin)
@@ -444,4 +504,15 @@ internal sealed class CacheDependencyReader
 
 internal sealed record CacheDependencyReadResult(
     IReadOnlyList<string> Violations,
-    IReadOnlySet<string> Checked);
+    IReadOnlySet<string> Checked,
+    IReadOnlySet<CacheDependencyMember> Members);
+
+/// <summary>
+/// One member the IL of <paramref name="Origin"/> refers to: its declaring type, its name (a property's
+/// getter is <c>get_Name</c>, a constructor <c>.ctor</c>) and its parameter types, comma-separated.
+/// </summary>
+internal sealed record CacheDependencyMember(
+    string Origin,
+    string DeclaringType,
+    string Name,
+    string Parameters);
