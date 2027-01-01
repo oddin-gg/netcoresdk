@@ -12,6 +12,7 @@ public sealed class BrokerSpace : IAsyncDisposable
     private readonly FakeBroker _broker;
     private readonly TimeProvider _clock;
     private readonly Relay _relay;
+    private readonly List<string> _tokens = [];
     private int _disposed;
 
     internal BrokerSpace(
@@ -67,6 +68,12 @@ public sealed class BrokerSpace : IAsyncDisposable
     /// <summary>Stops the relay forwarding in both directions without closing its connections.</summary>
     internal void PauseForwarding() => _relay.PauseForwarding();
 
+    /// <summary>Stops forwarding on the relay's connections open now; a new connection forwards at once.</summary>
+    internal void PauseOpenConnections() => _relay.PauseOpenConnections();
+
+    /// <summary>Stops forwarding once the next chunk from the broker has reached the client.</summary>
+    internal void PauseAfterNextBrokerChunk() => _relay.PauseAfterNextBrokerChunk();
+
     internal Task WhenClientBytesAreHeldAsync() => _relay.WhenClientBytesAreHeldAsync();
 
     /// <summary>Lets the relay forward again.</summary>
@@ -77,6 +84,108 @@ public sealed class BrokerSpace : IAsyncDisposable
 
     /// <summary>Completes once the relay has accepted a client.</summary>
     internal Task WaitForRelayConnectionAsync() => _relay.WaitForConnectionAsync();
+
+    /// <summary>Completes once the relay has accepted this many clients.</summary>
+    internal Task WaitForRelayConnectionsAsync(int count) => _relay.WaitForConnectionsAsync(count);
+
+    /// <summary>Lets this space's broker login accept another token for its virtual host.</summary>
+    internal void RegisterToken(string token)
+    {
+        lock (_tokens)
+            _tokens.Add(token);
+        _broker.RegisterToken(token, VirtualHost);
+    }
+
+    /// <summary>Refuses the login of this token, as a token the broker does not accept.</summary>
+    internal void RefuseLogin(string token) => _broker.RefuseLogin(token);
+
+    /// <summary>Refuses the virtual host to this token; the broker's reason then quotes the user.</summary>
+    internal void RefuseVirtualHost(string token) => _broker.RefuseVirtualHost(token);
+
+    /// <summary>Refuses this token's declares and binds; the broker closes the channel with a reason quoting the user.</summary>
+    internal void RefuseResources(string token) => _broker.RefuseResources(token);
+
+    internal void AllowLogins(string token) => _broker.AllowLogins(token);
+
+    internal void AllowResources(string token) => _broker.AllowResources(token);
+
+    /// <summary>The logins of this token the broker refused so far.</summary>
+    internal int RefusedLogins(string token) => _broker.RefusedLogins(token);
+
+    /// <summary>Removes the feed's exchange, as a broker misconfigured for a while would be.</summary>
+    internal Task RemoveExchangeAsync() =>
+        _broker.SendCheckedAsync(
+            HttpMethod.Delete,
+            $"api/exchanges/{Uri.EscapeDataString(VirtualHost)}/{Exchange}");
+
+    /// <summary>Declares the feed's exchange again, a durable topic exchange.</summary>
+    internal Task RestoreExchangeAsync() =>
+        _broker.SendCheckedAsync(
+            HttpMethod.Put,
+            $"api/exchanges/{Uri.EscapeDataString(VirtualHost)}/{Exchange}",
+            new { type = "topic", durable = true });
+
+    /// <summary>The queues the broker named for its clients: their exclusive queues.</summary>
+    internal async Task<IReadOnlyList<string>> ClientQueuesAsync()
+    {
+        var result = await _broker.ExecAsync(
+            ["rabbitmqctl", "list_queues", "--quiet", "--no-table-headers", "-p", VirtualHost, "name"]);
+        if (result.ExitCode != 0)
+            throw new InvalidOperationException(
+                $"rabbitmqctl list_queues failed with {result.ExitCode}: {result.Stdout} {result.Stderr}");
+        return [.. result.Stdout.Split('\n')
+            .Select(line => line.Trim())
+            .Where(line => line.StartsWith("amq.gen-", StringComparison.Ordinal))];
+    }
+
+    /// <summary>Deletes every queue the broker named for its clients, leaving the connections open.</summary>
+    internal async Task DeleteClientQueuesAsync()
+    {
+        foreach (string queue in await ClientQueuesAsync())
+            await DeleteQueueAsync(queue);
+    }
+
+    /// <summary>
+    /// The queue the SDK's own alive consumer reads: the client queue bound to the alive key only.
+    /// </summary>
+    internal async Task<string> AliveQueueAsync()
+    {
+        var result = await _broker.ExecAsync(
+            [
+                "rabbitmqctl", "list_bindings", "--quiet", "--no-table-headers", "-p", VirtualHost,
+                "source_name", "destination_name", "routing_key",
+            ]);
+        if (result.ExitCode != 0)
+            throw new InvalidOperationException(
+                $"rabbitmqctl list_bindings failed with {result.ExitCode}: {result.Stdout} {result.Stderr}");
+        var bindings = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (string line in result.Stdout.Split('\n'))
+        {
+            string[] fields = line.Trim().Split('\t');
+            if (fields.Length != 3 || fields[0] != Exchange
+                || !fields[1].StartsWith("amq.gen-", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (!bindings.TryGetValue(fields[1], out List<string>? keys))
+            {
+                keys = [];
+                bindings[fields[1]] = keys;
+            }
+
+            keys.Add(fields[2]);
+        }
+
+        var alive = bindings
+            .Where(pair => pair.Value.Count == 1 && pair.Value[0] == "-.-.-.alive.#")
+            .Select(pair => pair.Key)
+            .ToList();
+        if (alive.Count != 1)
+            throw new InvalidOperationException(
+                $"expected one queue bound to the alive key only, found {alive.Count}: {string.Join(", ", bindings.Keys)}");
+        return alive[0];
+    }
 
     /// <summary>Deletes a queue from the broker itself, as another connection could not for an exclusive one.</summary>
     public async Task DeleteQueueAsync(string queue)
@@ -304,6 +413,11 @@ public sealed class BrokerSpace : IAsyncDisposable
             errors.Add(error);
         }
         _broker.ForgetToken(Token);
+        lock (_tokens)
+        {
+            foreach (string token in _tokens)
+                _broker.ForgetToken(token);
+        }
         if (errors.Count > 0)
             throw new AggregateException("disposing the broker space failed", errors);
     }

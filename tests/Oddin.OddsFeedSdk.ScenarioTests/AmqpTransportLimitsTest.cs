@@ -92,7 +92,49 @@ public class AmqpTransportLimitsTest : ScenarioTest
         Assert.True(report.AllEnded, report.NotEnded);
     }
 
-    private BrokerTransport Transport(Events events, int prefetch = 10)
+    /// <summary>
+    /// The virtual host takes exactly the queues of the alive channel and the sessions. The broker answers the
+    /// close of a channel before it has deleted the channel's queue, so a declare right after a reset can be
+    /// refused once (406); the channel is tried again and every session comes back.
+    /// </summary>
+    [Fact]
+    public async Task ResetsWithMaxQueuesAtSessionsPlusOneComeBack()
+    {
+        const int Sessions = 2;
+        const int Rounds = 10;
+        var events = new Events();
+        BrokerTransport transport = Transport(
+            events,
+            firstBackoff: TimeSpan.FromMilliseconds(100),
+            maxBackoff: TimeSpan.FromSeconds(1));
+        var one = transport.AddSession(["hi.-.live.odds_change.-.od:match.1.#"], events.For("a"));
+        var two = transport.AddSession(["hi.-.live.odds_change.-.od:match.2.#"], events.For("b"));
+        await Broker.SetLimitAsync("max-queues", Sessions + 1).OrHang("the queue limit");
+        await transport.OpenAsync(Broker.VirtualHost, TestContext.Current.CancellationToken).OrHang("the open");
+
+        for (int round = 0; round < Rounds; round++)
+        {
+            long epochOne = one.Epoch();
+            long epochTwo = two.Epoch();
+            one.Reset();
+            two.Reset();
+            await WaitUntilAsync(
+                () => one.IsOpen() && one.Epoch() > epochOne && two.IsOpen() && two.Epoch() > epochTwo,
+                $"both sessions back, round {round}");
+            Assert.Equal(0, one.Queue.Size);
+            Assert.Equal(0, two.Queue.Size);
+        }
+
+        Assert.DoesNotContain(events.All, e => e.Contains("lost", StringComparison.Ordinal));
+        TransportCloseReport report = await transport.CloseAsync().OrHang("the close");
+        Assert.True(report.AllEnded, report.NotEnded);
+    }
+
+    private BrokerTransport Transport(
+        Events events,
+        int prefetch = 10,
+        TimeSpan? firstBackoff = null,
+        TimeSpan? maxBackoff = null)
     {
         var settings = new AmqpSettings(
             Broker.Host,
@@ -112,20 +154,11 @@ public class AmqpTransportLimitsTest : ScenarioTest
             BrokerSpace.Exchange,
             FeedClock.Of(Clock),
             events,
-            NullLogger.Instance);
-    }
-
-    private static async Task WaitUntilAsync(Func<bool> condition, string what)
-    {
-#pragma warning disable RS0030 // The broker lives in real time; the condition is the broker's answer.
-        long started = TimeProvider.System.GetTimestamp();
-        while (!condition())
-        {
-            if (TimeProvider.System.GetElapsedTime(started) > TimeSpan.FromSeconds(30))
-                throw new TimeoutException($"waited 30 s for {what}");
-            await Task.Delay(TimeSpan.FromMilliseconds(10), TimeProvider.System);
-        }
-#pragma warning restore RS0030
+            NullLogger.Instance,
+            aliveAtReceipt: null,
+            random: null,
+            firstBackoff: firstBackoff,
+            maxBackoff: maxBackoff);
     }
 
     private sealed class Events : IConnectionEvents
