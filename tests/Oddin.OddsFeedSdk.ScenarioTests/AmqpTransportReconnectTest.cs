@@ -112,17 +112,17 @@ public class AmqpTransportReconnectTest : ScenarioTest
     }
 
     /// <summary>
-    /// The virtual host takes one connection, and the old one has gone silent while the broker still counts
+    /// The virtual host takes one connection, and the old one is lost while the broker still counts
     /// it: the reconnect is refused by the limit, tried again with the long pause and never ends, and the
     /// feed comes back once the broker lets the old connection go.
     /// </summary>
     [Fact]
-    public async Task AConnectionLimitHeldByASilentOldConnectionIsRetriedUntilTheBrokerLetsGo()
+    public async Task AConnectionLimitHeldByALostOldConnectionIsRetriedUntilTheBrokerLetsGo()
     {
         var events = new RecordedConnectionEvents();
         BrokerTransport transport = Transport(
             events,
-            settings: ScenarioTransports.Settings(Broker, Broker.Token, heartbeat: TimeSpan.FromSeconds(1)),
+            settings: ScenarioTransports.Settings(Broker, Broker.Token, heartbeat: TimeSpan.FromSeconds(2)),
             random: () => 0.5,
             firstBackoff: TimeSpan.FromMilliseconds(100),
             maxBackoff: TimeSpan.FromSeconds(1),
@@ -133,8 +133,8 @@ public class AmqpTransportReconnectTest : ScenarioTest
         {
             await transport.OpenAsync(Broker.VirtualHost, TestContext.Current.CancellationToken).OrHang("the open");
             long before = session.Epoch();
-            // the old connection goes silent; the relay keeps the broker's side open, so the broker still counts it
-            Broker.PauseOpenConnections();
+            // the feed loses the connection at once; the broker counts the old one until its heartbeat ends it
+            Broker.CutClientsOnly();
             await events.WhenAsync(e => e.StartsWith("down:", StringComparison.Ordinal)).OrHang("the down event");
             await WaitUntilAsync(
                 () => events.Reasons.Any(reason => reason.Contains("limit", StringComparison.Ordinal)),

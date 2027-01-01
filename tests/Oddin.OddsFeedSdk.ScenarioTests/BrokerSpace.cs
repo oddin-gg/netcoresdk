@@ -68,8 +68,8 @@ public sealed class BrokerSpace : IAsyncDisposable
     /// <summary>Stops the relay forwarding in both directions without closing its connections.</summary>
     internal void PauseForwarding() => _relay.PauseForwarding();
 
-    /// <summary>Stops forwarding on the relay's connections open now; a new connection forwards at once.</summary>
-    internal void PauseOpenConnections() => _relay.PauseOpenConnections();
+    /// <summary>Resets the client's side only; the broker counts the connection until its heartbeat ends it.</summary>
+    internal void CutClientsOnly() => _relay.CutClientsOnly();
 
     /// <summary>Stops forwarding once the next chunk from the broker has reached the client.</summary>
     internal void PauseAfterNextBrokerChunk() => _relay.PauseAfterNextBrokerChunk();
