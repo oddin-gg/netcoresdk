@@ -15,9 +15,9 @@ public class ClosingRulesTests
     private static readonly TimeSpan Interval = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan Behind = TimeSpan.FromMinutes(10);
 
-    private static Harness StartedWithInterval(long? seed = null)
+    private static Harness StartedWithInterval(long? seed = null, bool split = false)
     {
-        var feed = new Harness(Harness.WithInitialSnapshotInterval(Interval));
+        var feed = new Harness(Harness.WithInitialSnapshotInterval(Interval), split);
         if (seed != null)
         {
             feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, seed.Value);
@@ -260,6 +260,7 @@ public class ClosingRulesTests
     [Theory]
     [InlineData(false, false, 10)]
     [InlineData(false, false, 600)]
+    [InlineData(false, false, -10)]
     [InlineData(true, false, 10)]
     [InlineData(true, false, 600)]
     [InlineData(false, true, 10)]
@@ -318,6 +319,59 @@ public class ClosingRulesTests
             if (leave)
             {
                 feed.Machine.UnhandledAtClose(backTo);
+            }
+
+            return feed.TimestampForRecovery(Harness.Pre);
+        }
+    }
+
+    /// <summary>
+    /// With the first alive handled and no request out, a later alive left shows the producer's clock twelve seconds
+    /// further behind: the sessions' starts go back from the first alive's receipt, or from a disable before it, also
+    /// when the SDK's wall clock has stepped meanwhile.
+    /// </summary>
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 0)]
+    [InlineData(false, 2)]
+    [InlineData(false, -2)]
+    [InlineData(true, 2)]
+    public void ALaterAliveLeftPlacesTheProducersClockAtTheFirstAliveAsAHandledOne(bool disabledBefore, int stepMinutes)
+    {
+        DateTimeOffset? handled = Run(false);
+        DateTimeOffset? left = Run(true);
+
+        Assert.NotNull(handled);
+        Assert.Equal(handled, left);
+
+        DateTimeOffset? Run(bool leave)
+        {
+            var feed = StartedWithInterval(split: true);
+            if (disabledBefore)
+            {
+                feed.Producers.SetProducerState(Harness.Pre, false);
+                feed.Clock.Advance(TimeSpan.FromSeconds(1));
+                feed.Producers.SetProducerState(Harness.Pre, true);
+            }
+
+            feed.Machine.ConnectionDown();
+            feed.Clock.Advance(TimeSpan.FromSeconds(3));
+            feed.Machine.Alive(Harness.Pre, feed.Now(), feed.FeedClock.Stamp(), false);
+            feed.Machine.PublishResumePoints();
+            feed.Machine.Closing();
+            feed.StepWall(TimeSpan.FromMinutes(stepMinutes));
+            feed.Clock.Advance(TimeSpan.FromSeconds(5));
+            Stamp received = feed.FeedClock.Stamp();
+            long generated = received.Wall - (long)TimeSpan.FromMinutes(stepMinutes).TotalMilliseconds - 12_000;
+            if (leave)
+            {
+                var backTo = new Dictionary<long, long>();
+                feed.Machine.AliveAtClose(Harness.Pre, generated, received, received, false, backTo);
+                feed.Machine.UnhandledAtClose(backTo);
+            }
+            else
+            {
+                feed.Machine.Alive(Harness.Pre, generated, received, false);
             }
 
             return feed.TimestampForRecovery(Harness.Pre);
