@@ -110,15 +110,6 @@ internal sealed partial class BrokerTransport
             OpenOutcome? openFailure = null;
             foreach (ChannelEntry entry in AllEntries())
             {
-                if (IsClosed || token.IsCancellationRequested || state.Lost)
-                {
-                    openFailure = new OpenOutcome(
-                        IsClosed ? OpenKind.Closed
-                        : token.IsCancellationRequested ? OpenKind.Cancelled
-                        : OpenKind.ConnectionLost);
-                    break;
-                }
-
                 openFailure = await OpenChannelForConnectAsync(entry, state, token).ConfigureAwait(false);
                 if (openFailure is not null)
                     break;
@@ -183,14 +174,7 @@ internal sealed partial class BrokerTransport
     {
         while (true)
         {
-            if (IsClosed)
-                return new OpenOutcome(OpenKind.Closed);
-            if (token.IsCancellationRequested)
-                return new OpenOutcome(OpenKind.Cancelled);
-            if (state.Lost)
-                return new OpenOutcome(OpenKind.ConnectionLost);
-            if (IsClosedForGood(entry))
-                return null;
+            // closed for good: nothing to open, and it does not fail the try, not even on a lost connection
             long epoch = BeginOpen(entry);
             if (epoch == 0)
                 return null;
@@ -201,8 +185,6 @@ internal sealed partial class BrokerTransport
                 case OpenKind.Opened:
                     return null;
                 case OpenKind.EpochMoved:
-                    if (IsClosedForGood(entry))
-                        return null;
                     continue;
                 case OpenKind.Closed:
                 case OpenKind.Cancelled:

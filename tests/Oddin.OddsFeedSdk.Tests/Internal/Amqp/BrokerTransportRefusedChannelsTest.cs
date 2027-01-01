@@ -39,7 +39,7 @@ public class BrokerTransportRefusedChannelsTest : LossTests
         Assert.Equal(4, _broker.CompletedCount(FakeBroker.DeclareStep));
         await _time.WhenTimersAsync(3).OrHang("the third pause");
         _time.Advance(TimeSpan.FromMilliseconds(4000));
-        await Wait.UntilAsync(() => session.IsOpen(), "the reopened session");
+        await events.WhenAsync(e => e == "reopened:4").OrHang("the reopened");
 
         Assert.Empty(transport.ChannelRefusals().Streaks);
         Assert.Equal(2, transport.ChannelRefusals().Total);

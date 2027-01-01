@@ -511,7 +511,7 @@ public class BrokerTransportReconnectTest : LossTests
         await eventsA.WhenAsync(e => e.StartsWith("lost:", StringComparison.Ordinal)).OrHang("A's lost");
         await Wait.UntilAsync(() => _time.PendingTimers >= 1, "A's reopen pause");
         _time.Advance(TimeSpan.FromMilliseconds(1000));
-        await Wait.UntilAsync(() => sessionA.IsOpen(), "A's reopened");
+        await eventsA.WhenAsync(e => e == "reopened:3").OrHang("A's reopened");
 
         Assert.True(sessionA.IsOpen());
         Assert.True(sessionB.IsOpen());
@@ -564,6 +564,81 @@ public class BrokerTransportReconnectTest : LossTests
 
         Assert.Equal(1, session.Queue.Size);
         Assert.Equal(2, transport.ListenerFailures);
+        await CloseAsync(transport);
+    }
+
+    [Fact]
+    public async Task ALossAfterTheLastConsumeTellsUpThenDownThoughAClosedSessionComesAfterIt()
+    {
+        BrokerTransport transport = Transport();
+        transport.AddSession(["s0"], new RecordingSessionEvents());
+        BrokerSession closed = transport.AddSession(["s1"], new RecordingSessionEvents());
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+        closed.Close();
+        await _broker.WhenCompletedCountAsync(FakeBroker.CloseChannelStep, 1).OrHang("the closed session's channel");
+        _broker.Script(FakeBroker.ConsumeStep, StepScript.Pass, StepScript.Pass.Then(Loss.Connection));
+
+        _broker.Connections[0].LoseConnection();
+        await RecoverAndAdvanceAsync(1, 1000);
+        await Wait.UntilAsync(
+            () => _connectionEvents.Events.Count(e => e == "recovering") == 2, "the second recovering");
+
+        // A loss between the last channel and up is up, then down, and the backoff starts again.
+        Assert.Equal(
+            ["connecting", "up", "down", "recovering", "up", "down", "recovering"],
+            _connectionEvents.Events.Select(e => e.Split(':')[0]));
+        await CloseAsync(transport);
+    }
+
+    [Fact]
+    public async Task ALossBetweenTwoChannelsAsksTheLostConnectionForNoMore()
+    {
+        BrokerTransport transport = Transport();
+        transport.AddSession(["s0"], new RecordingSessionEvents());
+        transport.AddSession(["s1"], new RecordingSessionEvents());
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+        int opened = _broker.StepCount(FakeBroker.OpenChannelStep);
+        // the alive channel and the first session's open, and the connection goes with the latter
+        _broker.Script(FakeBroker.ConsumeStep, StepScript.Pass, StepScript.Pass.Then(Loss.Connection));
+
+        _broker.Connections[0].LoseConnection();
+        await RecoverAndAdvanceAsync(1, 1000);
+        await Wait.UntilAsync(
+            () => _connectionEvents.Events.Count(e => e == "recovering") == 2, "the second recovering");
+
+        Assert.Equal(opened + 2, _broker.StepCount(FakeBroker.OpenChannelStep));
+        await CloseAsync(transport);
+    }
+
+    [Fact]
+    public async Task AChannelLostWhileAReconnectOpensItIsNoLossOfItsOwn()
+    {
+        var events = new RecordingSessionEvents();
+        BrokerTransport transport = Transport();
+        BrokerSession session = transport.AddSession(["s0"], events);
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+        events.Clear();
+        _broker.Script(FakeBroker.ConsumeStep, StepScript.Pass, StepScript.Hold());
+
+        _broker.Connections[0].LoseConnection();
+        await RecoverAndAdvanceAsync(1, 1000);
+        await _broker.WhenStepCountAsync(FakeBroker.ConsumeStep, 4).OrHang("the held consume");
+        FakeBrokerChannel channel = _broker.Channels[^1];
+        long epoch = session.Epoch();
+        // The link is current before the consume: its delivery is admitted.
+        channel.Deliver(1, "key", [1]);
+        Assert.True(session.Queue.TryTake(out RawDelivery delivery));
+        Assert.Equal(epoch, delivery.Epoch);
+        channel.LoseChannel();
+        _broker.Release(FakeBroker.ConsumeStep);
+        await Wait.UntilAsync(
+            () => _connectionEvents.Events.Count(e => e == "recovering") == 2, "the second recovering");
+        await _time.WhenTimersAsync(2).OrHang("the second pause");
+        _time.Advance(TimeSpan.FromMilliseconds(2000));
+        await events.WhenAsync(e => e.StartsWith("reopened:", StringComparison.Ordinal)).OrHang("the reopened");
+
+        // Down was told and up was not: the session knows it has nothing until its channel is reopened.
+        Assert.Equal(["reopened:" + session.Epoch()], events.Events);
         await CloseAsync(transport);
     }
 }

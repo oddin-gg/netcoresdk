@@ -144,6 +144,8 @@ internal sealed partial class BrokerTransport
     {
         bool Stopped() => StopReason(entry, link, state, token, callerToken) is not null;
 
+        if (Stopped())
+            return false;
         IBrokerChannel channel = await connection.OpenChannelAsync(link, token).ConfigureAwait(false);
         link.SetChannel(channel);
         if (Stopped())
