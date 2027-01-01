@@ -253,9 +253,9 @@ public partial class DelayGapInvariantTest
         }
 
         /// <summary>
-        /// The feed closes as the actor closes now: the machine is told it is closing, the samples still queued are
-        /// dropped, and the sessions close. Rule 2: the resume point published is at or before every message owed that
-        /// the machine was told of.
+        /// The feed closes: the machine is told it is closing, the samples still queued are dropped (the actor reads
+        /// them for a late one, which only takes the point further back), and the sessions close. Rule 2: the resume
+        /// point published is at or before every message owed that the machine was told of.
         /// </summary>
         private void Shutdown()
         {

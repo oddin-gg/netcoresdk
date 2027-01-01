@@ -15,7 +15,7 @@ public partial class DelayGapInvariantTest
             {
                 case IOutbox.Call.Event ev:
                     _requests[ev.RequestId] = new Request(
-                        ev.RequestId, ev.ProducerId, 0, 0, Mono(), true, 0, false, new HashSet<int>());
+                        ev.RequestId, ev.ProducerId, 0, 0, true, 0, false, new HashSet<int>());
                     _answers.Add(new Answer(_step + _rnd.NextInt(3), ev.RequestId, ev.ProducerId, Fate()));
                     break;
                 case IOutbox.Call.Snapshot snapshot:
@@ -193,7 +193,6 @@ public partial class DelayGapInvariantTest
                 p,
                 after,
                 _peek.ActiveRequestedAt(p),
-                Mono(),
                 false,
                 low,
                 oldest != long.MaxValue && oldest < low,

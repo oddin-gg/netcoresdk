@@ -136,7 +136,6 @@ public partial class DelayGapInvariantTest
         long Producer,
         long After,
         long RequestedAt,
-        long Mono,
         bool Event,
         long Low,
         bool EdgeRule,
@@ -192,10 +191,9 @@ public partial class DelayGapInvariantTest
         private readonly HashSet<long> _foreign = new();
         private readonly HashSet<long> _completed = new();
 
-        /// <summary>By producer: disabled now, and since when it was last disabled until when (long.MaxValue while it is).</summary>
+        /// <summary>By producer: disabled now, and until when it was last disabled (long.MaxValue while it is).</summary>
         private readonly bool[] _disabled = new bool[3];
 
-        private readonly long[] _disabledFrom = new long[3];
         private readonly long[] _disabledTo = { long.MinValue, long.MinValue, long.MinValue };
 
         /// <summary>The producers disabled this second and enabled again before its tick.</summary>
