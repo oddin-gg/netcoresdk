@@ -1,7 +1,9 @@
+using Oddin.OddsFeedSdk.Internal.Dispatch;
+
 namespace Oddin.OddsFeedSdk.Internal.Amqp;
 
 /// <summary>What a session's dispatcher and the recovery side hold of its channel in the transport.</summary>
-internal sealed class BrokerSession : ISessionTransport
+internal sealed class BrokerSession : ISessionTransport, ISessionDeliveries
 {
     private readonly BrokerTransport _transport;
     private readonly ChannelEntry _entry;
@@ -27,8 +29,14 @@ internal sealed class BrokerSession : ISessionTransport
 
     public long Epoch() => BrokerTransport.Epoch(_entry);
 
+    /// <summary>The next delivery, waiting until one comes; null once the queue is closed.</summary>
+    public RawDelivery? Take() => _entry.Queue.Take();
+
+    /// <summary>Stops taking deliveries and drops what is still queued.</summary>
+    public void StopTaking() => _entry.Queue.Close();
+
     /// <summary>Acknowledges a delivery; one from a replaced channel is skipped.</summary>
-    internal Task AckAsync(RawDelivery delivery) => BrokerTransport.AckAsync(_entry, delivery);
+    public Task AckAsync(RawDelivery delivery) => BrokerTransport.AckAsync(_entry, delivery);
 
     /// <summary>
     /// Deliveries that replacements took out of the queue, only growing, counted under the same lock as

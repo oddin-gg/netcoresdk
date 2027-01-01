@@ -16,4 +16,23 @@ public class QuotedTests
     [Fact]
     public void ACharacterOfTwoUnitsIsNotCutInHalf()
         => Assert.Equal("ab…", Quoted.Short("ab\U0001F600cd", 4));
+
+    [Fact]
+    public void ControlCharactersAndLineSeparatorsBecomeQuestionMarks()
+    {
+        Assert.Equal("a?b?c?d?e", Quoted.Short("a\rb\nc\u0000d\u2028e"));
+        Assert.Equal("a?b", Quoted.Short("a\u2029b"));
+        Assert.Equal("a?b", Quoted.Short("a\u007fb"));
+    }
+
+    [Fact]
+    public void AValueWithNothingToReplaceIsReturnedWithoutACopy()
+    {
+        const string text = "a routing key";
+        Assert.Same(text, Quoted.Short(text));
+    }
+
+    [Fact]
+    public void AControlCharacterBeforeASurrogatePairAtTheCutIsReplacedAndThePairIsDropped()
+        => Assert.Equal("a?…", Quoted.Short("a\r\U0001F600cd", 4));
 }

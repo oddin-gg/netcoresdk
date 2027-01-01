@@ -103,7 +103,10 @@ internal readonly struct BrokerDelivery
     /// <summary>The body's content encoding, or null when the broker sent none.</summary>
     internal string? ContentEncoding { get; }
 
-    /// <summary>The message's AMQP timestamp as raw seconds, or null when the broker sent none.</summary>
+    /// <summary>
+    /// When the message was sent, in epoch milliseconds, from the broker's <c>timestamp_in_ms</c> header
+    /// or its AMQP timestamp property; null when the broker sent neither.
+    /// </summary>
     internal long? SentAt { get; }
 
     /// <summary>
