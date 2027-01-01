@@ -762,6 +762,88 @@ public class EventRecoveryRulesTests
         Assert.Equal(1, feed.Counters.EventExpired());
     }
 
+    // ---- j. a snapshot complete of another producer with the same request id
+
+    [Fact]
+    public void ASnapshotCompleteOfAnotherProducerWithTheSameRequestIdCompletesNothing()
+    {
+        var feed = new Harness();
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        var reply = feed.RecoverEvent(Harness.Live);
+        IOutbox.Call call = feed.Calls[^1];
+        long unknown = feed.Counters.UnknownCompletions();
+        int told = feed.CompletionsTold;
+
+        feed.Machine.SnapshotComplete(1, Harness.Pre, call.RequestId);
+
+        Assert.Equal(EventRecoveryStatus.State.Pending, feed.RecoveryStatuses.Get(call.RequestId)!.StateValue);
+        Assert.Equal(told, feed.CompletionsTold);
+        Assert.False(reply.Task.IsCompleted);
+        Assert.Equal(unknown + 1, feed.Counters.UnknownCompletions());
+
+        feed.Machine.SnapshotComplete(1, Harness.Live, call.RequestId);
+
+        Assert.Equal(EventRecoveryStatus.State.Completed, feed.RecoveryStatuses.Get(call.RequestId)!.StateValue);
+        Assert.Equal(told + 1, feed.CompletionsTold);
+        Assert.Equal(call.RequestId, Assert.IsType<EventRecoveryReply.Accepted>(Harness.Done(reply)).RequestId);
+    }
+
+    // ---- k. the throttled warnings
+
+    [Fact]
+    public void TheWarningOfTooManyPendingCompletionsIsLoggedAtTheFirstOnly()
+    {
+        var feed = new Harness();
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Machine.CompletionCapacity = 0;
+        int before = feed.Log.Lines.Count;
+
+        Assert.IsType<EventRecoveryReply.Refused>(Harness.Done(feed.RecoverEvent(Harness.Live)));
+        Assert.IsType<EventRecoveryReply.Refused>(Harness.Done(feed.RecoverEvent(Harness.Live)));
+
+        var lines = feed.Log.Lines.Skip(before)
+            .Where(line => line.StartsWith("WARN ", StringComparison.Ordinal))
+            .ToList();
+        Assert.Equal(
+            new List<string>
+            {
+                "WARN Event recovery of " + Harness.Match
+                + " not accepted: 0 completions are waiting to be told, 1 refused so far"
+            },
+            lines);
+    }
+
+    [Fact]
+    public void TheWarningOfAnEventRequestNotAcceptedIsLoggedAtTheFirstOnly()
+    {
+        var feed = new Harness();
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        int before = feed.Log.Lines.Count;
+
+        var first = feed.RecoverEvent(Harness.Live);
+        IOutbox.Call firstCall = feed.Calls[^1];
+        feed.Refuse(firstCall);
+        var second = feed.RecoverEvent(Harness.Live);
+        IOutbox.Call secondCall = feed.Calls[^1];
+        feed.Refuse(secondCall);
+
+        Assert.IsType<EventRecoveryReply.Failed>(Harness.Done(first));
+        Assert.IsType<EventRecoveryReply.Failed>(Harness.Done(second));
+        var lines = feed.Log.Lines.Skip(before)
+            .Where(line => line.StartsWith("WARN ", StringComparison.Ordinal))
+            .ToList();
+        Assert.Equal(
+            new List<string>
+            {
+                "WARN Event recovery request " + firstCall.RequestId + " not accepted: 503, 1 so far"
+            },
+            lines);
+    }
+
     /// <summary>An outbox that runs a test's step as a reply is posted, before the caller hears it.</summary>
     private sealed class ObservingOutbox : IOutbox
     {

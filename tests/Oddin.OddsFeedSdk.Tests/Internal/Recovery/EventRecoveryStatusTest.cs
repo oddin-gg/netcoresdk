@@ -368,6 +368,36 @@ public class EventRecoveryStatusTest
         Assert.Equal(EventRecoveryStatus.State.Pending, again.StateValue);
     }
 
+    [Fact]
+    public void TheStatusForgottenEarlyIsWarnedOfAtTheFirstOnly()
+    {
+        var log = new CapturingLogger();
+        var counters = new RecoveryCounters();
+        var statuses = new EventRecoveryStatuses(
+            feed.FeedClock, counters, 1, new Dictionary<long, EventRecoveryStatuses.Kept>(), new RecoveryLog(log));
+        DateTimeOffset at = feed.Clock.GetUtcNow();
+        statuses.Pending(1, Harness.Pre, Harness.Match, at);
+        statuses.Pending(2, Harness.Pre, Harness.Match, at);
+        statuses.Ended(1, EventRecoveryStatus.State.Completed, at, null, feed.FeedClock.MonoMillis());
+        Assert.Empty(log.Lines);
+
+        statuses.Ended(2, EventRecoveryStatus.State.Completed, at, null, feed.FeedClock.MonoMillis());
+
+        Assert.Equal(
+            new List<string>
+            {
+                "WARN More than 1 event recoveries ended within PT5M: the oldest status is forgotten early, 1 so far"
+            },
+            log.Lines);
+        Assert.Equal(1, counters.EventStatusesDropped());
+
+        statuses.Pending(3, Harness.Pre, Harness.Match, at);
+        statuses.Ended(3, EventRecoveryStatus.State.Completed, at, null, feed.FeedClock.MonoMillis());
+
+        Assert.Equal(2, counters.EventStatusesDropped());
+        Assert.Single(log.Lines);
+    }
+
     private EventRecoveryStatus Status(IOutbox.Call call)
     {
         EventRecoveryStatus? status = feed.RecoveryStatuses.Get(call.RequestId);
