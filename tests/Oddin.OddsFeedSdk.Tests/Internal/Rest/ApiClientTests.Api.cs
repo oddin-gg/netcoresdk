@@ -212,6 +212,7 @@ public partial class ApiClientTests
             () => client.GetProducersAsync(cancellation.Token),
             () => client.GetHeroesAsync(cancellation.Token),
             () => client.GetMatchSummaryAsync(Match, En, cancellation.Token),
+            () => client.GetCompetitorProfileAsync(new URN("od:competitor:1"), En, cancellation.Token),
         ];
         foreach (var call in calls)
         {

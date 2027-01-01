@@ -1,1 +1,27 @@
 odds-feed:com.oddin.oddsfeedsdk.internal.loader	part	feed-6
+odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest#aCallerJoinsTheRunningFetchUntilItsTimeIsOutOnTheMonotonicClock	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest#aCallerThatJoinedAFetchThatCannotStartGetsTheSameFailure	difference	the thread pool runs every fetch: nothing can refuse to start one
+odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest#aCallerThatJoinsLateSharesTheFlightsDeadline	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest#aCallerWhoseNeedAFetchMetSinceItLookedStartsNone	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest#aCallerWhoseNeedIsStillOpenStartsItsOwnFetch	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest#aCallersDeadlineOnAnotherClockIsKeptByWhatIsLeftOfIt	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest#aFailedFetchFailsEveryWaiterAndTheNextMissStartsAfresh	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest#aFetchPastItsCallersTimeIsAbandonedThoughNothingReplacedIt	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest#aFetchThatCannotStartLeavesNothingBehind	difference	the thread pool runs every fetch: nothing can refuse to start one
+odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest#aFetchThatFinishesAtOnceIsNotLeftBehind	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest#aFetchThatOverranAndFinishesLateLeavesTheNewerFetchAlone	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest#aFetchThatOverranDoesNotWriteOverTheNewerFetchsResult	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest#aFetchThatOverranEveryWaiterIsLetGo	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest#aFetchUnderWayIsJoinedWithoutLookingAgain	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest#aFetchsDeadlineAndItsAbandonmentAreNotMovedByAStepOfTheWallClock	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest#aFetchsDeadlinePassesAndItIsAbandonedWithTheMonotonicClockWhateverTheWallClockSays	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest#aFlightLeftPastItsDeadlineIsAbandonedAndReplacedByTheNextMiss	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest#aLoadInsideAFetchWaitsNoLongerThanThatFetchsDeadline	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest#anErrorFromAFetchReachesTheCallerAsItWas	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest#concurrentMissesShareOneFetch	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest#loadsThatWaitForEachOtherEndAtTheirDeadlineInsteadOfHanging	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest#manyWaitersThatRunOutOfTimeTogetherLeaveTheFetchToTheNextMiss	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest#theCallersNeedIsLookedAtAgainInTheStepThatFindsNoFetchToJoin	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest#theFetchIsGivenItsFlightsOneDeadlineForEveryCallItMakes	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest#waitersThatRunOutOfTimeFailAndStartNoFetchOfTheirOwn	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.loader.NestedLoadTest#nestedLoadsFinishWithOnePermitBetweenThem	twin	=

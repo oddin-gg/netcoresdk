@@ -179,7 +179,7 @@ internal sealed class ApiClient : IApiClient
         GetTournamentAsync(id, culture).GetAwaiter().GetResult();
 
     public teamExtended GetCompetitorProfile(URN id, CultureInfo? culture) =>
-        GetCompetitorProfileAsync(id, culture).GetAwaiter().GetResult();
+        GetCompetitorProfileAsync(id, culture, CancellationToken.None).GetAwaiter().GetResult();
 
     public competitorProfileEndpoint GetCompetitorProfileWithPlayers(URN id, CultureInfo? culture) =>
         GetCompetitorProfileWithPlayersAsync(id, culture).GetAwaiter().GetResult();
@@ -321,7 +321,10 @@ internal sealed class ApiClient : IApiClient
         return decoded;
     }
 
-    private async Task<teamExtended> GetCompetitorProfileAsync(URN id, CultureInfo? culture)
+    internal async Task<teamExtended> GetCompetitorProfileAsync(
+        URN id,
+        CultureInfo? culture,
+        CancellationToken cancellation)
     {
         ArgumentNullException.ThrowIfNull(id);
         var language = Language(culture);
@@ -332,7 +335,7 @@ internal sealed class ApiClient : IApiClient
                 path,
                 profile => profile.competitor,
                 "competitor",
-                CancellationToken.None)
+                cancellation)
             .ConfigureAwait(false);
         PublishLocalized(result, decoded, culture);
         return selected;

@@ -44,6 +44,7 @@ public sealed class FakeRestServer : IAsyncDisposable
     private TaskCompletionSource _stallGate = NewSignal();
     private TaskCompletionSource _idle = NewSignal();
     private int _inFlight;
+    private int _mostInFlight;
     private int _refused;
     private int _disposed;
 
@@ -61,6 +62,16 @@ public sealed class FakeRestServer : IAsyncDisposable
 
     /// <summary>The client connections open at the server now.</summary>
     public int OpenConnections => _connections.Open;
+
+    /// <summary>The most requests the fake was handling at the same time.</summary>
+    public int MostInFlight
+    {
+        get
+        {
+            lock (_lock)
+                return _mostInFlight;
+        }
+    }
 
     /// <summary>Completes when no client connection is open; immediately when none is.</summary>
     public Task WaitForNoConnectionsAsync() => _connections.WaitForNone();
@@ -260,6 +271,8 @@ public sealed class FakeRestServer : IAsyncDisposable
             if (_inFlight == 0)
                 _idle = NewSignal();
             _inFlight++;
+            if (_inFlight > _mostInFlight)
+                _mostInFlight = _inFlight;
             _inWork.Add(request);
         }
         try
