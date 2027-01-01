@@ -101,7 +101,7 @@ internal static class Failures
     /// Whether <paramref name="failure"/> is a timeout of the library or the network rather than a refusal:
     /// a <see cref="TimeoutException"/>, or the library's own <see cref="OperationCanceledException"/> when
     /// the caller did not cancel, or the library's <see cref="IOException"/> when the connection start never
-    /// arrived and it carries no better cause.
+    /// arrived and the exception has no inner cause.
     /// </summary>
     internal static bool IsTimeout(Exception? failure, CancellationToken callerToken)
     {
@@ -112,6 +112,7 @@ internal static class Failures
             if (cause is OperationCanceledException && !callerToken.IsCancellationRequested)
                 return true;
             if (cause is IOException &&
+                cause.InnerException is null &&
                 cause.Message.Contains("never received", StringComparison.OrdinalIgnoreCase))
             {
                 return true;

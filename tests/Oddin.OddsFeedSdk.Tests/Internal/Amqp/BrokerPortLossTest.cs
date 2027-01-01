@@ -58,10 +58,20 @@ public class BrokerPortLossTest
         await fakeChannel.Consumer!.HandleBasicCancelAsync("tag", TestContext.Current.CancellationToken);
         Assert.NotNull(listener.Last);
         if (end == "cancel")
+        {
             await cancel.CancelAsync();
+            OperationCanceledException canceled = await Assert.ThrowsAsync<OperationCanceledException>(
+                () => declaring.OrHang("the ended declare"));
+            Assert.Equal(cancel.Token, canceled.CancellationToken);
+        }
         else
+        {
             time.Advance(TimeSpan.FromSeconds(2));
-        await Assert.ThrowsAnyAsync<Exception>(() => declaring.OrHang("the ended declare"));
+            BrokerException timedOut = await Assert.ThrowsAsync<BrokerException>(
+                () => declaring.OrHang("the ended declare"));
+            Assert.True(timedOut.TimedOut);
+            Assert.Equal("the channel step ran out of time", timedOut.Message);
+        }
 
         BrokerException later = await Assert.ThrowsAsync<BrokerException>(
             () => channel.QosAsync(1, TestContext.Current.CancellationToken));

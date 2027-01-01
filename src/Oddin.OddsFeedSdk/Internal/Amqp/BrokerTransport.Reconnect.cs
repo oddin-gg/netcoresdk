@@ -46,7 +46,7 @@ internal sealed partial class BrokerTransport
         BrokerFailure? loss = lostState.Loss;
         string reason = _mask.Text(loss?.Reason ?? "the connection was lost");
         TellDown(reason);
-        await TeardownAsync(lostState).ConfigureAwait(false);
+        await TeardownAsync(lostState, reconnecting: true).ConfigureAwait(false);
 
         Failure failure = loss?.Kind ?? Failure.Network;
         BrokerFailure? cause = loss;
@@ -126,7 +126,7 @@ internal sealed partial class BrokerTransport
 
             if (openFailure is not null)
             {
-                await TeardownAsync(state).ConfigureAwait(false);
+                await TeardownAsync(state, reconnecting: true).ConfigureAwait(false);
                 if (IsClosed || token.IsCancellationRequested)
                     return false;
                 if (state.Lost)
@@ -164,7 +164,7 @@ internal sealed partial class BrokerTransport
                 // lost between the last channel and up: up, then down, and the backoff starts again
                 string again = _mask.Text(state.Loss?.Reason ?? "the connection was lost again as it came up");
                 TellDown(again);
-                await TeardownAsync(state).ConfigureAwait(false);
+                await TeardownAsync(state, reconnecting: true).ConfigureAwait(false);
                 failure = state.Loss?.Kind ?? Failure.Network;
                 cause = state.Loss
                     ?? new BrokerFailure(Failure.Network, 0, "the connection was lost again as it came up", null);

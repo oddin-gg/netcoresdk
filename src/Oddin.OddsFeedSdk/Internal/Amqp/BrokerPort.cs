@@ -25,7 +25,11 @@ internal interface IBrokerConnection
     /// </summary>
     Task<IBrokerChannel> OpenChannelAsync(IChannelListener listener, CancellationToken cancellationToken);
 
-    /// <summary>Resets every socket the connection made, at once and without waiting; safe from any thread, twice.</summary>
+    /// <summary>
+    /// Resets every socket the connection made, at once and without waiting for the network; safe from any
+    /// thread, twice. When it returns, the sockets made before the call are reset, also when another call
+    /// was resetting them.
+    /// </summary>
     void Cut();
 
     /// <summary>

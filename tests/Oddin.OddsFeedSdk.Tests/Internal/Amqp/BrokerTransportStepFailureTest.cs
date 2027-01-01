@@ -136,9 +136,9 @@ public class BrokerTransportStepFailureTest : LossTests
         long resetEpoch = session.Epoch();
         _broker.Release(step);
         await Wait.UntilAsync(
-            () => events.Events.Contains("reopened:" + resetEpoch)
+            () => _connectionEvents.Events.Count(e => e == "up") == 2
                 || _connectionEvents.Events.Count(e => e == "recovering") > 1,
-            "the reopened in the reset epoch or a second recovering");
+            "the second up or a second recovering");
 
         Assert.Equal(["reopened:" + resetEpoch], events.Events);
         Assert.True(session.IsOpen());

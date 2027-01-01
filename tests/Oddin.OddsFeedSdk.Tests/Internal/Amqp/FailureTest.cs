@@ -254,6 +254,21 @@ public class FailureTest
     }
 
     [Fact]
+    public void AConnectionStartNeverReceivedWithAnInnerCauseIsNotATimeout()
+    {
+        var dropped = new IOException(
+            "connection.start was never received, likely due to a network timeout",
+            new EndOfStreamException("Pipe is completed."));
+        Assert.False(Failures.IsTimeout(dropped, CancellationToken.None));
+        Assert.False(Failures.IsTimeout(new BrokerUnreachableException(dropped), CancellationToken.None));
+        Assert.True(Failures.IsTimeout(
+            new IOException(
+                "connection.start was never received, likely due to a network timeout",
+                new TimeoutException("timed out")),
+            CancellationToken.None));
+    }
+
+    [Fact]
     public void TheSettingsDoNotPrintTheToken()
     {
         var settings = new AmqpSettings(

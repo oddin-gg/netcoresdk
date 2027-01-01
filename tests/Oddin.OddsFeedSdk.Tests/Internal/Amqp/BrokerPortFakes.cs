@@ -48,6 +48,11 @@ internal sealed class FakeConnection
 
     internal Task ShutdownAsync(ShutdownEventArgs reason) =>
         _state.ShutdownHandler?.Invoke(Instance, reason) ?? Task.CompletedTask;
+
+    internal Task RaiseCallbackExceptionAsync(Exception exception, string context) =>
+        _state.CallbackExceptionHandler?.Invoke(
+            Instance,
+            CallbackExceptionEventArgs.Build(exception, context)) ?? Task.CompletedTask;
 }
 
 [SuppressMessage(
@@ -218,10 +223,21 @@ internal sealed class FakeChannel
 
     internal int ConsumeCalls => Volatile.Read(ref _state.ConsumeCalls);
 
+    internal int BindCalls => Volatile.Read(ref _state.BindCalls);
+
+    internal int QosCalls => Volatile.Read(ref _state.QosCalls);
+
+    internal int DeleteCalls => Volatile.Read(ref _state.DeleteCalls);
+
     internal IAsyncBasicConsumer? Consumer => _state.Consumer;
 
     internal Task ShutdownAsync(ShutdownEventArgs reason) =>
         _state.ShutdownHandler?.Invoke(Instance, reason) ?? Task.CompletedTask;
+
+    internal Task RaiseCallbackExceptionAsync(Exception exception, string context) =>
+        _state.CallbackExceptionHandler?.Invoke(
+            Instance,
+            CallbackExceptionEventArgs.Build(exception, context)) ?? Task.CompletedTask;
 }
 
 [SuppressMessage(
@@ -264,6 +280,12 @@ internal sealed class FakeChannelState
 
     internal int ConsumeCalls;
 
+    internal int BindCalls;
+
+    internal int QosCalls;
+
+    internal int DeleteCalls;
+
     internal IAsyncBasicConsumer? Consumer { get; set; }
 
     internal AsyncEventHandler<ShutdownEventArgs>? ShutdownHandler { get; set; }
@@ -289,7 +311,10 @@ internal sealed class FakeChannelState
                     return QueueDeclareAsync(token);
                 }
             case "QueueBindAsync":
+                Interlocked.Increment(ref BindCalls);
+                return Task.CompletedTask;
             case "BasicQosAsync":
+                Interlocked.Increment(ref QosCalls);
                 return Task.CompletedTask;
             case "BasicConsumeAsync":
                 Interlocked.Increment(ref ConsumeCalls);
@@ -304,6 +329,7 @@ internal sealed class FakeChannelState
                     return new ValueTask(BasicAckAsync(deliveryTag, multiple, token));
                 }
             case "QueueDeleteAsync":
+                Interlocked.Increment(ref DeleteCalls);
                 return Task.FromResult(0u);
             case "CloseAsync":
                 {

@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Logging;
+using Oddin.OddsFeedSdk.Exceptions;
 using Oddin.OddsFeedSdk.Internal.Amqp;
 using Oddin.OddsFeedSdk.Internal.Clock;
 using Oddin.OddsFeedSdk.TestFakes;
@@ -12,6 +14,7 @@ public class BrokerTransportEndOfConnectionTest
     private readonly ManualTimeProvider _time = new(Start);
     private readonly FakeBroker _broker = new();
     private readonly RecordingConnectionEvents _connectionEvents = new();
+    private readonly RecordingLogger _logger = new();
 
     [Theory]
     [InlineData(false)]
@@ -166,6 +169,148 @@ public class BrokerTransportEndOfConnectionTest
     }
 
     [Fact]
+    public async Task ACloseThatDidNotEndWhileReconnectingIsLoggedOnceAndTheFinalReportEnds()
+    {
+        BrokerTransport transport = Transport();
+        _broker.Script(
+            FakeBroker.CloseConnectionStep,
+            StepScript.Report(closeEnded: false, disposeEnded: false),
+            StepScript.Pass);
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+        _broker.Connections[0].LoseConnection();
+        await UpAgainAsync(recoverings: 1);
+
+        await CloseAsync(transport);
+
+        string line = Assert.Single(_logger.Lines);
+        Assert.Contains(
+            "While reconnecting, a connection did not end within its limit",
+            line,
+            StringComparison.Ordinal);
+        Assert.Contains("the library's close, the library's dispose", line, StringComparison.Ordinal);
+        Assert.Equal([LogLevel.Warning], _logger.Levels);
+    }
+
+    [Fact]
+    public async Task ADisposeThatDidNotEndWhileReconnectingIsLoggedWithWhatDidNotEnd()
+    {
+        BrokerTransport transport = Transport();
+        _broker.Script(
+            FakeBroker.CloseConnectionStep,
+            StepScript.Report(closeEnded: true, disposeEnded: false),
+            StepScript.Pass);
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+        _broker.Connections[0].LoseConnection();
+        await UpAgainAsync(recoverings: 1);
+
+        await CloseAsync(transport);
+
+        string line = Assert.Single(_logger.Lines);
+        Assert.Contains("the library's dispose", line, StringComparison.Ordinal);
+        Assert.DoesNotContain("the library's close", line, StringComparison.Ordinal);
+        Assert.Equal([LogLevel.Warning], _logger.Levels);
+    }
+
+    [Fact]
+    public async Task AConnectionOfAFailedChannelStepThatDidNotEndIsLogged()
+    {
+        BrokerTransport transport = Transport();
+        _broker.Script(FakeBroker.DeclareStep, StepScript.Pass, StepScript.Fail(), StepScript.Pass);
+        _broker.Script(
+            FakeBroker.CloseConnectionStep,
+            StepScript.Pass,
+            StepScript.Report(closeEnded: false, disposeEnded: true),
+            StepScript.Pass);
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+        _broker.Connections[0].LoseConnection();
+        await UpAgainAsync(recoverings: 2);
+
+        await CloseAsync(transport);
+
+        string line = Assert.Single(_logger.Lines);
+        Assert.Contains("the library's close", line, StringComparison.Ordinal);
+        Assert.Equal([LogLevel.Warning], _logger.Levels);
+    }
+
+    [Fact]
+    public async Task AConnectionLostAsItCameUpThatDidNotEndIsLogged()
+    {
+        BrokerTransport transport = Transport();
+        _broker.Script(
+            FakeBroker.ConsumeStep,
+            StepScript.Pass,
+            StepScript.Pass.Then(Loss.Connection),
+            StepScript.Pass);
+        _broker.Script(
+            FakeBroker.CloseConnectionStep,
+            StepScript.Pass,
+            StepScript.Report(closeEnded: false, disposeEnded: true),
+            StepScript.Pass);
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+        _broker.Connections[0].LoseConnection();
+        await _connectionEvents.WhenAsync(e => e == "recovering").OrHang("the first recovering");
+        await _time.WhenTimersAsync(1).OrHang("the first pause");
+        _time.Advance(TimeSpan.FromMilliseconds(1000));
+        await Wait.UntilAsync(
+            () => _connectionEvents.Events.Count(e => e == "recovering") == 2,
+            "the second recovering");
+        await _time.WhenTimersAsync(2).OrHang("the second pause");
+        _time.Advance(TimeSpan.FromMilliseconds(1000));
+        await Wait.UntilAsync(() => _connectionEvents.Events.Count(e => e == "up") == 3, "the third up");
+
+        await CloseAsync(transport);
+
+        string line = Assert.Single(_logger.Lines);
+        Assert.Contains("the library's close", line, StringComparison.Ordinal);
+        Assert.Equal([LogLevel.Warning], _logger.Levels);
+    }
+
+    [Fact]
+    public async Task ACleanReconnectLogsNoWarning()
+    {
+        BrokerTransport transport = Transport();
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+        _broker.Connections[0].LoseConnection();
+        await UpAgainAsync(recoverings: 1);
+
+        await CloseAsync(transport);
+
+        Assert.Empty(_logger.Lines);
+    }
+
+    [Fact]
+    public async Task ACloseThatDidNotEndAtTheFinalCloseIsOnlyInTheReport()
+    {
+        BrokerTransport transport = Transport();
+        _broker.Script(
+            FakeBroker.CloseConnectionStep,
+            StepScript.Report(closeEnded: false, disposeEnded: false));
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+
+        TransportCloseReport report = await transport.CloseAsync().OrHang("the close");
+
+        Assert.Equal(new TransportCloseReport(LoopEnded: true, CloseEnded: false, DisposeEnded: false), report);
+        Assert.Empty(_logger.Lines);
+    }
+
+    [Fact]
+    public async Task ACloseThatDidNotEndAfterAFailedOpenIsOnlyInTheReport()
+    {
+        BrokerTransport transport = Transport();
+        _broker.Script(FakeBroker.DeclareStep, StepScript.Fail());
+        _broker.Script(
+            FakeBroker.CloseConnectionStep,
+            StepScript.Report(closeEnded: false, disposeEnded: false));
+        await Assert.ThrowsAnyAsync<CommunicationException>(
+            () => transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open"));
+
+        TransportCloseReport report = await transport.CloseAsync().OrHang("the close");
+
+        Assert.Equal(new TransportCloseReport(LoopEnded: true, CloseEnded: false, DisposeEnded: false), report);
+        Assert.Empty(_logger.Lines);
+    }
+
+    [Fact]
     public async Task TheTransportHasFailedByTheTimeItTellsFatal()
     {
         BrokerTransport transport = Transport(refusalWindow: TimeSpan.Zero);
@@ -231,6 +376,7 @@ public class BrokerTransportEndOfConnectionTest
             "oddinfeed",
             FeedClock.Of(_time),
             _connectionEvents,
+            _logger,
             random: () => 0.5,
             refusalWindow: refusalWindow);
     }

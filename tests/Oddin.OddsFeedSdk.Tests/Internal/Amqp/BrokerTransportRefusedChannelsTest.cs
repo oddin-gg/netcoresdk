@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Oddin.OddsFeedSdk.Internal.Amqp;
+using Oddin.OddsFeedSdk.Internal.Clock;
 using Oddin.OddsFeedSdk.Internal.Logging;
 using Oddin.OddsFeedSdk.TestFakes;
 using Xunit;
@@ -430,5 +431,109 @@ public class BrokerTransportRefusedChannelsTest : LossTests
         Assert.Empty(transport.ChannelRefusals().Streaks);
         Assert.Equal(["lost:1", "reopened:" + resetEpoch], events.Events);
         await CloseAsync(transport);
+    }
+
+    [Fact]
+    public async Task ChannelRefusalsReadsTheClockUnderTheSessionsGate()
+    {
+        var events = new RecordingSessionEvents();
+        var clock = new WatchingTimeProvider(_time);
+        var settings = new AmqpSettings(
+            "mq.example.invalid",
+            5671,
+            "secret-token",
+            "of-sdk-test",
+            null,
+            TimeSpan.FromSeconds(10),
+            TimeSpan.FromSeconds(5),
+            1 << 20,
+            10,
+            TimeSpan.FromSeconds(1),
+            TimeSpan.FromSeconds(10));
+        var transport = new BrokerTransport(
+            settings,
+            _broker,
+            "oddinfeed",
+            FeedClock.Of(clock),
+            _connectionEvents,
+            random: () => 0.5);
+        var session = transport.AddSession(["#"], events);
+        BrokerException refused = FakeBroker.BrokerError("the declare was refused");
+        _broker.Script(
+            FakeBroker.DeclareStep,
+            StepScript.Pass,
+            StepScript.Pass,
+            StepScript.Fail(refused),
+            StepScript.Fail(refused),
+            StepScript.Pass);
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+        events.Clear();
+
+        CurrentSessionChannel().LoseChannel();
+        await events.WhenAsync(e => e.StartsWith("lost:", StringComparison.Ordinal)).OrHang("the lost");
+        await _time.WhenTimersAsync(1).OrHang("the first pause");
+        _time.Advance(TimeSpan.FromMilliseconds(1000));
+        await Wait.UntilAsync(() => transport.ChannelRefusals().Total == 1, "the first refusal");
+        await _time.WhenTimersAsync(2).OrHang("the second pause");
+        _time.Advance(TimeSpan.FromSeconds(2));
+        await Wait.UntilAsync(() => transport.ChannelRefusals().Total == 2, "the second refusal");
+
+        clock.Watch(session.Queue.Gate);
+        var refusals = transport.ChannelRefusals();
+        clock.Stop();
+
+        Assert.NotEmpty(clock.Reads);
+        Assert.All(clock.Reads, entered => Assert.True(entered));
+        var streak = Assert.Single(refusals.Streaks);
+        Assert.Equal(2, streak.Count);
+        Assert.Equal(TimeSpan.FromSeconds(2), streak.Lasted);
+        await CloseAsync(transport);
+    }
+
+    private sealed class WatchingTimeProvider : TimeProvider
+    {
+        private readonly ManualTimeProvider _inner;
+        private readonly List<bool> _reads = [];
+        private volatile bool _recording;
+        private object? _gate;
+        private int _threadId;
+
+        internal WatchingTimeProvider(ManualTimeProvider inner) => _inner = inner;
+
+        internal IReadOnlyList<bool> Reads
+        {
+            get
+            {
+                lock (_reads)
+                    return [.. _reads];
+            }
+        }
+
+        public override long TimestampFrequency => _inner.TimestampFrequency;
+
+        public override DateTimeOffset GetUtcNow() => _inner.GetUtcNow();
+
+        public override long GetTimestamp()
+        {
+            if (_recording && Environment.CurrentManagedThreadId == _threadId)
+            {
+                lock (_reads)
+                    _reads.Add(Monitor.IsEntered(_gate!));
+            }
+
+            return _inner.GetTimestamp();
+        }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
+            _inner.CreateTimer(callback, state, dueTime, period);
+
+        internal void Watch(object gate)
+        {
+            _gate = gate;
+            _threadId = Environment.CurrentManagedThreadId;
+            _recording = true;
+        }
+
+        internal void Stop() => _recording = false;
     }
 }

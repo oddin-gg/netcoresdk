@@ -88,6 +88,8 @@ public class AmqpTransportLimitsTest : ScenarioTest
         }
 
         Assert.DoesNotContain(events.All, e => e.Contains("lost", StringComparison.Ordinal));
+        Assert.Equal(0, transport.Reconnects);
+        Assert.DoesNotContain(events.All, e => e.StartsWith("down:", StringComparison.Ordinal));
         TransportCloseReport report = await transport.CloseAsync().OrHang("the close");
         Assert.True(report.AllEnded, report.NotEnded);
     }
