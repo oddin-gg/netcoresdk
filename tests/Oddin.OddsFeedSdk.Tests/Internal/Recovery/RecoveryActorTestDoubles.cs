@@ -241,6 +241,22 @@ internal sealed class Told : IRecoveryEvents
     private readonly ConcurrentQueue<string> _otherHistory = new();
     private readonly Lock _waitLock = new();
     private readonly Dictionary<(long ProducerId, bool Down), List<TaskCompletionSource<ProducerStatusChange>>> _waiters = new();
+    private int _undelivered;
+    private Exception? _undeliveredFails;
+
+    /// <summary>What the events sink says it has not delivered of the event recoveries' completions.</summary>
+    internal int Undelivered
+    {
+        get => Volatile.Read(ref _undelivered);
+        set => Volatile.Write(ref _undelivered, value);
+    }
+
+    /// <summary>What the events sink throws instead of the count, when set.</summary>
+    internal Exception? UndeliveredFails
+    {
+        get => Volatile.Read(ref _undeliveredFails);
+        set => Volatile.Write(ref _undeliveredFails, value);
+    }
 
     /// <summary>Run on the actor's thread after a cause is recorded, for a test that wedges or throws.</summary>
     internal Action<ProducerStatusChange>? OnCause { get; set; }
@@ -287,7 +303,16 @@ internal sealed class Told : IRecoveryEvents
     public void EventRecoveryCompleted(long producerId, URN eventId, long requestId)
         => AddOther($"event recovery {requestId} completed");
 
-    public int UndeliveredCompletions() => 0;
+    public int UndeliveredCompletions()
+    {
+        Exception? failure = UndeliveredFails;
+        if (failure != null)
+        {
+            throw failure;
+        }
+
+        return Undelivered;
+    }
 
     public void SafetyNetReset(int session, long producerId, long ageMillis)
         => AddOther($"session {session} reset for producer {producerId}");
@@ -519,4 +544,17 @@ internal sealed class FailingTimeProvider : TimeProvider
 
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         => _inner.CreateTimer(callback, state, dueTime, period);
+}
+
+/// <summary>Runs a continuation on the thread that completes the task, as Java's CompletableFuture does.</summary>
+internal sealed class InlineScheduler : TaskScheduler
+{
+    internal static readonly InlineScheduler Instance = new();
+
+    protected override void QueueTask(Task task) => TryExecuteTask(task);
+
+    protected override bool TryExecuteTaskInline(Task task, bool taskWasPreviouslyQueued)
+        => TryExecuteTask(task);
+
+    protected override IEnumerable<Task> GetScheduledTasks() => Array.Empty<Task>();
 }
