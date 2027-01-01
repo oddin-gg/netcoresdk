@@ -123,7 +123,6 @@ public partial class DelayGapInvariantTest
         {
             int i = (int)p;
             _disabled[i] = true;
-            _disabledFrom[i] = Mono();
             _disabledTo[i] = long.MaxValue;
             Call(() => _h.Producers.SetProducerState(p, false));
         }

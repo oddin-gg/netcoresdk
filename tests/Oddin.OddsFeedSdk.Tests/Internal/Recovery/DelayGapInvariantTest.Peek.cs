@@ -15,7 +15,6 @@ public partial class DelayGapInvariantTest
         bool PendingReset,
         bool OnlyLate,
         bool FromLate,
-        bool AfterReset,
         List<long> Asked);
 
     /// <summary>A lane, as the test reads it; <c>Start</c> is where a recovery would have to start for it to miss nothing.</summary>
@@ -60,7 +59,6 @@ public partial class DelayGapInvariantTest
         private static readonly FieldInfo PendingResetField = Field(GapType, "PendingReset");
         private static readonly FieldInfo OnlyLateField = Field(GapType, "OnlyLate");
         private static readonly FieldInfo FromLateField = Field(GapType, "FromLate");
-        private static readonly FieldInfo AfterResetField = Field(GapType, "AfterReset");
         private static readonly FieldInfo AskedField = Field(GapType, "Asked");
         private static readonly FieldInfo StartsValuesField = Field(StartsType, "_values");
 
@@ -213,7 +211,6 @@ public partial class DelayGapInvariantTest
                     GetBoolean(PendingResetField, gap),
                     GetBoolean(OnlyLateField, gap),
                     GetBoolean(FromLateField, gap),
-                    GetBoolean(AfterResetField, gap),
                     StartsOf(RequireNonNull(Get(AskedField, gap), "Asked")));
         }
 
