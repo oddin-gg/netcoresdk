@@ -76,13 +76,26 @@ internal sealed partial class RecoveryMachine
     }
 
     /// <summary>
-    /// Where the gap of an unsubscribed alive left at the close would start, merged into <paramref name="backTo"/>: the
-    /// same start <see cref="OpenProducerGap"/> gives it (<see cref="ProducerGapStart"/>), worked out here so that the
-    /// point goes back to where that gap starts, not to the cold start. The cold start is by the SDK's clock, and a
-    /// producer whose clock runs behind by more than the initial snapshot interval has its gap start before it.
-    /// Nothing for an unknown producer or when the start is not above 0.
+    /// How far back an alive left unhandled at the close could have taken the producer's point were it handled, merged into
+    /// <paramref name="backTo"/>, so that the point left is never later than the handled one:
+    /// <list type="bullet">
+    /// <item>to where the alive shows the producer's clock, as no point lies past that;</item>
+    /// <item>until a recovery completes, to what the sessions hold once the alive has placed the producer's clock at
+    /// its first alive's receipt and at a disable before it (<see cref="CapSeeds"/>). Also with a request in flight,
+    /// when a handled alive leaves the starts alone: earlier only makes the next recovery larger;</item>
+    /// <item>for an unsubscribed one, to where its gap would start (<see cref="ProducerGapStart"/>).</item>
+    /// </list>
+    /// The cold start of <see cref="UnhandledAtClose"/> is by the SDK's clock, which is too late for a producer whose
+    /// clock runs behind. Nothing for an unknown producer or a start that is not above 0.
     /// </summary>
-    internal void ProducerGapStartsWithAlive(long producerId, long fallback, IDictionary<long, long> backTo)
+    /// <param name="producerId">The producer the alive is of.</param>
+    /// <param name="markAt">As for <see cref="Alive(long, long, long, Stamp, bool, long)"/>.</param>
+    /// <param name="received">When the SDK received it.</param>
+    /// <param name="first">When the SDK received the earliest of the producer's alives left: its first one, if none was handled.</param>
+    /// <param name="subscribed">Whether it is a subscribed alive.</param>
+    /// <param name="backTo">The earliest start by producer.</param>
+    internal void AliveAtClose(
+        long producerId, long markAt, Stamp received, Stamp first, bool subscribed, IDictionary<long, long> backTo)
     {
         Track? track = _tracks.GetValueOrDefault(producerId);
         if (track == null)
@@ -90,12 +103,29 @@ internal sealed partial class RecoveryMachine
             return;
         }
 
-        long from = ProducerGapStart(track, fallback);
+        long point = Math.Min(markAt, received.Wall);
+        long from = subscribed ? point : Math.Min(point, ProducerGapStart(track, point));
+        if (!track.EverRecovered)
+        {
+            long at = Math.Min(point, ShownAt(markAt, received, track.FirstClock ?? first));
+            Stamp? disabled = track.DisabledClock ?? track.RevisableDisable;
+            if (disabled != null)
+            {
+                at = Math.Min(at, ShownAt(markAt, received, disabled.Value));
+            }
+
+            from = Math.Min(from, UnrecoveredStart(track, at));
+        }
+
         if (from > 0)
         {
             MergeInto(backTo, producerId, from);
         }
     }
+
+    /// <summary>The producer's clock at a reading, as <see cref="PointAt"/> places it once an alive of this mark and receipt is the last one.</summary>
+    private static long ShownAt(long markAt, Stamp received, Stamp at)
+        => Math.Min(at.Wall - ClockOffset.Corrected(received.Wall - markAt, received.Wall - received.Mono, at), at.Wall);
 
     /// <summary>
     /// Where the producer's recovery would start now, for a session that opens: its resume point,

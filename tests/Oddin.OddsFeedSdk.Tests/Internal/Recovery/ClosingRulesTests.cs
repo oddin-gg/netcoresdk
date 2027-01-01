@@ -56,9 +56,9 @@ public class ClosingRulesTests
     private static DateTimeOffset? LeftFurtherAlive(Harness feed, long generatedAt)
     {
         feed.Machine.Closing();
-        long fallback = Math.Min(generatedAt, feed.FeedClock.Stamp().Wall);
+        Stamp received = feed.FeedClock.Stamp();
         var backTo = new Dictionary<long, long>();
-        feed.Machine.ProducerGapStartsWithAlive(Harness.Pre, fallback, backTo);
+        feed.Machine.AliveAtClose(Harness.Pre, generatedAt, received, received, false, backTo);
         feed.Machine.UnhandledAtClose(backTo);
         return feed.TimestampForRecovery(Harness.Pre);
     }
@@ -233,21 +233,129 @@ public class ClosingRulesTests
         var fresh = new Harness();
         fresh.Open(1, MessageInterest.AllMessages);
         fresh.Start();
+        Stamp now = fresh.FeedClock.Stamp();
         var merged = new Dictionary<long, long>();
-        fresh.Machine.ProducerGapStartsWithAlive(Harness.Pre, 5_000, merged);
-        fresh.Machine.ProducerGapStartsWithAlive(Harness.Pre, 3_000, merged);
+        fresh.Machine.AliveAtClose(Harness.Pre, now.Wall - 5_000, now, now, false, merged);
+        fresh.Machine.AliveAtClose(Harness.Pre, now.Wall - 7_000, now, now, false, merged);
         // a merge keeps the earlier of the two
-        Assert.Equal(3_000, merged[Harness.Pre]);
-        fresh.Machine.ProducerGapStartsWithAlive(Harness.Pre, 4_000, merged);
-        Assert.Equal(3_000, merged[Harness.Pre]);
+        Assert.Equal(now.Wall - 7_000, merged[Harness.Pre]);
+        fresh.Machine.AliveAtClose(Harness.Pre, now.Wall - 6_000, now, now, false, merged);
+        Assert.Equal(now.Wall - 7_000, merged[Harness.Pre]);
         // nothing for an unknown producer or a start not above 0
-        fresh.Machine.ProducerGapStartsWithAlive(999, 1_000, merged);
-        fresh.Machine.ProducerGapStartsWithAlive(Harness.Pre, 0, merged);
+        fresh.Machine.AliveAtClose(999, 1_000, now, now, false, merged);
+        fresh.Machine.AliveAtClose(Harness.Pre, 0, now, now, false, merged);
         Assert.Single(merged);
-        Assert.Equal(3_000, merged[Harness.Pre]);
+        Assert.Equal(now.Wall - 7_000, merged[Harness.Pre]);
         var none = new Dictionary<long, long>();
-        fresh.Machine.ProducerGapStartsWithAlive(Harness.Pre, 0, none);
+        fresh.Machine.AliveAtClose(Harness.Pre, 0, now, now, false, none);
         Assert.Empty(none);
+    }
+
+    /// <summary>
+    /// The producer's first alives left at the close, with an initial snapshot interval: each shows how far the
+    /// producer's clock runs behind, which a handled one takes the sessions' starts back by. The first is received a
+    /// second after the start, or after a disable a second into it, and each further one a second later; with more than
+    /// one the connection is down.
+    /// </summary>
+    [Theory]
+    [InlineData(false, false, 10)]
+    [InlineData(false, false, 600)]
+    [InlineData(true, false, 10)]
+    [InlineData(true, false, 600)]
+    [InlineData(false, true, 10)]
+    [InlineData(true, true, 600)]
+    [InlineData(false, false, 0, 12)]
+    [InlineData(true, false, 0, 12)]
+    [InlineData(false, false, 12, 0)]
+    [InlineData(false, true, 0, 12)]
+    public void TheFirstAlivesLeftTakeThePointBackAsFarAsHandledOnes(bool subscribed, bool disabledBefore, params int[] behind)
+    {
+        DateTimeOffset? handled = Run(false);
+        DateTimeOffset? left = Run(true);
+
+        Assert.NotNull(handled);
+        Assert.Equal(handled, left);
+
+        DateTimeOffset? Run(bool leave)
+        {
+            var feed = StartedWithInterval();
+            if (disabledBefore)
+            {
+                feed.Producers.SetProducerState(Harness.Pre, false);
+                feed.Clock.Advance(TimeSpan.FromSeconds(1));
+                feed.Producers.SetProducerState(Harness.Pre, true);
+            }
+
+            if (behind.Length > 1)
+            {
+                // no request goes out, which the first alive would make and the later ones would leave alone
+                feed.Machine.ConnectionDown();
+            }
+
+            // the actor publishes after every fact, so a point is out before the close
+            feed.Machine.PublishResumePoints();
+            feed.Machine.Closing();
+            var alives = new List<(long Generated, Stamp Received)>();
+            foreach (int seconds in behind)
+            {
+                feed.Clock.Advance(TimeSpan.FromSeconds(1));
+                alives.Add((feed.Now() - (seconds * 1_000L), feed.FeedClock.Stamp()));
+            }
+
+            var backTo = new Dictionary<long, long>();
+            foreach (var (generated, received) in alives)
+            {
+                if (leave)
+                {
+                    feed.Machine.AliveAtClose(Harness.Pre, generated, received, alives[0].Received, subscribed, backTo);
+                }
+                else
+                {
+                    feed.Machine.Alive(Harness.Pre, generated, received, subscribed);
+                }
+            }
+
+            if (leave)
+            {
+                feed.Machine.UnhandledAtClose(backTo);
+            }
+
+            return feed.TimestampForRecovery(Harness.Pre);
+        }
+    }
+
+    /// <summary>A delayed alive shows the producer's clock earlier than the ones before it, and no point lies past it.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ADelayedAliveLeftAtTheCloseTakesThePointBackToItsStamp(bool subscribed)
+    {
+        DateTimeOffset? handled = Run(false);
+        DateTimeOffset? left = Run(true);
+
+        Assert.NotNull(handled);
+        Assert.Equal(handled, left);
+
+        DateTimeOffset? Run(bool leave)
+        {
+            var feed = Harness.UpWith(MessageInterest.AllMessages);
+            feed.Machine.PublishResumePoints();
+            feed.Machine.Closing();
+            Stamp received = feed.FeedClock.Stamp();
+            long generated = received.Wall - 2_000;
+            if (leave)
+            {
+                var backTo = new Dictionary<long, long>();
+                feed.Machine.AliveAtClose(Harness.Pre, generated, received, received, subscribed, backTo);
+                feed.Machine.UnhandledAtClose(backTo);
+            }
+            else
+            {
+                feed.Machine.Alive(Harness.Pre, generated, received, subscribed);
+            }
+
+            return feed.TimestampForRecovery(Harness.Pre);
+        }
     }
 
     [Fact]

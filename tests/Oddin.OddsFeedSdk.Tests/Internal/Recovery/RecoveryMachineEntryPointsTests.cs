@@ -22,7 +22,7 @@ public class RecoveryMachineEntryPointsTests
         ("LostAtClose", new[] { typeof(int), typeof(IDictionary<long, long>) }),
         ("ConnectionLostAtClose", new[] { typeof(IDictionary<long, long>) }),
         ("UnhandledAtClose", new[] { typeof(IDictionary<long, long>) }),
-        ("ProducerGapStartsWithAlive", new[] { typeof(long), typeof(long), typeof(IDictionary<long, long>) }),
+        ("AliveAtClose", new[] { typeof(long), typeof(long), typeof(Stamp), typeof(Stamp), typeof(bool), typeof(IDictionary<long, long>) }),
         ("Close", Type.EmptyTypes),
         ("ConnectionDown", Type.EmptyTypes),
         ("ConnectionUp", Type.EmptyTypes),
