@@ -103,6 +103,19 @@ internal sealed class SessionQueue
     }
 
     /// <summary>
+    /// Counts a delivery its own channel turned away before it was copied: stale when the channel was
+    /// replaced, as <see cref="Offer(RawDelivery)"/> counts it.
+    /// </summary>
+    internal void TurnAway(long epoch)
+    {
+        lock (_gate)
+        {
+            if (!_closed && epoch < _oldestEpoch)
+                _stale++;
+        }
+    }
+
+    /// <summary>
     /// From the first delivery that found no room, or an exception while admitting, everything of
     /// <paramref name="epoch"/> is refused. What the queue holds of the epoch already stays: it is the
     /// prefix without a gap. The alive queue does not break.

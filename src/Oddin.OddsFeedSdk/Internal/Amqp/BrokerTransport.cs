@@ -140,7 +140,7 @@ internal sealed class BrokerTransport
         ArgumentNullException.ThrowIfNull(events);
         lock (_gate)
         {
-            if (_openStarted)
+            if (_openStarted || _closed)
                 throw new InvalidOperationException("sessions are added before the transport opens");
             var entry = new ChannelEntry(
                 [.. bindings],
@@ -376,7 +376,11 @@ internal sealed class BrokerTransport
                     CancelAllAcks();
                     IBrokerConnection? connection;
                     lock (_gate)
+                    {
                         connection = _connection;
+                        Volatile.Write(ref _connected, false);
+                    }
+
                     connection?.Cut();
                     report = TransportCloseReport.UnderWay;
                 }
@@ -604,8 +608,11 @@ internal sealed class BrokerTransport
         {
             if (await RunOpenStepsAsync(connection, entry, link, token, callerToken).ConfigureAwait(false))
             {
-                CompleteOpen(entry, link, initialOpen);
-                return new OpenOutcome(OpenKind.Opened);
+                // The consume was answered. In the first open a connection lost since then is up, then down.
+                OpenKind? since = StopReason(entry, link, token, callerToken)?.Kind;
+                if ((since is null || (initialOpen && since == OpenKind.ConnectionLost))
+                    && TryCompleteOpen(entry, link, initialOpen))
+                    return new OpenOutcome(OpenKind.Opened);
             }
         }
         catch (Exception exception)
@@ -621,13 +628,13 @@ internal sealed class BrokerTransport
             ?? (failure is null
                 ? new OpenOutcome(OpenKind.EpochMoved)
                 : new OpenOutcome(OpenKind.Failed, failure));
-        // Published and no failure: the consume was answered. A loss after the last one is up, then down.
-        if (initialOpen && failure is null && outcome.Kind == OpenKind.ConnectionLost && link.WasPublished)
-            return new OpenOutcome(OpenKind.Opened);
         return await FinishOpenAsync(entry, link, initialOpen, outcome).ConfigureAwait(false);
     }
 
-    /// <summary>The broker's steps, in order; false when the link is no longer wanted after one of them.</summary>
+    /// <summary>
+    /// The broker's steps, in order: true once the consume was answered, false when the link is no longer
+    /// wanted after an earlier one.
+    /// </summary>
     private async Task<bool> RunOpenStepsAsync(
         IBrokerConnection connection,
         ChannelEntry entry,
@@ -683,22 +690,57 @@ internal sealed class BrokerTransport
         }
 
         await channel.ConsumeAsync(queue, autoAck: !entry.IsSession, token).ConfigureAwait(false);
-        return !Stopped();
+        return true;
     }
 
-    private void CompleteOpen(ChannelEntry entry, BrokerLink link, bool initialOpen)
+    /// <summary>
+    /// Marks the link open and tells it, in one step with the check that no reset and no close replaced it:
+    /// false then, and a loss that was told waits for the link that does open.
+    /// </summary>
+    private bool TryCompleteOpen(ChannelEntry entry, BrokerLink link, bool initialOpen)
     {
-        link.MarkConsumed();
         bool tell;
         lock (entry.Gate)
         {
+            if (!ReferenceEquals(entry.Current, link))
+                return false;
+            link.MarkConsumed();
             entry.OrphanQueue = null;
-            tell = entry.IsSession && !entry.ClosedForGood && (initialOpen || entry.LossTold);
+            tell = entry.IsSession && (initialOpen || entry.LossTold);
             entry.LossTold = false;
         }
 
         if (tell)
             TellEvent("reopened", () => entry.Events!.Reopened(link.Epoch));
+        return true;
+    }
+
+    /// <summary>
+    /// Deletes the queue a session closed for good declared and never consumed: without a consumer the
+    /// broker would fill it for as long as the connection lasts. One try, on a channel of its own, which
+    /// the loop closes as it does a replaced one; the connection's end is what is left when it fails.
+    /// </summary>
+    private async Task DeleteOrphanOfClosedAsync(ChannelEntry entry, string orphan, CancellationToken token)
+    {
+        IBrokerConnection? connection = CurrentConnection;
+        if (connection is null)
+            return;
+        var link = new BrokerLink(Epoch(entry), entry, _clock, _settings.MaxMessageSize, this);
+        link.Retire();
+        try
+        {
+            IBrokerChannel channel = await connection.OpenChannelAsync(link, token).ConfigureAwait(false);
+            link.SetChannel(channel);
+            await channel.DeleteQueueAsync(orphan, token).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            if (exception is BrokerException { ConnectionLost: true } broker)
+                ReportConnectionLost(broker.Failure);
+        }
+
+        lock (entry.Gate)
+            entry.Retired.Add(link);
     }
 
     /// <summary>Takes a link that did not open away and, while the connection lives, closes its channel.</summary>
@@ -869,6 +911,7 @@ internal sealed class BrokerTransport
 
         bool retiredNow = false;
         long? epoch = null;
+        string? orphan = null;
         lock (entry.Gate)
         {
             if (entry.Retired.Count > 0)
@@ -880,11 +923,23 @@ internal sealed class BrokerTransport
                 epoch = entry.Epoch;
                 entry.OpenWanted = false;
             }
+            else if (entry.ClosedForGood && entry.OrphanQueue is not null)
+            {
+                orphan = entry.OrphanQueue;
+                entry.OrphanQueue = null;
+            }
         }
 
         if (retiredNow)
         {
             await CloseOneRetiredAsync(entry, isSession).ConfigureAwait(false);
+            return true;
+        }
+
+        if (orphan is not null)
+        {
+            if (!IsClosed && !ConnectionLost && !token.IsCancellationRequested)
+                await DeleteOrphanOfClosedAsync(entry, orphan, token).ConfigureAwait(false);
             return true;
         }
 
@@ -1213,7 +1268,7 @@ internal sealed class BrokerTransport
         lock (_gate)
         {
             _connection = connection;
-            Volatile.Write(ref _connected, true);
+            Volatile.Write(ref _connected, !_closed && !_connectionLost);
         }
     }
 
