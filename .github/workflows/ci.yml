@@ -230,6 +230,36 @@ jobs:
       - name: Check Twins of Java Tests
         run: python3 scripts/java-test-map.py run timing test-results/timing.xml
 
+  random_runs:
+    name: Random Runs of the Recovery
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # the cases of one test run one after another: four jobs of 500 seeds run side by side
+        first_seed: [1000, 1500, 2000, 2500]
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      # the unit tests run 60 of these seeds, each in eight variants; a failure names its seed and its steps
+      - name: Run the Recovery Against 500 Random Seeds
+        run: >
+          dotnet test --project tests/Oddin.OddsFeedSdk.Tests/Oddin.OddsFeedSdk.Tests.csproj
+          --configuration Release --zero-tests-policy strict
+          --filter-method '*DelayGapInvariantTest.MoreRandomRunsKeepTheRules'
+        env:
+          RECOVERY_INVARIANT_SEEDS: 500
+          RECOVERY_INVARIANT_FIRST_SEED: ${{ matrix.first_seed }}
+
   check_tag:
     name: Check Release Tag
     if: startsWith(github.ref, 'refs/tags/v')
@@ -248,7 +278,7 @@ jobs:
   publish_nuget:
     name: Publish to GitHub Packages
     # the examples job belongs here again once it exists
-    needs: [check_tag, build_and_test_library, scenario_tests, timing_tests]
+    needs: [check_tag, build_and_test_library, scenario_tests, timing_tests, random_runs]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -270,7 +300,7 @@ jobs:
   publish_nuget_org:
     name: Publish to nuget.org
     # the examples job belongs here again once it exists
-    needs: [check_tag, build_and_test_library, scenario_tests, timing_tests]
+    needs: [check_tag, build_and_test_library, scenario_tests, timing_tests, random_runs]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 10

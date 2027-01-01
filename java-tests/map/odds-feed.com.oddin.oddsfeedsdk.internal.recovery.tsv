@@ -7,9 +7,9 @@ odds-feed:com.oddin.oddsfeedsdk.internal.recovery.CompletionCapacityTest#theRoom
 odds-feed:com.oddin.oddsfeedsdk.internal.recovery.CompletionCapacityTest#theRoomOfAnEventRecoveryTheApiRefusedIsFree	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.recovery.CompletionCapacityTest#theRoomOfAnEventRecoveryWaitingForASessionsMarkerIsFreeOnceTheFeedHasClosed	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.recovery.CompletionCapacityTest#theWaitingCompletionsAreToldAllTheSameWhenTheLastMarkerComes	twin	=
-odds-feed:com.oddin.oddsfeedsdk.internal.recovery.DelayGapInvariantTest#aRandomRunKeepsTheRules	part	recovery-8
-odds-feed:com.oddin.oddsfeedsdk.internal.recovery.DelayGapInvariantTest#aRunThatBrokeARuleKeepsThemNow	part	recovery-8
-odds-feed:com.oddin.oddsfeedsdk.internal.recovery.DelayGapInvariantTest#moreRandomRunsKeepTheRules	part	recovery-8
+odds-feed:com.oddin.oddsfeedsdk.internal.recovery.DelayGapInvariantTest#aRandomRunKeepsTheRules	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.recovery.DelayGapInvariantTest#aRunThatBrokeARuleKeepsThemNow	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.recovery.DelayGapInvariantTest#moreRandomRunsKeepTheRules	twin	=	15520	the normal build runs 60 seeds (480 cases); the random runs' own job in CI runs all 2000 seeds (16,000 cases)
 odds-feed:com.oddin.oddsfeedsdk.internal.recovery.DelayGapTest#aChannelLossTakesTheLateStartIntoTheGap	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.recovery.DelayGapTest#aClosedSessionTakesItsLateStartWithIt	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.recovery.DelayGapTest#aClosingFeedOpensNoGapAndKeepsTheStart	twin	=
