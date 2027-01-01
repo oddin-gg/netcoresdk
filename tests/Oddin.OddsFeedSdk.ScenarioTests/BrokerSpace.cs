@@ -65,6 +65,13 @@ public sealed class BrokerSpace : IAsyncDisposable
     public Task PublishUnroutedAsync(string message, string? node = null, bool lowPriority = false) =>
         PublishCoreAsync(message, node, lowPriority, expectRouted: false, contentEncoding: null, stamp: true);
 
+    /// <summary>
+    /// Publishes a message as it is, under the routing key the test gives, as the feed routes a message
+    /// of a producer whose id the fake does not map to a scope.
+    /// </summary>
+    internal Task PublishWithKeyAsync(string routingKey, string message) =>
+        PublishCoreAsync(message, null, false, expectRouted: true, contentEncoding: null, stamp: false, routingKey);
+
     /// <summary>Stops the relay forwarding in both directions without closing its connections.</summary>
     internal void PauseForwarding() => _relay.PauseForwarding();
 
@@ -169,7 +176,8 @@ public sealed class BrokerSpace : IAsyncDisposable
         }
     }
 
-    private async Task<IReadOnlyList<string>> AliveQueuesAsync()
+    /// <summary>The client queues with the routing keys bound to each, as the broker lists them.</summary>
+    internal async Task<IReadOnlyDictionary<string, IReadOnlyList<string>>> ClientBindingsAsync()
     {
         var result = await _broker.ExecAsync(
             [
@@ -198,6 +206,15 @@ public sealed class BrokerSpace : IAsyncDisposable
             keys.Add(fields[2]);
         }
 
+        return bindings.ToDictionary(
+            pair => pair.Key,
+            pair => (IReadOnlyList<string>)pair.Value,
+            StringComparer.Ordinal);
+    }
+
+    private async Task<IReadOnlyList<string>> AliveQueuesAsync()
+    {
+        IReadOnlyDictionary<string, IReadOnlyList<string>> bindings = await ClientBindingsAsync();
         return [.. bindings
             .Where(pair => pair.Value.Count == 1 && pair.Value[0] == "-.-.-.alive.#")
             .Select(pair => pair.Key)];
@@ -478,12 +495,13 @@ public sealed class BrokerSpace : IAsyncDisposable
         bool lowPriority,
         bool expectRouted,
         string? contentEncoding,
-        bool stamp)
+        bool stamp,
+        string? routingKey = null)
     {
         ArgumentNullException.ThrowIfNull(message);
         var now = _clock.GetUtcNow();
         var stamped = stamp ? FeedMessages.Stamped(message, now.ToUnixTimeMilliseconds(), TimeSpan.Zero) : message;
-        var routingKey = FeedMessages.RoutingKey(stamped, node ?? "-", lowPriority);
+        routingKey ??= FeedMessages.RoutingKey(stamped, node ?? "-", lowPriority);
         var path = $"api/exchanges/{Uri.EscapeDataString(VirtualHost)}/{Exchange}/publish";
         var properties = new Dictionary<string, object>
         {

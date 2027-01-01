@@ -2,13 +2,8 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging.Abstractions;
-using Oddin.OddsFeedSdk.Abstractions;
 using Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions;
-using Oddin.OddsFeedSdk.AMQP.Messages;
-using Oddin.OddsFeedSdk.API.Entities;
 using Oddin.OddsFeedSdk.API.Entities.Abstractions;
-using Oddin.OddsFeedSdk.Common;
-using Oddin.OddsFeedSdk.Dispatch.EventArguments;
 using Oddin.OddsFeedSdk.Internal.Amqp;
 using Oddin.OddsFeedSdk.Internal.Clock;
 using Oddin.OddsFeedSdk.Internal.Dispatch;
@@ -17,9 +12,7 @@ using Oddin.OddsFeedSdk.Internal.Messages;
 using Oddin.OddsFeedSdk.Internal.Producers;
 using Oddin.OddsFeedSdk.Internal.Recovery;
 using Oddin.OddsFeedSdk.Internal.Session;
-using Oddin.OddsFeedSdk.Managers.Abstractions;
 using Oddin.OddsFeedSdk.Sessions;
-using Oddin.OddsFeedSdk.Sessions.Abstractions;
 using Oddin.OddsFeedSdk.TestFakes;
 using Xunit;
 
@@ -365,37 +358,6 @@ public class DispatchOverABrokerTest : ScenarioTest
         }
     }
 
-    private sealed class NoCaches : IMessageCaches
-    {
-        public void OddsChange(
-            URN matchId,
-            long producerId,
-            long generatedAt,
-            long ageMillis,
-            long receivedAt,
-            bool mayTakeOver,
-            sportEventStatus status)
-        {
-        }
-
-        public void Replayed(
-            URN matchId,
-            long producerId,
-            long generatedAt,
-            long receivedAt,
-            sportEventStatus status)
-        {
-        }
-
-        public void MatchFixtureChange(URN matchId)
-        {
-        }
-
-        public void TournamentFixtureChange(URN tournamentId)
-        {
-        }
-    }
-
     private sealed class RunFacts : ISessionFacts
     {
         private readonly Channel<string> _heard;
@@ -462,129 +424,4 @@ public class DispatchOverABrokerTest : ScenarioTest
                 producerId.ToString(CultureInfo.InvariantCulture) + " " + (subscribed ? "true" : "false"));
     }
 
-    private sealed class TestDependencies : IMessageDependencies
-    {
-        public IProducer Producer(int id) => new FakeProducer(id);
-
-        public ISportEvent Event(URN id, URN? sport, IEnumerable<CultureInfo> cultures) => new FakeEvent(id);
-
-        public string? MarketName(
-            int marketId,
-            IReadOnlyDictionary<string, string> specifiers,
-            ISportEvent sportEvent,
-            CultureInfo culture)
-            => null;
-
-        public string? OutcomeName(
-            int marketId,
-            IReadOnlyDictionary<string, string> specifiers,
-            ISportEvent sportEvent,
-            string? outcomeId,
-            CultureInfo culture)
-            => null;
-    }
-
-    private sealed class FakeProducer : IProducer
-    {
-        internal FakeProducer(int id) => Id = id;
-
-        public int Id { get; }
-
-        public string Name => "producer";
-
-        public string Description => "producer";
-
-        public long LastMessageTimestamp => 0;
-
-        public bool IsAvailable => true;
-
-        public bool IsDisabled => false;
-
-        public bool IsProducerDown => false;
-
-        public string ApiUrl => "https://api.example.invalid";
-
-        public IEnumerable<ProducerScope> ProducerScopes => [ProducerScope.Live, ProducerScope.Prematch];
-
-        public long LastProcessedMessageGenTimestamp => 0;
-
-        public long ProcessingQueDelay => 0;
-
-        public long TimestampForRecovery => 0;
-
-        public int StatefulRecoveryWindowInMinutes => 4320;
-
-        public IRecoveryInfo? RecoveryInfo => null;
-    }
-
-    private sealed class FakeEvent : ISportEvent
-    {
-        internal FakeEvent(URN id) => Id = id;
-
-        public URN Id { get; }
-
-        [Obsolete("Do not use this field, it will be removed in future.")]
-        public URN? RefId => null;
-
-        public Task<string?> GetNameAsync(CultureInfo culture) => Task.FromResult<string?>(null);
-
-        public Task<URN?> GetSportIdAsync() => Task.FromResult<URN?>(null);
-
-        public Task<ISport?> GetSportAsync() => Task.FromResult<ISport?>(null);
-
-        public Task<DateTime?> GetScheduledTimeAsync() => Task.FromResult<DateTime?>(null);
-
-        public Task<DateTime?> GetScheduledEndTimeAsync() => Task.FromResult<DateTime?>(null);
-    }
-
-    private sealed class NoFeed : IOddsFeed
-    {
-        public IRecoveryManager RecoveryManager => throw new NotSupportedException();
-
-        public IOddsFeedSessionBuilder CreateBuilder() => throw new NotSupportedException();
-
-        public void Open() => throw new NotSupportedException();
-
-        public void Close() => throw new NotSupportedException();
-
-        public void Dispose()
-        {
-        }
-
-        public event EventHandler<ConnectionExceptionEventArgs>? ConnectionException
-        {
-            add { }
-            remove { }
-        }
-
-        public event EventHandler<EventArgs>? Disconnected
-        {
-            add { }
-            remove { }
-        }
-
-        public event EventHandler<FeedCloseEventArgs>? Closed
-        {
-            add { }
-            remove { }
-        }
-
-        public event EventHandler<EventRecoveryCompletedEventArgs>? EventRecoveryCompleted
-        {
-            add { }
-            remove { }
-        }
-
-        public event EventHandler<ProducerStatusChangeEventArgs>? ProducerDown
-        {
-            add { }
-            remove { }
-        }
-
-        public event EventHandler<ProducerStatusChangeEventArgs>? ProducerUp
-        {
-            add { }
-            remove { }
-        }
-    }
 }
