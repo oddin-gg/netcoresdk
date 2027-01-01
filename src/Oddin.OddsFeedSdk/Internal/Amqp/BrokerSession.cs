@@ -34,7 +34,7 @@ internal sealed class BrokerSession : ISessionTransport
     /// Deliveries that replacements took out of the queue, only growing, counted under the same lock as
     /// the removal. Deliveries that come late for an old epoch are stale, not dropped.
     /// </summary>
-    internal long Dropped() => _entry.Queue.Removed;
+    public long Dropped() => _entry.Queue.Removed;
 
     /// <summary>Closes the session's channel for good: a reset after this opens nothing.</summary>
     internal void Close() => _transport.CloseSession(_entry);
