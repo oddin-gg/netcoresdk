@@ -144,48 +144,14 @@ Oddin.OddsFeedSdk.API.Entities.SportFormat property System.String Value get
 Oddin.OddsFeedSdk.API.Entities.SportFormat property static Oddin.OddsFeedSdk.API.Entities.SportFormat Classic get
 Oddin.OddsFeedSdk.API.Entities.SportFormat property static Oddin.OddsFeedSdk.API.Entities.SportFormat Race get
 Oddin.OddsFeedSdk.API.Entities.SportFormat property static Oddin.OddsFeedSdk.API.Entities.SportFormat Unknown get
-Oddin.OddsFeedSdk.Abstractions.IOddsFeed : System.IDisposable
-Oddin.OddsFeedSdk.Abstractions.IOddsFeed event abstract System.EventHandler<Oddin.OddsFeedSdk.Dispatch.EventArguments.ConnectionExceptionEventArgs> ConnectionException
-Oddin.OddsFeedSdk.Abstractions.IOddsFeed event abstract System.EventHandler<Oddin.OddsFeedSdk.Dispatch.EventArguments.EventRecoveryCompletedEventArgs> EventRecoveryCompleted
-Oddin.OddsFeedSdk.Abstractions.IOddsFeed event abstract System.EventHandler<Oddin.OddsFeedSdk.Dispatch.EventArguments.FeedCloseEventArgs> Closed
-Oddin.OddsFeedSdk.Abstractions.IOddsFeed event abstract System.EventHandler<Oddin.OddsFeedSdk.Dispatch.EventArguments.ProducerStatusChangeEventArgs> ProducerDown
-Oddin.OddsFeedSdk.Abstractions.IOddsFeed event abstract System.EventHandler<Oddin.OddsFeedSdk.Dispatch.EventArguments.ProducerStatusChangeEventArgs> ProducerUp
-Oddin.OddsFeedSdk.Abstractions.IOddsFeed event abstract System.EventHandler<System.EventArgs> Disconnected
-Oddin.OddsFeedSdk.Abstractions.IOddsFeed method abstract Oddin.OddsFeedSdk.Sessions.Abstractions.IOddsFeedSessionBuilder CreateBuilder()
-Oddin.OddsFeedSdk.Abstractions.IOddsFeed method abstract System.Void Close()
-Oddin.OddsFeedSdk.Abstractions.IOddsFeed method abstract System.Void Open()
 Oddin.OddsFeedSdk.Abstractions.IOddsFeed property abstract Oddin.OddsFeedSdk.API.Entities.Abstractions.IBookmakerDetails BookmakerDetails get
 Oddin.OddsFeedSdk.Abstractions.IOddsFeed property abstract Oddin.OddsFeedSdk.Managers.Abstractions.IMarketDescriptionManager MarketDescriptionManager get
 Oddin.OddsFeedSdk.Abstractions.IOddsFeed property abstract Oddin.OddsFeedSdk.Managers.Abstractions.IProducerManager ProducerManager get
-Oddin.OddsFeedSdk.Abstractions.IOddsFeed property abstract Oddin.OddsFeedSdk.Managers.Abstractions.IRecoveryManager RecoveryManager get
 Oddin.OddsFeedSdk.Abstractions.IOddsFeed property abstract Oddin.OddsFeedSdk.Managers.Abstractions.ISportDataProvider SportDataProvider get
 Oddin.OddsFeedSdk.Abstractions.IReplayOddsFeed : Oddin.OddsFeedSdk.Abstractions.IOddsFeed
 Oddin.OddsFeedSdk.Abstractions.IReplayOddsFeed : System.IDisposable
 Oddin.OddsFeedSdk.Abstractions.IReplayOddsFeed property abstract Oddin.OddsFeedSdk.Managers.Abstractions.IReplayManager ReplayManager get
 Oddin.OddsFeedSdk.Common.MarketDescriptionGroups field const System.String PlayerProps = "player_props"
-Oddin.OddsFeedSdk.Dispatch.Abstractions.IEntityDispatcher<T> event abstract System.EventHandler<Oddin.OddsFeedSdk.AMQP.EventArguments.BetCancelEventArgs<T>> OnBetCancel
-Oddin.OddsFeedSdk.Dispatch.Abstractions.IEntityDispatcher<T> event abstract System.EventHandler<Oddin.OddsFeedSdk.AMQP.EventArguments.BetSettlementEventArgs<T>> OnBetSettlement
-Oddin.OddsFeedSdk.Dispatch.Abstractions.IEntityDispatcher<T> event abstract System.EventHandler<Oddin.OddsFeedSdk.AMQP.EventArguments.BetStopEventArgs<T>> OnBetStop
-Oddin.OddsFeedSdk.Dispatch.Abstractions.IEntityDispatcher<T> event abstract System.EventHandler<Oddin.OddsFeedSdk.AMQP.EventArguments.FixtureChangeEventArgs<T>> OnFixtureChange
-Oddin.OddsFeedSdk.Dispatch.Abstractions.IEntityDispatcher<T> event abstract System.EventHandler<Oddin.OddsFeedSdk.AMQP.EventArguments.OddsChangeEventArgs<T>> OnOddsChange
-Oddin.OddsFeedSdk.Dispatch.Abstractions.IEntityDispatcher<T> event abstract System.EventHandler<Oddin.OddsFeedSdk.AMQP.EventArguments.RollbackBetCancelEventArgs<T>> OnRollbackBetCancel
-Oddin.OddsFeedSdk.Dispatch.Abstractions.IEntityDispatcher<T> event abstract System.EventHandler<Oddin.OddsFeedSdk.AMQP.EventArguments.RollbackBetSettlementEventArgs<T>> OnRollbackBetSettlement
-Oddin.OddsFeedSdk.Dispatch.Abstractions.IProducerStatusChange : Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMessage
-Oddin.OddsFeedSdk.Dispatch.Abstractions.IProducerStatusChange property abstract Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusReason ProducerStatusReason get
-Oddin.OddsFeedSdk.Dispatch.Abstractions.IProducerStatusChange property abstract System.Boolean IsDelayed get
-Oddin.OddsFeedSdk.Dispatch.Abstractions.IProducerStatusChange property abstract System.Boolean IsDown get
-Oddin.OddsFeedSdk.Dispatch.DispatcherBase ctor protected ()
-Oddin.OddsFeedSdk.Dispatch.DispatcherBase method System.Void Dispatch<TEventArgs>(System.EventHandler<TEventArgs> handler, TEventArgs eventArgs, System.String eventHandlerName)
-Oddin.OddsFeedSdk.Dispatch.EventArguments.ConnectionExceptionEventArgs : System.EventArgs
-Oddin.OddsFeedSdk.Dispatch.EventArguments.ConnectionExceptionEventArgs ctor (System.Exception exception, System.Collections.Generic.IDictionary<System.String, System.Object> detail)
-Oddin.OddsFeedSdk.Dispatch.EventArguments.ConnectionExceptionEventArgs property System.Collections.Generic.IDictionary<System.String, System.Object> Detail get
-Oddin.OddsFeedSdk.Dispatch.EventArguments.ConnectionExceptionEventArgs property System.Exception Exception get
-Oddin.OddsFeedSdk.Dispatch.EventArguments.EventRecoveryCompletedEventArgs method Oddin.OddsFeedSdk.Common.URN GetEventId()
-Oddin.OddsFeedSdk.Dispatch.EventArguments.EventRecoveryCompletedEventArgs method System.Int64 GetRequestId()
-Oddin.OddsFeedSdk.Dispatch.EventArguments.FeedCloseEventArgs : System.EventArgs
-Oddin.OddsFeedSdk.Dispatch.EventArguments.FeedCloseEventArgs method System.String GetReason()
-Oddin.OddsFeedSdk.Dispatch.EventArguments.ProducerStatusChangeEventArgs : System.EventArgs
-Oddin.OddsFeedSdk.Dispatch.EventArguments.ProducerStatusChangeEventArgs method Oddin.OddsFeedSdk.Dispatch.Abstractions.IProducerStatusChange GetProducerStatusChange()
 Oddin.OddsFeedSdk.Feed : Oddin.OddsFeedSdk.Abstractions.IOddsFeed
 Oddin.OddsFeedSdk.Feed : Oddin.OddsFeedSdk.Dispatch.DispatcherBase
 Oddin.OddsFeedSdk.Feed : System.IDisposable
@@ -268,21 +234,9 @@ Oddin.OddsFeedSdk.ReplayFeed : Oddin.OddsFeedSdk.Feed
 Oddin.OddsFeedSdk.ReplayFeed : System.IDisposable
 Oddin.OddsFeedSdk.ReplayFeed ctor (Oddin.OddsFeedSdk.Configuration.Abstractions.IFeedConfiguration config, Microsoft.Extensions.Logging.ILoggerFactory loggerFactory = null)
 Oddin.OddsFeedSdk.ReplayFeed property Oddin.OddsFeedSdk.Managers.Abstractions.IReplayManager ReplayManager get
-Oddin.OddsFeedSdk.Sessions.Abstractions.IOddsFeedSession : Oddin.OddsFeedSdk.Dispatch.Abstractions.IEntityDispatcher<Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent>
-Oddin.OddsFeedSdk.Sessions.Abstractions.IOddsFeedSession event abstract System.EventHandler<Oddin.OddsFeedSdk.AMQP.EventArguments.RawMessageEventArgs> OnRawFeedMessageReceived
-Oddin.OddsFeedSdk.Sessions.Abstractions.IOddsFeedSession event abstract System.EventHandler<Oddin.OddsFeedSdk.AMQP.EventArguments.UnparsableMessageEventArgs> OnUnparsableMessageReceived
-Oddin.OddsFeedSdk.Sessions.Abstractions.IOddsFeedSession property abstract Oddin.OddsFeedSdk.Abstractions.IOddsFeed Feed get
-Oddin.OddsFeedSdk.Sessions.Abstractions.IOddsFeedSession property abstract System.String Name get
-Oddin.OddsFeedSdk.Sessions.Abstractions.IOddsFeedSessionBuilder method abstract Oddin.OddsFeedSdk.Sessions.Abstractions.ISessionBuilder SetMessageInterest(Oddin.OddsFeedSdk.Sessions.MessageInterest messageInterest)
-Oddin.OddsFeedSdk.Sessions.Abstractions.ISessionBuilder method abstract Oddin.OddsFeedSdk.Sessions.Abstractions.IOddsFeedSession Build()
 type class Oddin.OddsFeedSdk.API.Entities.SportFormat
-type class Oddin.OddsFeedSdk.Dispatch.EventArguments.ConnectionExceptionEventArgs
-type class Oddin.OddsFeedSdk.Dispatch.EventArguments.EventRecoveryCompletedEventArgs
-type class Oddin.OddsFeedSdk.Dispatch.EventArguments.FeedCloseEventArgs
-type class Oddin.OddsFeedSdk.Dispatch.EventArguments.ProducerStatusChangeEventArgs
 type class Oddin.OddsFeedSdk.Managers.Recovery.RecoveryInfo
 type class Oddin.OddsFeedSdk.ReplayFeed
-type class abstract Oddin.OddsFeedSdk.Dispatch.DispatcherBase
 type class static Oddin.OddsFeedSdk.Common.MarketDescriptionGroups
 type enum Oddin.OddsFeedSdk.Managers.Recovery.ProducerDownReason : System.Int32
 type enum Oddin.OddsFeedSdk.Managers.Recovery.ProducerUpReason : System.Int32
@@ -305,15 +259,9 @@ type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard
 type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.ISpecifier
 type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.ITeamCompetitor
 type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.ITvChannel
-type interface Oddin.OddsFeedSdk.Abstractions.IOddsFeed
 type interface Oddin.OddsFeedSdk.Abstractions.IReplayOddsFeed
-type interface Oddin.OddsFeedSdk.Dispatch.Abstractions.IEntityDispatcher<T> where T : Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent
-type interface Oddin.OddsFeedSdk.Dispatch.Abstractions.IProducerStatusChange
 type interface Oddin.OddsFeedSdk.Managers.Abstractions.IHeroManager
 type interface Oddin.OddsFeedSdk.Managers.Abstractions.IMarketDescriptionManager
 type interface Oddin.OddsFeedSdk.Managers.Abstractions.IProducerManager
 type interface Oddin.OddsFeedSdk.Managers.Abstractions.IReplayManager
 type interface Oddin.OddsFeedSdk.Managers.Abstractions.ISportDataProvider
-type interface Oddin.OddsFeedSdk.Sessions.Abstractions.IOddsFeedSession
-type interface Oddin.OddsFeedSdk.Sessions.Abstractions.IOddsFeedSessionBuilder
-type interface Oddin.OddsFeedSdk.Sessions.Abstractions.ISessionBuilder

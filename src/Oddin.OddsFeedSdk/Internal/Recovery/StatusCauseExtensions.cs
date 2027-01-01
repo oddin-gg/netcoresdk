@@ -44,6 +44,26 @@ internal static class StatusCauseExtensions
         _ => throw new ArgumentOutOfRangeException(nameof(cause), cause, null)
     };
 
+    /// <summary>The public cause of this cause, one to one.</summary>
+    internal static ProducerStatusCause ToPublic(this StatusCause cause) => cause switch
+    {
+        StatusCause.Starting => ProducerStatusCause.Starting,
+        StatusCause.FirstRecoveryCompleted => ProducerStatusCause.FirstRecoveryCompleted,
+        StatusCause.RecoveryCompleted => ProducerStatusCause.RecoveryCompleted,
+        StatusCause.DelayStabilized => ProducerStatusCause.ProcessingQueueDelayStabilized,
+        StatusCause.Unsubscribed => ProducerStatusCause.Unsubscribed,
+        StatusCause.AliveIntervalViolation => ProducerStatusCause.AliveIntervalViolation,
+        StatusCause.ProcessingDelay => ProducerStatusCause.ProcessingQueueDelayViolation,
+        StatusCause.ConnectionLost => ProducerStatusCause.ConnectionLost,
+        StatusCause.ChannelLost => ProducerStatusCause.ChannelLost,
+        StatusCause.SessionOpened => ProducerStatusCause.SessionOpened,
+        StatusCause.SafetyNetReset => ProducerStatusCause.SafetyNetReset,
+        StatusCause.RecoveryFailed => ProducerStatusCause.RecoveryFailed,
+        StatusCause.RecoveryDiscarded => ProducerStatusCause.RecoveryDiscarded,
+        StatusCause.EnabledAgain => ProducerStatusCause.EnabledAgain,
+        _ => throw new ArgumentOutOfRangeException(nameof(cause), cause, null)
+    };
+
     /// <summary>The cause in a few words, for the log and the client.</summary>
     internal static string Description(this StatusCause cause) => cause switch
     {

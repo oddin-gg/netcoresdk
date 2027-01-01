@@ -40,7 +40,13 @@ internal sealed class SessionInfo
         _id = id;
         _interest = interest;
         _takesSnapshotComplete = takesSnapshotComplete;
-        _events = ImmutableHashSet.CreateRange(events);
+        var list = events.ToList();
+        foreach (URN eventId in list)
+        {
+            ArgumentNullException.ThrowIfNull(eventId);
+        }
+
+        _events = ImmutableHashSet.CreateRange(list);
         _keys = ImmutableHashSet.CreateRange(_events.Select(EventKey.Literal));
     }
 

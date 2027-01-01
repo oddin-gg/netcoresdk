@@ -100,6 +100,30 @@ public class MessageInterestTest
     }
 
     [Fact]
+    public void SpecificEventsOnlyKeepsItsDistinctEventsInOrderAndOtherInterestsHaveNone()
+    {
+        var second = new URN("od:match:2");
+        var first = new URN("od:match:1");
+        var tournament = new URN("od:tournament:3");
+
+        var interest = MessageInterest.SpecificEventsOnly(new[] { second, first, second, tournament });
+
+        Assert.Equal(new[] { second, first, tournament }, interest.Events);
+        foreach (var other in new[]
+                 {
+                     MessageInterest.AllMessages,
+                     MessageInterest.LiveMessagesOnly,
+                     MessageInterest.PrematchMessagesOnly,
+                     MessageInterest.HighPriorityMessages,
+                     MessageInterest.LowPriorityMessages,
+                     MessageInterest.SystemAliveOnlyMessages,
+                 })
+        {
+            Assert.Empty(other.Events);
+        }
+    }
+
+    [Fact]
     public void EqualityIsByType()
     {
         var one = MessageInterest.SpecificEventsOnly(new[] { new URN("od:match:1") });

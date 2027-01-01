@@ -1759,3 +1759,81 @@ static Oddin.OddsFeedSdk.API.Entities.EventRecoveryResult.operator !=(Oddin.Odds
 static Oddin.OddsFeedSdk.API.Entities.EventRecoveryResult.operator ==(Oddin.OddsFeedSdk.API.Entities.EventRecoveryResult? left, Oddin.OddsFeedSdk.API.Entities.EventRecoveryResult? right) -> bool
 static Oddin.OddsFeedSdk.API.Entities.EventRecoveryStatus.operator !=(Oddin.OddsFeedSdk.API.Entities.EventRecoveryStatus? left, Oddin.OddsFeedSdk.API.Entities.EventRecoveryStatus? right) -> bool
 static Oddin.OddsFeedSdk.API.Entities.EventRecoveryStatus.operator ==(Oddin.OddsFeedSdk.API.Entities.EventRecoveryStatus? left, Oddin.OddsFeedSdk.API.Entities.EventRecoveryStatus? right) -> bool
+Oddin.OddsFeedSdk.Abstractions.IOddsFeed
+Oddin.OddsFeedSdk.Abstractions.IOddsFeed.Close() -> void
+Oddin.OddsFeedSdk.Abstractions.IOddsFeed.Closed -> System.EventHandler<Oddin.OddsFeedSdk.Dispatch.EventArguments.FeedCloseEventArgs!>?
+Oddin.OddsFeedSdk.Abstractions.IOddsFeed.ConnectionException -> System.EventHandler<Oddin.OddsFeedSdk.Dispatch.EventArguments.ConnectionExceptionEventArgs!>?
+Oddin.OddsFeedSdk.Abstractions.IOddsFeed.CreateBuilder() -> Oddin.OddsFeedSdk.Sessions.Abstractions.IOddsFeedSessionBuilder!
+Oddin.OddsFeedSdk.Abstractions.IOddsFeed.Disconnected -> System.EventHandler<System.EventArgs!>?
+Oddin.OddsFeedSdk.Abstractions.IOddsFeed.EventRecoveryCompleted -> System.EventHandler<Oddin.OddsFeedSdk.Dispatch.EventArguments.EventRecoveryCompletedEventArgs!>?
+Oddin.OddsFeedSdk.Abstractions.IOddsFeed.Open() -> void
+Oddin.OddsFeedSdk.Abstractions.IOddsFeed.ProducerDown -> System.EventHandler<Oddin.OddsFeedSdk.Dispatch.EventArguments.ProducerStatusChangeEventArgs!>?
+Oddin.OddsFeedSdk.Abstractions.IOddsFeed.ProducerUp -> System.EventHandler<Oddin.OddsFeedSdk.Dispatch.EventArguments.ProducerStatusChangeEventArgs!>?
+Oddin.OddsFeedSdk.Abstractions.IOddsFeed.RecoveryManager.get -> Oddin.OddsFeedSdk.Managers.Abstractions.IRecoveryManager!
+Oddin.OddsFeedSdk.Dispatch.Abstractions.IEntityDispatcher<T>
+Oddin.OddsFeedSdk.Dispatch.Abstractions.IEntityDispatcher<T>.OnBetCancel -> System.EventHandler<Oddin.OddsFeedSdk.AMQP.EventArguments.BetCancelEventArgs<T>!>?
+Oddin.OddsFeedSdk.Dispatch.Abstractions.IEntityDispatcher<T>.OnBetSettlement -> System.EventHandler<Oddin.OddsFeedSdk.AMQP.EventArguments.BetSettlementEventArgs<T>!>?
+Oddin.OddsFeedSdk.Dispatch.Abstractions.IEntityDispatcher<T>.OnBetStop -> System.EventHandler<Oddin.OddsFeedSdk.AMQP.EventArguments.BetStopEventArgs<T>!>?
+Oddin.OddsFeedSdk.Dispatch.Abstractions.IEntityDispatcher<T>.OnFixtureChange -> System.EventHandler<Oddin.OddsFeedSdk.AMQP.EventArguments.FixtureChangeEventArgs<T>!>?
+Oddin.OddsFeedSdk.Dispatch.Abstractions.IEntityDispatcher<T>.OnOddsChange -> System.EventHandler<Oddin.OddsFeedSdk.AMQP.EventArguments.OddsChangeEventArgs<T>!>?
+Oddin.OddsFeedSdk.Dispatch.Abstractions.IEntityDispatcher<T>.OnRollbackBetCancel -> System.EventHandler<Oddin.OddsFeedSdk.AMQP.EventArguments.RollbackBetCancelEventArgs<T>!>?
+Oddin.OddsFeedSdk.Dispatch.Abstractions.IEntityDispatcher<T>.OnRollbackBetSettlement -> System.EventHandler<Oddin.OddsFeedSdk.AMQP.EventArguments.RollbackBetSettlementEventArgs<T>!>?
+Oddin.OddsFeedSdk.Dispatch.Abstractions.IProducerStatusChange
+Oddin.OddsFeedSdk.Dispatch.Abstractions.IProducerStatusChange.IsDelayed.get -> bool
+Oddin.OddsFeedSdk.Dispatch.Abstractions.IProducerStatusChange.IsDown.get -> bool
+Oddin.OddsFeedSdk.Dispatch.Abstractions.IProducerStatusChange.ProducerStatusReason.get -> Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusReason
+Oddin.OddsFeedSdk.Dispatch.DispatcherBase
+Oddin.OddsFeedSdk.Dispatch.DispatcherBase.Dispatch<TEventArgs>(System.EventHandler<TEventArgs>? handler, TEventArgs eventArgs, string! eventHandlerName) -> void
+Oddin.OddsFeedSdk.Dispatch.DispatcherBase.DispatcherBase() -> void
+Oddin.OddsFeedSdk.Dispatch.EventArguments.CallbackFailureEventArgs
+Oddin.OddsFeedSdk.Dispatch.EventArguments.CallbackFailureEventArgs.At.get -> System.DateTimeOffset
+Oddin.OddsFeedSdk.Dispatch.EventArguments.CallbackFailureEventArgs.Callback.get -> string!
+Oddin.OddsFeedSdk.Dispatch.EventArguments.CallbackFailureEventArgs.Exception.get -> System.Exception!
+Oddin.OddsFeedSdk.Dispatch.EventArguments.CallbackFailureEventArgs.IsClientCode.get -> bool
+Oddin.OddsFeedSdk.Dispatch.EventArguments.CallbackFailureEventArgs.Session.get -> Oddin.OddsFeedSdk.Sessions.Abstractions.IOddsFeedSession?
+Oddin.OddsFeedSdk.Dispatch.EventArguments.ConnectionExceptionEventArgs
+Oddin.OddsFeedSdk.Dispatch.EventArguments.ConnectionExceptionEventArgs.ConnectionExceptionEventArgs(System.Exception! exception, System.Collections.Generic.IDictionary<string!, object!>! detail) -> void
+Oddin.OddsFeedSdk.Dispatch.EventArguments.ConnectionExceptionEventArgs.Detail.get -> System.Collections.Generic.IDictionary<string!, object!>!
+Oddin.OddsFeedSdk.Dispatch.EventArguments.ConnectionExceptionEventArgs.Exception.get -> System.Exception!
+Oddin.OddsFeedSdk.Dispatch.EventArguments.EventRecoveryCompletedEventArgs
+Oddin.OddsFeedSdk.Dispatch.EventArguments.EventRecoveryCompletedEventArgs.GetEventId() -> Oddin.OddsFeedSdk.Common.URN!
+Oddin.OddsFeedSdk.Dispatch.EventArguments.EventRecoveryCompletedEventArgs.GetRequestId() -> long
+Oddin.OddsFeedSdk.Dispatch.EventArguments.FeedCloseEventArgs
+Oddin.OddsFeedSdk.Dispatch.EventArguments.FeedCloseEventArgs.GetReason() -> string!
+Oddin.OddsFeedSdk.Dispatch.EventArguments.ProducerCauseChangeEventArgs
+Oddin.OddsFeedSdk.Dispatch.EventArguments.ProducerCauseChangeEventArgs.At.get -> System.DateTimeOffset
+Oddin.OddsFeedSdk.Dispatch.EventArguments.ProducerCauseChangeEventArgs.Cause.get -> Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusCause
+Oddin.OddsFeedSdk.Dispatch.EventArguments.ProducerCauseChangeEventArgs.IsDelayed.get -> bool
+Oddin.OddsFeedSdk.Dispatch.EventArguments.ProducerCauseChangeEventArgs.IsDown.get -> bool
+Oddin.OddsFeedSdk.Dispatch.EventArguments.ProducerCauseChangeEventArgs.Producer.get -> Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer?
+Oddin.OddsFeedSdk.Dispatch.EventArguments.ProducerCauseChangeEventArgs.ProducerId.get -> int
+Oddin.OddsFeedSdk.Dispatch.EventArguments.ProducerCauseChangeEventArgs.Reason.get -> Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusReason
+Oddin.OddsFeedSdk.Dispatch.EventArguments.ProducerStatusChangeEventArgs
+Oddin.OddsFeedSdk.Dispatch.EventArguments.ProducerStatusChangeEventArgs.GetProducerStatusChange() -> Oddin.OddsFeedSdk.Dispatch.Abstractions.IProducerStatusChange!
+Oddin.OddsFeedSdk.Dispatch.EventArguments.ReconnectingEndedEventArgs
+Oddin.OddsFeedSdk.Dispatch.EventArguments.ReconnectingEndedEventArgs.Exception.get -> System.Exception?
+Oddin.OddsFeedSdk.Dispatch.EventArguments.ReconnectingEndedEventArgs.Reason.get -> string!
+Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusCause
+Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusCause.AliveIntervalViolation = 5 -> Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusCause
+Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusCause.ChannelLost = 8 -> Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusCause
+Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusCause.ConnectionLost = 7 -> Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusCause
+Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusCause.EnabledAgain = 13 -> Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusCause
+Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusCause.FirstRecoveryCompleted = 1 -> Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusCause
+Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusCause.ProcessingQueueDelayStabilized = 3 -> Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusCause
+Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusCause.ProcessingQueueDelayViolation = 6 -> Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusCause
+Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusCause.RecoveryCompleted = 2 -> Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusCause
+Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusCause.RecoveryDiscarded = 12 -> Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusCause
+Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusCause.RecoveryFailed = 11 -> Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusCause
+Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusCause.SafetyNetReset = 10 -> Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusCause
+Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusCause.SessionOpened = 9 -> Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusCause
+Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusCause.Starting = 0 -> Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusCause
+Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusCause.Unsubscribed = 4 -> Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusCause
+Oddin.OddsFeedSdk.Sessions.Abstractions.IOddsFeedSession
+Oddin.OddsFeedSdk.Sessions.Abstractions.IOddsFeedSession.Feed.get -> Oddin.OddsFeedSdk.Abstractions.IOddsFeed!
+Oddin.OddsFeedSdk.Sessions.Abstractions.IOddsFeedSession.Name.get -> string!
+Oddin.OddsFeedSdk.Sessions.Abstractions.IOddsFeedSession.OnRawFeedMessageReceived -> System.EventHandler<Oddin.OddsFeedSdk.AMQP.EventArguments.RawMessageEventArgs!>?
+Oddin.OddsFeedSdk.Sessions.Abstractions.IOddsFeedSession.OnUnparsableMessageReceived -> System.EventHandler<Oddin.OddsFeedSdk.AMQP.EventArguments.UnparsableMessageEventArgs!>?
+Oddin.OddsFeedSdk.Sessions.Abstractions.IOddsFeedSessionBuilder
+Oddin.OddsFeedSdk.Sessions.Abstractions.IOddsFeedSessionBuilder.SetMessageInterest(Oddin.OddsFeedSdk.Sessions.MessageInterest! messageInterest) -> Oddin.OddsFeedSdk.Sessions.Abstractions.ISessionBuilder!
+Oddin.OddsFeedSdk.Sessions.Abstractions.ISessionBuilder
+Oddin.OddsFeedSdk.Sessions.Abstractions.ISessionBuilder.Build() -> Oddin.OddsFeedSdk.Sessions.Abstractions.IOddsFeedSession!
