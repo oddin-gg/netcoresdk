@@ -242,6 +242,8 @@ public class SessionsTest
             "-.-.-.snapshot_complete.-.-.-.4",
             "-.-.-.alive.#");
         Assert.All(plan.Sessions, session => Assert.True(session.TakesSnapshotComplete));
+        Assert.Throws<NotSupportedException>(
+            () => ((IList<SessionRules.Planned>)plan.Sessions)[0] = plan.Sessions[1]);
     }
 
     [Fact]
@@ -325,7 +327,7 @@ public class SessionsTest
     ///     Against a transcription of 1.1's <c>generateKeys</c>, for every combination the validation lets through.
     ///     The one deviation is the low priority session beside a high priority one, which 1.1 bound with no snapshot
     ///     completes, and the 2.0 feed binds with them: a recovery's completion waits for the copy each queue holds.
-    ///     A specified-matches session without events cannot be made in 2.0, so those combinations are left out.
+    ///     The events belong to the interest in 2.0, so there is no second run without them, as Java has.
     /// </summary>
     [Fact]
     public void EveryAllowedCombinationIsBoundAs0xBoundIt()
@@ -350,33 +352,23 @@ public class SessionsTest
 
             foreach (int? nodeId in new int?[] { null, 9 })
             {
-                foreach (bool withEvents in new[] { true, false })
+                var plan = SessionRules.Plan(sessions, Producers, nodeId);
+                for (int i = 0; i < sessions.Count; i++)
                 {
-                    if (!withEvents
-                        && sessions.Any(session =>
-                            session.Interest.MessageInterestType == MessageInterestType.SpecificEvents))
-                    {
-                        continue;
-                    }
-
-                    var planned = withEvents ? sessions : WithoutEvents(sessions);
-                    var plan = SessionRules.Plan(planned, Producers, nodeId);
-                    for (int i = 0; i < planned.Count; i++)
-                    {
-                        var session = plan.Sessions[i];
-                        Assert.Same(planned[i], session.Session);
-                        AssertKeys(session.RoutingKeys, LegacyKeys(planned[i].Interest, nodeId).ToArray());
-                        Assert.Equal(
-                            session.TakesSnapshotComplete,
-                            session.RoutingKeys.Any(key => key.Contains("snapshot", StringComparison.Ordinal)));
-                    }
-
-                    checkedCombinations++;
+                    var session = plan.Sessions[i];
+                    Assert.Same(sessions[i], session.Session);
+                    AssertKeys(session.RoutingKeys, LegacyKeys(sessions[i].Interest, nodeId).ToArray());
+                    Assert.Equal(
+                        session.TakesSnapshotComplete,
+                        session.RoutingKeys.Any(key => key.Contains("snapshot", StringComparison.Ordinal)));
                 }
+
+                checkedCombinations++;
             }
         }
 
-        Assert.True(checkedCombinations > 80, "combinations checked: " + checkedCombinations);
+        // All alone, and every set of the other six that does not mix a priority interest with a scoped one
+        Assert.Equal(56, checkedCombinations);
     }
 
     [Fact]
@@ -453,9 +445,6 @@ public class SessionsTest
 
         return SessionRules.Plan(sessions, Producers, null).DisabledProducers;
     }
-
-    private static List<OddsFeedSession> WithoutEvents(IReadOnlyList<OddsFeedSession> sessions)
-        => sessions.Select(session => Spec(session.Id, session.Interest)).ToList();
 
     /// <summary>
     ///     1.1's <c>OddsFeed.generateKeys</c> for one of the feed's sessions: the keys as 1.1 bound them, but for

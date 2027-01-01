@@ -135,15 +135,16 @@ public class EventArgumentsTest
         Assert.Equal(at, args.At);
         Assert.IsAssignableFrom<EventArgs>(args);
 
-        var withoutProducer = new ProducerCauseChangeEventArgs(
-            6,
-            null,
+        var back = new ProducerCauseChangeEventArgs(
+            5,
+            producer,
             false,
             true,
             ProducerStatusReason.UpReturnedFromInactivity,
             ProducerStatusCause.RecoveryCompleted,
             at);
-        Assert.Null(withoutProducer.Producer);
+        Assert.False(back.IsDown);
+        Assert.True(back.IsDelayed);
     }
 
     [Fact]

@@ -124,6 +124,19 @@ public class MessageInterestTest
     }
 
     [Fact]
+    public void TheEventsOfAnInterestAreItsOwn()
+    {
+        var given = new List<URN> { new("od:match:1") };
+        var interest = MessageInterest.SpecificEventsOnly(given);
+
+        given.Add(new URN("od:match:2"));
+
+        Assert.Equal(new URN("od:match:1"), Assert.Single(interest.Events));
+        Assert.Single(interest.RoutingKeys);
+        Assert.Throws<NotSupportedException>(() => ((IList<URN>)interest.Events).Add(new URN("od:match:3")));
+    }
+
+    [Fact]
     public void EqualityIsByType()
     {
         var one = MessageInterest.SpecificEventsOnly(new[] { new URN("od:match:1") });

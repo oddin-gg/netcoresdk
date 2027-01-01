@@ -207,10 +207,18 @@ public class SessionRegistryTest
         Task opens = Task.Factory.StartNew(
             () =>
             {
-                for (int i = 0; i < Rounds; i++)
+                try
                 {
-                    together.SignalAndWait(cancellation);
-                    opened[i] = registries[i].Open();
+                    for (int i = 0; i < Rounds; i++)
+                    {
+                        together.SignalAndWait(cancellation);
+                        opened[i] = registries[i].Open();
+                    }
+                }
+                finally
+                {
+                    // one side that fails must not leave the other waiting for it
+                    together.RemoveParticipant();
                 }
             },
             cancellation,
@@ -219,17 +227,24 @@ public class SessionRegistryTest
         Task builds = Task.Factory.StartNew(
             () =>
             {
-                for (int i = 0; i < Rounds; i++)
+                try
                 {
-                    together.SignalAndWait(cancellation);
-                    try
+                    for (int i = 0; i < Rounds; i++)
                     {
-                        built[i] = builders[i].Build();
+                        together.SignalAndWait(cancellation);
+                        try
+                        {
+                            built[i] = builders[i].Build();
+                        }
+                        catch (InvalidOperationException refused)
+                        {
+                            Assert.Equal(FeedOpen, refused.Message);
+                        }
                     }
-                    catch (InvalidOperationException refused)
-                    {
-                        Assert.Equal(FeedOpen, refused.Message);
-                    }
+                }
+                finally
+                {
+                    together.RemoveParticipant();
                 }
             },
             cancellation,

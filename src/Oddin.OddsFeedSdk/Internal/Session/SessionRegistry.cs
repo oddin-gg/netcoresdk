@@ -6,8 +6,8 @@ namespace Oddin.OddsFeedSdk.Internal.Session;
 
 /// <summary>
 ///     One feed's sessions: those its builders registered, in the order they were built, until <see cref="Open" />
-///     takes them. From then on a builder's build throws, where 1.1 returned a session that never received anything:
-///     the feed's queues are bound once, at the open. Thread-safe; a builder itself is not, as in 1.1.
+///     takes them. From then on a builder's build throws, as 1.1's did: the feed's queues are bound once, at the open.
+///     Thread-safe; a builder itself is not, as in 1.1.
 /// </summary>
 internal sealed class SessionRegistry
 {
@@ -53,7 +53,7 @@ internal sealed class SessionRegistry
 
             Sessions.Validate(_sessions.Select(session => session.Interest).ToList());
             _open = true;
-            return _sessions.ToArray();
+            return _sessions.ToList().AsReadOnly();
         }
     }
 

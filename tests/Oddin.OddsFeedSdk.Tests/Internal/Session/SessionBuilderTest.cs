@@ -83,12 +83,16 @@ public class SessionBuilderTest : IDisposable
     [Fact]
     public void OnceTheFeedIsOpenNoSessionCanBeBuilt()
     {
+        var before = _registry.CreateBuilder().SetMessageInterest(MessageInterest.LiveMessagesOnly);
         _builder.SetMessageInterest(MessageInterest.AllMessages).Build();
         var taken = _registry.Open();
 
         var after = _registry.CreateBuilder().SetMessageInterest(MessageInterest.LiveMessagesOnly);
-        var exception = Assert.Throws<InvalidOperationException>(() => after.Build());
-        Assert.Equal("Cannot create a session in an already opened feed!", exception.Message);
+        foreach (ISessionBuilder builder in new[] { before, after })
+        {
+            var exception = Assert.Throws<InvalidOperationException>(() => builder.Build());
+            Assert.Equal("Cannot create a session in an already opened feed!", exception.Message);
+        }
 
         Assert.True(_registry.IsOpen);
         Assert.Single(taken);
@@ -125,5 +129,6 @@ public class SessionBuilderTest : IDisposable
         var again = Assert.Throws<InvalidOperationException>(() => _registry.Open());
         Assert.Equal("Open cannot be called when the feed is already opened!", again.Message);
         Assert.Throws<NotSupportedException>(() => ((IList<OddsFeedSession>)taken).Add(taken[0]));
+        Assert.Throws<NotSupportedException>(() => ((IList<OddsFeedSession>)taken)[0] = taken[0]);
     }
 }
