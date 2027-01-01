@@ -369,7 +369,7 @@ public class EventRecoveryStatusTest
     }
 
     [Fact]
-    public void TheStatusForgottenEarlyIsWarnedOfAtTheFirstOnly()
+    public void TheStatusForgottenEarlyIsWarnedOfAtTheFirstAndNotAtTheSecond()
     {
         var log = new CapturingLogger();
         var counters = new RecoveryCounters();
