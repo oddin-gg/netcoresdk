@@ -76,10 +76,11 @@ public class BrokerTransportLateAnswerTest
 
         Exception? failure = await Record.ExceptionAsync(
             () => transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open"));
+        Assert.Null(failure);
+        await connectionEvents.WhenAsync(e => e.StartsWith("down:", StringComparison.Ordinal)).OrHang("the down");
         await transport.CloseAsync().OrHang("the close");
 
         Assert.Equal(2, broker.CompletedCount(FakeBroker.ConsumeStep));
-        Assert.Null(failure);
         Assert.Equal(["connecting", "up", "down:the connection was lost"], connectionEvents.Events);
     }
 
