@@ -2643,8 +2643,9 @@ public class RecoveryActorTest
 
     /// <summary>
     /// In Java the send task is held in the executor and run by the test, and the actor is held in a slow listener.
-    /// Here the REST call is held by a task the fake API returns, the actor is held in its cause hook, and the answer
-    /// is completed on the test's thread so the worker hands it over before the actor is released.
+    /// Here the REST call is held by a task the fake API returns, and the actor is held in its cause hook. The answer
+    /// is completed on a thread of the pool, where what awaits it runs inside the completion: once that returns, the
+    /// worker has handed the answer over, and the actor is still held.
     /// </summary>
     [Fact]
     public async Task AnAnswerReachesTheActorEvenWithItsControlQueueFull()
@@ -2681,8 +2682,8 @@ public class RecoveryActorTest
         }
 
         long dropped = harness.Actor.Counters().FactsDropped();
-        // the answer handed over on the test's thread, as the held task would be run
-        answerHold.SetResult(new RequestOutcome.Accepted(null));
+        await Task.Run(() => answerHold.SetResult(new RequestOutcome.Accepted(null)), cancellation)
+            .OrHang("the answer handed over");
         // the answer not among the dropped
         Assert.Equal(dropped, harness.Actor.Counters().FactsDropped());
         Assert.False(reply.IsCompleted);

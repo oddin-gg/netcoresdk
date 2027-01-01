@@ -174,7 +174,7 @@ internal sealed partial class RecoveryMachine
     /// <see cref="RequestOutcome.Accepted"/>. <see cref="RequestOutcome.StartRejected"/> says the API rejected the request
     /// itself as one that asks from a start outside its range: it answered with a 404 that says so (any other 404 is
     /// no such answer), and it would not take a request that asks for the same. It counts for a request of a producer
-    /// that asks from a start. An event recovery is answered before the producers' requests are looked at, and a full
+    /// that asks from a start. The answer to an event recovery goes to <see cref="EventAnswered"/>, and a full
     /// snapshot asks from no start (0), so neither moves the producer's rejected start. A timeout, a 5xx, a failure
     /// with no answer, a refusal of the access or of the pace, and a 404 that is not the range answer are not
     /// rejected: the API may have taken the request, or the failure is no fault of the start, and it may clear. The

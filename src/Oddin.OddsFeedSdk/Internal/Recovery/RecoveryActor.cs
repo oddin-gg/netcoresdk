@@ -519,8 +519,9 @@ internal sealed partial class RecoveryActor
     /// </summary>
     /// <remarks>
     /// Never started, the actor is ended here; started, its thread ends it as its loop ends. The
-    /// returned task completes when the loop has ended, every reply is given, and every REST task and
-    /// cancellation has ended.
+    /// returned task completes when the loop has ended, every reply posted is given, and every REST
+    /// task and cancellation has ended. Later (recovery-8): an event recovery the machine has
+    /// deferred or in flight gets its reply here too.
     /// A call that ignores its cancellation holds that task, not the actor; the caller has its own
     /// deadline.
     /// </remarks>

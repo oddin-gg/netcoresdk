@@ -63,7 +63,7 @@ public class EventRecoveryStatusTest
             _ => read = Status(call).StateValue,
             CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default);
+            InlineScheduler.Instance);
         feed.Accept(call);
         Assert.Equal(call.RequestId, Assert.IsType<EventRecoveryReply.Accepted>(Harness.Done(reply)).RequestId);
         Assert.Equal(EventRecoveryStatus.State.Failed, read);
@@ -84,7 +84,7 @@ public class EventRecoveryStatusTest
             _ => read = Status(call).StateValue,
             CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default);
+            InlineScheduler.Instance);
         // the snapshot complete before the API's answer: it says the API took it, and completes it
         feed.Machine.SnapshotComplete(1, Harness.Live, call.RequestId);
         Assert.Equal(call.RequestId, Assert.IsType<EventRecoveryReply.Accepted>(Harness.Done(reply)).RequestId);
