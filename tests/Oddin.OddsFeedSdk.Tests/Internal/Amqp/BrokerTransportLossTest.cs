@@ -29,7 +29,10 @@ public class BrokerTransportLossTest
 
         await transport.CloseAsync().OrHang("the close");
         Assert.Empty(events.Events);
-        Assert.Equal(["connecting", "up", "down:the connection was lost"], _connectionEvents.Events);
+        Assert.Equal(
+            ["connecting", "up", "down:the connection was lost"],
+            _connectionEvents.Events.Take(3));
+        Assert.Single(_connectionEvents.Events, e => e.StartsWith("down:", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -51,7 +54,10 @@ public class BrokerTransportLossTest
 
         await transport.CloseAsync().OrHang("the close");
         Assert.Empty(events.Events);
-        Assert.Equal(["connecting", "up", "down:the socket was closed"], _connectionEvents.Events);
+        Assert.Equal(
+            ["connecting", "up", "down:the socket was closed"],
+            _connectionEvents.Events.Take(3));
+        Assert.Single(_connectionEvents.Events, e => e.StartsWith("down:", StringComparison.Ordinal));
     }
 
     /// <summary>The port says so also when the connection has no channel number left, and then nobody else tells.</summary>
@@ -73,7 +79,10 @@ public class BrokerTransportLossTest
         Assert.False(transport.IsConnected);
         await transport.CloseAsync().OrHang("the close");
         Assert.Empty(events.Events);
-        Assert.Equal(["connecting", "up", "down:no channel is left"], _connectionEvents.Events);
+        Assert.Equal(
+            ["connecting", "up", "down:no channel is left"],
+            _connectionEvents.Events.Take(3));
+        Assert.Single(_connectionEvents.Events, e => e.StartsWith("down:", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -157,7 +166,8 @@ public class BrokerTransportLossTest
             await transport.CloseAsync().OrHang("the close");
             await transport.LoopTask!.OrHang("the loop");
 
-            Assert.Equal(3, connectionEvents.Events.Count);
+            Assert.Equal(1, connectionEvents.Events.Count(e => e.StartsWith("down:", StringComparison.Ordinal)));
+            Assert.Equal(["connecting", "up"], connectionEvents.Events.Take(2));
             foreach (RecordingSessionEvents e in events)
                 Assert.True(e.Events.Count == 0, $"round {round}: {string.Join(",", e.Events)}");
             Assert.True(broker.OpenConnections == 0, $"round {round}: connection left open");
@@ -219,7 +229,8 @@ public class BrokerTransportLossTest
         await transport.CloseAsync().OrHang("the close");
 
         Assert.Empty(events.Events);
-        Assert.Equal(3, _connectionEvents.Events.Count);
+        Assert.Equal(1, _connectionEvents.Events.Count(e => e.StartsWith("down:", StringComparison.Ordinal)));
+        Assert.Equal(["connecting", "up"], _connectionEvents.Events.Take(2));
         Assert.Equal(0, _broker.OpenConnections);
     }
 
@@ -245,7 +256,9 @@ public class BrokerTransportLossTest
         await transport.CloseAsync().OrHang("the close");
 
         Assert.Empty(events.Events);
-        Assert.Equal(["connecting", "up", "down:the socket was closed"], _connectionEvents.Events);
+        Assert.Equal(
+            ["connecting", "up", "down:the socket was closed"],
+            _connectionEvents.Events.Take(3));
         Assert.Equal(1, _connectionEvents.Events.Count(e => e.StartsWith("down:", StringComparison.Ordinal)));
         Assert.Equal(1, session.SkippedAcks);
     }

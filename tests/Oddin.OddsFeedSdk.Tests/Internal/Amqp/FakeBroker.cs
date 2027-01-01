@@ -50,8 +50,16 @@ internal sealed class StepScript
     internal static StepScript Hold(bool honorCancellation = true) =>
         new() { Outcome = StepOutcome.Hold, HonorCancellation = honorCancellation };
 
-    internal static StepScript HoldThenFail(BrokerException? error = null) =>
-        new() { Outcome = StepOutcome.Hold, ErrorAfterHold = error ?? FakeBroker.DefaultError() };
+    internal static StepScript HoldThenFail(BrokerException? error = null, bool honorCancellation = true) =>
+        new()
+        {
+            Outcome = StepOutcome.Hold,
+            HonorCancellation = honorCancellation,
+            ErrorAfterHold = error ?? FakeBroker.DefaultError(),
+        };
+
+    internal static StepScript HoldThenFailWithoutCancellation(BrokerException? error = null) =>
+        HoldThenFail(error, honorCancellation: false);
 
     internal static StepScript Report(bool closeEnded, bool disposeEnded) =>
         new() { CloseEnded = closeEnded, DisposeEnded = disposeEnded };
@@ -617,6 +625,12 @@ internal sealed class FakeBrokerConnection : IBrokerConnection
         foreach (FakeBrokerChannel channel in channels)
             channel.LoseFromConnection(reason);
         _listener.Lost(FakeBroker.BrokerError(reason ?? "the connection was lost", connectionLost: true).Failure);
+    }
+
+    /// <summary>A loss report of this connection that comes late, after it was closed and replaced.</summary>
+    internal void ReportLostLate(string reason = "the old connection was lost")
+    {
+        _listener.Lost(FakeBroker.BrokerError(reason, connectionLost: true).Failure);
     }
 
     internal void CloseQuietly()

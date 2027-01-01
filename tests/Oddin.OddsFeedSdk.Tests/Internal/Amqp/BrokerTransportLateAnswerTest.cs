@@ -78,10 +78,11 @@ public class BrokerTransportLateAnswerTest
             () => transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open"));
         Assert.Null(failure);
         await connectionEvents.WhenAsync(e => e.StartsWith("down:", StringComparison.Ordinal)).OrHang("the down");
+        await connectionEvents.WhenAsync(e => e == "recovering").OrHang("the recovering");
         await transport.CloseAsync().OrHang("the close");
 
         Assert.Equal(2, broker.CompletedCount(FakeBroker.ConsumeStep));
-        Assert.Equal(["connecting", "up", "down:the connection was lost"], connectionEvents.Events);
+        Assert.Equal(["connecting", "up", "down:the connection was lost", "recovering"], connectionEvents.Events);
     }
 
     public static TheoryData<string, string> ReopenCells()
@@ -130,6 +131,37 @@ public class BrokerTransportLateAnswerTest
         if (what.EndsWith("connection", StringComparison.Ordinal))
         {
             broker.Connections[0].LoseConnection();
+        }
+
+        if (what == "session")
+        {
+            int expectedOpenChannels = step switch
+            {
+                "open-channel" => 4,
+                "close-channel" => 3,
+                _ => 5,
+            };
+            broker.Release(step);
+            await Wait.UntilAsync(
+                () => broker.OpenChannels == 2 && broker.Queues.Count == 2
+                    && broker.CompletedCount(FakeBroker.OpenChannelStep) >= expectedOpenChannels
+                    && broker.Channels.All(c => c.IsOpen == c.Consuming),
+                "the loop to finish the late step");
+            Assert.True(transport.IsConnected);
+            Assert.Equal(2, broker.OpenChannels);
+            Assert.Equal(2, broker.Queues.Count);
+            Assert.True(broker.MaxOpenChannels <= 3, "channels: " + broker.MaxOpenChannels);
+            FakeBrokerChannel otherChannel = broker.Channels.Single(c => c.IsOpen && c.Consuming && !c.AutoAck);
+            otherChannel.Deliver(1, "key", [1]);
+            Assert.Equal(1, other.Queue.Size);
+            await transport.CloseAsync().OrHang("the close");
+            await transport.LoopTask!.OrHang("the loop");
+            Assert.False(transport.IsConnected);
+            Assert.Equal(0, broker.OpenChannels);
+            Assert.Equal(0, broker.OpenConnections);
+            Assert.Empty(events.Events);
+            Assert.Empty(otherEvents.Events);
+            return;
         }
 
         if (what.EndsWith("close", StringComparison.Ordinal))

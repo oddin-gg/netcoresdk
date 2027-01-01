@@ -180,8 +180,9 @@ public class BrokerTransportTest
 
         _broker.Connections[0].LoseConnection();
         await _connectionEvents.WhenAsync(e => e.StartsWith("down:", StringComparison.Ordinal)).OrHang("the down event");
+        await _connectionEvents.WhenAsync(e => e == "recovering").OrHang("the recovering event");
 
-        Assert.Equal(["connecting", "up", "down:the connection was lost"], _connectionEvents.Events);
+        Assert.Equal(["connecting", "up", "down:the connection was lost", "recovering"], _connectionEvents.Events);
         Assert.Empty(events.Events);
         Assert.False(transport.IsConnected);
         TransportCloseReport report = await CloseAsync(transport);
@@ -201,8 +202,9 @@ public class BrokerTransportTest
 
         await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
         await _connectionEvents.WhenAsync(e => e.StartsWith("down:", StringComparison.Ordinal)).OrHang("the down event");
+        await _connectionEvents.WhenAsync(e => e == "recovering").OrHang("the recovering event");
 
-        Assert.Equal(["connecting", "up", "down:the connection was lost"], _connectionEvents.Events);
+        Assert.Equal(["connecting", "up", "down:the connection was lost", "recovering"], _connectionEvents.Events);
         TransportCloseReport report = await CloseAsync(transport);
         Assert.True(report.AllEnded);
     }
@@ -818,7 +820,10 @@ public class BrokerTransportTest
             _broker.Release(FakeBroker.DeleteQueueStep);
             await _connectionEvents.WhenAsync(e => e.StartsWith("down:", StringComparison.Ordinal))
                 .OrHang("the down event");
-            Assert.Equal(["connecting", "up", "down:the connection was lost"], _connectionEvents.Events);
+            Assert.Equal(
+                ["connecting", "up", "down:the connection was lost"],
+                _connectionEvents.Events.Take(3));
+            Assert.Single(_connectionEvents.Events, e => e.StartsWith("down:", StringComparison.Ordinal));
             Assert.Empty(events.Events);
             TransportCloseReport report = await CloseAsync(transport);
             Assert.True(report.AllEnded);

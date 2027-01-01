@@ -187,15 +187,34 @@ public class SessionQueueTest
     public async Task TakeWaitsForADeliveryAndReturnsNullOnClose()
     {
         var queue = new SessionQueue(10);
-        Task<RawDelivery?> waiting = Task.Run(queue.Take);
+        var first = new TakeReader(queue);
+        await Wait.UntilAsync(() => first.IsWaiting, "the first reader waiting");
         queue.Offer(Delivery(0));
-        RawDelivery? taken = await waiting.OrHang("the taken delivery");
+        RawDelivery? taken = await first.Result.OrHang("the taken delivery");
         Assert.NotNull(taken);
         Assert.Equal(0, taken!.Epoch);
 
-        Task<RawDelivery?> closing = Task.Run(queue.Take);
+        var second = new TakeReader(queue);
+        await Wait.UntilAsync(() => second.IsWaiting, "the second reader waiting");
         queue.Close();
-        Assert.Null(await closing.OrHang("the take ended by the close"));
+        Assert.Null(await second.Result.OrHang("the take ended by the close"));
+    }
+
+    private sealed class TakeReader
+    {
+        private readonly Thread _thread;
+        private readonly TaskCompletionSource<RawDelivery?> _result =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        internal TakeReader(SessionQueue queue)
+        {
+            _thread = new Thread(() => _result.SetResult(queue.Take())) { IsBackground = true };
+            _thread.Start();
+        }
+
+        internal Task<RawDelivery?> Result => _result.Task;
+
+        internal bool IsWaiting => (_thread.ThreadState & ThreadState.WaitSleepJoin) != 0;
     }
 
     private static RawDelivery Delivery(long epoch, int size = 0) =>
