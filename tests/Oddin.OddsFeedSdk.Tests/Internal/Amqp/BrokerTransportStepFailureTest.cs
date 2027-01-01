@@ -166,7 +166,7 @@ public class BrokerTransportStepFailureTest : LossTests
             {
                 session.Reset();
                 _broker.Release(step);
-                await Wait.UntilAsync(() => session.IsOpen(), "the reopened session");
+                await events.WhenAsync(e => e.StartsWith("reopened:", StringComparison.Ordinal)).OrHang("the reopened");
                 Assert.Equal(0, transport.ChannelRefusals().Total);
                 Assert.Empty(transport.ChannelRefusals().Streaks);
                 Assert.Contains("lost:1", events.Events);
@@ -197,7 +197,7 @@ public class BrokerTransportStepFailureTest : LossTests
             await WaitForTimerAsync();
             _time.Advance(TimeSpan.FromMilliseconds(1000));
             await Wait.UntilAsync(() => _connectionEvents.Events.Count(e => e == "up") == 2, "the second up");
-            await Wait.UntilAsync(() => session.IsOpen(), "the reopened session");
+            await events.WhenAsync(e => e.StartsWith("reopened:", StringComparison.Ordinal)).OrHang("the reopened");
             Assert.Equal(0, transport.ChannelRefusals().Total);
             Assert.Equal(2, _broker.Queues.Count);
             await CloseAsync(transport);
@@ -209,7 +209,7 @@ public class BrokerTransportStepFailureTest : LossTests
         Assert.Equal(["lost:1"], events.Events);
         await _time.WhenTimersAsync(2).OrHang("the second pause");
         _time.Advance(TimeSpan.FromMilliseconds(2000));
-        await Wait.UntilAsync(() => session.IsOpen(), "the reopened session");
+        await events.WhenAsync(e => e.StartsWith("reopened:", StringComparison.Ordinal)).OrHang("the reopened");
 
         Assert.Equal(["lost:1", "reopened:3"], events.Events);
         Assert.Equal(1, transport.ChannelRefusals().Total);

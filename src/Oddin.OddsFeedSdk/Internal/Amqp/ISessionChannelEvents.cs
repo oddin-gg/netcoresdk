@@ -11,6 +11,8 @@ internal interface ISessionChannelEvents
     /// The broker closed or cancelled the session's channel on a live connection: its queue is gone, and
     /// what the feed sends until a new queue is bound is lost. Told once per channel, before the transport
     /// opens a new one, so before any delivery of the new channel; not told once the channel is closed.
+    /// Nor is it told between the connection's down and its up, when the session has nothing anyway: the
+    /// channel a reconnect opened and lost again is part of a failed try.
     /// </summary>
     /// <param name="epoch">the lost channel's epoch, which its deliveries carry</param>
     void Lost(long epoch)
