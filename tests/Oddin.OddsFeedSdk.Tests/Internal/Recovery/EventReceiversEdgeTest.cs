@@ -290,6 +290,30 @@ public class EventReceiversEdgeTest
         Assert.Equal(before + 1, EventCalls());
     }
 
+    [Fact]
+    public void TheLostChannelsOfTwoReceiversHoldTheRequestUntilBothReopen()
+    {
+        _feed.Open(AllSession, MessageInterest.AllMessages);
+        _feed.Open(OtherSession, MessageInterest.AllMessages);
+        _feed.Start();
+        _feed.BothUp(AllSession, OtherSession);
+        _feed.Machine.ChannelLost(AllSession);
+        _feed.Machine.ChannelLost(OtherSession);
+        var reply = _feed.RecoverEvent(Harness.Pre, Harness.Match);
+        int before = EventCalls();
+        Assert.False(reply.Task.IsCompleted);
+
+        _feed.Machine.ChannelReopened(AllSession);
+
+        Assert.False(reply.Task.IsCompleted);
+        Assert.Equal(before, EventCalls());
+
+        _feed.Machine.ChannelReopened(OtherSession);
+
+        Assert.Equal(before + 1, EventCalls());
+        Assert.False(reply.Task.IsCompleted);
+    }
+
     // ---- a member closing against the API's answer
 
     [Fact]
@@ -495,6 +519,18 @@ public class EventReceiversEdgeTest
             .Where(line => line.StartsWith("WARN ", StringComparison.Ordinal))
             .ToList();
         Assert.Single(lines);
+
+        int beforeLimit = _feed.Log.Lines.Count;
+        _feed.Machine.CompletionCapacity = 0;
+        Ask(Harness.Pre, Other);
+        Ask(Harness.Pre, Other);
+
+        var limitLines = _feed.Log.Lines.Skip(beforeLimit)
+            .Where(line => line.StartsWith("WARN ", StringComparison.Ordinal))
+            .ToList();
+        Assert.Single(limitLines);
+        Assert.Contains("completions are waiting to be told", limitLines[0]);
+        Assert.DoesNotContain("no session can receive", limitLines[0]);
     }
 
     // ---- the deadline
@@ -592,6 +628,7 @@ public class EventReceiversEdgeTest
         IOutbox.Call second = LastEvent();
 
         Assert.True(second.RequestId > first.RequestId);
+        Assert.Equal(first.RequestId + 1, second.RequestId);
         Assert.Equal(2, _feed.Machine.PendingCompletions());
     }
 }

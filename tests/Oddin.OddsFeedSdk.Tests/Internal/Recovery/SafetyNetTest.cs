@@ -1488,6 +1488,27 @@ public partial class SafetyNetTest
     }
 
     [Fact]
+    public void DeferredEventRecoveriesCountAgainstTheCapOfTheirOwnProducer()
+    {
+        Harness feed = ResetUnderWay();
+        int calls = feed.Calls.Count;
+        for (int i = 0; i < 128; i++)
+        {
+            Assert.False(feed.RecoverEvent(Harness.Live).Task.IsCompleted);
+        }
+
+        var pre = feed.RecoverEvent(Harness.Pre);
+        Assert.False(pre.Task.IsCompleted, "the prematch producer has its own cap");
+        Assert.Equal(0, feed.Counters.EventRefused());
+
+        var over = feed.RecoverEvent(Harness.Live);
+        Assert.True(over.Task.IsCompleted, "the 129th of the live producer, refused");
+        Assert.IsType<EventRecoveryReply.Refused>(Harness.Done(over));
+        Assert.Equal(1, feed.Counters.EventRefused());
+        Assert.True(feed.Calls.Count == calls, "all of them wait for the reset");
+    }
+
+    [Fact]
     public void ADeferredEventRecoveryGoesOutWhenTheResettingSessionCloses()
     {
         Harness feed = ResetUnderWay();
