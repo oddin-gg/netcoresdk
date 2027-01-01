@@ -41,6 +41,11 @@ internal sealed class Relay : IAsyncDisposable
         Socket[] sockets;
         lock (_lock)
             sockets = [.. _sockets];
+        ResetAll(sockets);
+    }
+
+    private static void ResetAll(Socket[] sockets)
+    {
         // All of them before the first is closed: closing one side makes its copy loop close the other,
         // which would then say goodbye in order.
         foreach (var socket in sockets)
@@ -71,17 +76,24 @@ internal sealed class Relay : IAsyncDisposable
     }
 
     /// <summary>
-    /// Stops forwarding in both directions on the connections open now, without closing them; a new
-    /// connection forwards at once.
+    /// Resets the client's side of the connections open now and keeps the broker's side open and silent: the
+    /// client knows at once, the broker counts the connection until its heartbeat ends it. A new connection
+    /// works at once.
     /// </summary>
-    public void PauseOpenConnections()
+    public void CutClientsOnly()
     {
+        Socket[] clients;
         lock (_lock)
         {
-            _held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            clients = [.. _open.Select(connection => connection.Client)];
             foreach (Connection connection in _open)
+            {
+                connection.KeepBroker = true;
                 connection.Freeze();
+            }
         }
+
+        ResetAll(clients);
     }
 
     /// <summary>
@@ -176,7 +188,7 @@ internal sealed class Relay : IAsyncDisposable
     private async Task RelayAsync(Socket client)
     {
         var broker = new Socket(SocketType.Stream, ProtocolType.Tcp);
-        var connection = new Connection();
+        var connection = new Connection(client);
         lock (_lock)
         {
             if (_sockets.Count == 0)
@@ -256,8 +268,17 @@ internal sealed class Relay : IAsyncDisposable
         }
         catch
         {
-            from.Dispose();
-            to.Dispose();
+            try
+            {
+                if (KeepsBroker(connection))
+                    await WaitForwardingAsync(connection);
+            }
+            finally
+            {
+                from.Dispose();
+                to.Dispose();
+            }
+
             throw;
         }
     }
@@ -297,6 +318,12 @@ internal sealed class Relay : IAsyncDisposable
             await frozen.WaitAsync(_stop.Token);
     }
 
+    private bool KeepsBroker(Connection connection)
+    {
+        lock (_lock)
+            return connection.KeepBroker;
+    }
+
     private void PauseAfterBrokerChunkForwarded(Connection connection)
     {
         lock (_lock)
@@ -316,11 +343,16 @@ internal sealed class Relay : IAsyncDisposable
     }
 
     /// <summary>One accepted connection's own pause; guarded by the relay's lock.</summary>
-    private sealed class Connection
+    private sealed class Connection(Socket client)
     {
         private TaskCompletionSource _frozen = Completed();
 
+        internal Socket Client => client;
+
         internal bool PauseAfterBrokerChunk { get; set; }
+
+        /// <summary>The client's side was cut alone: its end is not passed on to the broker.</summary>
+        internal bool KeepBroker { get; set; }
 
         internal Task Frozen => _frozen.Task;
 

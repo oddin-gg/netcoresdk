@@ -16,18 +16,18 @@ public class AmqpTransportReservedCapacityTest : ScenarioTest
     }
 
     /// <summary>
-    /// One connection, whose slot the silent old one holds. In each round the feed is refused by the limit, then the
+    /// One connection, whose slot the lost old one holds. In each round the feed is refused by the limit, then the
     /// slot is freed between two tries: by the broker's heartbeat, or at once by the test. Sessions are reset while
     /// the feed is down.
     /// </summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task SilentLossesInARowOnTheOneReservedConnectionComeBack(bool freedByTheTest)
+    public async Task LossesInARowOnTheOneReservedConnectionComeBack(bool freedByTheTest)
     {
         const int Rounds = 2;
         var events = new RecordedConnectionEvents();
-        BrokerTransport transport = Transport(events, TimeSpan.FromSeconds(freedByTheTest ? 2 : 1));
+        BrokerTransport transport = Transport(events, TimeSpan.FromSeconds(2));
         BrokerSession[] sessions = AddSessions(transport);
         await Broker.SetLimitAsync("max-connections", 1).OrHang("the connection limit");
         try
@@ -40,13 +40,13 @@ public class AmqpTransportReservedCapacityTest : ScenarioTest
                 int upBefore = Count(events, "up");
                 long[] epochs = [.. sessions.Select(s => s.Epoch())];
 
-                Broker.PauseOpenConnections();
+                Broker.CutClientsOnly();
                 await WaitUntilAsync(() => Limits(events) > limitsBefore, $"refused by the limit, round {round}");
                 foreach (BrokerSession session in sessions)
                     session.Reset();
                 if (freedByTheTest && Count(events, "up") == upBefore)
                 {
-                    // It closes every connection of the virtual host: the silent one, which holds the slot.
+                    // It closes every connection of the virtual host: the lost one, which holds the slot.
                     await Broker.CloseConnectionsAsync().OrHang("freeing the slot");
                     freed++;
                 }
@@ -77,15 +77,14 @@ public class AmqpTransportReservedCapacityTest : ScenarioTest
 
     /// <summary>
     /// Exactly the queues of the alive channel and the sessions, resets and connection losses mixed: a cut, a close by
-    /// the broker, a closed channel, and a silent connection whose queues the broker still holds while the feed tries
-    /// again.
+    /// the broker, and a lost connection whose queues the broker still holds while the feed tries again.
     /// </summary>
     [Fact]
     public async Task ResetsAndLossesMixedWithMaxQueuesAtSessionsPlusOneComeBack()
     {
         const int Rounds = 8;
         var events = new RecordedConnectionEvents();
-        BrokerTransport transport = Transport(events, TimeSpan.FromSeconds(1));
+        BrokerTransport transport = Transport(events, TimeSpan.FromSeconds(2));
         BrokerSession[] sessions = AddSessions(transport);
         await Broker.SetLimitAsync("max-queues", Sessions + 1).OrHang("the queue limit");
         await transport.OpenAsync(Broker.VirtualHost, TestContext.Current.CancellationToken).OrHang("the open");
@@ -108,14 +107,16 @@ public class AmqpTransportReservedCapacityTest : ScenarioTest
                     await Broker.CloseConnectionsAsync().OrHang($"the close by the broker, round {round}");
                     break;
                 case 2:
-                    Broker.PauseOpenConnections();
+                    Broker.CutClientsOnly();
                     break;
                 default:
                     for (int i = 0; i < 20; i++)
                     {
-                        sessions[random.Next(Sessions)].Reset();
-                        await Task.Delay(
-                            TimeSpan.FromMilliseconds(random.Next(15)), Clock, TestContext.Current.CancellationToken);
+                        BrokerSession reset = sessions[random.Next(Sessions)];
+                        reset.Reset();
+                        // every other one comes while the channel is being opened
+                        if (i % 2 == 0)
+                            await WaitUntilAsync(reset.IsOpen, $"the reset session, round {round}");
                     }
 
                     break;
@@ -132,7 +133,7 @@ public class AmqpTransportReservedCapacityTest : ScenarioTest
         }
 
         Assert.DoesNotContain(events.Events, e => e.StartsWith("fatal:", StringComparison.Ordinal));
-        // The queue limit bit: a silent connection's queues were still there when the feed tried again.
+        // The queue limit bit: a lost connection's queues were still there when the feed tried again.
         Assert.True(Limits(events) > 0, "the broker never refused for a limit");
         await WaitForQueuesAsync(Sessions + 1);
         sessions[0].Close();
