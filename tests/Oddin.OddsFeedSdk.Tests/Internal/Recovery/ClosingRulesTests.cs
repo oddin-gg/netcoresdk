@@ -378,6 +378,45 @@ public class ClosingRulesTests
         }
     }
 
+    /// <summary>
+    /// The first alive left came before a disable and an enable the machine has not heard of, so it does not count handled
+    /// (left out here), and the SDK's wall clock stepped back before the next: the point goes back from the next one's
+    /// receipt, not from the first one's.
+    /// </summary>
+    [Fact]
+    public void AnAliveLeftAfterOneThatDoesNotCountAndAStepBackGoesBackFromItsOwnReceipt()
+    {
+        DateTimeOffset? handled = Run(false);
+        DateTimeOffset? left = Run(true);
+
+        Assert.NotNull(handled);
+        Assert.Equal(handled, left);
+
+        DateTimeOffset? Run(bool leave)
+        {
+            var feed = StartedWithInterval(split: true);
+            feed.Machine.PublishResumePoints();
+            feed.Machine.Closing();
+            Stamp first = feed.FeedClock.Stamp();
+            long generated = feed.Now() - (long)Behind.TotalMilliseconds;
+            feed.StepWall(-2 * Behind);
+            Stamp received = feed.FeedClock.Stamp();
+            if (leave)
+            {
+                var backTo = new Dictionary<long, long>();
+                feed.Machine.AliveAtClose(Harness.Pre, generated, first, first, true, backTo);
+                feed.Machine.AliveAtClose(Harness.Pre, generated, received, first, true, backTo);
+                feed.Machine.UnhandledAtClose(backTo);
+            }
+            else
+            {
+                feed.Machine.Alive(Harness.Pre, generated, received, true);
+            }
+
+            return feed.TimestampForRecovery(Harness.Pre);
+        }
+    }
+
     /// <summary>A delayed alive shows the producer's clock earlier than the ones before it, and no point lies past it.</summary>
     [Theory]
     [InlineData(false)]
