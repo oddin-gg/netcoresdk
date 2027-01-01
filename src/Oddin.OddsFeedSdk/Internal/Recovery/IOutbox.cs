@@ -14,7 +14,11 @@ internal interface IOutbox
     /// </summary>
     long LastSuccessAt { get; }
 
-    void Request(Call call);
+    /// <summary>
+    /// Hands the call to a worker, whose answer comes back as a fact. False once the actor is closed, while it
+    /// finishes what is queued: the call is dropped, and no answer comes.
+    /// </summary>
+    bool Request(Call call);
 
     /// <summary>
     /// Asks for one who-am-I call on a worker, at most one at a time. Nothing comes back to the

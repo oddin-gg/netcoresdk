@@ -237,7 +237,14 @@ public partial class RecoveryActorTest
     }
 
     [Fact]
-    public async Task ADiscardLeftQueuedWhenTheTimeToFinishRunsOutTakesThePointBackToWhereItsRecoveryBegan()
+    public Task ADiscardLeftQueuedWhenTheTimeToFinishRunsOutTakesThePointBackToWhereItsRecoveryBegan()
+        => DiscardLeftAtTheCloseAsync(false);
+
+    [Fact]
+    public Task ADiscardWhosePostIsUnderWayWhenTheTimeToFinishRunsOutTakesThePointBackToWhereItsRecoveryBegan()
+        => DiscardLeftAtTheCloseAsync(true);
+
+    private static async Task DiscardLeftAtTheCloseAsync(bool postUnderWay)
     {
         var clock = new HarnessClock(false);
         await using var harness = new ActorHarness(Settings(), clock: clock);
@@ -290,9 +297,26 @@ public partial class RecoveryActorTest
         };
         high.Processed(Harness.Pre, later, Stamp.Of(later), 0);
         await entered.Task.OrHang("the actor held");
+        var looked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var offer = new ManualResetEventSlim(false);
+        HoldThePoster(harness, looked, offer);
+        var poster = new Thread(() => low.RecoveryDiscarded(Harness.Pre, recovered))
+        {
+            Name = postUnderWay ? "poster" : "a poster not held",
+            IsBackground = true
+        };
+        poster.Start();
         try
         {
-            low.RecoveryDiscarded(Harness.Pre, recovered);
+            if (postUnderWay)
+            {
+                await looked.Task.OrHang("the post looked at the close");
+            }
+            else
+            {
+                poster.Join();
+            }
+
             Task<bool> close = harness.Actor.Close();
             release.Set();
             Assert.True(await close.OrHang("the close"));
@@ -300,6 +324,8 @@ public partial class RecoveryActorTest
         finally
         {
             release.Set();
+            offer.Set();
+            poster.Join();
         }
 
         Assert.False(harness.Actor.Running());
@@ -362,20 +388,24 @@ public partial class RecoveryActorTest
     public async Task AFactThatFailsAfterItMovedAPointStillPublishesIt()
     {
         var clock = new HarnessClock(false);
+        var failing = new FailingTimeProvider(clock);
         // a tick an hour away: no later fact publishes the point in the failed one's place
         RecoverySettings hourly = Settings() with { Tick = TimeSpan.FromHours(1) };
-        await using var harness = new ActorHarness(hourly, clock: clock);
+        await using var harness = new ActorHarness(hourly, clock: failing);
         ISessionFacts session = harness.Open(1, MessageInterest.AllMessages, true);
         harness.StartUp();
         await harness.BothUpAsync(session);
         ProducerView held = harness.Producers.GetProducer(Harness.Pre)!;
+        DateTimeOffset? recovered = held.GetTimestampForRecovery();
+        Assert.NotNull(recovered);
+        clock.Advance(TimeSpan.FromMilliseconds(100));
         int once = 1;
         harness.Actor.BeforeHandle = fact =>
         {
             if (fact is Fact.Processed && Interlocked.Exchange(ref once, 0) == 1)
             {
                 // the message moves the session's checkpoint; the machine's next look at the time fails
-                clock.ThrowOnceOnGetUtcNow();
+                failing.FailNextOnCurrentThread();
             }
         };
         // after the alives, and not in the producer's future
@@ -383,6 +413,7 @@ public partial class RecoveryActorTest
         session.Processed(Harness.Pre, processed, Stamp.Of(processed), 0);
         await harness.Actor.Barrier().OrHang("the message handled");
 
+        Assert.True(DateTimeOffset.FromUnixTimeMilliseconds(processed) > recovered);
         Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(processed), held.GetTimestampForRecovery());
         Assert.Equal(1, harness.Actor.Counters().FactsFailed());
         Assert.True(harness.Actor.Running());
@@ -573,12 +604,15 @@ public partial class RecoveryActorTest
     }
 
     [Theory]
-    [InlineData("still queued")]
-    [InlineData("taken as the closure came")]
+    [InlineData("a message still queued")]
+    [InlineData("an alive still queued")]
+    [InlineData("a message taken as the closure came")]
+    [InlineData("an alive taken as the closure came")]
     public async Task ALateDeliveryOfASessionTheClosingFeedClosesTakesThePointBackBeforeItsLaneGoes(string where)
     {
         var clock = new HarnessClock(false);
-        await using var harness = new ActorHarness(UntickedSettings(), clock: clock);
+        // one a turn: the delivery behind the fact the actor is held in waits for the turn after
+        await using var harness = new ActorHarness(UntickedSettings(), clock: clock, samplesPerTurn: 1);
         ISessionFacts one = harness.Open(1, MessageInterest.AllMessages, true);
         ISessionFacts two = harness.Open(2, MessageInterest.AllMessages, true);
         long taken = await SessionTwosQueueLostAsync(harness, clock, one, two);
@@ -589,7 +623,17 @@ public partial class RecoveryActorTest
         clock.Advance(TimeSpan.FromSeconds(1));
         using var release = await HoldAsync(harness, one);
         long now = harness.Now();
-        one.Processed(Harness.Pre, now - 25_000, Stamp.Of(now), 0);
+        if (where.StartsWith("an alive", StringComparison.Ordinal))
+        {
+            one.Alive(Harness.Pre, now - 25_000, Stamp.Of(now), true);
+        }
+        else
+        {
+            one.Processed(Harness.Pre, now - 25_000, Stamp.Of(now), 0);
+        }
+
+        bool deliveryHandled = false;
+        harness.Actor.BeforeHandle = fact => deliveryHandled |= fact is Fact.Processed or Fact.SessionAlive;
         clock.Advance(TimeSpan.FromSeconds(1));
         foreach (RecordedRequest recovery in recoveries)
         {
@@ -599,7 +643,7 @@ public partial class RecoveryActorTest
 
         // the actor closes once it has handled the closure, at its next look at the requests
         var closeStarted = new TaskCompletionSource<Task<bool>>(TaskCreationOptions.RunContinuationsAsynchronously);
-        if (where == "still queued")
+        if (where.EndsWith("still queued", StringComparison.Ordinal))
         {
             harness.Actor.Closing();
             one.Closed();
@@ -638,6 +682,7 @@ public partial class RecoveryActorTest
         }
 
         Assert.False(harness.Actor.Running());
+        Assert.False(deliveryHandled);
         Assert.True(
             harness.Producers.GetProducer(Harness.Pre)!.GetTimestampForRecovery()
                 <= DateTimeOffset.FromUnixTimeMilliseconds(taken),
@@ -704,12 +749,15 @@ public partial class RecoveryActorTest
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ALateDeliveryReadAtTheCloseCountsOnlyForTheQueueItCameFrom(bool ofTheNewQueue)
+    [InlineData("of the queue lost", false)]
+    [InlineData("of the new queue", true)]
+    [InlineData("of the new queue, replayed by a recovery", false)]
+    public async Task ALateDeliveryReadAtTheCloseCountsOnlyForTheQueueItCameFrom(
+        string delivery, bool counts)
     {
         var clock = new HarnessClock(false);
-        await using var harness = new ActorHarness(UntickedSettings(), clock: clock);
+        // one a turn: the delivery behind the fact the actor is held in waits for the turn after
+        await using var harness = new ActorHarness(UntickedSettings(), clock: clock, samplesPerTurn: 1);
         ISessionFacts one = harness.Open(1, MessageInterest.AllMessages, true);
         ISessionFacts two = harness.Open(2, MessageInterest.AllMessages, true);
         long taken = await SessionOnesQueueLostAsync(harness, clock, one, two);
@@ -721,7 +769,11 @@ public partial class RecoveryActorTest
         using var release = await HoldAsync(harness, one);
         long now = harness.Now();
         long generated = now - 25_000;
-        one.Processed(Harness.Pre, generated, generated, Stamp.Of(now), ofTheNewQueue ? 2 : 1, 0, now);
+        long epoch = delivery == "of the queue lost" ? 1 : 2;
+        long requestId = delivery.EndsWith("by a recovery", StringComparison.Ordinal) ? r1.RequestId : 0;
+        one.Processed(Harness.Pre, generated, generated, Stamp.Of(now), epoch, requestId, now);
+        bool deliveryHandled = false;
+        harness.Actor.BeforeHandle = fact => deliveryHandled |= fact is Fact.Processed;
         clock.Advance(TimeSpan.FromSeconds(1));
         foreach (RecordedRequest recovery in recoveries)
         {
@@ -753,17 +805,18 @@ public partial class RecoveryActorTest
         Assert.False(harness.Actor.Running());
         DateTimeOffset? point = harness.Producers.GetProducer(Harness.Pre)!.GetTimestampForRecovery();
         Assert.NotNull(point);
-        if (ofTheNewQueue)
+        Assert.False(deliveryHandled);
+        if (counts)
         {
             Assert.True(
                 point.Value <= DateTimeOffset.FromUnixTimeMilliseconds(taken),
-                "a late delivery of the new queue: where session 1's lane held from when it took it");
+                "a late live delivery of the new queue: where session 1's lane held from when it took it");
         }
         else
         {
             Assert.True(
                 point.Value > DateTimeOffset.FromUnixTimeMilliseconds(taken),
-                "a late delivery of the queue that was lost: no start, the point stays past the take");
+                "no start of the lane: the point stays past the take");
         }
     }
 
@@ -776,7 +829,8 @@ public partial class RecoveryActorTest
     public async Task ALateDeliveryReadAtTheCloseTakesThePointBackToWhereItsLaneHeldFrom(string where)
     {
         var clock = new HarnessClock(false);
-        await using var harness = new ActorHarness(UntickedSettings(), clock: clock);
+        // one a turn: the delivery behind the fact the actor is held in waits for the turn after
+        await using var harness = new ActorHarness(UntickedSettings(), clock: clock, samplesPerTurn: 1);
         ISessionFacts one = harness.Open(1, MessageInterest.AllMessages, true);
         ISessionFacts two = harness.Open(2, MessageInterest.AllMessages, true);
         long taken = await SessionTwosQueueLostAsync(harness, clock, one, two);
@@ -797,6 +851,8 @@ public partial class RecoveryActorTest
             one.Processed(Harness.Pre, generated, Stamp.Of(now), 0);
         }
 
+        bool deliveryHandled = false;
+        harness.Actor.BeforeHandle = fact => deliveryHandled |= fact is Fact.Processed or Fact.SessionAlive;
         clock.Advance(TimeSpan.FromSeconds(1));
         foreach (RecordedRequest recovery in recoveries)
         {
@@ -847,6 +903,7 @@ public partial class RecoveryActorTest
         }
 
         Assert.False(harness.Actor.Running());
+        Assert.Equal(where.Contains("decided to handle", StringComparison.Ordinal), deliveryHandled);
         Assert.True(
             harness.Producers.GetProducer(Harness.Pre)!.GetTimestampForRecovery()
                 <= DateTimeOffset.FromUnixTimeMilliseconds(taken),
@@ -910,6 +967,55 @@ public partial class RecoveryActorTest
             release.Set();
         }
 
+        Assert.True(
+            harness.Producers.GetProducer(Harness.Pre)!.GetTimestampForRecovery()
+                <= DateTimeOffset.FromUnixTimeMilliseconds(taken),
+            "no later than where session 1's lane held from at its last take");
+    }
+
+    /// <summary>
+    /// The time to finish runs out while the first of two queued facts is handled: the second is not handled, and its
+    /// loss takes the point back all the same.
+    /// </summary>
+    [Fact]
+    public async Task ALossBehindTheFactInWhichTheTimeToFinishRunsOutStillTakesThePointBack()
+    {
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(UntickedSettings(), clock: clock);
+        ISessionFacts one = harness.Open(1, MessageInterest.AllMessages, true);
+        ISessionFacts two = harness.Open(2, MessageInterest.AllMessages, true);
+        long taken = await CheckpointPastTheLastTakeAsync(harness, clock, one, two);
+
+        bool firstHandled = false;
+        bool lossHandled = false;
+        using var release = await HoldAsync(harness, one);
+        try
+        {
+            harness.Actor.BeforeHandle = fact =>
+            {
+                if (fact is Fact.ChannelReopened)
+                {
+                    firstHandled = true;
+                    clock.Advance(TimeSpan.FromSeconds(3));
+                }
+                else if (fact is Fact.ChannelLost)
+                {
+                    lossHandled = true;
+                }
+            };
+            two.ChannelReopened();
+            one.ChannelLost();
+            Task<bool> close = harness.Actor.Close(harness.FeedClock.MonoNanos() + Nanos(TimeSpan.FromSeconds(10)));
+            release.Set();
+            Assert.True(await close.OrHang("the actor ended"));
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        Assert.True(firstHandled);
+        Assert.False(lossHandled);
         Assert.True(
             harness.Producers.GetProducer(Harness.Pre)!.GetTimestampForRecovery()
                 <= DateTimeOffset.FromUnixTimeMilliseconds(taken),

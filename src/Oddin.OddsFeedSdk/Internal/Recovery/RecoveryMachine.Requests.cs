@@ -404,10 +404,19 @@ internal sealed partial class RecoveryMachine
             receivers,
             Awaited(receivers),
             reply);
+        // in flight before it is requested, so the outbox does not forget its id
         _eventRecoveries.Add(requestId, recovery);
-        _statuses.Pending(requestId, producerId, eventId, DateTimeOffset.FromUnixTimeMilliseconds(recovery.IssuedWall));
         _counters.IncrementEventRequested();
-        _outbox.Request(new IOutbox.Call.Event(producerId, track.Producer.Name, requestId, eventId, stateful));
+        if (!_outbox.Request(new IOutbox.Call.Event(producerId, track.Producer.Name, requestId, eventId, stateful)))
+        {
+            // it never went out, so no recovery began that could fail
+            _eventRecoveries.Remove(requestId);
+            _outbox.Reply(reply, new EventRecoveryReply.Refused("the recovery actor is closed"));
+            return;
+        }
+
+        // its answer is a fact, handled after this one
+        _statuses.Pending(requestId, producerId, eventId, DateTimeOffset.FromUnixTimeMilliseconds(recovery.IssuedWall));
     }
 
     /// <summary>

@@ -184,6 +184,8 @@ public class ActorCloseTests
         Assert.Equal(
             EventRecoveryStatus.State.Pending,
             harness.Actor.RecoveryStatus(eventRequest.RequestId)!.StateValue);
+        // before the actor is wedged: an answer a worker posts late would find it closed
+        Assert.IsType<EventRecoveryReply.Accepted>(await eventReply.OrHang("the event reply"));
         long later = lastSubscribed + 100;
         clock.Advance(TimeSpan.FromMilliseconds(150));
         session.Processed(Harness.Pre, later, Stamp.Of(later), 0);
@@ -246,7 +248,6 @@ public class ActorCloseTests
         Assert.Equal(EventRecoveryStatuses.FeedClosed, ended.Reason);
         Assert.Equal(abandonedAt, ended.EndedAt);
         Assert.Equal(0, clock.ArmedTimers());
-        Assert.IsType<EventRecoveryReply.Accepted>(await eventReply.OrHang("the event reply"));
     }
 
     [Fact]
@@ -691,7 +692,8 @@ public class ActorCloseTests
 
         // a clock that fails once as the closing is handled
         var otherClock = new HarnessClock(false);
-        await using var other = new ActorHarness(Settings(), clock: otherClock);
+        var failing = new FailingTimeProvider(otherClock);
+        await using var other = new ActorHarness(Settings(), clock: failing);
         ISessionFacts otherSession = other.Open(1, MessageInterest.AllMessages);
         other.StartUp();
         long lastSubscribedOther = other.Now();
@@ -730,7 +732,8 @@ public class ActorCloseTests
             {
                 if (fact is Fact.Closing)
                 {
-                    otherClock.ThrowOnceOnGetUtcNow();
+                    // on the actor's thread only: the worker whose call ends now reads the clock too
+                    failing.FailNextOnCurrentThread();
                 }
             };
             Task<bool> otherClose = other.Actor.Close();
@@ -754,8 +757,121 @@ public class ActorCloseTests
         Assert.Equal(
             EventRecoveryStatus.State.Failed,
             other.Actor.RecoveryStatus(otherEvent.RequestId)!.StateValue);
-        Assert.True(other.Actor.Counters().FactsFailed() >= 1);
+        Assert.Equal(1, other.Actor.Counters().FactsFailed());
+        Assert.Contains(
+            other.Log.Lines,
+            line => line.StartsWith("ERROR The recovery actor failed on Closing", StringComparison.Ordinal));
         Assert.Equal(0, otherClock.ArmedTimers());
+    }
+
+    /// <summary>
+    /// The first step of the machine's end throws: the steps after it still answer the caller whose event recovery is
+    /// queued and the one whose is in flight.
+    /// </summary>
+    [Fact]
+    public async Task AStepOfTheMachinesEndThatThrowsStillAnswersEveryCaller()
+    {
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(UntickedSettings(), clock: clock);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        harness.StartUp();
+        await harness.BothUpAsync(session);
+        var answer = new TaskCompletionSource<RequestOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Requests.OnSend = (_, _) => answer.Task;
+        Task<EventRecoveryReply> inFlight = harness.Actor.RecoverEvent(Harness.Live, Harness.Match, false);
+        RecordedRequest request = await harness.Requests.NextForAsync(Harness.Live).OrHang("the event request");
+        harness.Actor.BeforeMachineClose = () => throw new InvalidOperationException("a step that fails");
+        using var release = await HoldAsync(harness, session);
+        Task<EventRecoveryReply> queued;
+        try
+        {
+            queued = harness.Actor.RecoverEvent(Harness.Pre, Harness.Match, false);
+            Task<bool> close = harness.Actor.Close();
+            answer.SetResult(new RequestOutcome.Accepted(null));
+            release.Set();
+            Assert.True(await close.OrHang("the close"));
+        }
+        finally
+        {
+            answer.TrySetResult(new RequestOutcome.Accepted(null));
+            release.Set();
+        }
+
+        Assert.False(harness.Actor.Running());
+        var refused = Assert.IsType<EventRecoveryReply.Refused>(await queued.OrHang("the queued reply"));
+        Assert.Equal("the recovery actor is closed", refused.Reason);
+        var failed = Assert.IsType<EventRecoveryReply.Failed>(await inFlight.OrHang("the in-flight reply"));
+        Assert.Equal(EventRecoveryStatuses.FeedClosed, failed.Reason);
+        Assert.Equal(
+            EventRecoveryStatus.State.Failed,
+            harness.Actor.RecoveryStatus(request.RequestId)!.StateValue);
+        Assert.Equal(1, harness.Actor.Counters().FactsFailed());
+    }
+
+    /// <summary>The close comes once the actor has begun to handle the ask: nothing goes out, so it is refused too.</summary>
+    [Fact]
+    public async Task AnEventRecoveryHandledAsTheCloseComesIsRefusedNotFailed()
+    {
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(UntickedSettings(), clock: clock);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        harness.StartUp();
+        await harness.BothUpAsync(session);
+        var closeStarted = new TaskCompletionSource<Task<bool>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.RecoverEvent)
+            {
+                closeStarted.TrySetResult(harness.Actor.Close());
+            }
+        };
+        Task<EventRecoveryReply> asked = harness.Actor.RecoverEvent(Harness.Live, Harness.Match, false);
+        Task<bool> close = await closeStarted.Task.OrHang("the close begun");
+        Assert.True(await close.OrHang("the close"));
+
+        var refused = Assert.IsType<EventRecoveryReply.Refused>(await asked.OrHang("the reply"));
+        Assert.Equal("the recovery actor is closed", refused.Reason);
+        Assert.Equal(1, harness.Actor.Counters().EventRequested());
+        Assert.DoesNotContain(harness.Requests.Recorded, request => request.Call is IOutbox.Call.Event);
+    }
+
+    /// <summary>
+    /// An event recovery waits for the session's lost channel, whose new queue is reported as the close comes: the
+    /// actor handles the report with its workers stopped, so the request never goes out and its caller hears a refusal.
+    /// </summary>
+    [Fact]
+    public async Task AnEventRecoveryWhoseChannelComesBackAtTheCloseIsRefusedNotFailed()
+    {
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(UntickedSettings(), clock: clock);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        harness.StartUp();
+        await harness.BothUpAsync(session);
+        session.ChannelLost();
+        Task<EventRecoveryReply> waiting = harness.Actor.RecoverEvent(Harness.Live, Harness.Match, false);
+        await harness.Actor.Barrier().OrHang("the event recovery waits for the channel");
+        Assert.False(waiting.IsCompleted);
+
+        bool reopened = false;
+        using var release = await HoldAsync(harness, session);
+        try
+        {
+            harness.Actor.BeforeHandle = fact => reopened |= fact is Fact.ChannelReopened;
+            session.ChannelReopened();
+            Task<bool> close = harness.Actor.Close();
+            release.Set();
+            Assert.True(await close.OrHang("the close"));
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        Assert.True(reopened);
+        var refused = Assert.IsType<EventRecoveryReply.Refused>(await waiting.OrHang("the reply"));
+        Assert.Equal("the recovery actor is closed", refused.Reason);
+        Assert.Equal(1, harness.Actor.Counters().EventRequested());
+        Assert.DoesNotContain(harness.Requests.Recorded, request => request.Call is IOutbox.Call.Event);
     }
 
     [Fact]

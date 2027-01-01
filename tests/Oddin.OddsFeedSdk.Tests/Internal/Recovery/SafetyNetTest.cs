@@ -1588,6 +1588,51 @@ public partial class SafetyNetTest
     }
 
     /// <summary>
+    /// The reset's report is among the facts the actor finishes as it closes, when no request goes out any more: the
+    /// event recovery that waited for it is not begun, and its caller hears a refusal, not a failed recovery.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AResetReportedOnceTheOutboxClosedBeginsNoDeferredEventRecovery(bool made)
+    {
+        Harness feed = ResetUnderWay();
+        var reply = feed.RecoverEvent(Harness.Live);
+        feed.Machine.Closing();
+        feed.OutboxClosed = true;
+        if (made)
+        {
+            feed.ResetDone();
+        }
+        else
+        {
+            feed.ResetRefused();
+        }
+
+        Assert.DoesNotContain(feed.Calls, call => call is IOutbox.Call.Event);
+        // counted when it is asked for, whether or not the request goes out
+        Assert.Equal(1, feed.Counters.EventRequested());
+        feed.Machine.Close();
+        Assert.Single(feed.Replied);
+        var answer = Assert.IsType<EventRecoveryReply.Refused>(Harness.Done(reply));
+        Assert.Equal("the recovery actor is closed", answer.Reason);
+    }
+
+    /// <summary>While the feed closes its sessions the actor still runs and sends: the one that waited goes out.</summary>
+    [Fact]
+    public void AResetReportedWhileTheClosingFeedsActorStillRunsSendsTheDeferredEventRecovery()
+    {
+        Harness feed = ResetUnderWay();
+        var reply = feed.RecoverEvent(Harness.Live);
+        feed.Machine.Closing();
+        feed.ResetDone();
+        Assert.Single(feed.Calls.OfType<IOutbox.Call.Event>());
+        feed.Machine.Close();
+        var answer = Assert.IsType<EventRecoveryReply.Failed>(Harness.Done(reply));
+        Assert.Equal(EventRecoveryStatuses.FeedClosed, answer.Reason);
+    }
+
+    /// <summary>
     /// A reset that replaced the session's queue, left unhandled at the close, needs nothing taken back for itself:
     /// the gaps of its lanes were opened from where the loss starts as the reset was made, and a session whose reset
     /// is under way takes no completion that could move its checkpoint on meanwhile. The point is no later than

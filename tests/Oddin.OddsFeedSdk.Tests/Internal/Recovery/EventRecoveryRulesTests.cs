@@ -922,10 +922,10 @@ public class EventRecoveryRulesTests
 
         public long LastSuccessAt => _inner.LastSuccessAt;
 
-        public void Request(IOutbox.Call call)
+        public bool Request(IOutbox.Call call)
         {
             _lastRequestId = call.RequestId;
-            _inner.Request(call);
+            return _inner.Request(call);
         }
 
         public void CheckCredentials() => _inner.CheckCredentials();

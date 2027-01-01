@@ -26,7 +26,7 @@ internal sealed partial class RecoveryActor
 
         public long LastSuccessAt => _actor._requests.LastSuccessAt;
 
-        public void Request(IOutbox.Call call)
+        public bool Request(IOutbox.Call call)
         {
             // remembered before it goes out, so its snapshot complete, which can only come after, is known
             if (_actor._issued.TryAdd(call.RequestId, call is IOutbox.Call.Event))
@@ -41,7 +41,7 @@ internal sealed partial class RecoveryActor
             if (_actor._closed)
             {
                 // the facts the actor finishes as it closes: no answer would be taken any more
-                return;
+                return false;
             }
 
             var cancellation = new CancellationTokenSource();
@@ -52,7 +52,7 @@ internal sealed partial class RecoveryActor
                 if (_actor._closed)
                 {
                     RemoveCall(call.RequestId, cancellation);
-                    return;
+                    return false;
                 }
 
                 task = Task.Run(() => SendAsync(call, cancellation));
@@ -64,6 +64,7 @@ internal sealed partial class RecoveryActor
                 CancellationToken.None,
                 TaskContinuationOptions.ExecuteSynchronously,
                 TaskScheduler.Default);
+            return true;
         }
 
         public void Cancel(long requestId)
