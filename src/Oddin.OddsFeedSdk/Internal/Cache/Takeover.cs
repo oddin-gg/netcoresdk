@@ -57,24 +57,25 @@ internal sealed record Takeover
 {
     /// <summary>30 seconds and 10 seconds.</summary>
     internal static readonly Takeover Defaults = new(
-        Millis(FeedOptionDefaults.FutureStampMargin),
-        Millis(FeedOptionDefaults.TimelyMessageAge));
+        FeedOptionDefaults.FutureStampMargin,
+        FeedOptionDefaults.TimelyMessageAge);
 
     /// <summary>
     /// The least <c>R + G</c> that makes the watermark a bad one, and the most a message's corrected
-    /// age may be to take over, at most half the margin.
+    /// age may be to take over, at most half the margin. Both are counted in whole milliseconds, as the
+    /// clock and the ages are; either may be less than one.
     /// </summary>
-    internal Takeover(long marginMillis, long timelyAgeMillis)
+    internal Takeover(TimeSpan margin, TimeSpan timelyAge)
     {
-        if (marginMillis <= 0 || timelyAgeMillis <= 0 || timelyAgeMillis > marginMillis / 2)
+        if (margin <= TimeSpan.Zero || timelyAge <= TimeSpan.Zero || timelyAge.Ticks > margin.Ticks / 2)
         {
             throw new ArgumentException(
                 "a takeover needs a positive margin and a positive timely age of at most half the margin, was "
-                + marginMillis + " ms and " + timelyAgeMillis + " ms");
+                + margin + " and " + timelyAge);
         }
 
-        MarginMillis = marginMillis;
-        TimelyAgeMillis = timelyAgeMillis;
+        MarginMillis = Millis(margin);
+        TimelyAgeMillis = Millis(timelyAge);
     }
 
     /// <summary>The least <c>R + G</c> that makes the watermark a bad one.</summary>
@@ -89,7 +90,7 @@ internal sealed record Takeover
         ArgumentNullException.ThrowIfNull(settings);
         TimeSpan timely = settings.Options.TimelyMessageAge
             ?? throw new ArgumentException("the settings have no timely message age computed", nameof(settings));
-        return new Takeover(Millis(settings.Options.FutureStampMargin), Millis(timely));
+        return new Takeover(settings.Options.FutureStampMargin, timely);
     }
 
     /// <summary>

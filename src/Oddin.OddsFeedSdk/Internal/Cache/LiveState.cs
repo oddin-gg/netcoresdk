@@ -290,7 +290,8 @@ internal sealed class LiveState<TKey>(long maximumSize, FeedClock clock, Takeove
     /// for a value a live feed may never send, such as a match's winner, which REST may have first.
     /// It clears nothing, and changes neither the watermarks nor how fresh the values are, so it
     /// takes nothing over from the feed. An entity with no record gets none: its next read loads the
-    /// summary anyway. Nor does a fetch its loader abandoned fill anything.
+    /// summary anyway. Nor does a fetch its loader abandoned fill anything. It cannot tell a value the
+    /// feed cleared from one it never sent, so it is for fields no feed message clears.
     /// </summary>
     /// <param name="entity">the entity the response is about</param>
     /// <param name="write">the values the response carries</param>
