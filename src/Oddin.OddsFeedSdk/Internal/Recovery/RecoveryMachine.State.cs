@@ -124,6 +124,12 @@ internal sealed partial class RecoveryMachine
         /// </summary>
         internal readonly LinkedList<Ended> EndedList = new();
         /// <summary>
+        /// Its last event recoveries that failed, expired or were given up, and those that completed after a session
+        /// was taken out of them, newest first, at most <see cref="EndedRemembered"/>: what they sent may still be ahead
+        /// of the one in flight, or of an event recovery asked for later.
+        /// </summary>
+        internal readonly LinkedList<Ended> EndedEvents = new();
+        /// <summary>
         /// Its last recoveries that completed, newest first, at most <see cref="EndedRemembered"/>: a
         /// session may still take what they sent, ahead of a later recovery.
         /// </summary>
@@ -540,6 +546,10 @@ internal sealed partial class RecoveryMachine
         internal readonly HashSet<int> Receivers;
         internal readonly HashSet<int> Awaited;
         internal readonly HashSet<int> Seen = new();
+        /// <summary>The awaited sessions that discarded part of what it sent; each is awaited until its marker or its close.</summary>
+        internal readonly HashSet<int> Discarded = new();
+        /// <summary>Whether a session discarded part of what it sent.</summary>
+        internal bool TookOut => Discarded.Count > 0;
         /// <summary>Whether a session it awaited has seen its snapshot complete without a discard, one that closed since included.</summary>
         internal bool SawComplete;
         /// <summary>

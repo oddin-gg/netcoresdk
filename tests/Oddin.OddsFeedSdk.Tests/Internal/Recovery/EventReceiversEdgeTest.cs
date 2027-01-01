@@ -373,6 +373,23 @@ public class EventReceiversEdgeTest
         Assert.Single(_feed.Events);
     }
 
+    [Fact]
+    public void AMemberThatDiscardedItsPartAndTheLastReceiverClosingEndsFailedNotCompleted()
+    {
+        AllAndOther();
+        _feed.Open(Specified(MatchSession, Harness.Match));
+        Ask(Harness.Pre, Harness.Match);
+        IOutbox.Call call = LastEvent();
+        _feed.Accept(call);
+        _feed.Machine.RecoveryDiscarded(AllSession, Harness.Pre, call.RequestId, true);
+        _feed.Machine.SnapshotComplete(AllSession, Harness.Pre, call.RequestId);
+
+        _feed.Close(MatchSession);
+
+        Assert.Equal(EventRecoveryStatus.State.Failed, Status(call).StateValue);
+        Assert.Empty(_feed.Events);
+    }
+
     // ---- markers
 
     [Fact]
@@ -478,6 +495,86 @@ public class EventReceiversEdgeTest
             .Where(line => line.StartsWith("WARN ", StringComparison.Ordinal))
             .ToList();
         Assert.Single(lines);
+    }
+
+    // ---- the deadline
+
+    [Fact]
+    public void WhatANonMemberTakesDoesNotPutOffTheDeadlineButWhatAMemberTakesDoes()
+    {
+        AllAndOther();
+        Ask(Harness.Pre, Harness.Match);
+        IOutbox.Call call = LastEvent();
+        _feed.Accept(call);
+        TimeSpan timeout = _feed.ConfiguredSettings.SnapshotCompleteTimeout;
+
+        _feed.Advance(timeout - TimeSpan.FromSeconds(30));
+        // a message generated before the request, taken by the session that cannot receive the event
+        _feed.LiveMessage(OtherSession, Harness.Pre, timeout + TimeSpan.FromSeconds(60));
+        _feed.SessionAlive(OtherSession, Harness.Pre);
+        _feed.Advance(TimeSpan.FromSeconds(31));
+
+        Assert.Equal(EventRecoveryStatus.State.TimedOut, Status(call).StateValue);
+    }
+
+    [Fact]
+    public void TheControlAMemberTakingTheSameMessageDoesPutItOff()
+    {
+        AllAndOther();
+        Ask(Harness.Pre, Harness.Match);
+        IOutbox.Call call = LastEvent();
+        _feed.Accept(call);
+        TimeSpan timeout = _feed.ConfiguredSettings.SnapshotCompleteTimeout;
+
+        _feed.Advance(timeout - TimeSpan.FromSeconds(30));
+        _feed.LiveMessage(AllSession, Harness.Pre, timeout + TimeSpan.FromSeconds(60));
+        _feed.Advance(TimeSpan.FromSeconds(31));
+
+        // the member's traffic is progress
+        Assert.Equal(EventRecoveryStatus.State.Pending, Status(call).StateValue);
+    }
+
+    [Fact]
+    public void ANonMembersMarkerOfThePreviousRequestAheadOfThisOneDoesNotPutOffItsDeadline()
+    {
+        AllAndOther();
+        _feed.Open(Specified(MatchSession, Harness.Match));
+        Ask(Harness.Pre, Other);
+        IOutbox.Call ahead = LastEvent();
+        _feed.Accept(ahead);
+        Ask(Harness.Pre, Harness.Match);
+        IOutbox.Call call = LastEvent();
+        _feed.Accept(call);
+        TimeSpan timeout = _feed.ConfiguredSettings.SnapshotCompleteTimeout;
+
+        _feed.Advance(timeout - TimeSpan.FromSeconds(30));
+        // a snapshot message of the earlier request, which the session of OTHER does take
+        _feed.Machine.Processed(OtherSession, Harness.Pre, _feed.Now() - 1_000, _feed.FeedClock.Stamp(), ahead.RequestId);
+        _feed.Advance(TimeSpan.FromSeconds(31));
+
+        Assert.Equal(EventRecoveryStatus.State.TimedOut, Status(call).StateValue);
+    }
+
+    [Fact]
+    public void TheMaximumRecoveryTimeStillEndsARequestWhoseMemberKeepsTheOthersBusy()
+    {
+        AllAndOther();
+        Ask(Harness.Pre, Harness.Match);
+        IOutbox.Call call = LastEvent();
+        _feed.Accept(call);
+
+        for (int minute = 0; minute <= 361; minute++)
+        {
+            _feed.Advance(TimeSpan.FromMinutes(1));
+            _feed.Machine.SnapshotComplete(OtherSession, Harness.Pre, call.RequestId);
+            _feed.LiveMessage(OtherSession, Harness.Pre, TimeSpan.FromHours(7));
+            if (Status(call).StateValue != EventRecoveryStatus.State.Pending)
+            {
+                break;
+            }
+        }
+
+        Assert.Equal(EventRecoveryStatus.State.TimedOut, Status(call).StateValue);
     }
 
     // ---- a refusal reaches no tracked state

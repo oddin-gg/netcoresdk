@@ -60,6 +60,117 @@ public class RecoveryActorTest
         Assert.InRange(harness.Actor.TurnedAt() - started, 0, harness.FeedClock.MonoNanos() - started);
     }
 
+    /// <summary>
+    /// A low priority session, which takes no snapshot completes and is still behind the payload of the producer's
+    /// first recovery, discards the payload of an event recovery that completed on the high priority marker, while
+    /// the client has the producer disabled: as when it discards that of an event recovery in flight, nothing is
+    /// asked for, and the producer is not put down for it, once the client enables it again either: the enable asks
+    /// for the disabled time alone, and puts the producer down for that alone. Once that is recovered, the session
+    /// discards the payload of one more such event recovery, with the producer enabled: nothing is asked for and the
+    /// producer stays up.
+    /// </summary>
+    [Fact]
+    public async Task ALowPrioritySessionsDiscardOfACompletedEventRecoveryAsksForNothing()
+    {
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(Settings(), clock: clock);
+        ISessionFacts high = harness.Open(1, MessageInterest.HighPriorityMessages, true);
+        ISessionFacts low = harness.Open(2, MessageInterest.LowPriorityMessages, false);
+        var discardTaken = false;
+        int ticksAfter = 0;
+        var ticksAfterHandled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.RecoveryDiscarded)
+            {
+                discardTaken = true;
+            }
+            else if (fact is Fact.Tick && discardTaken && Interlocked.Increment(ref ticksAfter) == 3)
+            {
+                ticksAfterHandled.TrySetResult();
+            }
+        };
+        harness.StartUp();
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+        RecordedRequest first = await harness.Requests.NextAsync().OrHang("the first request");
+        high.SnapshotComplete(Harness.Pre, first.RequestId);
+        await harness.Told.WaitForCauseAsync(Harness.Pre, false).OrHang("producer pre up");
+        long eventId = await EndedEventRecoveryAsync(harness, high);
+        long requested = harness.Actor.Counters().Requested();
+        int statusesBefore = harness.Told.Statuses.Count;
+
+        harness.Producers.SetProducerState(Harness.Pre, false);
+        low.RecoveryDiscarded(Harness.Pre, eventId);
+        for (int i = 0; i < 3 && !ticksAfterHandled.Task.IsCompleted; i++)
+        {
+            await TickAsync(harness, clock);
+        }
+
+        await ticksAfterHandled.Task.OrHang("ticks after the discard was handled");
+
+        var enabledTicks = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int ticksAfterEnable = 0;
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.Tick && Interlocked.Increment(ref ticksAfterEnable) == 3)
+            {
+                enabledTicks.TrySetResult();
+            }
+        };
+        harness.Producers.SetProducerState(Harness.Pre, true);
+        for (int i = 0; i < 3 && !enabledTicks.Task.IsCompleted; i++)
+        {
+            await TickAsync(harness, clock);
+        }
+
+        await enabledTicks.Task.OrHang("ticks after the enabling");
+
+        // the recovery of the disabled time alone
+        Assert.Equal(requested + 1, harness.Actor.Counters().Requested());
+        // the producer put down for the enable alone
+        var down = harness.Told.Statuses.Skip(statusesBefore)
+            .Where(change => change.ProducerId == Harness.Pre && change.Down)
+            .Select(change => change.Cause)
+            .ToList();
+        Assert.Equal(new[] { StatusCause.EnabledAgain }, down);
+
+        RecordedRequest disabledTime = await harness.Requests.NextAsync().OrHang("the request of the disabled time");
+        high.SnapshotComplete(Harness.Pre, disabledTime.RequestId);
+        await harness.Told.WaitForCauseAsync(Harness.Pre, false).OrHang("producer pre up");
+        long nextEventId = await EndedEventRecoveryAsync(harness, high);
+        requested = harness.Actor.Counters().Requested();
+        statusesBefore = harness.Told.Statuses.Count;
+        var nextDiscardTaken = false;
+        int ticksAfterNext = 0;
+        var ticksAfterNextHandled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.RecoveryDiscarded)
+            {
+                nextDiscardTaken = true;
+            }
+            else if (fact is Fact.Tick && nextDiscardTaken && Interlocked.Increment(ref ticksAfterNext) == 3)
+            {
+                ticksAfterNextHandled.TrySetResult();
+            }
+        };
+        low.RecoveryDiscarded(Harness.Pre, nextEventId);
+        for (int i = 0; i < 3 && !ticksAfterNextHandled.Task.IsCompleted; i++)
+        {
+            await TickAsync(harness, clock);
+        }
+
+        await ticksAfterNextHandled.Task.OrHang("ticks after the next discard was handled");
+
+        // no recovery asked for
+        Assert.Equal(requested, harness.Actor.Counters().Requested());
+        // the producer not put down
+        Assert.DoesNotContain(
+            harness.Told.Statuses.Skip(statusesBefore),
+            change => change.ProducerId == Harness.Pre && change.Down);
+    }
+
     [Fact]
     public async Task ALowPrioritySessionsDiscardOfAForgottenRecoveryOfTheProducerAsksForItAgain()
     {

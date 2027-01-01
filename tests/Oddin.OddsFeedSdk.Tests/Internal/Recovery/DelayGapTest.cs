@@ -161,6 +161,49 @@ public class DelayGapTest
 
     private static DateTimeOffset At(long millis) => DateTimeOffset.FromUnixTimeMilliseconds(millis);
 
+    /// <summary>The request id of the last event recovery asked for.</summary>
+    private long LastEventRequest()
+        => feed.Calls.OfType<IOutbox.Call.Event>().Last().RequestId;
+
+    private IOutbox.Call.Event EventCall(long requestId)
+        => feed.Calls.OfType<IOutbox.Call.Event>().Last(call => call.RequestId == requestId);
+
+    private long EventAccepted(long producer)
+    {
+        long id = AskEvent(producer);
+        feed.Accept(EventCall(id));
+        return id;
+    }
+
+    /// <summary>An event recovery of the producer asked for, not answered yet: its request id.</summary>
+    private long AskEvent(long producer)
+    {
+        Assert.False(feed.RecoverEvent(producer).Task.IsCompleted, "not answered yet");
+        return LastEventRequest();
+    }
+
+    /// <summary>
+    /// A session that spent <paramref name="replayed"/> of the last 25 s on an event recovery's replay of producer 2 takes a
+    /// producer 1 message 25 s old; no tick meanwhile, so the delivery is all that is judged.
+    /// </summary>
+    private void LateAfterReplay(TimeSpan replayed)
+    {
+        feed = Harness.UpWith(MessageInterest.AllMessages);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        long id = EventAccepted(Harness.Live);
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        WaitUnticked(LateBy - replayed);
+        for (long second = 0; second < replayed.TotalSeconds; second++)
+        {
+            Replayed(1, Harness.Live, id, TimeSpan.FromSeconds(1));
+            feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        }
+
+        feed.Alive(Harness.Pre);
+        feed.Alive(Harness.Live);
+        feed.LiveMessage(1, Harness.Pre, LateBy);
+    }
+
     // ---- the acceptance
 
     /// <summary>
@@ -1357,6 +1400,309 @@ public class DelayGapTest
         Assert.False(feed.Machine.GenuinelyLate(1, Harness.Pre));
     }
 
+    [Theory]
+    [InlineData(10)]
+    [InlineData(3)]
+    [InlineData(1)]
+    public void ALateDeliveryIsExcusedOnlyForTheReplayTimeInItsWait(int seconds)
+    {
+        bool genuine = seconds < 5; // 25 s less 10 s is within the limit, less 3 s or 1 s is not
+        LateAfterReplay(TimeSpan.FromSeconds(seconds));
+        Assert.True(KeepsLateStart(1));
+        Assert.Equal(genuine, feed.Machine.GenuinelyLate(1, Harness.Pre));
+        int before = Snapshots();
+        feed.Advance(TimeSpan.FromSeconds(1));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        Assert.True(Snapshots() == (genuine ? before + 1 : before));
+    }
+
+    /// <summary>A replayed message counts until its handling ended, not until the next take.</summary>
+    [Fact]
+    public void AReplayedMessageCountsUntilItsHandlingEnded()
+    {
+        feed = Harness.UpWith(MessageInterest.AllMessages);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        long id = EventAccepted(Harness.Live);
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        WaitUnticked(TimeSpan.FromSeconds(15));
+        // ten replayed messages, a second apart, each handled in 300 ms
+        for (int i = 0; i < 10; i++)
+        {
+            Replayed(1, Harness.Live, id, TimeSpan.FromMilliseconds(300));
+            feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        }
+
+        feed.Alive(Harness.Pre);
+        // 25 s wait, 3 s of it replay
+        feed.LiveMessage(1, Harness.Pre, LateBy);
+        Assert.True(feed.Machine.GenuinelyLate(1, Harness.Pre));
+    }
+
+    /// <summary>One replayed message counts a second at most: a stall after it is not replay.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OneReplayedMessageCountsNoMoreThanItsBound(bool quiet)
+    {
+        feed = Harness.UpWith(MessageInterest.AllMessages);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        long id = EventAccepted(Harness.Live);
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        // its callback takes half a minute
+        Replayed(1, Harness.Live, id, TimeSpan.FromSeconds(30));
+        if (quiet)
+        {
+            QuietFor(TimeSpan.FromSeconds(30));
+        }
+        else
+        {
+            WaitUnticked(TimeSpan.FromSeconds(30));
+            feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(30));
+        }
+
+        Assert.True(feed.Machine.GenuinelyLate(1, Harness.Pre));
+    }
+
+    /// <summary>A replayed message taken last counts toward a quiet lane's silence: just past the limit, it is excused.</summary>
+    [Fact]
+    public void AReplayedMessageTakenLastCountsTowardAQuietLanesSilence()
+    {
+        feed = Harness.UpWith(MessageInterest.AllMessages);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        long id = EventAccepted(Harness.Live);
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        feed.Clock.Advance(TimeSpan.FromMilliseconds(10));
+        Replayed(1, Harness.Live, id, TimeSpan.FromSeconds(1));
+        QuietFor(MaxInactivity);
+        Assert.True(KeepsLateStart(1));
+        Assert.False(feed.Machine.GenuinelyLate(1, Harness.Pre));
+        int before = Snapshots();
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        Assert.Equal(before, Snapshots());
+    }
+
+    /// <summary>A replay of another producer on the session's one queue, a recovery's or an event recovery's, sets no start.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AReplayOfAnotherProducerOnTheQueueSetsNoGenuineStart(bool eventRecovery)
+    {
+        feed = Harness.UpWith(MessageInterest.AllMessages);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        long id;
+        if (eventRecovery)
+        {
+            id = EventAccepted(Harness.Live);
+        }
+        else
+        {
+            feed.Unsubscribed(Harness.Live);
+            id = feed.LastSnapshot(Harness.Live).RequestId;
+            feed.Accept(feed.LastSnapshot(Harness.Live));
+        }
+
+        TakeReplay(1, Harness.Live, id, LateBy);
+        // queued behind the replay of the other producer
+        feed.LiveMessage(1, Harness.Pre, LateBy);
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        // the status is judged as before
+        Assert.True(feed.Machine.Delayed(Harness.Pre));
+        Assert.True(KeepsLateStart(1));
+        Assert.False(feed.Machine.GenuinelyLate(1, Harness.Pre));
+        feed.Machine.SnapshotComplete(1, Harness.Live, id);
+        int before = Snapshots();
+        feed.RunWithAlives(LateBy + TimeSpan.FromSeconds(1));
+        // dropped once on time
+        Assert.False(KeepsLateStart(1));
+        feed.LiveMessage(1, Harness.Pre, LateBy);
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        // nothing replayed in its wait
+        Assert.True(feed.Machine.GenuinelyLate(1, Harness.Pre));
+        Assert.Equal(before, Snapshots());
+    }
+
+    /// <summary>A genuine start stays genuine: a later delivery of the spell that the replay excuses takes nothing back.</summary>
+    [Fact]
+    public void GenuineIsNotTakenBackByAnExcusedDelivery()
+    {
+        long from = LateLane();
+        long id = EventAccepted(Harness.Live);
+        TakeReplay(1, Harness.Live, id, LateBy);
+        feed.LiveMessage(1, Harness.Pre, LateBy);
+        Assert.True(feed.Machine.GenuinelyLate(1, Harness.Pre));
+        feed.Advance(TimeSpan.FromSeconds(1));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        Assert.Equal(At(from), Last().After);
+    }
+
+    /// <summary>The earliest start is kept, whichever delivery proved the spell genuine.</summary>
+    [Fact]
+    public void TheEarliestStartIsKeptWhicheverDeliveryWasGenuine()
+    {
+        LateAfterReplay(TimeSpan.FromSeconds(10));
+        long first = LateFrom(1);
+        Assert.False(feed.Machine.GenuinelyLate(1, Harness.Pre));
+        QuietFor(TimeSpan.FromSeconds(15));
+        feed.Alive(Harness.Pre);
+        // 10 s of its wait were replay, 30 s were not
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(40));
+        Assert.True(feed.Machine.GenuinelyLate(1, Harness.Pre));
+        Assert.Equal(first, LateFrom(1));
+    }
+
+    /// <summary>A start that is not genuine is dropped when a recovery goes out for another reason with the lane on time.</summary>
+    [Fact]
+    public void AStartThatIsNotGenuineIsDroppedWhenARecoveryGoesOutForAnotherReason()
+    {
+        LateAfterReplay(TimeSpan.FromSeconds(10));
+        long from = LateFrom(1);
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+        feed.Unsubscribed(Harness.Pre);
+        Assert.False(KeepsLateStart(1));
+        Assert.False(feed.Machine.DelayGap(1, Harness.Pre));
+        Assert.True(Last().After!.Value > At(from));
+    }
+
+    /// <summary>A delay gap taken back stays genuine, even when the renewed lateness is the replay's.</summary>
+    [Fact]
+    public void ADelayGapTakenBackStaysGenuine()
+    {
+        long from = LateLane();
+        feed.Advance(TimeSpan.FromSeconds(1));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        feed.Refuse(Last());
+        Assert.True(feed.Machine.DelayGapOnly(1, Harness.Pre));
+        long id = EventAccepted(Harness.Live);
+        TakeReplay(1, Harness.Live, id, LateBy);
+        // late behind a replay
+        feed.LiveMessage(1, Harness.Pre, LateBy);
+        Assert.Equal(-1, feed.Machine.GapFrom(1, Harness.Pre));
+        Assert.True(feed.Machine.GenuinelyLate(1, Harness.Pre));
+        int before = Snapshots();
+        long intervalEnd = feed.Machine.DelayNotBefore(Harness.Pre);
+        while (Mono() < intervalEnd)
+        {
+            QuietFor(TimeSpan.FromSeconds(1), 1);
+            feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+        }
+
+        feed.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(before + 1, Snapshots());
+        Assert.Equal(At(from), Last().After);
+    }
+
+    /// <summary>The genuine flag goes with the start into the gap: a later spell the replay explains asks for nothing.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GenuineGoesWithTheStartIntoTheGap(bool lost)
+    {
+        LateLane();
+        if (lost)
+        {
+            feed.Machine.ChannelLost(1);
+            feed.Machine.ChannelReopened(1);
+            feed.Alive(Harness.Pre);
+        }
+        else
+        {
+            feed.Advance(TimeSpan.FromSeconds(1));
+            feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+            feed.Advance(TimeSpan.FromMilliseconds(10));
+        }
+
+        Assert.False(KeepsLateStart(1));
+        feed.Complete(Last(), 1);
+        feed.RunWithAlives(TimeSpan.FromMinutes(2));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        long id = EventAccepted(Harness.Live);
+        TakeReplay(1, Harness.Live, id, LateBy);
+        feed.LiveMessage(1, Harness.Pre, LateBy);
+        Assert.True(KeepsLateStart(1));
+        Assert.False(feed.Machine.GenuinelyLate(1, Harness.Pre));
+        int before = Snapshots();
+        feed.Advance(TimeSpan.FromSeconds(1));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+        feed.RunWithAlives(TimeSpan.FromMinutes(2));
+        Assert.Equal(before, Snapshots());
+    }
+
+    /// <summary>A request that delivers nothing hides no quiet spell: awaited, refused, or completed empty.</summary>
+    [Theory]
+    [InlineData("awaited")]
+    [InlineData("refused")]
+    [InlineData("completed empty")]
+    public void ARequestThatDeliversNothingHidesNoQuietSpell(string how)
+    {
+        feed = Harness.UpWith(MessageInterest.AllMessages);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        long start = feed.Machine.Checkpoint(1, Harness.Pre);
+        long id = AskEvent(Harness.Live);
+        QuietFor(TimeSpan.FromSeconds(10));
+        switch (how)
+        {
+            case "refused":
+                feed.Refuse(EventCall(id));
+                break;
+            case "completed empty":
+                feed.Accept(EventCall(id));
+                feed.Machine.SnapshotComplete(1, Harness.Live, id);
+                break;
+        }
+
+        QuietFor(TimeSpan.FromSeconds(12));
+        Assert.True(feed.Machine.GenuinelyLate(1, Harness.Pre));
+        Assert.Equal(start, LateFrom(1));
+    }
+
+    /// <summary>A replay still delivered after its request ended is replay all the same: what waited behind it is excused.</summary>
+    [Fact]
+    public void AReplayDeliveredAfterItsRequestEndedExcusesWhatWaitedBehindIt()
+    {
+        feed = Harness.UpWith(MessageInterest.AllMessages);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        long id = AskEvent(Harness.Live);
+        feed.Advance(TimeSpan.FromSeconds(1));
+        feed.Refuse(EventCall(id));
+        Replayed(1, Harness.Live, id, TimeSpan.FromSeconds(1));
+        long first = feed.Now();
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        Replayed(1, Harness.Live, id, TimeSpan.FromSeconds(1));
+        feed.Clock.Advance(TimeSpan.FromSeconds(12));
+        feed.Alive(Harness.Pre);
+        // generated between the two, so queued behind the second
+        TakenAt(feed.FeedClock.Stamp(), first + 1_000);
+        Assert.True(KeepsLateStart(1));
+        Assert.False(feed.Machine.GenuinelyLate(1, Harness.Pre));
+    }
+
+    /// <summary>A late delivery while a request is awaited is a start at once; one delay recovery covers it, nothing more.</summary>
+    [Fact]
+    public void ALateDeliveryWhileARequestIsAwaitedIsAskedForOnce()
+    {
+        LateLane();
+        LateFor(TimeSpan.FromSeconds(30));
+        long id = AskEvent(Harness.Live);
+        feed.LiveMessage(1, Harness.Pre, LateBy);
+        feed.Advance(TimeSpan.FromSeconds(1));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        feed.Complete(Last(), 1);
+        feed.Refuse(EventCall(id));
+        feed.RunWithAlives(TimeSpan.FromMinutes(3));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+        feed.RunWithAlives(TimeSpan.FromMinutes(3));
+        // the first recovery and the delay recovery, nothing more
+        Assert.Equal(2, Snapshots());
+    }
+
     // ---- the resume point
 
     [Fact]
@@ -1559,6 +1905,34 @@ public class DelayGapTest
         feed.Advance(TimeSpan.FromSeconds(1));
         Assert.True(Snapshots() == before + 1, "asked once the interval is over");
         Assert.True(Last().After == At(from), "from the new late start");
+    }
+
+    /// <summary>
+    /// A quiet lane's silence since the enable is excused for the replay its session took since then: a silence that
+    /// was only replay is no genuine lateness, however long the lane was silent before the disable.
+    /// </summary>
+    [Fact]
+    public void AQuietLaneAfterAnEnableIsExcusedForTheReplayTakenSinceTheEnable()
+    {
+        feed = Harness.UpWith(MessageInterest.AllMessages);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        long id = EventAccepted(Harness.Live);
+        feed.Producers.SetProducerState(Harness.Pre, false);
+        QuietFor(TimeSpan.FromSeconds(60));
+        feed.Producers.SetProducerState(Harness.Pre, true);
+        feed.Alive(Harness.Pre);
+        feed.Complete(Last(), 1);
+        TakeReplay(1, Harness.Live, id, LateBy);
+        // quiet since the enable
+        Assert.True(KeepsLateStart(1));
+        // the silence was replay
+        Assert.False(feed.Machine.GenuinelyLate(1, Harness.Pre));
+        int before = Snapshots();
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        // nothing asked
+        Assert.Equal(before, Snapshots());
+        Assert.False(Down());
     }
 
     // ---- a lost queue

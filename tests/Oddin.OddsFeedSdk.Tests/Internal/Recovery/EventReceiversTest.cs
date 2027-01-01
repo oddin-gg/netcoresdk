@@ -429,6 +429,21 @@ public class EventReceiversTest
     }
 
     [Fact]
+    public void TheMarkerOfASessionThatCannotReceiveItDoesNotPutOffItsDeadline()
+    {
+        AllAndOther();
+        Ask(Harness.Pre, Harness.Match);
+        IOutbox.Call call = LastEvent();
+        _feed.Accept(call);
+
+        _feed.Advance(_feed.ConfiguredSettings.SnapshotCompleteTimeout - TimeSpan.FromSeconds(30));
+        _feed.Machine.SnapshotComplete(OtherSession, Harness.Pre, call.RequestId);
+        _feed.Advance(TimeSpan.FromSeconds(31));
+
+        Assert.Equal(EventRecoveryStatus.State.TimedOut, Status(call).StateValue);
+    }
+
+    [Fact]
     public void AMissingMarkerOfASessionThatCannotReceiveItDelaysNothing()
     {
         AllAndOther();

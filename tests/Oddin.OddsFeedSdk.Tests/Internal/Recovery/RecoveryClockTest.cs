@@ -427,6 +427,125 @@ public partial class RecoveryClockTest
         Assert.Equal(1, feed.Counters.EventExpired());
     }
 
+    [Fact]
+    public void TheSnapshotOfAnEventRecoveryAskedForEarlierIsAheadOfOneAskedForAfterItWhateverTheWallClockDid()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        Assert.False(feed.RecoverEvent(Harness.Live).Task.IsCompleted);
+        IOutbox.Call earlier = feed.Calls[^1];
+        feed.Accept(earlier);
+        feed.AdvanceMono(TimeSpan.FromSeconds(1));
+        // the wall clock stepped back between the two: the later one is stamped earlier on it
+        feed.StepWall(TimeSpan.FromSeconds(-30));
+        Assert.False(feed.RecoverEvent(Harness.Live).Task.IsCompleted);
+        IOutbox.Call later = feed.Calls[^1];
+        feed.Accept(later);
+        feed.AdvanceMono(TimeSpan.FromMinutes(4));
+        feed.Machine.Processed(1, Harness.Live, feed.Now(), feed.FeedClock.Stamp(), earlier.RequestId);
+        feed.AdvanceMono(TimeSpan.FromMinutes(1) + TimeSpan.FromSeconds(1));
+        // five minutes after the later one was accepted: it is behind the snapshot that came
+        Assert.Equal(0, feed.Counters.EventExpired());
+        feed.AdvanceMono(TimeSpan.FromMinutes(4));
+        // five minutes after it
+        Assert.Equal(2, feed.Counters.EventExpired());
+    }
+
+    // ---- what is heard against a request
+
+    /// <summary>What a request is, for the message that is heard against it.</summary>
+    public enum Request
+    {
+        /// <summary>A recovery of the producer, asked for again after its backoff.</summary>
+        Snapshot,
+
+        Event
+    }
+
+    public static IEnumerable<object[]> EveryRequestStepAndMessage()
+    {
+        foreach (Request request in Enum.GetValues<Request>())
+        {
+            foreach (long step in new[] { 30L, -30L })
+            {
+                foreach (bool before in new[] { true, false })
+                {
+                    foreach (bool live in new[] { true, false })
+                    {
+                        yield return new object[] { request, step, before, live };
+                    }
+                }
+            }
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryRequestStepAndMessage))]
+    public void AMessageGeneratedBeforeARequestPutsOffItsDeadlineAndOneGeneratedWithItDoesNotWhateverTheWallClockStepped(
+        Request request, long step, bool before, bool live)
+    {
+        feed.Open(1, MessageInterest.PrematchMessagesOnly);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        // asked for after the step, with no alive since to measure the offset anew
+        long requestedAt = Ask(request, step);
+        Func<bool> expired =
+            () => (request == Request.Snapshot ? feed.Counters.TimedOut() : feed.Counters.EventExpired()) > 0;
+
+        MonoSeconds(10);
+        long generatedAt = before ? requestedAt - 1 : requestedAt;
+        if (live)
+        {
+            feed.Machine.Processed(1, Harness.Pre, generatedAt, feed.FeedClock.Stamp(), 0);
+        }
+        else
+        {
+            feed.Machine.SessionAlive(1, Harness.Pre, generatedAt, feed.FeedClock.Stamp(), true);
+        }
+
+        MonoSeconds(290);
+        // at the deadline of its request
+        Assert.False(expired());
+        MonoSeconds(5);
+        // five seconds past it: put off by a message generated before the request, not by one with it
+        Assert.Equal(!before, expired());
+        if (before)
+        {
+            MonoSeconds(6);
+            // past the put-off deadline
+            Assert.True(expired());
+        }
+    }
+
+    /// <summary>
+    /// The request, accepted, after a step of the wall clock by <paramref name="step"/> seconds, with nothing
+    /// to measure the producer's offset since the step.
+    /// </summary>
+    /// <returns>the producer's now by its clock, as the request is stamped with</returns>
+    private long Ask(Request request, long step)
+    {
+        switch (request)
+        {
+            case Request.Snapshot:
+                var first = feed.LastSnapshot(Harness.Pre);
+                feed.Refuse(first);
+                feed.StepWall(TimeSpan.FromSeconds(step));
+                feed.Advance(TimeSpan.FromSeconds(5));
+                var again = feed.LastSnapshot(Harness.Pre);
+                // asked for again
+                Assert.NotEqual(first.RequestId, again.RequestId);
+                feed.Accept(again);
+                break;
+            case Request.Event:
+                feed.StepWall(TimeSpan.FromSeconds(step));
+                Assert.False(feed.RecoverEvent(Harness.Pre).Task.IsCompleted);
+                feed.Accept(feed.Calls[^1]);
+                break;
+        }
+
+        return feed.Now() - (long)TimeSpan.FromSeconds(step).TotalMilliseconds;
+    }
+
     [Theory]
     [InlineData(30L)]
     [InlineData(-30L)]
@@ -450,6 +569,83 @@ public partial class RecoveryClockTest
         feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
 
         Assert.Equal(pointAt, feed.Machine.Checkpoint(1, Harness.Pre));
+    }
+
+    [Theory]
+    [InlineData(30L, true)]
+    [InlineData(30L, false)]
+    [InlineData(-30L, true)]
+    [InlineData(-30L, false)]
+    public void BeforeTheFirstAliveTheProducersNowIsTheSdksWallClockWhateverItStepped(long step, bool before)
+    {
+        var feed = new Harness(Harness.Settings(TimeSpan.FromHours(6), TimeSpan.FromSeconds(10)), true);
+        feed.Open(1, MessageInterest.PrematchMessagesOnly);
+        feed.Start();
+        feed.StepWall(TimeSpan.FromSeconds(step));
+        Assert.False(feed.RecoverEvent(Harness.Pre).Task.IsCompleted);
+        feed.Accept(feed.Calls[^1]);
+        // no alive has measured an offset, so there is none to correct: the producer's clock reads as the SDK's
+        long requestedAt = feed.Now();
+
+        feed.Advance(TimeSpan.FromSeconds(4));
+        feed.Machine.Processed(1, Harness.Pre, before ? requestedAt - 1 : requestedAt, feed.FeedClock.Stamp(), 0);
+        feed.Advance(TimeSpan.FromSeconds(6));
+        // at the deadline
+        Assert.Equal(0, feed.Counters.EventExpired());
+        feed.Advance(TimeSpan.FromSeconds(2));
+        // two seconds past it: put off by a message generated before the request, not by one with it
+        Assert.Equal(before ? 0 : 1, feed.Counters.EventExpired());
+        feed.Advance(TimeSpan.FromSeconds(3));
+        // past the put-off deadline
+        Assert.Equal(1, feed.Counters.EventExpired());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ARecoveryAndAnEventRecoveryAreOrderedByWhenTheyWereAskedForOnTheMonotonicClockWhateverTheWallClockStepped(
+        bool recoveryFirst)
+    {
+        feed.Open(1, MessageInterest.PrematchMessagesOnly);
+        feed.Start();
+        long earlier;
+        if (recoveryFirst)
+        {
+            feed.Alive(Harness.Pre);
+            earlier = feed.LastSnapshot(Harness.Pre).RequestId;
+            feed.Accept(feed.LastSnapshot(Harness.Pre));
+        }
+        else
+        {
+            Assert.False(feed.RecoverEvent(Harness.Pre).Task.IsCompleted);
+            earlier = feed.Calls[^1].RequestId;
+            feed.Accept(feed.Calls[^1]);
+        }
+
+        MonoSecond();
+        // the wall clock stepped back between the two: the later one is stamped earlier on it
+        feed.StepWall(TimeSpan.FromSeconds(-30));
+        if (recoveryFirst)
+        {
+            Assert.False(feed.RecoverEvent(Harness.Pre).Task.IsCompleted);
+            feed.Accept(feed.Calls[^1]);
+        }
+        else
+        {
+            feed.Alive(Harness.Pre);
+            feed.Accept(feed.LastSnapshot(Harness.Pre));
+        }
+
+        Func<bool> later = () => (recoveryFirst ? feed.Counters.EventExpired() : feed.Counters.TimedOut()) > 0;
+
+        MonoSeconds(239);
+        feed.Machine.Processed(1, Harness.Pre, feed.Now(), feed.FeedClock.Stamp(), earlier);
+        MonoSeconds(65);
+        // five minutes after the later one was asked for: it is behind the snapshot that came
+        Assert.False(later());
+        MonoSeconds(240);
+        // five minutes after that snapshot
+        Assert.True(later());
     }
 
     // ---- the order of a message and of the facts about a recovery

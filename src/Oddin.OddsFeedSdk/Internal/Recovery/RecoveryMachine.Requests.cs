@@ -559,7 +559,8 @@ internal sealed partial class RecoveryMachine
     /// when a session it awaited saw the snapshot complete, also one that closed since; with none - no
     /// session took snapshot completes of its producer when it was asked for, as a producer no session
     /// receives, or the sessions awaited closed before it - nothing says its snapshot reached the client,
-    /// and it ends as failed, with no completion reported. The API took it, as the caller hears.
+    /// and it ends as failed, with no completion reported. So it does when the only sessions that took their
+    /// marker had discarded part of what it sent (<see cref="FailedDiscarded"/>). The API took it, as the caller hears.
     /// </summary>
     private void AwaitsNoMore(EventRecovery recovery)
     {
@@ -567,10 +568,31 @@ internal sealed partial class RecoveryMachine
         {
             EventCompleted(recovery);
         }
+        else if (recovery.TookOut)
+        {
+            FailedDiscarded(recovery);
+        }
         else
         {
             NotAwaited(recovery);
         }
+    }
+
+    /// <summary>
+    /// The event recovery ends as failed, as the client has not got its payload: every session that took its marker
+    /// had discarded part of what it sent while the producer was disabled. The caller still hears its request id,
+    /// which a message of the request says the API took.
+    /// </summary>
+    private void FailedDiscarded(EventRecovery recovery)
+    {
+        End(
+            recovery,
+            EventRecoveryStatus.State.Failed,
+            "its snapshot was discarded while the producer was disabled",
+            new EventRecoveryReply.Accepted(recovery.RequestId, null),
+            EventEnd.Abandoned);
+        _log.EventEndedNotCompleted(
+            recovery.RequestId, recovery.EventId, "its snapshot was discarded while the producer was disabled");
     }
 
     /// <summary>
@@ -632,7 +654,13 @@ internal sealed partial class RecoveryMachine
         EventRecoveryReply answer,
         EventEnd counted)
     {
-        // later (recovery-7): what it sent may still be ahead of a later one, whether it completed or not: RememberEnded
+        if (state != EventRecoveryStatus.State.Completed || recovery.TookOut)
+        {
+            // what it sent may still be ahead of a later one; one that completed only when a session discarded part
+            // of it, as that session may still take the rest
+            RememberEnded(recovery);
+        }
+
         _eventRecoveries.Remove(recovery.RequestId);
         _outbox.Cancel(recovery.RequestId);
         _statuses.Ended(
@@ -659,6 +687,16 @@ internal sealed partial class RecoveryMachine
         if (reply != null)
         {
             _outbox.Reply(reply, answer);
+        }
+    }
+
+    /// <summary>What an event recovery sent may still be ahead of a later one, whether it completed or not.</summary>
+    private void RememberEnded(EventRecovery recovery)
+    {
+        Track? track = _tracks.GetValueOrDefault(recovery.ProducerId);
+        if (track != null)
+        {
+            Remember(track.EndedEvents, new Ended(recovery.RequestId, recovery.Seq));
         }
     }
 
