@@ -517,7 +517,7 @@ public class SessionDispatcherBreakerTest : IAsyncLifetime
     {
         var log = new CapturingLogger();
         await using var world = new SessionDispatchWorld(log);
-        SessionDispatcher dispatcher = world.Dispatcher(MessageInterest.AllMessages);
+        SessionDispatcher dispatcher = world.Dispatcher(MessageInterest.AllMessages, logger: log);
         world.Handle(dispatcher, xml, route);
         CallbackFailureEventArgs failure = await world.NextFailureAsync();
         Assert.StartsWith(expectedStart, failure.Exception.Message, StringComparison.Ordinal);
@@ -526,7 +526,15 @@ public class SessionDispatcherBreakerTest : IAsyncLifetime
             AssertBounded(told.Message);
         }
 
+        Assert.NotEmpty(log.Lines);
         Assert.All(log.Lines, AssertBounded);
+        foreach (Exception? logged in log.Exceptions)
+        {
+            for (Exception? told = logged; told is not null; told = told.InnerException)
+            {
+                AssertBounded(told.Message);
+            }
+        }
     }
 
     private static void AssertBounded(string text)
@@ -538,13 +546,14 @@ public class SessionDispatcherBreakerTest : IAsyncLifetime
 
     private async Task<Seen> SeenAsync(SessionDispatcher dispatcher, int expectedFailures)
     {
+        await _world.FlushEventsAsync();
         var failed = new List<string>();
-        for (int i = 0; i < expectedFailures; i++)
+        while (_world.Failures.Reader.TryRead(out CallbackFailureEventArgs? failure))
         {
-            CallbackFailureEventArgs failure = await _world.NextFailureAsync();
             failed.Add(failure.Callback + " " + (failure.IsClientCode ? "true" : "false"));
         }
 
+        Assert.Equal(expectedFailures, failed.Count);
         return new Seen(
             [.. _world.Facts.Facts],
             [.. _world.Facts.Marks],
