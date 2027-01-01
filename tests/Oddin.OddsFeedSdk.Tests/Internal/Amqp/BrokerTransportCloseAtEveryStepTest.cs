@@ -61,10 +61,23 @@ public class BrokerTransportCloseAtEveryStepTest : LossTests
             Assert.Equal(0, _broker.OpenConnections);
             if (step != FakeBroker.ConnectStep)
             {
-                Assert.Equal(1, _broker.StepCount(FakeBroker.CutStep));
-                Assert.Equal(
-                    _broker.Connections[^1].Id,
-                    _broker.Steps.Last(s => s.Name == FakeBroker.CutStep).Connection);
+                int cuts = _broker.StepCount(FakeBroker.CutStep);
+                if (step == FakeBroker.CloseChannelStep)
+                {
+                    // The close cancels the token the link's close waits with, so the loop may end without a cut.
+                    Assert.InRange(cuts, 0, 1);
+                    if (cuts == 1)
+                        Assert.Equal(
+                            _broker.Connections[^1].Id,
+                            _broker.Steps.Last(s => s.Name == FakeBroker.CutStep).Connection);
+                }
+                else
+                {
+                    Assert.Equal(1, cuts);
+                    Assert.Equal(
+                        _broker.Connections[^1].Id,
+                        _broker.Steps.Last(s => s.Name == FakeBroker.CutStep).Connection);
+                }
             }
         }
 

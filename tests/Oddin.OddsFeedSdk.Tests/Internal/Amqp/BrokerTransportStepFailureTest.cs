@@ -107,6 +107,50 @@ public class BrokerTransportStepFailureTest : LossTests
         await CloseAsync(transport);
     }
 
+    public static IEnumerable<object[]> SessionReconnectStepCases()
+    {
+        yield return [FakeBroker.OpenChannelStep];
+        yield return [FakeBroker.DeclareStep];
+        yield return [FakeBroker.BindStep];
+        yield return [FakeBroker.ConsumeStep];
+    }
+
+    [Theory]
+    [MemberData(nameof(SessionReconnectStepCases))]
+    public async Task AResetWhileTheSessionsStepOfAReconnectIsHeldRetriesItInTheResetEpoch(string step)
+    {
+        var events = new RecordingSessionEvents();
+        BrokerTransport transport = Transport();
+        var session = transport.AddSession(["#"], events);
+        for (int i = 0; i < 3; i++)
+            _broker.Script(step, StepScript.Pass);
+        _broker.Script(step, StepScript.Hold());
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+        events.Clear();
+
+        _broker.Connections[0].LoseConnection();
+        await RecoverAndAdvanceAsync(1, 1000);
+        await _broker.WhenStepCountAsync(step, 4).OrHang("the held session step");
+
+        session.Reset();
+        long resetEpoch = session.Epoch();
+        _broker.Release(step);
+        await Wait.UntilAsync(
+            () => events.Events.Contains("reopened:" + resetEpoch)
+                || _connectionEvents.Events.Count(e => e == "recovering") > 1,
+            "the reopened in the reset epoch or a second recovering");
+
+        Assert.Equal(["reopened:" + resetEpoch], events.Events);
+        Assert.True(session.IsOpen());
+        Assert.Equal(resetEpoch, session.Epoch());
+        Assert.Same(_broker.Connections[1], CurrentSessionChannel().Connection);
+        Assert.Equal(1, transport.Reconnects);
+        Assert.Equal(1, _connectionEvents.Events.Count(e => e == "recovering"));
+        Assert.Equal(2, _broker.Queues.Count);
+        Assert.Equal(2, _broker.OpenChannels);
+        await CloseAsync(transport);
+    }
+
     public static IEnumerable<object[]> ReopenStepCases()
     {
         var steps = new (string Step, int PriorPasses)[]

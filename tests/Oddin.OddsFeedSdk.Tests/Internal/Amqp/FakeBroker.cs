@@ -739,6 +739,7 @@ internal sealed class FakeBrokerChannel : IBrokerChannel
     private bool _autoAck;
     private ushort? _prefetch;
     private Task? _closeTask;
+    private int _lossReports;
 
     internal FakeBrokerChannel(FakeBroker broker, FakeBrokerConnection connection, int id, IChannelListener listener, bool usable)
     {
@@ -806,6 +807,9 @@ internal sealed class FakeBrokerChannel : IBrokerChannel
                 return [.. _acks];
         }
     }
+
+    /// <summary>How many loss reports the channel delivered to its listener.</summary>
+    internal int LossReports => Volatile.Read(ref _lossReports);
 
     public async Task<string> DeclareQueueAsync(CancellationToken cancellationToken)
     {
@@ -1015,6 +1019,7 @@ internal sealed class FakeBrokerChannel : IBrokerChannel
 
         DeleteConsumedQueues();
         _broker.ChannelClosed(this);
+        Interlocked.Increment(ref _lossReports);
         _listener.Lost(FakeBroker.BrokerError("the channel was closed by the broker").Failure, connectionLost: false);
     }
 
@@ -1028,6 +1033,7 @@ internal sealed class FakeBrokerChannel : IBrokerChannel
         }
 
         DeleteConsumedQueues();
+        Interlocked.Increment(ref _lossReports);
         _listener.Lost(FakeBroker.BrokerError("the broker cancelled the consumer").Failure, connectionLost: false);
     }
 
@@ -1043,8 +1049,18 @@ internal sealed class FakeBrokerChannel : IBrokerChannel
 
         DeleteConsumedQueues();
         _broker.ChannelClosed(this);
+        Interlocked.Increment(ref _lossReports);
         _listener.Lost(
             FakeBroker.BrokerError(reason ?? "the connection was lost", kind, connectionLost: true).Failure,
+            connectionLost: true);
+    }
+
+    /// <summary>A connection loss report of this channel that comes late, after it was lost or closed.</summary>
+    internal void ReportLostLate(string reason = "the old connection was lost")
+    {
+        Interlocked.Increment(ref _lossReports);
+        _listener.Lost(
+            FakeBroker.BrokerError(reason, connectionLost: true).Failure,
             connectionLost: true);
     }
 

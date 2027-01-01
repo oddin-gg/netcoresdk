@@ -418,10 +418,13 @@ public class BrokerTransportRefusedChannelsTest : LossTests
         session.Reset();
         long resetEpoch = session.Epoch();
         _broker.Release(FakeBroker.CloseChannelStep);
-        await Wait.UntilAsync(() => session.IsOpen() || _time.PendingTimers > 0, "the channel open or a pause");
+        await Wait.UntilAsync(
+            () => events.Events.Any(e => e == "reopened:" + resetEpoch) || _time.PendingTimers > 0,
+            "the reopened or a pause");
 
-        Assert.True(session.IsOpen());
         Assert.Equal(0, _time.PendingTimers);
+        await events.WhenAsync(e => e == "reopened:" + resetEpoch).OrHang("the reopened");
+        Assert.True(session.IsOpen());
         Assert.Equal(resetEpoch, session.Epoch());
         Assert.Equal(1, transport.ChannelRefusals().Total);
         Assert.Empty(transport.ChannelRefusals().Streaks);
