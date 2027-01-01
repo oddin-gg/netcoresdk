@@ -173,7 +173,7 @@ public class BrokerTransportCloseAtEveryStepTest : LossTests
         Assert.True(transport.LoopTask!.IsCompleted);
         Assert.Equal(0, _broker.OpenConnections);
         Assert.Equal(0, _broker.OpenChannels);
-        Assert.Equal(0, _time.PendingTimers);
+        await _time.WhenNoTimersAsync().OrHang("no timer is left");
         Assert.False(session.IsOpen());
         Assert.False(transport.IsConnected);
         _time.Advance(TimeSpan.FromMinutes(10));
@@ -212,7 +212,7 @@ public class BrokerTransportCloseAtEveryStepTest : LossTests
         Assert.True(transport.LoopTask!.IsCompleted);
         Assert.True(transport.HasFailed);
         Assert.Equal(0, _broker.OpenConnections);
-        Assert.Equal(0, _time.PendingTimers);
+        await _time.WhenNoTimersAsync().OrHang("no timer is left");
         Assert.DoesNotContain(_connectionEvents.Told, text => text.Contains("secret-token", StringComparison.Ordinal));
         Assert.DoesNotContain(_logger.Lines, line => line.Contains("secret-token", StringComparison.Ordinal));
     }

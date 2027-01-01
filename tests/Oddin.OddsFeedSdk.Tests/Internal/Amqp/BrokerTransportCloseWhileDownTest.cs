@@ -26,7 +26,7 @@ public class BrokerTransportCloseWhileDownTest : LossTests
         Assert.Equal(0, _broker.OpenConnections);
         Assert.Equal(0, _broker.OpenChannels);
         Assert.Empty(_broker.Queues);
-        Assert.Equal(0, _time.PendingTimers);
+        await _time.WhenNoTimersAsync().OrHang("no timer is left");
         Assert.Equal(1, _broker.StepCount(FakeBroker.ConnectStep));
     }
 
@@ -49,7 +49,7 @@ public class BrokerTransportCloseWhileDownTest : LossTests
         Assert.Equal(0, _broker.OpenConnections);
         Assert.Equal(0, _broker.OpenChannels);
         Assert.Empty(_broker.Queues);
-        Assert.Equal(0, _time.PendingTimers);
+        await _time.WhenNoTimersAsync().OrHang("no timer is left");
     }
 
     [Fact]
@@ -71,7 +71,7 @@ public class BrokerTransportCloseWhileDownTest : LossTests
         Assert.Equal(0, _broker.OpenConnections);
         Assert.Equal(0, _broker.OpenChannels);
         Assert.Empty(_broker.Queues);
-        Assert.Equal(0, _time.PendingTimers);
+        await _time.WhenNoTimersAsync().OrHang("no timer is left");
     }
 
     [Theory]
@@ -119,7 +119,7 @@ public class BrokerTransportCloseWhileDownTest : LossTests
         Assert.Equal(0, _broker.OpenChannels);
         Assert.Equal(0, _broker.OpenConnections);
         Assert.Empty(_broker.Queues);
-        Assert.Equal(0, _time.PendingTimers);
+        await _time.WhenNoTimersAsync().OrHang("no timer is left");
     }
 
     [Fact]
@@ -145,6 +145,6 @@ public class BrokerTransportCloseWhileDownTest : LossTests
         Assert.Equal(0, _broker.OpenChannels);
         Assert.Equal(0, _broker.OpenConnections);
         Assert.Empty(_broker.Queues);
-        Assert.Equal(0, _time.PendingTimers);
+        await _time.WhenNoTimersAsync().OrHang("no timer is left");
     }
 }

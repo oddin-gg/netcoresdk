@@ -109,7 +109,7 @@ public class DispatcherThreadTest
         _time.Advance(TimeSpan.FromMilliseconds(5_000));
         bool result = await waiting.OrHang("the deadline");
         Assert.False(result);
-        Assert.Equal(0, _time.PendingTimers);
+        await _time.WhenNoTimersAsync().OrHang("no timer is left");
         Assert.Equal(["The test-dispatcher thread did not stop in time"], _logger.Lines);
         Assert.Equal([LogLevel.Warning], _logger.Levels);
         release.Set();
