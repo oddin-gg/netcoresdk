@@ -88,6 +88,9 @@ internal sealed class Harness
     /// <summary>Called as the machine hands a reset to the outbox, before it goes on: what the machine's state is then.</summary>
     internal Action OnReset = () => { };
 
+    /// <summary>Called as the machine hands an answer to the outbox, before it goes on.</summary>
+    internal Action OnReply = () => { };
+
     internal readonly RecoveryMachine Machine;
     internal readonly IOutbox Outbox;
 
@@ -539,6 +542,7 @@ internal sealed class Harness
         public void Reply(TaskCompletionSource<EventRecoveryReply> reply, EventRecoveryReply answer)
         {
             _harness.Replied.Add(reply);
+            _harness.OnReply();
             reply.TrySetResult(answer);
         }
     }

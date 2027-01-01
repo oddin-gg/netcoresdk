@@ -574,9 +574,9 @@ internal sealed partial class RecoveryMachine
     }
 
     /// <summary>
-    /// The feed is closing: a caller still waiting for an event recovery's API answer or a session's
-    /// channel hears a refusal, an HTTP success handled during shutdown can still have returned its request
-    /// id, and the event recoveries still in flight have failed. The calls of every request still in
+    /// The feed is closing: a caller still waiting for an event recovery's API answer hears that it failed, one
+    /// waiting for a session's channel hears a refusal, an HTTP success handled during shutdown can still have
+    /// returned its request id, and the event recoveries still in flight have failed. The calls of every request still in
     /// flight are cancelled, a producer's recovery too: the client may stay open after the machine.
     /// </summary>
     internal void Close()
@@ -597,16 +597,25 @@ internal sealed partial class RecoveryMachine
             }
         }
 
+        var failed = new EventRecoveryReply.Failed(EventRecoveryStatuses.FeedClosed, null);
+        var waitingReplies = new List<TaskCompletionSource<EventRecoveryReply>>();
         foreach (EventRecovery recovery in new List<EventRecovery>(_eventRecoveries.Values))
         {
-            End(
-                recovery,
-                EventRecoveryStatus.State.Failed,
-                EventRecoveryStatuses.FeedClosed,
-                new EventRecoveryReply.Failed(EventRecoveryStatuses.FeedClosed, null));
+            if (recovery.Reply != null)
+            {
+                waitingReplies.Add(recovery.Reply);
+                recovery.Reply = null;
+            }
+
+            End(recovery, EventRecoveryStatus.State.Failed, EventRecoveryStatuses.FeedClosed, failed);
         }
 
-        _eventRecoveries.Clear();
+        // only now: who hears of one that failed finds every other one ended too
+        foreach (TaskCompletionSource<EventRecoveryReply> reply in waitingReplies)
+        {
+            _outbox.Reply(reply, failed);
+        }
+
         foreach (DeferredEvent waiting in _deferred)
         {
             _outbox.Reply(waiting.Reply, new EventRecoveryReply.Refused("the recovery actor is closed"));
