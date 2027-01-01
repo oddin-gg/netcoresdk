@@ -58,6 +58,41 @@ public class BrokerTransportSessionTest
     }
 
     [Fact]
+    public async Task AnAckOnceTheCloseHasBegunAndBeforeItsAbortIsSkipped()
+    {
+        BrokerTransport transport = Transport();
+        var session = transport.AddSession(["#"], new RecordingSessionEvents());
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+        _broker.Channels[1].Deliver(1, "key", [1]);
+        RawDelivery delivery = Take(session.Queue);
+        using var release = new ManualResetEventSlim(false);
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task holder = Task.Run(
+            () =>
+            {
+                // the close takes the alive channel's queue away first, so it waits here
+                lock (transport.AliveQueue.Gate)
+                {
+                    held.SetResult();
+                    release.Wait();
+                }
+            },
+            TestContext.Current.CancellationToken);
+        await held.Task.OrHang("the held alive queue");
+        Task<TransportCloseReport> closing = Task.Run(transport.CloseAsync, TestContext.Current.CancellationToken);
+        await Wait.UntilAsync(() => transport.IsClosed, "the close to begin");
+
+        await session.AckAsync(delivery).OrHang("the skipped ack");
+
+        Assert.Equal(1, session.SkippedAcks);
+        Assert.Equal(0, _broker.StepCount(FakeBroker.AckStep));
+        release.Set();
+        await holder.OrHang("the holder");
+        TransportCloseReport report = await closing.OrHang("the close");
+        Assert.True(report.AllEnded);
+    }
+
+    [Fact]
     public async Task AnAckOfADeliveryWhoseChannelWasLostWhileTheLoopIsHeldIsSkipped()
     {
         BrokerTransport transport = Transport();
