@@ -686,4 +686,364 @@ public class ClosingRulesTests
         Assert.Equal(new[] { EventRecoveryStatus.State.Failed, EventRecoveryStatus.State.Failed }, seen);
         Assert.Equal(new[] { first, second }, cancelled);
     }
+
+    /// <summary>
+    /// A high priority session and a low priority one, both taking producer 1, with a completed recovery whose
+    /// messages the low priority session may still hold: it has passed what that recovery owes it, so the
+    /// published point lies past the recovery's start, and a further replayed message of it is in its queue.
+    /// </summary>
+    private static Harness LowPriorityHoldingACompletedRecovery(out long recoveredFrom, out long requestId)
+    {
+        var feed = new Harness();
+        feed.Open(1, MessageInterest.HighPriorityMessages);
+        feed.Open(new SessionInfo(2, MessageInterest.LowPriorityMessages, false));
+        feed.Start();
+        feed.BothUp(1);
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        recoveredFrom = feed.Machine.Checkpoint(1, Harness.Pre);
+        for (int second = 2; second <= 25; second++)
+        {
+            feed.Clock.Advance(TimeSpan.FromSeconds(1));
+            if (second % 10 == 0)
+            {
+                feed.Alive(Harness.Pre);
+                feed.Alive(Harness.Live);
+                feed.SessionAlive(2, Harness.Pre);
+                // session 1 takes producer 1's alives too, unsubscribed: they move no checkpoint
+                feed.Machine.SessionAlive(1, Harness.Pre, feed.Now(), feed.FeedClock.Stamp(), false);
+            }
+
+            feed.Machine.Tick();
+        }
+
+        // session 2 has passed what the first recovery sent: a live message stamped after it
+        feed.LiveMessage(2, Harness.Pre, TimeSpan.Zero);
+        Assert.True(feed.Machine.Checkpoint(2, Harness.Pre) > recoveredFrom);
+        // session 1's queue is lost: its recovery completes on its own snapshot complete
+        feed.Machine.ChannelLost(1);
+        feed.Machine.ChannelReopened(1);
+        var recovery = feed.LastSnapshot(Harness.Pre);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(recoveredFrom), recovery.After);
+        feed.Complete(recovery, 1);
+        requestId = recovery.RequestId;
+        // session 2 takes on-time messages past what the completed recovery owes it
+        feed.RunWithAlives(TimeSpan.FromSeconds(25));
+        Assert.True(feed.TimestampForRecovery(Harness.Pre) > DateTimeOffset.FromUnixTimeMilliseconds(recoveredFrom));
+        return feed;
+    }
+
+    /// <summary>
+    /// A replayed message left at the close is heard as a handled one is: a low priority session that still takes
+    /// what a completed recovery sent holds from where that recovery began, though its checkpoint has passed it.
+    /// Java does not do this.
+    /// </summary>
+    [Fact]
+    public void AReplayedMessageLeftAtTheCloseGoesBackToWhereTheCompletedRecoveryBegan()
+    {
+        long recoveredFrom = 0;
+        DateTimeOffset? handled = Run(false, out long handledRequest);
+        DateTimeOffset? left = Run(true, out long leftRequest);
+
+        Assert.Equal(handledRequest, leftRequest);
+        Assert.NotNull(handled);
+        Assert.NotNull(left);
+        // the second point is not later than the first
+        Assert.True(left.Value <= handled.Value);
+        // where the completed recovery began
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(recoveredFrom), handled);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(recoveredFrom), left);
+
+        DateTimeOffset? Run(bool leave, out long requestId)
+        {
+            var feed = LowPriorityHoldingACompletedRecovery(out long from, out requestId);
+            recoveredFrom = from;
+            Stamp taken = feed.FeedClock.Stamp();
+            long generated = from;
+            feed.Machine.Closing();
+            if (leave)
+            {
+                feed.Machine.SampleAtClose(2, Harness.Pre, generated, taken, RecoveryMachine.NewestQueue, requestId);
+                feed.Machine.PublishResumePoints();
+            }
+            else
+            {
+                feed.Machine.Processed(2, Harness.Pre, generated, taken, requestId);
+                feed.Machine.PublishResumePoints();
+            }
+
+            // a replayed message is no delay
+            Assert.Null(feed.Machine.LateFrom(2, Harness.Pre));
+            return feed.TimestampForRecovery(Harness.Pre);
+        }
+    }
+
+    /// <summary>
+    /// A session that saw the completed recovery's snapshot complete holds nothing of it: a replayed message left at
+    /// the close keeps its point, as a handled one does. Java does not do this.
+    /// </summary>
+    [Fact]
+    public void ASessionThatSawTheCompletedRecoverysSnapshotCompleteKeepsItsPointForAReplayedMessageLeftAtTheClose()
+    {
+        DateTimeOffset? handled = Run(false);
+        DateTimeOffset? left = Run(true);
+
+        Assert.NotNull(handled);
+        Assert.NotNull(left);
+        // the second point is not later than the first
+        Assert.True(left.Value <= handled.Value);
+        Assert.Equal(handled, left);
+
+        DateTimeOffset? Run(bool leave)
+        {
+            var feed = LowPriorityHoldingACompletedRecovery(out long recoveredFrom, out long requestId);
+            DateTimeOffset? before = feed.TimestampForRecovery(Harness.Pre);
+            Assert.NotNull(before);
+            Assert.True(before.Value > DateTimeOffset.FromUnixTimeMilliseconds(recoveredFrom));
+            Stamp taken = feed.FeedClock.Stamp();
+            long generated = taken.Wall - 30_000;
+            feed.Machine.Closing();
+            if (leave)
+            {
+                feed.Machine.SampleAtClose(1, Harness.Pre, generated, taken, RecoveryMachine.NewestQueue, requestId);
+            }
+            else
+            {
+                feed.Machine.Processed(1, Harness.Pre, generated, taken, requestId);
+            }
+
+            feed.Machine.PublishResumePoints();
+            Assert.Null(feed.Machine.LateFrom(1, Harness.Pre));
+            return feed.TimestampForRecovery(Harness.Pre);
+        }
+    }
+
+    /// <summary>
+    /// A lost channel left at the close goes back to where the loss starts, which is earlier than the lane's
+    /// checkpoint once a completion has moved the checkpoint past a delivery taken before it.
+    /// </summary>
+    [Fact]
+    public void AChannelLostLeftAtTheCloseGoesBackToWhereTheLossStartsBeforeTheCheckpoint()
+    {
+        DateTimeOffset? handled = Run(false);
+        DateTimeOffset? left = Run(true);
+
+        Assert.NotNull(handled);
+        Assert.NotNull(left);
+        // the second point is not later than the first
+        Assert.True(left.Value <= handled.Value);
+        Assert.Equal(handled, left);
+
+        DateTimeOffset? Run(bool leave)
+        {
+            long start = Harness.StartAt.ToUnixTimeMilliseconds();
+            var feed = Harness.UpWith(MessageInterest.AllMessages);
+            feed.RunWithAlives(TimeSpan.FromSeconds(30));
+            feed.Clock.Advance(TimeSpan.FromMilliseconds(500));
+            Stamp taken = feed.FeedClock.Stamp();
+            feed.Clock.Advance(TimeSpan.FromMilliseconds(500));
+            feed.Alive(Harness.Pre);
+            feed.Unsubscribed(Harness.Pre);
+            var recovery = feed.LastSnapshot(Harness.Pre);
+            Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(start + 31_000), recovery.After);
+            feed.Complete(recovery, 1);
+            // a delivery taken before the completion, handled after it: the completion moved the checkpoint on
+            feed.Machine.Processed(1, Harness.Pre, taken.Wall, taken, 0);
+            long checkpoint = feed.Machine.Checkpoint(1, Harness.Pre);
+            Assert.Equal(start + 31_000, checkpoint);
+            Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(checkpoint), feed.TimestampForRecovery(Harness.Pre));
+            feed.Machine.Closing();
+            if (leave)
+            {
+                var backTo = new Dictionary<long, long>();
+                feed.Machine.LostAtClose(1, backTo);
+                // where the queue held from, before the completion moved the checkpoint on
+                Assert.Equal(start + 30_000, backTo[Harness.Pre]);
+                Assert.True(backTo[Harness.Pre] < checkpoint);
+                feed.Machine.UnhandledAtClose(backTo);
+            }
+            else
+            {
+                feed.Machine.ChannelLost(1);
+                feed.Machine.PublishResumePoints();
+            }
+
+            return feed.TimestampForRecovery(Harness.Pre);
+        }
+    }
+
+    /// <summary>
+    /// A lost connection left at the close goes back to the earliest start of its sessions: the second session
+    /// opened has the earlier start, before its own checkpoint.
+    /// </summary>
+    [Fact]
+    public void AConnectionLostLeftAtTheCloseGoesBackToTheEarlierStartOfTheSecondSession()
+    {
+        DateTimeOffset? handled = Run(false);
+        DateTimeOffset? left = Run(true);
+
+        Assert.NotNull(handled);
+        Assert.NotNull(left);
+        // the second point is not later than the first
+        Assert.True(left.Value <= handled.Value);
+        Assert.Equal(handled, left);
+
+        DateTimeOffset? Run(bool leave)
+        {
+            long start = Harness.StartAt.ToUnixTimeMilliseconds();
+            var feed = new Harness();
+            feed.Open(1, MessageInterest.AllMessages);
+            feed.Start();
+            feed.BothUp(1);
+            feed.RunWithAlives(TimeSpan.FromSeconds(30));
+            // the second session opens after the first, with its start at the first one's position
+            feed.Open(new SessionInfo(2, MessageInterest.AllMessages, false));
+            feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+            feed.Complete(feed.LastSnapshot(Harness.Live), 1);
+            for (int second = 31; second <= 60; second++)
+            {
+                feed.Clock.Advance(TimeSpan.FromSeconds(1));
+                if (second % 10 == 0)
+                {
+                    feed.Alive(Harness.Pre);
+                    feed.Alive(Harness.Live);
+                    feed.SessionAlive(1, Harness.Pre);
+                    feed.SessionAlive(1, Harness.Live);
+                }
+
+                if (second == 45)
+                {
+                    feed.LiveMessage(2, Harness.Pre, TimeSpan.Zero);
+                }
+
+                feed.Machine.Tick();
+            }
+
+            // session 2's checkpoint is past where its queue held from; session 1's is later still
+            Assert.Equal(start + 45_000, feed.Machine.Checkpoint(2, Harness.Pre));
+            Assert.Equal(start + 60_000, feed.Machine.Checkpoint(1, Harness.Pre));
+            Assert.Equal(
+                DateTimeOffset.FromUnixTimeMilliseconds(start + 30_000), feed.TimestampForRecovery(Harness.Pre));
+            feed.Machine.Closing();
+            if (leave)
+            {
+                var backTo = new Dictionary<long, long>();
+                feed.Machine.ConnectionLostAtClose(backTo);
+                // the second session's start, earlier than its checkpoint
+                Assert.Equal(start + 30_000, backTo[Harness.Pre]);
+                Assert.True(backTo[Harness.Pre] < feed.Machine.Checkpoint(2, Harness.Pre));
+                feed.Machine.UnhandledAtClose(backTo);
+            }
+            else
+            {
+                feed.Machine.ConnectionDown();
+                feed.Machine.PublishResumePoints();
+            }
+
+            return feed.TimestampForRecovery(Harness.Pre);
+        }
+    }
+
+    /// <summary>
+    /// After a discard of an earlier recovery takes the point back, a discard of the later one told again leaves it
+    /// where the earlier one took it.
+    /// </summary>
+    [Fact]
+    public void ADiscardOfTheEarlierRecoveryTakesThePointBackAndALaterOneDiscardedAgainLeavesItThere()
+    {
+        Harness split = RecoveryMachineTest.SplitFeedRecoveringLivesOwnGap();
+        var first = split.Snapshots(Harness.Live)[0];
+        // the first recovery, a full snapshot
+        Assert.Null(first.After);
+        var recovery = split.LastSnapshot(Harness.Live);
+        split.Machine.SnapshotComplete(1, Harness.Live, recovery.RequestId);
+        Assert.Equal(recovery.After, split.TimestampForRecovery(Harness.Live));
+
+        split.Machine.Closing();
+        split.Close(1);
+        split.Close(2);
+        Assert.Equal(recovery.After, split.TimestampForRecovery(Harness.Live));
+
+        // a discard of the recovery itself moves it nowhere: it is there already
+        split.Machine.RecoveryDiscarded(2, Harness.Live, recovery.RequestId);
+        Assert.Equal(recovery.After, split.TimestampForRecovery(Harness.Live));
+        // one of the earlier, full one takes it back to a full snapshot: the earliest wins
+        split.Machine.RecoveryDiscarded(2, Harness.Live, first.RequestId);
+        Assert.Null(split.TimestampForRecovery(Harness.Live));
+
+        // the later one discarded once more leaves the point where the earlier one took it
+        split.Machine.RecoveryDiscarded(2, Harness.Live, recovery.RequestId);
+        Assert.Null(split.TimestampForRecovery(Harness.Live));
+    }
+
+    /// <summary>
+    /// A caller waiting for an event recovery's API answer when the feed closes, the session closes and its
+    /// discard is posted: it is answered once with the request id, the status is failed as discarded, the call is
+    /// cancelled once, and neither the close nor a late API answer adds anything.
+    /// </summary>
+    [Fact]
+    public void AWaitingCallerOfADiscardAtTheCloseIsAnsweredOnceAndALateApiAnswerAddsNothing()
+    {
+        var feed = new Harness();
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        var reply = feed.RecoverEvent(Harness.Pre);
+        var call = (IOutbox.Call.Event)feed.Calls[^1];
+        Assert.False(reply.Task.IsCompleted);
+
+        feed.Machine.Closing();
+        feed.Close(1);
+        feed.Machine.RecoveryDiscarded(1, Harness.Pre, call.RequestId, true);
+
+        // answered once, with the request's id
+        Assert.Single(feed.Replied);
+        var answer = Assert.IsType<EventRecoveryReply.Accepted>(Harness.Done(reply));
+        Assert.Equal(call.RequestId, answer.RequestId);
+        Assert.Equal(new[] { call.RequestId }, feed.Cancelled);
+        // failed as discarded
+        EventRecoveryStatus status = feed.RecoveryStatuses.Get(call.RequestId)!;
+        Assert.Equal(EventRecoveryStatus.State.Failed, status.StateValue);
+        Assert.Equal("its snapshot was discarded while the producer was disabled", status.Reason);
+        Assert.Equal(1, feed.Counters.EventAbandoned());
+
+        feed.Machine.Close();
+        Assert.Single(feed.Replied);
+        Assert.Equal(new[] { call.RequestId }, feed.Cancelled);
+        Assert.Equal(EventRecoveryStatus.State.Failed, status.StateValue);
+
+        // a late API answer changes nothing
+        feed.Accept(call);
+        Assert.Single(feed.Replied);
+        Assert.Equal(new[] { call.RequestId }, feed.Cancelled);
+        Assert.Equal(EventRecoveryStatus.State.Failed, status.StateValue);
+        Assert.Equal(call.RequestId, Assert.IsType<EventRecoveryReply.Accepted>(Harness.Done(reply)).RequestId);
+    }
+
+    /// <summary>
+    /// A sample on time left at the close, with a fresh clock offset and in the current queue, keeps no late start
+    /// and moves no point.
+    /// </summary>
+    [Fact]
+    public void ASampleOnTimeLeftAtTheCloseKeepsNoLateStartAndMovesNoPoint()
+    {
+        var feed = Harness.UpWith(MessageInterest.AllMessages);
+        feed.Open(new SessionInfo(2, MessageInterest.SystemAliveOnlyMessages, false));
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        DateTimeOffset? before = feed.TimestampForRecovery(Harness.Pre);
+        Assert.NotNull(before);
+
+        feed.Machine.Closing();
+        Stamp taken = feed.FeedClock.Stamp();
+        feed.Machine.SampleAtClose(1, Harness.Pre, taken.Wall, taken, RecoveryMachine.NewestQueue, 0);
+
+        Assert.Null(feed.Machine.LateFrom(1, Harness.Pre));
+        Assert.Equal(before, feed.TimestampForRecovery(Harness.Pre));
+
+        // an unknown session, an unknown producer and a session without a lane change nothing
+        feed.Machine.SampleAtClose(99, Harness.Pre, taken.Wall, taken, RecoveryMachine.NewestQueue, 0);
+        feed.Machine.SampleAtClose(1, 999, taken.Wall, taken, RecoveryMachine.NewestQueue, 0);
+        feed.Machine.SampleAtClose(2, Harness.Pre, taken.Wall, taken, RecoveryMachine.NewestQueue, 0);
+        Assert.Null(feed.Machine.LateFrom(1, Harness.Pre));
+        Assert.Equal(before, feed.TimestampForRecovery(Harness.Pre));
+    }
 }
