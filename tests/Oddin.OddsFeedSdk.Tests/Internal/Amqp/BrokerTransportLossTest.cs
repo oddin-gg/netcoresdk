@@ -100,7 +100,303 @@ public class BrokerTransportLossTest
         Assert.Empty(eventsA.Events);
     }
 
-    private BrokerTransport Transport() =>
+    [Fact]
+    public async Task EveryReporterAtOnceTellsOneDownAndNoLost()
+    {
+        for (int round = 0; round < 100; round++)
+        {
+            var broker = new FakeBroker();
+            var connectionEvents = new RecordingConnectionEvents();
+            BrokerTransport transport = Transport(broker, connectionEvents);
+            var events = new RecordingSessionEvents[3];
+            var sessions = new BrokerSession[3];
+            for (int i = 0; i < 3; i++)
+            {
+                events[i] = new RecordingSessionEvents();
+                sessions[i] = transport.AddSession(["#"], events[i]);
+            }
+
+            await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+            foreach (RecordingSessionEvents e in events)
+                e.Clear();
+            var random = new Random(round);
+            FakeBrokerChannel[] channels = [.. broker.Channels];
+            channels[1].Deliver(1, "k", [1]);
+            Assert.True(sessions[0].Queue.TryTake(out RawDelivery? delivery));
+            broker.Script(
+                FakeBroker.AckStep,
+                StepScript.Fail(FakeBroker.BrokerError("the socket was closed", connectionLost: true)));
+
+            static Func<Task> Now(Action action) => () =>
+            {
+                action();
+                return Task.CompletedTask;
+            };
+
+            var actions = new List<Func<Task>>
+            {
+                Now(() => broker.Connections[0].LoseConnection()),
+                () => sessions[0].AckAsync(delivery!),
+                Now(() => sessions[1].Reset()),
+                Now(() => sessions[2].Reset()),
+            };
+            foreach (FakeBrokerChannel channel in channels)
+                actions.Add(Now(channel.LoseFromConnection));
+            Func<Task>[] shuffled = [.. actions.OrderBy(_ => random.Next())];
+            await Task.WhenAll(shuffled.Select(a => Task.Run(a, TestContext.Current.CancellationToken)))
+                .OrHang("the reporters");
+
+            await connectionEvents.WhenAsync(e => e.StartsWith("down:", StringComparison.Ordinal)).OrHang("the down");
+            // The links are retired before the connection is closed; the queues are still open here.
+            await broker.WhenCompletedCountAsync(FakeBroker.CloseConnectionStep, 1).OrHang("the teardown");
+            int[] queued = [.. sessions.Select(s => s.Queue.Size)];
+            foreach (FakeBrokerChannel channel in broker.Channels)
+                channel.Deliver(99, "late", [1]);
+            Assert.Equal(queued, sessions.Select(s => s.Queue.Size));
+            await transport.CloseAsync().OrHang("the close");
+            await transport.LoopTask!.OrHang("the loop");
+
+            Assert.Equal(3, connectionEvents.Events.Count);
+            foreach (RecordingSessionEvents e in events)
+                Assert.True(e.Events.Count == 0, $"round {round}: {string.Join(",", e.Events)}");
+            Assert.True(broker.OpenConnections == 0, $"round {round}: connection left open");
+            Assert.True(broker.OpenChannels == 0, $"round {round}: channel left open");
+        }
+    }
+
+    public static IEnumerable<object[]> ReopenSteps()
+    {
+        foreach (string step in new[]
+        {
+            FakeBroker.OpenChannelStep, FakeBroker.DeleteQueueStep, FakeBroker.DeclareStep, FakeBroker.BindStep,
+            FakeBroker.QosStep, FakeBroker.ConsumeStep,
+        })
+        {
+            yield return [step, false];
+            yield return [step, true];
+        }
+    }
+
+    /// <summary>A told loss, then the connection goes while the reopen holds a step: no Reopened, no second Lost.</summary>
+    [Theory]
+    [MemberData(nameof(ReopenSteps))]
+    public async Task ALossDuringAReopenIsTheConnectionsLoss(string step, bool channelShutdownOnly)
+    {
+        var events = new RecordingSessionEvents();
+        BrokerTransport transport = Transport();
+        var session = transport.AddSession(["#"], events);
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+        events.Clear();
+        if (step == FakeBroker.DeleteQueueStep)
+        {
+            // a refused bind leaves an orphan for the next channel to delete
+            _broker.Script(FakeBroker.BindStep, StepScript.Fail());
+            session.Reset();
+            await _broker.WhenCompletedCountAsync(FakeBroker.CloseChannelStep, 2).OrHang("the refused channel closed");
+        }
+
+        _broker.Script(step, StepScript.Hold());
+        int before = _broker.StepCount(step);
+        session.Reset();
+        await _broker.WhenStepCountAsync(step, before + 1).OrHang("the held step");
+        FakeBrokerChannel current = _broker.Channels[^1];
+        if (channelShutdownOnly && step != FakeBroker.OpenChannelStep)
+            current.LoseFromConnection();
+        else
+            _broker.Connections[0].LoseConnection();
+        _broker.Release(step);
+        await _connectionEvents.WhenAsync(e => e.StartsWith("down:", StringComparison.Ordinal)).OrHang("the down");
+        await transport.CloseAsync().OrHang("the close");
+
+        Assert.Empty(events.Events);
+        Assert.Equal(3, _connectionEvents.Events.Count);
+        Assert.Equal(0, _broker.OpenConnections);
+    }
+
+    [Fact]
+    public async Task AnAckInFlightOverAResetThatFindsTheConnectionGoneIsTheConnectionsLoss()
+    {
+        var events = new RecordingSessionEvents();
+        BrokerTransport transport = Transport();
+        var session = transport.AddSession(["#"], events);
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+        events.Clear();
+        _broker.Channels[1].Deliver(1, "k", [1]);
+        Assert.True(session.Queue.TryTake(out RawDelivery? delivery));
+        _broker.Script(
+            FakeBroker.AckStep,
+            new StepScript
+            {
+                Outcome = StepOutcome.Hold,
+                HonorCancellation = false,
+            });
+        Task ack = session.AckAsync(delivery!);
+        await _broker.WhenStepCountAsync(FakeBroker.AckStep, 1).OrHang("the held ack");
+        session.Reset();
+        _broker.Connections[0].LoseConnection();
+        _broker.Release(FakeBroker.AckStep);
+        await ack.OrHang("the ack");
+        await _connectionEvents.WhenAsync(e => e.StartsWith("down:", StringComparison.Ordinal)).OrHang("the down");
+        await transport.CloseAsync().OrHang("the close");
+
+        Assert.Empty(events.Events);
+        Assert.Equal(3, _connectionEvents.Events.Count);
+    }
+
+    /// <summary>A channel lost alone and, before the loop looked, the connection: Down covers it.</summary>
+    [Fact]
+    public async Task AChannelLostAloneAndThenTheConnectionBeforeTheLoopLooks()
+    {
+        var events = new RecordingSessionEvents();
+        BrokerTransport transport = Transport();
+        transport.AddSession(["#"], events);
+        var other = transport.AddSession(["#"], new RecordingSessionEvents());
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+        events.Clear();
+        _broker.Script(FakeBroker.DeclareStep, StepScript.Hold());
+        other.Reset();
+        await _broker.WhenStepCountAsync(FakeBroker.DeclareStep, 4).OrHang("the held declare");
+        _broker.Channels[1].LoseChannel();
+        _broker.Connections[0].LoseConnection();
+        _broker.Release(FakeBroker.DeclareStep);
+        await _connectionEvents.WhenAsync(e => e.StartsWith("down:", StringComparison.Ordinal)).OrHang("the down");
+        await transport.CloseAsync().OrHang("the close");
+
+        Assert.Empty(events.Events);
+    }
+
+    [Fact]
+    public async Task ASessionClosedInItsOwnLostHearsNoReopened()
+    {
+        var events = new RecordingSessionEvents();
+        var otherEvents = new RecordingSessionEvents();
+        BrokerTransport transport = Transport();
+        var session = transport.AddSession(["a"], events);
+        var other = transport.AddSession(["b"], otherEvents);
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+        events.Clear();
+        otherEvents.Clear();
+        events.OnEvent = _ =>
+        {
+            session.Reset();
+            session.Close();
+        };
+        _broker.Channels[1].LoseChannel();
+        await events.WhenAsync(e => e.StartsWith("lost:", StringComparison.Ordinal)).OrHang("the lost");
+        _broker.Channels[2].LoseChannel();
+        await otherEvents.WhenAsync(e => e.StartsWith("lost:", StringComparison.Ordinal)).OrHang("the other's lost");
+        other.Reset();
+        await otherEvents.WhenAsync(e => e.StartsWith("reopened:", StringComparison.Ordinal)).OrHang("the other's reopened");
+        await transport.CloseAsync().OrHang("the close");
+
+        Assert.Single(events.Events);
+        Assert.Equal(2, otherEvents.Events.Count);
+    }
+
+    [Fact]
+    public async Task ASessionClosedWhileItsReopenIsHeldHearsNoReopened()
+    {
+        var events = new RecordingSessionEvents();
+        BrokerTransport transport = Transport();
+        var session = transport.AddSession(["a"], events);
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+        events.Clear();
+        _broker.Channels[1].LoseChannel();
+        await events.WhenAsync(e => e.StartsWith("lost:", StringComparison.Ordinal)).OrHang("the lost");
+        _broker.Script(FakeBroker.ConsumeStep, StepScript.Hold());
+        session.Reset();
+        await _broker.WhenStepCountAsync(FakeBroker.ConsumeStep, 3).OrHang("the held consume");
+        session.Close();
+        _broker.Release(FakeBroker.ConsumeStep);
+        await _broker.WhenCompletedCountAsync(FakeBroker.CloseChannelStep, 2).OrHang("the channel closed");
+        await transport.CloseAsync().OrHang("the close");
+
+        Assert.Single(events.Events);
+    }
+
+    [Fact]
+    public async Task ASessionClosedByAnothersListenerDuringTheOpenHearsNothing()
+    {
+        var first = new RecordingSessionEvents();
+        var second = new RecordingSessionEvents();
+        BrokerTransport transport = Transport();
+        transport.AddSession(["a"], first);
+        var b = transport.AddSession(["b"], second);
+        first.OnEvent = _ => b.Close();
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+        await transport.CloseAsync().OrHang("the close");
+
+        Assert.Empty(second.Events);
+    }
+
+    [Fact]
+    public async Task ACloseFromALostListenerTellsNothingMore()
+    {
+        var events = new RecordingSessionEvents();
+        BrokerTransport transport = Transport();
+        var session = transport.AddSession(["a"], events);
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+        events.Clear();
+        Task<TransportCloseReport>? closing = null;
+        events.OnEvent = _ =>
+        {
+            session.Reset();
+            closing = transport.CloseAsync();
+            _broker.Connections[0].LoseConnection();
+        };
+        _broker.Channels[1].LoseChannel();
+        await events.WhenAsync(e => e.StartsWith("lost:", StringComparison.Ordinal)).OrHang("the lost");
+        await transport.LoopTask!.OrHang("the loop");
+        await closing!.OrHang("the close");
+
+        Assert.Single(events.Events);
+        Assert.Equal(2, _connectionEvents.Events.Count);
+    }
+
+    public static IEnumerable<object[]> EndedOpenCases()
+    {
+        foreach (string step in new[]
+        {
+            FakeBroker.OpenChannelStep, FakeBroker.DeclareStep, FakeBroker.BindStep, FakeBroker.QosStep,
+            FakeBroker.ConsumeStep,
+        })
+        {
+            yield return [step, "closed"];
+            yield return [step, "cancelled"];
+        }
+    }
+
+    /// <summary>The open is closed or cancelled, and only then the port sees the connection gone.</summary>
+    [Theory]
+    [MemberData(nameof(EndedOpenCases))]
+    public async Task AnEndedOpenTellsNeitherDownNorLost(string step, string how)
+    {
+        var events = new RecordingSessionEvents();
+        BrokerTransport transport = Transport();
+        transport.AddSession(["a"], events);
+        _broker.Script(step, StepScript.Never());
+        using var cancel = new CancellationTokenSource();
+        Task open = transport.OpenAsync("/vhost", cancel.Token);
+        await _broker.WhenStepCountAsync(step, 1).OrHang("the held step");
+        Task<TransportCloseReport>? closing = null;
+        if (how == "closed")
+            closing = transport.CloseAsync();
+        else
+            await cancel.CancelAsync();
+        foreach (FakeBrokerChannel channel in _broker.Channels)
+            channel.LoseFromConnection();
+        _broker.Connections[0].LoseConnection();
+        _broker.Release(step);
+        await Assert.ThrowsAnyAsync<Exception>(() => open.OrHang("the open"));
+        await (closing ?? transport.CloseAsync()).OrHang("the close");
+
+        Assert.DoesNotContain(events.Events, e => e.StartsWith("lost", StringComparison.Ordinal));
+        Assert.DoesNotContain(_connectionEvents.Events, e => e.StartsWith("down", StringComparison.Ordinal));
+    }
+
+    private BrokerTransport Transport() => Transport(_broker, _connectionEvents);
+
+    private BrokerTransport Transport(FakeBroker broker, RecordingConnectionEvents connectionEvents) =>
         new(
             new AmqpSettings(
                 "mq.example.invalid",
@@ -114,9 +410,9 @@ public class BrokerTransportLossTest
                 10,
                 TimeSpan.FromSeconds(1),
                 TimeSpan.FromSeconds(10)),
-            _broker,
+            broker,
             "oddinfeed",
             FeedClock.Of(_time),
-            _connectionEvents,
+            connectionEvents,
             new RecordingLogger());
 }
