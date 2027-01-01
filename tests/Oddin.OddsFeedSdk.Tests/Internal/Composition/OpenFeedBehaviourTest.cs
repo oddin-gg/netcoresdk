@@ -174,6 +174,25 @@ public class OpenFeedBehaviourTest
     }
 
     [Fact]
+    public async Task AnOpenThatFailsToStartTheActorLeavesNothingRunning()
+    {
+        await using var world = new CompositionWorld();
+        OpenFeed open = world.BuildFeed();
+        RecoveryActor actor = open.Actor!;
+        actor.BeforeThreadStart = () => throw new InvalidOperationException("no thread for the actor");
+
+        InvalidOperationException thrown = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => open.StartAsync(CancellationToken.None).OrHang("the start"));
+        Assert.Equal("no thread for the actor", thrown.Message);
+        Assert.False(actor.Running());
+        Assert.True(open.Alives!.Ended.IsCompleted);
+        Assert.False(open.Alives.Thread.IsAlive);
+        CompositionWorld.AssertNothingRuns(world, open);
+        Assert.True(open.Transport.IsClosed);
+        Assert.True(await open.CloseAsync().OrHang("the close"));
+    }
+
+    [Fact]
     public async Task AHandlerThatBlocksPastTheDeadlineIsClosedOverAndTheCloseReturnsFalse()
     {
         await using var world = new CompositionWorld(shutdownTimeoutSeconds: 2);

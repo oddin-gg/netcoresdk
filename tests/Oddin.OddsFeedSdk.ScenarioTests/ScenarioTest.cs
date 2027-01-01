@@ -91,17 +91,28 @@ public abstract class ScenarioTest : IAsyncLifetime
     /// given sessions; none means one all-messages session.
     /// </summary>
     private protected Task<RecoveryScenario> StartFeedAsync(params MessageInterest[] interests) =>
-        StartFeedAsync(recovery: true, interests);
+        StartFeedAsync(recovery: true, sampleCapacity: null, interests);
+
+    /// <summary>As above, with a recovery actor whose samples queue has the given capacity.</summary>
+    private protected Task<RecoveryScenario> StartFeedAsync(int sampleCapacity, params MessageInterest[] interests) =>
+        StartFeedAsync(recovery: true, sampleCapacity, interests);
 
     /// <summary>As above, with or without recovery.</summary>
-    private protected async Task<RecoveryScenario> StartFeedAsync(bool recovery, params MessageInterest[] interests)
+    private protected Task<RecoveryScenario> StartFeedAsync(bool recovery, params MessageInterest[] interests) =>
+        StartFeedAsync(recovery, sampleCapacity: null, interests);
+
+    private protected async Task<RecoveryScenario> StartFeedAsync(
+        bool recovery,
+        int? sampleCapacity,
+        params MessageInterest[] interests)
     {
         var scenario = new RecoveryScenario(
             Broker,
             Rest,
             Clock,
             recovery,
-            interests.Length == 0 ? [MessageInterest.AllMessages] : interests);
+            interests.Length == 0 ? [MessageInterest.AllMessages] : interests,
+            sampleCapacity);
         await scenario.StartAsync();
         return scenario;
     }
