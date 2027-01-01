@@ -150,6 +150,27 @@ public sealed class BrokerSpace : IAsyncDisposable
     /// </summary>
     internal async Task<string> AliveQueueAsync()
     {
+        IReadOnlyList<string> alive = await AliveQueuesAsync();
+        return alive.Count == 1
+            ? alive[0]
+            : throw new InvalidOperationException(
+                $"expected one queue bound to the alive key only, found {alive.Count}");
+    }
+
+    /// <summary>Completes once the alive consumer reads another queue than <paramref name="old"/>.</summary>
+    internal async Task WaitForAliveQueueAfterAsync(string old)
+    {
+        // Each look is a command in the container, so the loop needs no pause; the caller bounds it.
+        while (true)
+        {
+            IReadOnlyList<string> alive = await AliveQueuesAsync();
+            if (alive.Count == 1 && alive[0] != old)
+                return;
+        }
+    }
+
+    private async Task<IReadOnlyList<string>> AliveQueuesAsync()
+    {
         var result = await _broker.ExecAsync(
             [
                 "rabbitmqctl", "list_bindings", "--quiet", "--no-table-headers", "-p", VirtualHost,
@@ -177,14 +198,9 @@ public sealed class BrokerSpace : IAsyncDisposable
             keys.Add(fields[2]);
         }
 
-        var alive = bindings
+        return [.. bindings
             .Where(pair => pair.Value.Count == 1 && pair.Value[0] == "-.-.-.alive.#")
-            .Select(pair => pair.Key)
-            .ToList();
-        if (alive.Count != 1)
-            throw new InvalidOperationException(
-                $"expected one queue bound to the alive key only, found {alive.Count}: {string.Join(", ", bindings.Keys)}");
-        return alive[0];
+            .Select(pair => pair.Key)];
     }
 
     /// <summary>Deletes a queue from the broker itself, as another connection could not for an exclusive one.</summary>
