@@ -56,6 +56,36 @@ public class BrokerTransportMaskingTest
     }
 
     [Fact]
+    public async Task ASecondDownBetweenTheLastChannelAndUpMasksTheReason()
+    {
+        BrokerTransport transport = Transport();
+        transport.AddSession(["#"], new RecordingSessionEvents());
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+        _connectionEvents.OnEvent = text =>
+        {
+            if (text == "up")
+                _broker.Connections[^1].LoseConnection("the broker refused user secret-token");
+        };
+
+        _broker.Connections[0].LoseConnection();
+        await _connectionEvents.WhenAsync(e => e == "recovering").OrHang("the first recovering");
+        await _time.WhenTimersAsync(1).OrHang("the first pause");
+        _time.Advance(TimeSpan.FromMilliseconds(1000));
+        await Wait.UntilAsync(
+            () => _connectionEvents.Events.Count(e => e == "recovering") == 2, "the second recovering");
+
+        string down = _connectionEvents.Events.Where(e => e.StartsWith("down:", StringComparison.Ordinal)).ElementAt(1);
+        Assert.Contains(TokenMask.Token, down, StringComparison.Ordinal);
+        Assert.Contains("the broker refused user", down, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret-token", down, StringComparison.Ordinal);
+        string reason = _connectionEvents.Reasons[1];
+        Assert.Contains(TokenMask.Token, reason, StringComparison.Ordinal);
+        Assert.Contains("the broker refused user", reason, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret-token", reason, StringComparison.Ordinal);
+        await CloseAsync(transport);
+    }
+
+    [Fact]
     public async Task ALostListenerThatThrowsWithTheTokenLogsNoTokenInItsChain()
     {
         var events = new RecordingSessionEvents
@@ -140,7 +170,8 @@ public class BrokerTransportMaskingTest
             "oddinfeed",
             FeedClock.Of(_time),
             _connectionEvents,
-            _logger);
+            _logger,
+            random: () => 0.5);
     }
 
     private static async Task<TransportCloseReport> CloseAsync(BrokerTransport transport)

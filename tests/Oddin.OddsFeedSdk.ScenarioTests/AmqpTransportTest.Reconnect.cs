@@ -249,17 +249,21 @@ public partial class AmqpTransportTest
             sessionEvents);
         await OpenAsync(transport);
         sessionEvents.Clear();
+        var armed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         sessionEvents.OnEvent = text =>
         {
             if (text.StartsWith("lost:", StringComparison.Ordinal))
+            {
                 Broker.PauseAfterNextBrokerChunk();
+                armed.TrySetResult();
+            }
         };
 
         await Broker.PublishAsync(BrokerClient.EventMessage("od:match:406")).OrHang("publishing");
         await NextAsync(session.Queue, "the delivery of the session");
         string sessionQueue = await Broker.QueueWithMessageAsync().OrHang("the session's queue");
         await Broker.CloseChannelAsync(sessionQueue).OrHang("the broker's close of the session's channel");
-        await sessionEvents.WhenAsync(e => e.StartsWith("lost:", StringComparison.Ordinal)).OrHang("the lost event");
+        await armed.Task.OrHang("the lost event and the pause armed");
 
         // the reopen's channel.open is answered; the declare after it is held back from the broker
         await Broker.WhenClientBytesAreHeldAsync().OrHang("the declare held back from the broker");

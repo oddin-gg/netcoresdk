@@ -30,6 +30,7 @@ internal sealed class RecordingConnectionEvents : IConnectionEvents
     private readonly object _gate = new();
     private readonly List<string> _events = [];
     private readonly List<long> _waits = [];
+    private readonly List<int> _attempts = [];
     private readonly List<string> _reasons = [];
     private readonly List<string> _told = [];
     private readonly List<Exception?> _fatalCauses = [];
@@ -53,6 +54,16 @@ internal sealed class RecordingConnectionEvents : IConnectionEvents
         {
             lock (_gate)
                 return [.. _waits];
+        }
+    }
+
+    /// <summary>The attempt number told with each recovering event.</summary>
+    internal IReadOnlyList<int> Attempts
+    {
+        get
+        {
+            lock (_gate)
+                return [.. _attempts];
         }
     }
 
@@ -101,6 +112,7 @@ internal sealed class RecordingConnectionEvents : IConnectionEvents
         lock (_gate)
         {
             _waits.Add((long)Math.Round(wait.TotalMilliseconds));
+            _attempts.Add(attempt);
             _reasons.Add(reason);
             _told.Add(reason);
         }
