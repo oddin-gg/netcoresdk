@@ -311,8 +311,9 @@ internal sealed class Loader<TKey, TValue>
 
                 outcome = FetchResult.Success(await fetching.ConfigureAwait(false));
             }
-            catch (OperationCanceledException e) when (e.CancellationToken == flight.Scope.Token)
+            catch (OperationCanceledException e) when (flight.Scope.Token.IsCancellationRequested)
             {
+                // the exception may carry another token: one the fetch linked to its own
                 outcome = FetchResult.Deadline(e);
             }
             catch (Exception e)
@@ -362,8 +363,8 @@ internal sealed class Loader<TKey, TValue>
     }
 
     /// <summary>
-    /// What a fetch ended with: its value, its exception, or its own token's cancellation at the
-    /// deadline. A value and not a faulted task, so a failure nobody waits for is no unobserved task
+    /// What a fetch ended with: its value, its exception, or a cancellation once its deadline
+    /// has passed. A value and not a faulted task, so a failure nobody waits for is no unobserved task
     /// exception.
     /// </summary>
     private sealed class FetchResult

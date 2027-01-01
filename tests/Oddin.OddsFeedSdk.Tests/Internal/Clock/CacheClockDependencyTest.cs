@@ -53,6 +53,9 @@ public class CacheClockDependencyTest
     [
         ("System.Environment", "get_TickCount"),
         ("System.Environment", "get_TickCount64"),
+        ("System.Guid", "CreateVersion7"),
+        // a clock made by a class that extends it, whose timers are the system's
+        ("System.TimeProvider", ".ctor"),
         ("System.TimeProvider", "get_System"),
         ("System.TimeProvider", "GetUtcNow"),
         ("System.TimeProvider", "GetLocalNow"),
@@ -121,6 +124,8 @@ public class CacheClockDependencyTest
             (typeof(OffendingTimeProviderGetLocalNow), "System.TimeProvider::GetLocalNow"),
             (typeof(OffendingTimeProviderGetTimestamp), "System.TimeProvider::GetTimestamp"),
             (typeof(OffendingTimeProviderGetElapsedTime), "System.TimeProvider::GetElapsedTime"),
+            (typeof(OffendingTimeProviderOfItsOwn), "System.TimeProvider::.ctor"),
+            (typeof(OffendingGuid), "System.Guid::CreateVersion7"),
             (typeof(OffendingPeriodicTimer), "System.Threading.PeriodicTimer::.ctor"),
             (typeof(OffendingTimer), "System.Threading.Timer::.ctor"),
             (typeof(OffendingCancellationSourceTimeSpan), "System.Threading.CancellationTokenSource::.ctor"),
@@ -277,6 +282,18 @@ public class CacheClockDependencyTest
     private static class OffendingTimeProviderGetElapsedTime
     {
         internal static TimeSpan Read(TimeProvider provider, long start) => provider.GetElapsedTime(start);
+    }
+
+    private static class OffendingTimeProviderOfItsOwn
+    {
+        internal static Task Read() => Task.Delay(TimeSpan.FromSeconds(1), new OwnClock());
+
+        private sealed class OwnClock : TimeProvider;
+    }
+
+    private static class OffendingGuid
+    {
+        internal static Guid Read() => Guid.CreateVersion7();
     }
 
     private static class OffendingPeriodicTimer
