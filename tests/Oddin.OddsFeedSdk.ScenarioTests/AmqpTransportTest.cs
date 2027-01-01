@@ -257,6 +257,9 @@ public class AmqpTransportTest : ScenarioTest
         try
         {
             session.Reset();
+            // nothing but the old channel's close is sent after a reset
+            await Broker.WhenClientBytesAreHeldAsync().OrHang("the channel's close");
+            Assert.False(transport.LoopTask!.IsCompleted);
 #pragma warning disable RS0030 // The broker lives in real time; the close's deadline is real time too.
             long started = TimeProvider.System.GetTimestamp();
 #pragma warning restore RS0030

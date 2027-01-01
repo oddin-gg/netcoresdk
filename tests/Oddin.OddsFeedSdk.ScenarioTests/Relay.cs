@@ -17,6 +17,7 @@ internal sealed class Relay : IAsyncDisposable
     private readonly Task _accept;
     private TaskCompletionSource _forwarding = Completed();
     private TaskCompletionSource _idle = Completed();
+    private TaskCompletionSource _held = Completed();
     private readonly TaskCompletionSource _accepted = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _disposed;
 
@@ -59,8 +60,10 @@ internal sealed class Relay : IAsyncDisposable
     {
         lock (_lock)
         {
-            if (_forwarding.Task.IsCompleted)
-                _forwarding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (!_forwarding.Task.IsCompleted)
+                return;
+            _forwarding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         }
     }
 
@@ -71,6 +74,13 @@ internal sealed class Relay : IAsyncDisposable
         lock (_lock)
             forwarding = _forwarding;
         forwarding.TrySetResult();
+    }
+
+    /// <summary>Completes once the client has sent something that the last pause holds back from the broker.</summary>
+    public Task WhenClientBytesAreHeldAsync()
+    {
+        lock (_lock)
+            return _held.Task;
     }
 
     /// <summary>Completes once a client has been accepted.</summary>
@@ -131,7 +141,7 @@ internal sealed class Relay : IAsyncDisposable
         try
         {
             await broker.ConnectAsync(_targetHost, _targetPort, _stop.Token);
-            await Task.WhenAll(CopyAsync(client, broker), CopyAsync(broker, client));
+            await Task.WhenAll(CopyAsync(client, broker, fromClient: true), CopyAsync(broker, client, fromClient: false));
         }
         catch (Exception e) when (e is SocketException or IOException or ObjectDisposedException or OperationCanceledException)
         {
@@ -151,7 +161,7 @@ internal sealed class Relay : IAsyncDisposable
         }
     }
 
-    private async Task CopyAsync(Socket from, Socket to)
+    private async Task CopyAsync(Socket from, Socket to, bool fromClient)
     {
         try
         {
@@ -164,6 +174,8 @@ internal sealed class Relay : IAsyncDisposable
                 int read = await source.ReadAsync(buffer, _stop.Token);
                 if (read == 0)
                     break;
+                if (fromClient)
+                    NoteHeld();
                 await WaitForwardingAsync();
                 await target.WriteAsync(buffer.AsMemory(0, read), _stop.Token);
             }
@@ -175,6 +187,15 @@ internal sealed class Relay : IAsyncDisposable
             from.Dispose();
             to.Dispose();
             throw;
+        }
+    }
+
+    private void NoteHeld()
+    {
+        lock (_lock)
+        {
+            if (!_forwarding.Task.IsCompleted)
+                _held.TrySetResult();
         }
     }
 

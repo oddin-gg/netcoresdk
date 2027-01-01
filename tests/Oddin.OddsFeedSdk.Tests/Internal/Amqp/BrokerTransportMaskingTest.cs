@@ -1,3 +1,4 @@
+using Oddin.OddsFeedSdk.Exceptions;
 using Oddin.OddsFeedSdk.Internal.Amqp;
 using Oddin.OddsFeedSdk.Internal.Clock;
 using Oddin.OddsFeedSdk.Internal.Logging;
@@ -14,6 +15,29 @@ public class BrokerTransportMaskingTest
     private readonly FakeBroker _broker = new();
     private readonly RecordingConnectionEvents _connectionEvents = new();
     private readonly RecordingLogger _logger = new();
+
+    [Fact]
+    public async Task AFailedOpenMasksTheVirtualHostTheReasonAndTheCauses()
+    {
+        _broker.Script(
+            FakeBroker.ConnectStep,
+            StepScript.Fail(FakeBroker.BrokerError(
+                "no access for secret-token",
+                Failure.Refused,
+                code: 403,
+                inner: new IOException("the inner failure for secret-token"))));
+        BrokerTransport transport = Transport();
+        transport.AddSession(["#"], new RecordingSessionEvents());
+
+        CommunicationException thrown = await Assert.ThrowsAsync<CommunicationException>(
+            () => transport.OpenAsync("/of-secret-token", TestContext.Current.CancellationToken).OrHang("the open"));
+
+        Assert.Contains("virtual host /of-" + TokenMask.Token + ": no access for " + TokenMask.Token, thrown.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret-token", thrown.ToString(), StringComparison.Ordinal);
+        for (Exception? cause = thrown; cause is not null; cause = cause.InnerException)
+            Assert.DoesNotContain("secret-token", cause.Message, StringComparison.Ordinal);
+        await CloseAsync(transport);
+    }
 
     [Fact]
     public async Task AConnectionLostWithAReasonThatHoldsTheTokenTellsDownWithTheMask()
