@@ -228,8 +228,7 @@ public partial class AmqpTransportTest
         }
 
         Assert.Equal(1, events.Count("up"));
-        await Broker.WaitNoConnectionsAsync().OrHang("the connections to end");
-        Assert.Equal(0, await Broker.OpenConnectionsAsync().OrHang("the open connections"));
+        await Broker.WhenRelayIdleAsync().OrHang("the relay to be idle");
     }
 
     [Fact]
@@ -243,14 +242,18 @@ public partial class AmqpTransportTest
                 stepLimit: TimeSpan.FromSeconds(20),
                 closeGrace: TimeSpan.FromMilliseconds(200)),
             events: events,
-            // the time to set the pause before the reopen starts
-            firstBackoff: TimeSpan.FromSeconds(1),
-            maxBackoff: TimeSpan.FromSeconds(1));
+            firstBackoff: TimeSpan.FromMilliseconds(100),
+            maxBackoff: TimeSpan.FromMilliseconds(100));
         var session = transport.AddSession(
             RoutingKeys.ForSession(MessageInterest.AllMessages, null),
             sessionEvents);
         await OpenAsync(transport);
         sessionEvents.Clear();
+        sessionEvents.OnEvent = text =>
+        {
+            if (text.StartsWith("lost:", StringComparison.Ordinal))
+                Broker.PauseAfterNextBrokerChunk();
+        };
 
         await Broker.PublishAsync(BrokerClient.EventMessage("od:match:406")).OrHang("publishing");
         await NextAsync(session.Queue, "the delivery of the session");
@@ -259,7 +262,6 @@ public partial class AmqpTransportTest
         await sessionEvents.WhenAsync(e => e.StartsWith("lost:", StringComparison.Ordinal)).OrHang("the lost event");
 
         // the reopen's channel.open is answered; the declare after it is held back from the broker
-        Broker.PauseAfterNextBrokerChunk();
         await Broker.WhenClientBytesAreHeldAsync().OrHang("the declare held back from the broker");
         long started = Clock.GetTimestamp();
         TransportCloseReport report = await transport.CloseAsync().OrHang("the close");
@@ -267,7 +269,6 @@ public partial class AmqpTransportTest
         Assert.True(elapsed < TimeSpan.FromSeconds(2), $"close with a channel waiting on the broker: {elapsed}");
         Assert.True(report.AllEnded, report.NotEnded);
         Broker.ResumeForwarding();
-        await Broker.WaitNoConnectionsAsync().OrHang("the connections to end");
-        Assert.Equal(0, await Broker.OpenConnectionsAsync().OrHang("the open connections"));
+        await Broker.WhenRelayIdleAsync().OrHang("the relay to be idle");
     }
 }

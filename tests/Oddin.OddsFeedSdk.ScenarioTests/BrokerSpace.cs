@@ -79,8 +79,8 @@ public sealed class BrokerSpace : IAsyncDisposable
     /// <summary>Lets the relay forward again.</summary>
     internal void ResumeForwarding() => _relay.ResumeForwarding();
 
-    /// <summary>Completes once the relay has no connection open.</summary>
-    internal Task WhenRelayIdleAsync() => _relay.WhenNoConnectionsAsync();
+    /// <summary>Completes once every client of the relay has ended its connection.</summary>
+    internal Task WhenRelayIdleAsync() => _relay.WhenNoClientsAsync();
 
     /// <summary>Completes once the relay has accepted a client.</summary>
     internal Task WaitForRelayConnectionAsync() => _relay.WaitForConnectionAsync();
@@ -392,17 +392,6 @@ public sealed class BrokerSpace : IAsyncDisposable
             int tab = trimmed.LastIndexOf('\t');
             return tab >= 0 && trimmed[(tab + 1)..].Trim() == VirtualHost;
         });
-    }
-
-    /// <summary>Waits until the broker has no connection of this test open.</summary>
-    public async Task WaitNoConnectionsAsync()
-    {
-        while (await OpenConnectionsAsync() > 0)
-        {
-#pragma warning disable RS0030 // The broker lives in real time, not by the clock a test may move.
-            await Task.Delay(TimeSpan.FromMilliseconds(10), TimeProvider.System);
-#pragma warning restore RS0030
-        }
     }
 
     public async ValueTask DisposeAsync()

@@ -22,6 +22,7 @@ internal sealed class Relay : IAsyncDisposable
     private TaskCompletionSource _idle = Completed();
     private readonly TaskCompletionSource _accepted = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _acceptedCount;
+    private int _openClients;
     private int _disposed;
 
     public Relay(string targetHost, int targetPort)
@@ -148,8 +149,11 @@ internal sealed class Relay : IAsyncDisposable
         }
     }
 
-    /// <summary>Completes once no connection is open; a new one makes it wait again.</summary>
-    public Task WhenNoConnectionsAsync()
+    /// <summary>
+    /// Completes once every client has ended its connection; a new one makes it wait again. The broker's side
+    /// does not count: a broker that misses the end of a connection it is closing keeps it for 30 s.
+    /// </summary>
+    public Task WhenNoClientsAsync()
     {
         lock (_lock)
             return _idle.Task;
@@ -191,7 +195,7 @@ internal sealed class Relay : IAsyncDisposable
         var connection = new Connection(client);
         lock (_lock)
         {
-            if (_sockets.Count == 0)
+            if (_openClients++ == 0)
                 _idle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             _sockets.Add(client);
             _sockets.Add(broker);
@@ -220,13 +224,12 @@ internal sealed class Relay : IAsyncDisposable
         }
         finally
         {
+            ClientEnded(connection);
             lock (_lock)
             {
                 _sockets.Remove(client);
                 _sockets.Remove(broker);
                 _open.Remove(connection);
-                if (_sockets.Count == 0)
-                    _idle.TrySetResult();
             }
             client.Dispose();
             broker.Dispose();
@@ -245,6 +248,8 @@ internal sealed class Relay : IAsyncDisposable
                 int read = await source.ReadAsync(buffer, _stop.Token);
                 if (read == 0)
                 {
+                    if (fromClient)
+                        ClientEnded(connection);
                     // The end is held like the bytes before it: a paused connection looks alive to the other side.
                     await WaitForwardingAsync(connection);
                     break;
@@ -268,6 +273,8 @@ internal sealed class Relay : IAsyncDisposable
         }
         catch
         {
+            if (fromClient)
+                ClientEnded(connection);
             try
             {
                 if (KeepsBroker(connection))
@@ -318,6 +325,18 @@ internal sealed class Relay : IAsyncDisposable
             await frozen.WaitAsync(_stop.Token);
     }
 
+    private void ClientEnded(Connection connection)
+    {
+        lock (_lock)
+        {
+            if (connection.ClientEnded)
+                return;
+            connection.ClientEnded = true;
+            if (--_openClients == 0)
+                _idle.TrySetResult();
+        }
+    }
+
     private bool KeepsBroker(Connection connection)
     {
         lock (_lock)
@@ -353,6 +372,8 @@ internal sealed class Relay : IAsyncDisposable
 
         /// <summary>The client's side was cut alone: its end is not passed on to the broker.</summary>
         internal bool KeepBroker { get; set; }
+
+        internal bool ClientEnded { get; set; }
 
         internal Task Frozen => _frozen.Task;
 

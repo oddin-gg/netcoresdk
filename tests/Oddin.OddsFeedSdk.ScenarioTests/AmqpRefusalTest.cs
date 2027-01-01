@@ -129,8 +129,7 @@ public class AmqpRefusalTest : ScenarioTest
             Broker.AllowLogins(Broker.Token);
         }
 
-        await Broker.WaitNoConnectionsAsync().OrHang("the connections to end");
-        Assert.Equal(0, await Broker.OpenConnectionsAsync().OrHang("the open connections"));
+        await Broker.WhenRelayIdleAsync().OrHang("the relay to be idle");
     }
 
     /// <summary>

@@ -238,8 +238,7 @@ public partial class AmqpTransportTest : ScenarioTest
             () => transport.OpenAsync(Broker.VirtualHost, TestContext.Current.CancellationToken).OrHang("the open"));
 
         Assert.StartsWith("Failed to open the feed: the broker", error.Message, StringComparison.Ordinal);
-        await Broker.WaitNoConnectionsAsync().OrHang("the connections to end");
-        Assert.Equal(0, await Broker.OpenConnectionsAsync().OrHang("the open connections"));
+        await Broker.WhenRelayIdleAsync().OrHang("the relay to be idle");
         Assert.Equal(["connecting"], events.Events);
         await CloseAsync(transport);
     }
@@ -278,7 +277,7 @@ public partial class AmqpTransportTest : ScenarioTest
             Broker.ResumeForwarding();
         }
 
-        await Broker.WaitNoConnectionsAsync().OrHang("the connections to end");
+        await Broker.WhenRelayIdleAsync().OrHang("the relay to be idle");
     }
 
     [Fact]
@@ -392,6 +391,8 @@ public partial class AmqpTransportTest : ScenarioTest
         private readonly List<string> _events = [];
         private readonly List<(Func<string, bool> Match, TaskCompletionSource Signal)> _waiters = [];
 
+        internal Action<string>? OnEvent { get; set; }
+
         internal IReadOnlyList<string> Events
         {
             get
@@ -425,6 +426,7 @@ public partial class AmqpTransportTest : ScenarioTest
 
         private void Add(string text)
         {
+            Action<string>? onEvent;
             lock (_gate)
             {
                 _events.Add(text);
@@ -436,7 +438,11 @@ public partial class AmqpTransportTest : ScenarioTest
                         _waiters.RemoveAt(i);
                     }
                 }
+
+                onEvent = OnEvent;
             }
+
+            onEvent?.Invoke(text);
         }
     }
 }
