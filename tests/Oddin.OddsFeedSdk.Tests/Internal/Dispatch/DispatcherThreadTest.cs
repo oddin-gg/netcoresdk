@@ -99,7 +99,7 @@ public class DispatcherThreadTest
         release.Set();
         await thread.Ended.OrHang("the thread ended");
         Assert.True(await waiting.OrHang("the wait"));
-        Assert.Equal(0, _time.PendingTimers);
+        await _time.WhenNoTimersAsync().OrHang("the end of the deadline timer");
         Assert.Empty(_logger.Lines);
     }
 

@@ -10,6 +10,7 @@ internal sealed class ManualTimeProvider : TimeProvider
     private readonly List<ManualTimer> _timers = [];
     private readonly List<TimeSpan> _dueTimes = [];
     private readonly List<(int Count, TaskCompletionSource Signal)> _waiters = [];
+    private readonly List<TaskCompletionSource> _noTimersWaiters = [];
     private DateTimeOffset _wall;
     private TimeSpan _elapsed;
 
@@ -34,6 +35,21 @@ internal sealed class ManualTimeProvider : TimeProvider
         {
             lock (_lock)
                 return _timers.Count;
+        }
+    }
+
+    /// <summary>
+    /// Completes once no timer is pending: <c>Task.WaitAsync</c> ends the wait before it disposes its timer.
+    /// </summary>
+    internal Task WhenNoTimersAsync()
+    {
+        lock (_lock)
+        {
+            if (_timers.Count == 0)
+                return Task.CompletedTask;
+            var signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _noTimersWaiters.Add(signal);
+            return signal.Task;
         }
     }
 
@@ -157,6 +173,11 @@ internal sealed class ManualTimeProvider : TimeProvider
             {
                 _disposed = true;
                 _owner._timers.Remove(this);
+                if (_owner._timers.Count > 0)
+                    return;
+                foreach (TaskCompletionSource signal in _owner._noTimersWaiters)
+                    signal.TrySetResult();
+                _owner._noTimersWaiters.Clear();
             }
         }
 
