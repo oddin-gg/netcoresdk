@@ -107,7 +107,11 @@ internal sealed partial class RecoveryMachine
         long from = subscribed ? point : Math.Min(point, ProducerGapStart(track, point));
         if (!track.EverRecovered)
         {
-            long at = ShownAt(markAt, received, track.FirstClock ?? first);
+            // with none handled yet, no later than this alive: the first one left may be of an earlier enable, which a
+            // handled one passes over, and the SDK's wall clock may have stepped back since
+            long at = track.FirstClock is { } firstClock
+                ? ShownAt(markAt, received, firstClock)
+                : Math.Min(point, ShownAt(markAt, received, first));
             Stamp? disabled = track.DisabledClock ?? track.RevisableDisable;
             if (disabled != null)
             {
