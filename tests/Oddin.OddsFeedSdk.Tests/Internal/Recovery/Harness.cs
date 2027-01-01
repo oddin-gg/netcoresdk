@@ -128,7 +128,8 @@ internal sealed class Harness
         RecoverySettings settings,
         bool split,
         int statefulWindowMinutes,
-        Func<IOutbox, IOutbox>? wrapOutbox = null)
+        Func<IOutbox, IOutbox>? wrapOutbox = null,
+        IRecoveryEvents? events = null)
     {
         ConfiguredSettings = settings;
         Clock = new HarnessClock(split);
@@ -137,7 +138,7 @@ internal sealed class Harness
         RecoveryStatuses = new EventRecoveryStatuses(FeedClock, Counters, new RecoveryLog(Log));
         IOutbox outbox = new HarnessOutbox(this);
         Outbox = wrapOutbox == null ? outbox : wrapOutbox(outbox);
-        var recorded = new HarnessEvents(this);
+        IRecoveryEvents recorded = events ?? new HarnessEvents(this);
         Machine = new RecoveryMachine(
             Producers,
             settings,
@@ -150,6 +151,12 @@ internal sealed class Harness
             new RecoveryLog(Log));
         // As the actor hands the changes over, but at once: the client's call is the fact.
         Producers.Listen((id, enabled) => Heard(id, enabled, Changed));
+    }
+
+    /// <summary>The default harness, reporting its events to <paramref name="events"/>.</summary>
+    internal Harness(IRecoveryEvents events)
+        : this(Settings(), false, 4320, null, events)
+    {
     }
 
     /// <summary>
