@@ -36,7 +36,7 @@ public class AmqpSettingsTest
             Port = 5671,
             AccessToken = "secret-token",
             HttpClientTimeout = 45,
-            Options = new FeedOptions { MaxMessageSize = 4096 }
+            Options = new FeedOptions { MaxMessageSize = 4096, AmqpPrefetch = 57 }
         };
         FeedSettings feed = FeedSettings.From(configuration);
         AmqpSettings settings = AmqpSettings.Of(feed, "of-sdk-53-1");
@@ -48,7 +48,7 @@ public class AmqpSettingsTest
         Assert.Equal(TimeSpan.FromSeconds(10), settings.Heartbeat);
         Assert.Equal(TimeSpan.FromSeconds(45), settings.StepLimit);
         Assert.Equal(4096, settings.MaxMessageSize);
-        Assert.Equal(200, settings.Prefetch);
+        Assert.Equal(57, settings.Prefetch);
         Assert.Equal(TimeSpan.FromSeconds(1), settings.CloseGrace);
         Assert.Equal(TimeSpan.FromSeconds(8), settings.CloseLimit);
     }

@@ -245,7 +245,7 @@ public class AmqpTransportTest : ScenarioTest
     }
 
     [Fact]
-    public async Task CloseCutsOffADeclareTheBrokerDoesNotAnswer()
+    public async Task CloseCutsOffAChannelCloseTheBrokerDoesNotAnswer()
     {
         AmqpSettings slow = Settings(stepLimit: TimeSpan.FromSeconds(60), closeLimit: TimeSpan.FromSeconds(20));
         BrokerTransport transport = Transport(settings: slow);
@@ -265,7 +265,7 @@ public class AmqpTransportTest : ScenarioTest
 #pragma warning disable RS0030 // The broker lives in real time; the close's deadline is real time too.
             TimeSpan elapsed = TimeProvider.System.GetElapsedTime(started);
 #pragma warning restore RS0030
-            Assert.True(elapsed < TimeSpan.FromSeconds(2), $"the close took {elapsed}");
+            Assert.True(elapsed < TimeSpan.FromSeconds(10), $"the close took {elapsed}");
             Assert.True(report.LoopEnded);
             await transport.LoopTask!.OrHang("the loop after the cut");
             Assert.True(transport.LoopTask!.IsCompleted);

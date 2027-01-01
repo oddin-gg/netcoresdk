@@ -164,7 +164,7 @@ public class BrokerTransportTest
         Assert.Equal(["lost:" + lost, "reopened:" + (lost + 1)], events.Events);
         Assert.Equal(lost + 1, session.Epoch());
         await _broker.WhenCompletedCountAsync(FakeBroker.ConsumeStep, beforeConsume + 1).OrHang("the new consume");
-        Assert.True(session.IsOpen());
+        await Wait.UntilAsync(() => session.IsOpen(), "the reopened session");
 
         await CloseAsync(transport);
     }
@@ -728,13 +728,16 @@ public class BrokerTransportTest
         var session = transport.AddSession(["#"], events);
         await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
         events.Clear();
+        string aliveQueue = AliveQueueName();
         _broker.Script(FakeBroker.ConsumeStep, StepScript.Fail(FakeBroker.BrokerError("consume failed")));
         session.Reset();
         await _broker.WhenCompletedCountAsync(FakeBroker.CloseChannelStep, 2).OrHang("the failed channel closed");
         Assert.False(session.IsOpen());
         Assert.Empty(events.Events);
         Assert.Equal(1, _broker.OpenChannels);
-        Assert.Single(_broker.Queues);
+        Assert.Equal(2, _broker.Queues.Count);
+        string orphan = _broker.Queues.Single(q => q != aliveQueue);
+        Assert.Contains(orphan, _broker.Queues);
 
         switch (outcome)
         {
@@ -764,13 +767,36 @@ public class BrokerTransportTest
             Assert.False(session.IsOpen());
             Assert.Empty(events.Events);
             Assert.Equal(1, _broker.OpenChannels);
-            Assert.Single(_broker.Queues);
             Assert.Equal(1, _broker.OpenConnections);
+            Assert.Equal(orphan, _broker.Steps.Single(s => s.Name == FakeBroker.DeleteQueueStep).Detail);
+            if (outcome == "apply-then-fail")
+            {
+                Assert.Single(_broker.Queues);
+                Assert.DoesNotContain(orphan, _broker.Queues);
+            }
+            else
+            {
+                Assert.Equal(2, _broker.Queues.Count);
+                Assert.Contains(orphan, _broker.Queues);
+            }
+
+            session.Reset();
+            await _broker.WhenCompletedCountAsync(FakeBroker.DeleteQueueStep, 2).OrHang("the second delete");
+            await _broker.WhenCompletedCountAsync(FakeBroker.ConsumeStep, 4).OrHang("the new consume");
+            await Wait.UntilAsync(() => session.IsOpen(), "the reopened session");
+            Assert.Equal(
+                orphan,
+                _broker.Steps.Where(s => s.Name == FakeBroker.DeleteQueueStep).ElementAt(1).Detail);
+            Assert.Empty(events.Events);
+            Assert.Equal(2, _broker.Queues.Count);
+            Assert.Contains(aliveQueue, _broker.Queues);
+            Assert.DoesNotContain(orphan, _broker.Queues);
             await CloseAsync(transport);
             return;
         }
 
         await _broker.WhenStepCountAsync(FakeBroker.DeleteQueueStep, 1).OrHang("the held delete");
+        Assert.Equal(orphan, _broker.Steps.Single(s => s.Name == FakeBroker.DeleteQueueStep).Detail);
         if (outcome == "epoch-moved")
         {
             session.Reset();
@@ -1003,7 +1029,7 @@ public class BrokerTransportTest
         int beforeConsume = _broker.CompletedCount(FakeBroker.ConsumeStep);
         session.Reset();
         await _broker.WhenCompletedCountAsync(FakeBroker.ConsumeStep, beforeConsume + 1).OrHang("the new consume");
-        Assert.True(session.IsOpen());
+        await Wait.UntilAsync(() => session.IsOpen(), "the reopened session");
         await CloseAsync(transport);
     }
 
@@ -1288,6 +1314,8 @@ public class BrokerTransportTest
         session.Close();
         _broker.Release(step);
         await openTask.OrHang("the open");
+        if (step != FakeBroker.OpenChannelStep)
+            await _broker.WhenCompletedCountAsync(FakeBroker.CloseChannelStep, 2).OrHang("the orphan channel closed");
 
         Assert.False(session.IsOpen());
         Assert.True(transport.IsConnected);
@@ -1416,6 +1444,9 @@ public class BrokerTransportTest
     }
 
     private FakeBrokerChannel SessionChannel() => _broker.Channels[1];
+
+    private string AliveQueueName() =>
+        _broker.Steps.Single(s => s.Name == FakeBroker.ConsumeStep && s.Channel == _broker.Channels[0].Id).Detail!;
 
     private static RawDelivery Take(SessionQueue queue)
     {

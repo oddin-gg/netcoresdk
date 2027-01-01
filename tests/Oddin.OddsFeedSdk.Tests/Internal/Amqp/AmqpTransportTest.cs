@@ -325,18 +325,32 @@ public class AmqpTransportTest
         Assert.Equal(2, session.Queue.Size);
         long before = session.Epoch();
 
-        _broker.Script(FakeBroker.CloseConnectionStep, StepScript.Hold());
-        Task<TransportCloseReport> closing = transport.CloseAsync();
-        await _broker.WhenStepCountAsync(FakeBroker.CloseConnectionStep, 1).OrHang("the connection close");
+        using var holding = new ManualResetEventSlim(false);
+        using var held = new ManualResetEventSlim(false);
+        Task holder = Task.Run(
+            () =>
+            {
+                lock (transport.AliveQueue.Gate)
+                {
+                    held.Set();
+                    holding.Wait();
+                }
+            },
+            TestContext.Current.CancellationToken);
+        await Wait.UntilAsync(() => held.IsSet, "the held alive queue");
+        Task<TransportCloseReport> closing = Task.Run(transport.CloseAsync, TestContext.Current.CancellationToken);
+        await Wait.UntilAsync(() => transport.IsClosed, "the close to begin");
         session.Reset();
 
         Assert.Equal(before, session.Epoch());
         Assert.Equal(0, session.Dropped());
-        Assert.False(session.IsOpen());
+        Assert.Equal(2, session.Queue.Size);
 
-        _broker.Release(FakeBroker.CloseConnectionStep);
+        holding.Set();
         TransportCloseReport report = await closing.OrHang("the close");
         Assert.True(report.AllEnded);
+        await holder.OrHang("the holder");
+        Assert.False(session.IsOpen());
     }
 
     [Fact]

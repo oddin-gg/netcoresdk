@@ -29,6 +29,12 @@ internal sealed class StepScript
 
     internal BrokerException? Error { get; init; }
 
+    internal BrokerException? ErrorAfterHold { get; init; }
+
+    internal bool? CloseEnded { get; init; }
+
+    internal bool? DisposeEnded { get; init; }
+
     internal Loss LossAfter { get; init; } = Loss.None;
 
     internal static StepScript Pass => new();
@@ -44,10 +50,25 @@ internal sealed class StepScript
     internal static StepScript Hold(bool honorCancellation = true) =>
         new() { Outcome = StepOutcome.Hold, HonorCancellation = honorCancellation };
 
+    internal static StepScript HoldThenFail(BrokerException? error = null) =>
+        new() { Outcome = StepOutcome.Hold, ErrorAfterHold = error ?? FakeBroker.DefaultError() };
+
+    internal static StepScript Report(bool closeEnded, bool disposeEnded) =>
+        new() { CloseEnded = closeEnded, DisposeEnded = disposeEnded };
+
     internal static StepScript Never() => Hold(honorCancellation: false);
 
     internal StepScript Then(Loss loss) =>
-        new() { Outcome = Outcome, HonorCancellation = HonorCancellation, Error = Error, LossAfter = loss };
+        new()
+        {
+            Outcome = Outcome,
+            HonorCancellation = HonorCancellation,
+            Error = Error,
+            ErrorAfterHold = ErrorAfterHold,
+            CloseEnded = CloseEnded,
+            DisposeEnded = DisposeEnded,
+            LossAfter = loss,
+        };
 }
 
 internal sealed record FakeStep(string Name, int? Connection, int? Channel, string? Detail);
@@ -100,7 +121,7 @@ internal sealed class FakeBroker : IBrokerConnector
     private readonly List<FakeBrokerChannel> _channels = [];
     private readonly HashSet<FakeBrokerConnection> _openConnections = [];
     private readonly HashSet<FakeBrokerChannel> _openChannels = [];
-    private readonly Dictionary<string, FakeBrokerChannel> _queues = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, FakeBrokerConnection> _queues = new(StringComparer.Ordinal);
     private int _nextConnectionId;
     private int _nextChannelId;
     private int _nextQueueId;
@@ -372,6 +393,8 @@ internal sealed class FakeBroker : IBrokerConnector
                 _held[step].Remove(hold);
         }
 
+        if (script.ErrorAfterHold is not null)
+            throw script.ErrorAfterHold;
         return script;
     }
 
@@ -424,9 +447,9 @@ internal sealed class FakeBroker : IBrokerConnector
         {
             _openConnections.Remove(connection);
             var removed = new List<string>();
-            foreach ((string name, FakeBrokerChannel owner) in _queues)
+            foreach ((string name, FakeBrokerConnection owner) in _queues)
             {
-                if (ReferenceEquals(owner.Connection, connection))
+                if (ReferenceEquals(owner, connection))
                     removed.Add(name);
             }
 
@@ -451,7 +474,7 @@ internal sealed class FakeBroker : IBrokerConnector
             _openChannels.Remove(channel);
     }
 
-    internal void QueueDeclared(string name, FakeBrokerChannel owner)
+    internal void QueueDeclared(string name, FakeBrokerConnection owner)
     {
         lock (_gate)
             _queues[name] = owner;
@@ -529,9 +552,9 @@ internal sealed class FakeBrokerConnection : IBrokerConnection
             if (_closed || _lost)
                 throw FakeBroker.BrokerError("the connection was lost", connectionLost: true);
             _channels.Add(channel);
+            _broker.ChannelCreated(channel, open: true);
         }
 
-        _broker.ChannelCreated(channel, open: true);
         if (script.LossAfter != Loss.None)
             ApplyLoss(channel, script.LossAfter);
         if (script.Outcome == StepOutcome.ApplyThenFail)
@@ -577,7 +600,7 @@ internal sealed class FakeBrokerConnection : IBrokerConnection
         return task;
     }
 
-    internal void LoseConnection()
+    internal void LoseConnection(string? reason = null)
     {
         List<FakeBrokerChannel> channels;
         lock (_gate)
@@ -592,8 +615,8 @@ internal sealed class FakeBrokerConnection : IBrokerConnection
         _broker.ConnectionClosed(this);
         // The library's order: every channel first, then the connection.
         foreach (FakeBrokerChannel channel in channels)
-            channel.LoseFromConnection();
-        _listener.Lost(FakeBroker.BrokerError("the connection was lost", connectionLost: true).Failure);
+            channel.LoseFromConnection(reason);
+        _listener.Lost(FakeBroker.BrokerError(reason ?? "the connection was lost", connectionLost: true).Failure);
     }
 
     internal void CloseQuietly()
@@ -630,9 +653,9 @@ internal sealed class FakeBrokerConnection : IBrokerConnection
         foreach (FakeBrokerChannel channel in channels)
             channel.CloseFromSdk();
         _broker.ConnectionClosed(this);
-        completion.TrySetResult(script.Outcome == StepOutcome.Fail
-            ? new CloseReport(false, false)
-            : new CloseReport(true, true));
+        bool closeEnded = script.CloseEnded ?? script.Outcome != StepOutcome.Fail;
+        bool disposeEnded = script.DisposeEnded ?? script.Outcome != StepOutcome.Fail;
+        completion.TrySetResult(new CloseReport(closeEnded, disposeEnded));
     }
 
     private static void ApplyLoss(FakeBrokerChannel channel, Loss loss)
@@ -659,7 +682,7 @@ internal sealed class FakeBrokerChannel : IBrokerChannel
     private readonly IChannelListener _listener;
     private readonly bool _usable;
     private readonly List<string> _bindings = [];
-    private readonly List<string> _ownedQueues = [];
+    private readonly HashSet<string> _consumedQueues = [];
     private readonly List<ulong> _acks = [];
     private bool _closed;
     private bool _lost;
@@ -749,9 +772,7 @@ internal sealed class FakeBrokerChannel : IBrokerChannel
             return name;
         }
 
-        lock (_gate)
-            _ownedQueues.Add(name);
-        _broker.QueueDeclared(name, this);
+        _broker.QueueDeclared(name, Connection);
         if (script.Outcome == StepOutcome.ApplyThenFail)
         {
             ApplyLoss(script.LossAfter);
@@ -838,6 +859,7 @@ internal sealed class FakeBrokerChannel : IBrokerChannel
         {
             _consuming = true;
             _autoAck = autoAck;
+            _consumedQueues.Add(queue);
         }
 
         if (script.Outcome == StepOutcome.ApplyThenFail)
@@ -891,7 +913,7 @@ internal sealed class FakeBrokerChannel : IBrokerChannel
 
         _broker.QueueDeleted(queue);
         lock (_gate)
-            _ownedQueues.Remove(queue);
+            _consumedQueues.Remove(queue);
         if (script.Outcome == StepOutcome.ApplyThenFail)
         {
             ApplyLoss(script.LossAfter);
@@ -942,7 +964,7 @@ internal sealed class FakeBrokerChannel : IBrokerChannel
             _consuming = false;
         }
 
-        RemoveOwnedQueues();
+        DeleteConsumedQueues();
         _broker.ChannelClosed(this);
         _listener.Lost(FakeBroker.BrokerError("the channel was closed by the broker").Failure, connectionLost: false);
     }
@@ -956,11 +978,11 @@ internal sealed class FakeBrokerChannel : IBrokerChannel
             _consuming = false;
         }
 
-        RemoveOwnedQueues();
+        DeleteConsumedQueues();
         _listener.Lost(FakeBroker.BrokerError("the broker cancelled the consumer").Failure, connectionLost: false);
     }
 
-    internal void LoseFromConnection()
+    internal void LoseFromConnection(string? reason = null)
     {
         lock (_gate)
         {
@@ -970,9 +992,11 @@ internal sealed class FakeBrokerChannel : IBrokerChannel
             _consuming = false;
         }
 
-        RemoveOwnedQueues();
+        DeleteConsumedQueues();
         _broker.ChannelClosed(this);
-        _listener.Lost(FakeBroker.BrokerError("the connection was lost", connectionLost: true).Failure, connectionLost: true);
+        _listener.Lost(
+            FakeBroker.BrokerError(reason ?? "the connection was lost", connectionLost: true).Failure,
+            connectionLost: true);
     }
 
     internal void CloseFromSdk()
@@ -985,7 +1009,7 @@ internal sealed class FakeBrokerChannel : IBrokerChannel
             _consuming = false;
         }
 
-        RemoveOwnedQueues();
+        DeleteConsumedQueues();
         _broker.ChannelClosed(this);
     }
 
@@ -1025,13 +1049,13 @@ internal sealed class FakeBrokerChannel : IBrokerChannel
         }
     }
 
-    private void RemoveOwnedQueues()
+    private void DeleteConsumedQueues()
     {
         List<string> queues;
         lock (_gate)
         {
-            queues = [.. _ownedQueues];
-            _ownedQueues.Clear();
+            queues = [.. _consumedQueues];
+            _consumedQueues.Clear();
         }
 
         foreach (string queue in queues)

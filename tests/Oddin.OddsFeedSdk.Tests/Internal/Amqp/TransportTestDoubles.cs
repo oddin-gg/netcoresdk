@@ -1,7 +1,29 @@
 using Microsoft.Extensions.Logging;
 using Oddin.OddsFeedSdk.Internal.Amqp;
+using Oddin.OddsFeedSdk.TestFakes;
 
 namespace Oddin.OddsFeedSdk.Tests.Internal.Amqp;
+
+internal static class Wait
+{
+    internal static async Task UntilAsync(Func<bool> condition, string what)
+    {
+        int stop = 0;
+        Task waiting = Task.Run(async () =>
+        {
+            while (Volatile.Read(ref stop) == 0 && !condition())
+                await Task.Yield();
+        });
+        try
+        {
+            await waiting.OrHang(what);
+        }
+        finally
+        {
+            Volatile.Write(ref stop, 1);
+        }
+    }
+}
 
 internal sealed class RecordingConnectionEvents : IConnectionEvents
 {
@@ -149,6 +171,7 @@ internal sealed class RecordingLogger : ILogger
 {
     private readonly object _gate = new();
     private readonly List<string> _lines = [];
+    private readonly List<Exception> _exceptions = [];
 
     internal IReadOnlyList<string> Lines
     {
@@ -156,6 +179,15 @@ internal sealed class RecordingLogger : ILogger
         {
             lock (_gate)
                 return [.. _lines];
+        }
+    }
+
+    internal IReadOnlyList<Exception> Exceptions
+    {
+        get
+        {
+            lock (_gate)
+                return [.. _exceptions];
         }
     }
 
@@ -172,6 +204,10 @@ internal sealed class RecordingLogger : ILogger
         Func<TState, Exception?, string> formatter)
     {
         lock (_gate)
+        {
             _lines.Add(formatter(state, exception));
+            if (exception is not null)
+                _exceptions.Add(exception);
+        }
     }
 }
