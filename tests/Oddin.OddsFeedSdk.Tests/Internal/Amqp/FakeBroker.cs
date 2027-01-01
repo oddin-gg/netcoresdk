@@ -236,6 +236,37 @@ internal sealed class FakeBroker : IBrokerConnector
         }
     }
 
+    /// <summary>
+    /// The connections whose close was not asked for when the next connect began: a feed that
+    /// holds one connection leaves none, also of those it had lost.
+    /// </summary>
+    internal IReadOnlyList<int> HeldAtTheNextConnect()
+    {
+        lock (_gate)
+        {
+            var open = new HashSet<int>();
+            var held = new List<int>();
+            foreach (FakeStep step in _steps)
+            {
+                if (step.Name == ConnectStep)
+                {
+                    held.AddRange(open);
+                    open.Clear();
+                }
+                else if (step is { Name: OpenChannelStep, Connection: { } opened })
+                {
+                    open.Add(opened);
+                }
+                else if (step is { Name: CloseConnectionStep, Connection: { } closed })
+                {
+                    open.Remove(closed);
+                }
+            }
+
+            return held;
+        }
+    }
+
     internal int StepCount(string step)
     {
         lock (_gate)
