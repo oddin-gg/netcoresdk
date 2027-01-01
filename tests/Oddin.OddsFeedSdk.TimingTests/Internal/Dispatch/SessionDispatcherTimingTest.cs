@@ -87,7 +87,7 @@ public class SessionDispatcherTimingTest
         var sessionA = new OddsFeedSession(1, MessageInterest.AllMessages, feed, NullLogger.Instance);
         var sessionB = new OddsFeedSession(2, MessageInterest.AllMessages, feed, NullLogger.Instance);
         using var deliveriesA = new FakeDeliveries();
-        using var deliveriesB = new FakeDeliveries();
+        using var deliveriesB = new FakeDeliveries { HoldFirstAck = true };
         var facts = new NoFacts();
         var dispatcherA = new SessionDispatcher(sessionA, deliveriesA, facts, false, () => false, pipeline);
         var dispatcherB = new SessionDispatcher(sessionB, deliveriesB, facts, false, () => false, pipeline);
@@ -152,6 +152,8 @@ public class SessionDispatcherTimingTest
             Assert.Equal(
                 Offer.Queued,
                 deliveriesB.Offer(Delivery(odds, receipt)));
+            // this thread, not a pool thread, completes the pending acknowledgement while the pool is held
+            deliveriesB.CompleteFirstAck();
             Assert.True(enteredBSecond.Wait(Limit), "the next delivery's callback");
             // the first one is counted; the second may be by now
             Assert.InRange(dispatcherB.Handled, 1, 2);
@@ -220,12 +222,18 @@ public class SessionDispatcherTimingTest
         private readonly SessionQueue _queue = new(10);
         private readonly List<ulong> _acked = new();
         private readonly ManualResetEventSlim _ackSignal = new(false);
+        private readonly TaskCompletionSource _firstAck = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _acks;
 
         internal ManualResetEventSlim Acked => _ackSignal;
+
+        internal bool HoldFirstAck { get; set; }
 
         public void Dispose() => _ackSignal.Dispose();
 
         internal Offer Offer(RawDelivery delivery) => _queue.Offer(delivery);
+
+        internal void CompleteFirstAck() => _firstAck.TrySetResult();
 
         public RawDelivery? Take() => _queue.Take();
 
@@ -241,7 +249,8 @@ public class SessionDispatcherTimingTest
             }
 
             _ackSignal.Set();
-            return Task.CompletedTask;
+            int ack = Interlocked.Increment(ref _acks);
+            return HoldFirstAck && ack == 1 ? _firstAck.Task : Task.CompletedTask;
         }
     }
 

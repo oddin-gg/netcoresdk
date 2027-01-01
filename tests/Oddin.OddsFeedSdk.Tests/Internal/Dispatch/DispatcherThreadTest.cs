@@ -62,6 +62,39 @@ public class DispatcherThreadTest
     }
 
     [Fact]
+    public async Task AwaitStopReturnsTrueAtOnceWhenTheCallerIsTheThreadItselfAndThatThreadIsHeld()
+    {
+        using var release = new ManualResetEventSlim(false);
+        var thread = new DispatcherThread(
+            "test-dispatcher",
+            () => release.Wait(TestContext.Current.CancellationToken),
+            _clock,
+            _logger);
+        thread.Start();
+        try
+        {
+            Task<bool> waiting = thread.AwaitStop(_clock.MonoMillis() + 5_000, thread.Thread);
+            Assert.True(await waiting.OrHang("the wait"));
+            Assert.Equal(0, _time.PendingTimers);
+            Assert.Empty(_logger.Lines);
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        await thread.Ended.OrHang("the thread ended");
+    }
+
+    [Fact]
+    public void TheThreadHasItsNameAndIsABackgroundThread()
+    {
+        var thread = new DispatcherThread("test-dispatcher", () => { }, _clock, _logger);
+        Assert.Equal("test-dispatcher", thread.Thread.Name);
+        Assert.True(thread.Thread.IsBackground);
+    }
+
+    [Fact]
     public async Task AwaitStopReturnsFalseAtTheDeadlineWithOneWarningAndNoTimerLeft()
     {
         using var release = new ManualResetEventSlim(false);

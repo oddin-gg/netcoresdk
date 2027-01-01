@@ -70,11 +70,41 @@ public class FixtureChangesTest
         var changes = new FixtureChanges(10, _clock);
         for (int i = 0; i < 50; i++)
         {
-            changes.First(2, new URN("od:match:" + (i + 1).ToString(CultureInfo.InvariantCulture)), 10);
+            changes.First(2, Match(i + 1), 10);
         }
 
         Assert.Equal(40, changes.Evicted);
         Assert.Equal(10, changes.Size);
+        for (int i = 1; i <= 40; i++)
+        {
+            Assert.False(changes.Delivered(2, Match(i), 10));
+        }
+
+        for (int i = 41; i <= 50; i++)
+        {
+            Assert.True(changes.Delivered(2, Match(i), 10));
+        }
+    }
+
+    [Fact]
+    public void ARepeatedFirstOrDeliveredDoesNotKeepAnOldChangeLonger()
+    {
+        var changes = new FixtureChanges(10, _clock);
+        URN oldest = Match(1);
+        Assert.True(changes.First(2, oldest, 10));
+        for (int i = 2; i <= 10; i++)
+        {
+            Assert.True(changes.First(2, Match(i), 10));
+        }
+
+        Assert.False(changes.First(2, oldest, 10));
+        Assert.True(changes.Delivered(2, oldest, 10));
+
+        Assert.True(changes.First(2, Match(11), 10));
+        Assert.Equal(1, changes.Evicted);
+        Assert.False(changes.Delivered(2, oldest, 10));
+        Assert.True(changes.Delivered(2, Match(2), 10));
+        Assert.True(changes.Delivered(2, Match(11), 10));
     }
 
     [Fact]
@@ -116,4 +146,6 @@ public class FixtureChangesTest
         Assert.True(changes.First(2, sixtyFive, 10));
         Assert.Equal(1, changes.Size);
     }
+
+    private static URN Match(int id) => new("od:match:" + id.ToString(CultureInfo.InvariantCulture));
 }

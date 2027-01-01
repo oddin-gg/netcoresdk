@@ -649,6 +649,46 @@ public class SessionDispatcherGuaranteesTest : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AnInterruptDoesNotEndTheWaitForAPendingAck()
+    {
+        SessionDispatcher dispatcher = _world.Dispatcher(MessageInterest.AllMessages);
+        _world.Deliveries.HoldAck();
+        // set on the dispatcher's own thread, so the wait for the pending ack always meets it
+        _world.Deliveries.OnAcked = () => Thread.CurrentThread.Interrupt();
+        dispatcher.Start();
+        try
+        {
+            string xml = Fixtures.Read(SessionDispatchWorld.OddsChange);
+            Assert.Equal(
+                Offer.Queued,
+                _world.Deliveries.Offer(_world.Delivery(
+                    Encoding.UTF8.GetBytes(xml),
+                    FeedMessages.RoutingKey(xml))));
+            await _world.Deliveries.WhenAckedAsync().OrHang("the acknowledgement recorded");
+
+            // a dispatcher that gave up the wait counts the delivery and waits for the next one
+            await Wait.UntilAsync(
+                () => dispatcher.Handled > 0
+                      || (dispatcher.Thread.ThreadState & ThreadState.WaitSleepJoin) != 0,
+                "the dispatcher waiting again");
+            Assert.Equal(0, dispatcher.Handled);
+            Assert.NotNull(dispatcher.BusySince);
+
+            _world.Deliveries.ReleaseAck();
+            dispatcher.Stop();
+            await dispatcher.Ended.OrHang("the dispatcher ended");
+            Assert.Single(_world.Deliveries.Acked);
+            Assert.Equal(1, dispatcher.Handled);
+            Assert.Equal(0, dispatcher.SdkFailures);
+        }
+        finally
+        {
+            _world.Deliveries.ReleaseAck();
+            dispatcher.Stop();
+        }
+    }
+
+    [Fact]
     public async Task AnExceptionFromACacheIsReportedAndTheMessageIsAcknowledged()
     {
         SessionDispatcher dispatcher = _world.Dispatcher(MessageInterest.AllMessages);
@@ -1018,6 +1058,39 @@ public class SessionDispatcherGuaranteesTest : IAsyncLifetime
         _world.Handle(dispatcher, Fixtures.Read(SessionDispatchWorld.OddsChange));
         _world.Facts.BeforePost = null;
 
+        using var probe = new ManualResetEvent(true);
+        Assert.True(probe.WaitOne());
+    }
+
+    [Fact]
+    public void AnInterruptLeftByTheRawCallbackOfADeliveryDroppedByTheCloseIsConsumed()
+    {
+        SessionDispatcher dispatcher = _world.Dispatcher(MessageInterest.AllMessages);
+        _world.Listener.OnRaw = () =>
+        {
+            Thread.CurrentThread.Interrupt();
+            dispatcher.Stop();
+        };
+
+        _world.Handle(dispatcher, Fixtures.Read(SessionDispatchWorld.OddsChange));
+
+        Assert.Empty(_world.Deliveries.Acked);
+        Assert.Equal(0, dispatcher.Handled);
+        using var probe = new ManualResetEvent(true);
+        Assert.True(probe.WaitOne());
+    }
+
+    [Fact]
+    public void AnInterruptSetDuringTheAckIsConsumedAtTheEndOfTheDelivery()
+    {
+        SessionDispatcher dispatcher = _world.Dispatcher(MessageInterest.AllMessages);
+        // the session's raise consumes the raw callback's own interrupt first, so the ack sets it
+        _world.Deliveries.OnAck = () => Thread.CurrentThread.Interrupt();
+
+        _world.Handle(dispatcher, Fixtures.Read(SessionDispatchWorld.OddsChange));
+
+        Assert.Single(_world.Deliveries.Acked);
+        Assert.Equal(1, dispatcher.Handled);
         using var probe = new ManualResetEvent(true);
         Assert.True(probe.WaitOne());
     }

@@ -410,6 +410,7 @@ public class AliveDispatcherTest : IAsyncLifetime
         Enqueue(queue, Alive(AliveXml(1, true, FixedTimestamp), 1));
         Enqueue(queue, Alive(AliveXml(2, true, FixedTimestamp), 2));
         Assert.StartsWith("2 ", await Next());
+        Assert.Equal(1, throwing.Unreadable);
     }
 
     [Fact]
@@ -688,6 +689,176 @@ public class AliveDispatcherTest : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AnAliveThatFitsTheLimitPackedButNotUnpackedAndOneByteOverTheLimitAreUnreadable()
+    {
+        const int limit = 1000;
+        var log = new CapturingLogger();
+        SessionQueue packedQueue = NewQueue();
+        AliveDispatcher packed = Started(queue: packedQueue, logger: log, maxMessageSize: limit);
+        string xml = "<!--" + new string('x', 5000) + "-->" + AliveXml(2, true, FixedTimestamp);
+        byte[] gzip;
+        using (var output = new MemoryStream())
+        {
+            using (var stream = new GZipStream(output, CompressionLevel.Optimal, leaveOpen: true))
+            {
+                await stream.WriteAsync(Encoding.UTF8.GetBytes(xml), TestContext.Current.CancellationToken);
+            }
+
+            gzip = output.ToArray();
+        }
+
+        Assert.True(gzip.Length <= limit);
+        Enqueue(
+            packedQueue,
+            new RawDelivery(gzip, gzip.Length, "-.-.-.alive.-.-.-.-", "gzip", 0, 0, Stamp.Of(0), null));
+        await Wait.UntilAsync(() => packed.Handled >= 1, "the packed alive handled");
+        Assert.Equal(1, packed.Unreadable);
+        Assert.False(_posted.Reader.TryRead(out _));
+        string reason = MessageBody.Read(gzip, "gzip", limit).Refusal!;
+        Assert.Contains(reason, Assert.Single(log.Lines), StringComparison.Ordinal);
+
+        var plainLog = new CapturingLogger();
+        SessionQueue plainQueue = NewQueue();
+        AliveDispatcher plain = Started(queue: plainQueue, logger: plainLog, maxMessageSize: limit);
+        byte[] over = new byte[limit + 1];
+        Enqueue(plainQueue, new RawDelivery(over, over.Length, "-.-.-.alive.-.-.-.-", null, 0, 0, Stamp.Of(0), null));
+        await Wait.UntilAsync(() => plain.Handled >= 1, "the plain alive handled");
+        Assert.Equal(1, plain.Unreadable);
+        Assert.False(_posted.Reader.TryRead(out _));
+        Assert.Contains(
+            (limit + 1).ToString(CultureInfo.InvariantCulture) + " bytes, over the maximum message size",
+            Assert.Single(plainLog.Lines),
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AThousandUnreadableDeliveriesLogTwoWarningsAndTheRestDebug()
+    {
+        var log = new CapturingLogger();
+        SessionQueue queue = NewQueue();
+        AliveDispatcher dispatcher = Started(queue: queue, logger: log);
+        for (int i = 0; i < 1_000; i++)
+        {
+            Enqueue(queue, Alive("<alive", i));
+        }
+
+        await Wait.UntilAsync(() => dispatcher.Handled >= 1_000, "a thousand unreadable alives handled");
+        Assert.Equal(1_000, dispatcher.Unreadable);
+        Assert.Equal(2, log.Lines.Count(line => line.StartsWith("WARN ", StringComparison.Ordinal)));
+        Assert.Equal(998, log.Lines.Count(line => line.StartsWith("DEBUG ", StringComparison.Ordinal)));
+        Assert.Contains(log.Lines, line => line.Contains(", 1 so far:", StringComparison.Ordinal));
+        Assert.Contains(log.Lines, line => line.Contains(", 1000 so far:", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task StopWhileTheActorHoldsTheFirstAliveReturnsAtOnceDropsTheQueuedAndEndsAfterTheFirst()
+    {
+        SessionQueue queue = NewQueue();
+        var entered = Channel.CreateUnbounded<long>();
+        using var gate = new SemaphoreSlim(0);
+        var dispatcher = new AliveDispatcher(
+            queue,
+            MaxMessageSize,
+            _offsets,
+            new DelegateAliveFacts((producer, generatedAt, markAt, received, subscribed, changes) =>
+            {
+                entered.Writer.TryWrite(generatedAt);
+                gate.Wait(TestContext.Current.CancellationToken);
+                _actor.Alive(producer, generatedAt, markAt, received, subscribed, changes);
+            }),
+            _clock);
+        Track(dispatcher);
+        Start(dispatcher);
+        Enqueue(queue, Alive(AliveXml(2, true, FixedTimestamp), 1));
+        Assert.Equal(FixedTimestamp, await entered.Reader.ReadAsync(TestContext.Current.CancellationToken));
+        for (int i = 0; i < 5; i++)
+        {
+            Enqueue(queue, Alive(AliveXml(2, true, FixedTimestamp), 2 + i));
+        }
+
+        Assert.Equal(5, dispatcher.Queued);
+        await Task.Run(dispatcher.Stop, TestContext.Current.CancellationToken)
+            .OrHang("the stop returned while the actor held the first alive");
+        Assert.Equal(0, dispatcher.Queued);
+        Assert.False(dispatcher.Ended.IsCompleted);
+        gate.Release();
+        await dispatcher.Ended.OrHang("the dispatcher ended");
+        Assert.Equal(1, dispatcher.Handled);
+        Assert.StartsWith("2 ", await Next());
+        Assert.False(_posted.Reader.TryRead(out _));
+    }
+
+    [Fact]
+    public async Task TheOverflowLogIsSilentBelowTheNextThousandAndReportsTheRealCountOfABurst()
+    {
+        var log = new CapturingLogger();
+        SessionQueue queue = new(1, breaks: false);
+        var entered = Channel.CreateUnbounded<int>();
+        using var gate = new SemaphoreSlim(0);
+        int calls = 0;
+        var dispatcher = new AliveDispatcher(
+            queue,
+            MaxMessageSize,
+            _offsets,
+            new DelegateAliveFacts((producer, generatedAt, markAt, received, subscribed, changes) =>
+            {
+                entered.Writer.TryWrite(Interlocked.Increment(ref calls));
+                gate.Wait(TestContext.Current.CancellationToken);
+                _actor.Alive(producer, generatedAt, markAt, received, subscribed, changes);
+            }),
+            _clock,
+            log);
+        Track(dispatcher);
+        Enqueue(queue, Alive(AliveXml(2, true, FixedTimestamp), 0));
+        Assert.Equal(Offer.Full, queue.Offer(Alive(AliveXml(1, false, FixedTimestamp), 1)));
+        Start(dispatcher);
+        try
+        {
+            Assert.Equal(1, await entered.Reader.ReadAsync(TestContext.Current.CancellationToken));
+            Assert.Single(log.Lines);
+
+            Enqueue(queue, Alive(AliveXml(2, true, FixedTimestamp), 2));
+            for (int i = 0; i < 999; i++)
+            {
+                Assert.Equal(Offer.Full, queue.Offer(Alive(AliveXml(1, false, FixedTimestamp), 3)));
+            }
+
+            gate.Release();
+            Assert.Equal(2, await entered.Reader.ReadAsync(TestContext.Current.CancellationToken));
+            Assert.Equal(2, log.Lines.Count);
+            Assert.Contains("1000 so far", log.Lines[1], StringComparison.Ordinal);
+
+            Enqueue(queue, Alive(AliveXml(2, true, FixedTimestamp), 4));
+            for (int i = 0; i < 999; i++)
+            {
+                Assert.Equal(Offer.Full, queue.Offer(Alive(AliveXml(1, false, FixedTimestamp), 5)));
+            }
+
+            gate.Release();
+            Assert.Equal(3, await entered.Reader.ReadAsync(TestContext.Current.CancellationToken));
+            Assert.Equal(2, log.Lines.Count);
+
+            Enqueue(queue, Alive(AliveXml(2, true, FixedTimestamp), 6));
+            for (int i = 0; i < 501; i++)
+            {
+                Assert.Equal(Offer.Full, queue.Offer(Alive(AliveXml(1, false, FixedTimestamp), 7)));
+            }
+
+            gate.Release();
+            Assert.Equal(4, await entered.Reader.ReadAsync(TestContext.Current.CancellationToken));
+            Assert.Equal(3, log.Lines.Count);
+            Assert.Contains("2500 so far", log.Lines[2], StringComparison.Ordinal);
+
+            gate.Release();
+            await Wait.UntilAsync(() => dispatcher.Handled >= 4, "the four alives handled");
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    [Fact]
     public async Task TheAlivesTheCloseDropsReadAsNoneQueued()
     {
         SessionQueue queue = NewQueue();
@@ -705,11 +876,15 @@ public class AliveDispatcherTest : IAsyncLifetime
         Assert.False(_posted.Reader.TryRead(out _));
     }
 
-    private AliveDispatcher Started(SessionQueue? queue = null, IAliveFacts? actor = null, ILogger? logger = null)
+    private AliveDispatcher Started(
+        SessionQueue? queue = null,
+        IAliveFacts? actor = null,
+        ILogger? logger = null,
+        int maxMessageSize = MaxMessageSize)
     {
         var started = new AliveDispatcher(
             queue ?? _queue,
-            MaxMessageSize,
+            maxMessageSize,
             _offsets,
             actor ?? _actor,
             _clock,

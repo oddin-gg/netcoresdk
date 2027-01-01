@@ -460,7 +460,13 @@ public class AmqpTransportTest
         {
             await transport.OpenAsync("/vhost", cancellation).OrHang("the open");
             byte[] alive = Encoding.UTF8.GetBytes(Fixtures.Read("feed/alive/alive.xml"));
-            AliveChannel().Deliver(1, "-.-.-.alive.-.-.-.-", alive);
+            Thread first = await Task.Run(
+                () =>
+                {
+                    AliveChannel().Deliver(1, "-.-.-.alive.-.-.-.-", alive);
+                    return Thread.CurrentThread;
+                },
+                cancellation).OrHang("the first alive's consumer callback");
             await inTheActor.Task.OrHang("the first alive held in the actor");
 
             // the actor holds the dispatcher's thread: what the consumer's callback would wait for is not free
@@ -474,6 +480,7 @@ public class AmqpTransportTest
                 },
                 cancellation).OrHang("the consumer's callbacks");
             Assert.Equal(3, transport.AliveQueue.Size);
+            Assert.DoesNotContain(first, threads);
             Assert.DoesNotContain(consumer, threads);
 
             release.Set();

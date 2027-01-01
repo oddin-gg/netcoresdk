@@ -85,8 +85,9 @@ public class CompletionQueueBreakerTest : IAsyncLifetime
     {
         EventsDispatcher dispatcher = Started();
         await WedgeAsync(dispatcher);
+        int count = RecoveryMachine.MaxPendingCompletions + 50;
         var expected = new List<string> { "EventRecoveryCompleted od:match:1 0" };
-        for (int i = 1; i <= 50; i++)
+        for (int i = 1; i <= count; i++)
         {
             dispatcher.EventRecoveryCompleted(Producer, Match1, i);
             expected.Add("EventRecoveryCompleted od:match:2 " + i);
@@ -97,12 +98,14 @@ public class CompletionQueueBreakerTest : IAsyncLifetime
 
         expected.Add("ProducerDown oddsfeed-events");
         Assert.Equal(0, dispatcher.DroppedLosses);
+        Assert.Equal(count, dispatcher.UndeliveredCompletions());
 
         _listener.Release();
 
         Assert.Equal(expected, await _listener.TakeAsync(expected.Count));
         await AssertSentinelNextAsync();
         Assert.Equal(0, dispatcher.Queued);
+        Assert.Equal(0, dispatcher.UndeliveredCompletions());
     }
 
     [Fact]

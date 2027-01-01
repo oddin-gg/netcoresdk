@@ -126,6 +126,14 @@ public class BrokerSpaceTest : ScenarioTest
     }
 
     [Fact]
+    public async Task CountingUnacknowledgedDeliveriesWithNoClientQueueIsAnError()
+    {
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Broker.UnacknowledgedAsync().OrHang("the unacknowledged count"));
+        Assert.Contains("amq.gen-", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ClosingTheChannelOfAnUnknownQueueIsAnError()
     {
         await using var connection = await BrokerClient.ConnectAsync(Broker).OrHang("the connection");

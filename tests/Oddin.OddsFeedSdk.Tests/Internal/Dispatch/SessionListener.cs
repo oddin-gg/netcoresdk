@@ -115,6 +115,19 @@ internal sealed class SessionListener
         }
     }
 
+    internal void Clear()
+    {
+        lock (_gate)
+        {
+            _messages.Clear();
+            _unparsable.Clear();
+            _calls.Clear();
+            _rawCalls.Clear();
+            _rawBodies.Clear();
+            _read.Clear();
+        }
+    }
+
     internal void Attach(OddsFeedSession session)
     {
         session.OnRawFeedMessageReceived += (_, args) =>
