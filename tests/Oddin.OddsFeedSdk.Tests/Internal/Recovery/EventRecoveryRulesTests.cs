@@ -531,14 +531,16 @@ public class EventRecoveryRulesTests
         Assert.Equal(1, feed.Counters.EventExpired());
     }
 
-    [Fact]
-    public void TheNinthEventRecoveryThatEndsWithoutCompletingPushesTheOldestOutOfTheRememberedOnes()
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    [InlineData(8, true)]
+    public void OfNineEventRecoveriesThatEndWithoutCompletingTheLastEightAreRemembered(int which, bool remembered)
     {
         var feed = new Harness();
         feed.Open(1, MessageInterest.AllMessages);
         feed.Start();
         feed.BothUp(1);
-
         var ended = new List<long>();
         for (int i = 0; i < 9; i++)
         {
@@ -548,28 +550,20 @@ public class EventRecoveryRulesTests
             ended.Add(call.RequestId);
         }
 
-        // the oldest is forgotten: what it sent puts off nothing any more
         _ = feed.RecoverEvent(Harness.Live);
         IOutbox.Call later = feed.Calls[^1];
         feed.Accept(later);
         feed.Advance(TimeSpan.FromMinutes(4));
-        feed.Machine.Processed(1, Harness.Live, feed.Now(), Stamp.Of(feed.Now()), ended[0]);
+        feed.Machine.Processed(1, Harness.Live, feed.Now(), Stamp.Of(feed.Now()), ended[which]);
+
+        // what a remembered one sent puts the deadline off; what a forgotten one sent does not
         feed.Advance(TimeSpan.FromMinutes(1) + TimeSpan.FromSeconds(1));
+        Assert.Equal(
+            remembered ? EventRecoveryStatus.State.Pending : EventRecoveryStatus.State.TimedOut,
+            feed.RecoveryStatuses.Get(later.RequestId)!.StateValue);
+        feed.Advance(TimeSpan.FromMinutes(4));
         Assert.Equal(EventRecoveryStatus.State.TimedOut, feed.RecoveryStatuses.Get(later.RequestId)!.StateValue);
         Assert.Equal(1, feed.Counters.EventExpired());
-
-        // the newest still remembered: what it sent puts the deadline off
-        _ = feed.RecoverEvent(Harness.Live);
-        IOutbox.Call later2 = feed.Calls[^1];
-        feed.Accept(later2);
-        feed.Advance(TimeSpan.FromMinutes(4));
-        feed.Machine.Processed(1, Harness.Live, feed.Now(), Stamp.Of(feed.Now()), ended[^1]);
-        feed.Advance(TimeSpan.FromMinutes(1) + TimeSpan.FromSeconds(1));
-        Assert.Equal(EventRecoveryStatus.State.Pending, feed.RecoveryStatuses.Get(later2.RequestId)!.StateValue);
-        Assert.Equal(1, feed.Counters.EventExpired());
-        feed.Advance(TimeSpan.FromMinutes(4));
-        Assert.Equal(EventRecoveryStatus.State.TimedOut, feed.RecoveryStatuses.Get(later2.RequestId)!.StateValue);
-        Assert.Equal(2, feed.Counters.EventExpired());
     }
 
     [Fact]
@@ -793,7 +787,7 @@ public class EventRecoveryRulesTests
     // ---- k. the throttled warnings
 
     [Fact]
-    public void TheWarningOfTooManyPendingCompletionsIsLoggedAtTheFirstOnly()
+    public void TheWarningOfTooManyPendingCompletionsIsLoggedAtTheFirstAndNotAtTheSecond()
     {
         var feed = new Harness();
         feed.Open(1, MessageInterest.AllMessages);
@@ -817,7 +811,7 @@ public class EventRecoveryRulesTests
     }
 
     [Fact]
-    public void TheWarningOfAnEventRequestNotAcceptedIsLoggedAtTheFirstOnly()
+    public void TheWarningOfAnEventRequestNotAcceptedIsLoggedAtTheFirstAndNotAtTheSecond()
     {
         var feed = new Harness();
         feed.Open(1, MessageInterest.AllMessages);

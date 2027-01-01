@@ -380,7 +380,7 @@ internal sealed partial class RecoveryMachine
                 DownWhileDropped(track);
             }
         }
-        else if (!eventRecovery && !HasEnded(track, requestId) && !HasEndedEvent(track, requestId))
+        else if (!eventRecovery && !HasEnded(track.EndedList, requestId) && !HasEnded(track.EndedEvents, requestId))
         {
             ForgottenDiscarded(track, session, requestId);
         }
@@ -410,15 +410,14 @@ internal sealed partial class RecoveryMachine
     /// an alive sent before the request, or a snapshot message of an earlier recovery of the producer
     /// that failed, was given up or completed - a session taken out of it for what it discarded takes
     /// the rest of it once the producer is enabled again - or of an event recovery asked for before it,
-    /// in flight, ended without completing, or completed after a session was taken out of it. Any of
-    /// them puts off the deadline for its snapshot complete. An event recovery asked for since does
+    /// in flight, ended without completing, or completed after a session had discarded a part of it. Any
+    /// of them puts off the deadline for its snapshot complete. An event recovery asked for since does
     /// not: one after another, they would hold a recovery whose snapshot complete is lost for the
-    /// maximum recovery time. An event recovery's deadline is put
-    /// off the same way, by its own snapshot and by what queues ahead of it: a recovery asked for before
-    /// it, in flight or ended, or an event recovery asked for before it, in flight, ended without
-    /// completing, or completed after a session was taken out of it. Before is the order the
-    /// requests were sent in, <see cref="_sentSeq"/>: two sent at one clock reading are still one before the
-    /// other.
+    /// maximum recovery time. An event recovery's deadline is put off the same way, by its own snapshot
+    /// and by what queues ahead of it: a recovery asked for before it, in flight or ended, or an event
+    /// recovery asked for before it, in flight, ended without completing, or completed after a session
+    /// had discarded a part of it. Before is the order the requests were sent in,
+    /// <see cref="_sentSeq"/>: two sent at one clock reading are still one before the other.
     /// </summary>
     private void Heard(Track track, int id, long generatedAt, long requestId)
     {
@@ -448,7 +447,7 @@ internal sealed partial class RecoveryMachine
     /// live message or an alive generated before it was asked for, or a snapshot message of a
     /// recovery of the producer asked for before it, in flight still or ended, or of an event recovery
     /// of the producer asked for before it, in flight still, ended without completing, or completed after a session
-    /// was taken out of it.
+    /// had discarded a part of it.
     /// </summary>
     private bool Ahead(Track track, EventRecovery recovery, long generatedAt, long requestId)
     {
@@ -513,7 +512,7 @@ internal sealed partial class RecoveryMachine
         }
 
         // what ended or completed before the one in flight was asked for: the one in flight is the only one at a time
-        return HasEnded(track, requestId)
+        return HasEnded(track.EndedList, requestId)
                || FinishedOf(track, requestId) != null
                || AskedBefore(track.EndedEvents, requestId, active.Seq);
     }

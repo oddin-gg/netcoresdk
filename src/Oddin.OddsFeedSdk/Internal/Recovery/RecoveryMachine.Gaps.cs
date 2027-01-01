@@ -1339,24 +1339,10 @@ internal sealed partial class RecoveryMachine
         }
     }
 
-    /// <summary>Whether the producer's ended recoveries still remember this request id.</summary>
-    private static bool HasEnded(Track track, long requestId)
+    /// <summary>Whether <paramref name="ended"/> still remembers this request id.</summary>
+    private static bool HasEnded(LinkedList<Ended> ended, long requestId)
     {
-        foreach (Ended one in track.EndedList)
-        {
-            if (one.RequestId == requestId)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /// <summary>Whether the producer's ended event recoveries still remember this request id.</summary>
-    private static bool HasEndedEvent(Track track, long requestId)
-    {
-        foreach (Ended one in track.EndedEvents)
+        foreach (Ended one in ended)
         {
             if (one.RequestId == requestId)
             {

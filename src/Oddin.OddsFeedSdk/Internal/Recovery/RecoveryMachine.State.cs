@@ -125,7 +125,7 @@ internal sealed partial class RecoveryMachine
         internal readonly LinkedList<Ended> EndedList = new();
         /// <summary>
         /// Its last event recoveries that failed, expired or were given up, and those that completed after a session
-        /// was taken out of them, newest first, at most <see cref="EndedRemembered"/>: what they sent may still be ahead
+        /// had discarded a part of them, newest first, at most <see cref="EndedRemembered"/>: what they sent may still be ahead
         /// of the one in flight, or of an event recovery asked for later.
         /// </summary>
         internal readonly LinkedList<Ended> EndedEvents = new();
@@ -553,8 +553,8 @@ internal sealed partial class RecoveryMachine
         /// <summary>Whether a session it awaited has seen its snapshot complete without a discard, one that closed since included.</summary>
         internal bool SawComplete;
         /// <summary>
-        /// When the API accepted it, or a session that awaits it last took a message of it, or one
-        /// queued ahead of it.
+        /// The last sign of it: the API accepted it, or a session it awaits took a message of it or one
+        /// queued ahead of it, discarded a part of it for the first time, or gave its marker.
         /// </summary>
         internal long HeardAt;
         /// <summary>The caller's reply, or null once it has been answered.</summary>
