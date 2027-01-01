@@ -47,7 +47,6 @@ internal sealed partial class BrokerTransport
         string reason = _mask.Text(loss?.Reason ?? "the connection was lost");
         TellDown(reason);
         await TeardownAsync(lostState).ConfigureAwait(false);
-        ResetChannelsForReconnect();
 
         Failure failure = loss?.Kind ?? Failure.Network;
         BrokerFailure? cause = loss;
@@ -96,7 +95,6 @@ internal sealed partial class BrokerTransport
             }
             catch (Exception exception)
             {
-                await TeardownAsync(state).ConfigureAwait(false);
                 BrokerFailure failed = FailureOf(exception);
                 failure = failed.Kind;
                 cause = failed;
@@ -165,7 +163,6 @@ internal sealed partial class BrokerTransport
                 string again = _mask.Text(state.Loss?.Reason ?? "the connection was lost again as it came up");
                 TellDown(again);
                 await TeardownAsync(state).ConfigureAwait(false);
-                ResetChannelsForReconnect();
                 failure = Failure.Network;
                 cause = state.Loss
                     ?? new BrokerFailure(Failure.Network, 0, "the connection was lost again as it came up", null);
@@ -212,24 +209,6 @@ internal sealed partial class BrokerTransport
                     return outcome;
                 default:
                     throw new InvalidOperationException("unknown open outcome");
-            }
-        }
-    }
-
-    /// <summary>A lost connection's channels are opened again by the reconnect, each with a fresh streak.</summary>
-    private void ResetChannelsForReconnect()
-    {
-        foreach (ChannelEntry entry in AllEntries())
-        {
-            lock (entry.Gate)
-            {
-                entry.OpenWanted = false;
-                entry.DueAtMono = 0;
-                entry.FailedReopens = 0;
-                entry.StreakCount = 0;
-                entry.StreakSinceMono = 0;
-                entry.StreakLast = null;
-                entry.StreakOn = null;
             }
         }
     }

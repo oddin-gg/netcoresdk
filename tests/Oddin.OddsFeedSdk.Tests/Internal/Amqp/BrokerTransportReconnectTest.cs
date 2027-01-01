@@ -252,6 +252,7 @@ public class BrokerTransportReconnectTest
         _time.Advance(TimeSpan.FromMilliseconds(1000));
         await Wait.UntilAsync(() => _connectionEvents.Events.Count(e => e == "up") == 3, "the third up");
 
+        Assert.Empty(_broker.HeldAtTheNextConnect());
         Assert.Equal([1000L, 1000L], _connectionEvents.Waits);
         Assert.Equal(2, transport.Reconnects);
         Assert.Equal(3, _connectionEvents.Events.Count(e => e == "up"));
@@ -490,6 +491,7 @@ public class BrokerTransportReconnectTest
         }
 
         Assert.Equal(50, transport.Reconnects);
+        Assert.Empty(_broker.HeldAtTheNextConnect());
         await CloseAsync(transport);
     }
 
@@ -752,6 +754,7 @@ public class BrokerTransportReconnectTest
         Assert.Equal(2, _broker.OpenChannels);
         Assert.Equal(2, _broker.Queues.Count);
         Assert.True(_broker.MaxOpenConnections <= 1);
+        Assert.Empty(_broker.HeldAtTheNextConnect());
         Assert.True(_broker.MaxOpenChannels <= 2);
         await CloseAsync(transport);
     }

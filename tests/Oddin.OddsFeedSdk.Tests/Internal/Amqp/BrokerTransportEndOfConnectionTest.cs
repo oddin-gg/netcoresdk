@@ -59,6 +59,23 @@ public class BrokerTransportEndOfConnectionTest
         await CloseAsync(transport);
     }
 
+    [Fact]
+    public async Task TheChannelsOfALostConnectionAreNotClosedOnTheNextOne()
+    {
+        BrokerTransport transport = Transport();
+        BrokerSession session = transport.AddSession(["#"], new RecordingSessionEvents());
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+        _broker.Connections[0].LoseConnection();
+        await UpAgainAsync(recoverings: 1);
+
+        session.Reset();
+        await Wait.UntilAsync(() => session.IsOpen(), "the reset session");
+
+        FakeStep close = Assert.Single(_broker.Steps, step => step.Name == FakeBroker.CloseChannelStep);
+        Assert.Equal(2, close.Connection);
+        await CloseAsync(transport);
+    }
+
     [Theory]
     [InlineData(false, true)]
     [InlineData(true, false)]
