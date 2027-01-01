@@ -21,7 +21,7 @@ namespace Oddin.OddsFeedSdk.Tests.Internal.Recovery;
 /// threads reach it in order, requests run on the workers and their answers come back, a full queue
 /// drops and counts instead of waiting, and closing answers whoever still waits.
 /// </summary>
-public class RecoveryActorTest
+public partial class RecoveryActorTest
 {
     private static readonly string[] StrayLogLines =
     {

@@ -117,7 +117,58 @@ public class AliveSlotTests
         Assert.Same(lowest, slot.Lowest());
     }
 
+    [Fact]
+    public void TheEarliestReceiptSeesAnAliveKeptOnlyForItsOffset()
+    {
+        var slot = new AliveSlot(1);
+        slot.Add(SeenAt(50, 300), true);
+        slot.Add(SeenAt(1_000, 100), true);
+        slot.Add(SeenAt(1_000, 200), true);
+
+        Assert.Equal(Stamp.Of(100), slot.EarliestReceipt());
+    }
+
+    [Fact]
+    public void TheEarliestReceiptSeesTheUnsubscribedAliveHeldAcrossARestart()
+    {
+        var slot = new AliveSlot(1);
+        slot.Add(SeenAt(1_000, 100, subscribed: false), true);
+        slot.StartAgain(2);
+        slot.Add(SeenAt(1_000, 200), true);
+
+        Assert.Equal(Stamp.Of(100), slot.EarliestReceipt());
+    }
+
+    [Fact]
+    public void TheEarliestReceiptSeesTheLowestAliveAfterAFloodDropsItFromTheKeptOffsets()
+    {
+        const int Kept = RecoveryMachine.MaxOffsetsKept;
+        var slot = new AliveSlot(1);
+        slot.Add(SeenAt(100, 150), true);
+        slot.Add(SeenAt(1, 100), true);
+        for (int i = 0; i < Kept; i++)
+        {
+            slot.Add(SeenAt(1_000, 200 + i), true);
+        }
+
+        Assert.Equal(Stamp.Of(100), slot.EarliestReceipt());
+    }
+
+    [Fact]
+    public void TheEarliestReceiptIsTheSmallestReceiptNotTheFirstOneSeen()
+    {
+        var slot = new AliveSlot(1);
+        slot.Add(SeenAt(1_000, 200), true);
+        slot.Add(SeenAt(1_000, 100), true);
+
+        Assert.Equal(Stamp.Of(100), slot.EarliestReceipt());
+    }
+
     /// <summary>An alive stamped at the given time, received long after it.</summary>
     private static AliveSlot.Seen Alive(long at, bool subscribed)
         => new(at, at, Stamp.Of(100_000), subscribed, 0);
+
+    /// <summary>An alive generated and received at the given times.</summary>
+    private static AliveSlot.Seen SeenAt(long generatedAt, long received, bool subscribed = true)
+        => new(generatedAt, generatedAt, Stamp.Of(received), subscribed, 0);
 }

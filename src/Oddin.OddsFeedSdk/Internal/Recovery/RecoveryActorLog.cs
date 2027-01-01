@@ -65,4 +65,10 @@ internal sealed partial class RecoveryActorLog
 
     [LoggerMessage(EventId = 19, Level = LogLevel.Debug, Message = "The safety net could not look at the reset of session {Session}; it looks again")]
     internal partial void ResetLookFailedDebug(int session, Exception exception);
+
+    [LoggerMessage(EventId = 20, Level = LogLevel.Warning, Message = "The recovery actor did not stop in time")]
+    internal partial void ActorDidNotStop();
+
+    [LoggerMessage(EventId = 21, Level = LogLevel.Warning, Message = "The recovery actor has ended, but {Tasks} of its calls or replies have not")]
+    internal partial void ActorEndedTasksLeft(int tasks);
 }

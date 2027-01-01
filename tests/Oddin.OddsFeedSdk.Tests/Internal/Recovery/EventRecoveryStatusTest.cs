@@ -411,6 +411,150 @@ public class EventRecoveryStatusTest
         Assert.Equal("the feed closed", Status(call).Reason);
     }
 
+    [Theory]
+    [InlineData(30L)]
+    [InlineData(-30L)]
+    public void AStatusTheCloseAbandonedIsKeptFiveMonotonicMinutesFromTheAbandonAndPublishesItsWallTime(long minutes)
+    {
+        var split = new Harness(Harness.Settings(), true);
+        split.Open(1, MessageInterest.AllMessages);
+        split.Start();
+        Assert.False(split.RecoverEvent(Harness.Pre).Task.IsCompleted);
+        long id = split.Calls[^1].RequestId;
+        split.StepWall(TimeSpan.FromMinutes(1));
+        long abandonedWall = split.Now();
+        split.RecoveryStatuses.Abandon();
+
+        split.StepWall(TimeSpan.FromMinutes(minutes));
+        split.AdvanceMono(TimeSpan.FromMinutes(5));
+        EventRecoveryStatus failed = split.RecoveryStatuses.Get(id)!;
+        Assert.Equal(EventRecoveryStatus.State.Failed, failed.StateValue);
+        Assert.Equal(EventRecoveryStatuses.FeedClosed, failed.Reason);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(abandonedWall), failed.EndedAt);
+
+        split.AdvanceMono(TimeSpan.FromMilliseconds(1));
+        Assert.Null(split.RecoveryStatuses.Get(id));
+    }
+
+    [Theory]
+    [InlineData(30L)]
+    [InlineData(-30L)]
+    public void ARecoveryTheActorEndsAfterTheCloseAbandonedItReadsFailedFromTheAbandonAndIsKeptFromIt(long minutes)
+    {
+        var split = new Harness(Harness.Settings(), true);
+        split.Open(1, MessageInterest.AllMessages);
+        split.Start();
+        Assert.False(split.RecoverEvent(Harness.Pre).Task.IsCompleted);
+        IOutbox.Call call = split.Calls[^1];
+        long id = call.RequestId;
+        split.StepWall(TimeSpan.FromMinutes(1));
+        long abandonedWall = split.Now();
+        split.RecoveryStatuses.Abandon();
+
+        // the actor reaches its end later, by the clocks of both sides: it completes
+        split.AdvanceMono(TimeSpan.FromMinutes(2));
+        split.StepWall(TimeSpan.FromMinutes(minutes));
+        split.Complete(call, 1);
+        Assert.NotEqual(abandonedWall, split.Now());
+        EventRecoveryStatus failed = split.RecoveryStatuses.Get(id)!;
+        Assert.Equal(EventRecoveryStatus.State.Failed, failed.StateValue);
+        Assert.Equal(EventRecoveryStatuses.FeedClosed, failed.Reason);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(abandonedWall), failed.EndedAt);
+        Assert.Equal(Harness.StartAt, failed.StartedAt);
+
+        split.AdvanceMono(TimeSpan.FromMinutes(3));
+        Assert.NotNull(split.RecoveryStatuses.Get(id));
+        split.AdvanceMono(TimeSpan.FromMilliseconds(1));
+        Assert.Null(split.RecoveryStatuses.Get(id));
+        Assert.Equal(0, split.RecoveryStatuses.Size());
+    }
+
+    [Fact]
+    public void AReadThatSawThePendingStatusDoesNotShowItFailedForACloseThatGaveUpAfterItCompleted()
+    {
+        var statuses = new ReadHook();
+        var recoveries = new EventRecoveryStatuses(feed.FeedClock, new RecoveryCounters(), 10, statuses);
+        recoveries.Pending(1, Harness.Pre, Harness.Match, feed.Clock.GetUtcNow());
+
+        // between the read's look at the map and its look at the close: the actor completes the
+        // recovery, then the close gives up waiting for the actor
+        statuses.AfterNextGet = () =>
+        {
+            recoveries.Ended(
+                1,
+                EventRecoveryStatus.State.Completed,
+                feed.Clock.GetUtcNow(),
+                null,
+                feed.FeedClock.MonoMillis());
+            recoveries.Abandon();
+        };
+        EventRecoveryStatus first = recoveries.Get(1)!;
+        Assert.Null(statuses.AfterNextGet);
+        EventRecoveryStatus next = recoveries.Get(1)!;
+
+        Assert.Equal(EventRecoveryStatus.State.Completed, next.StateValue);
+        Assert.Equal(EventRecoveryStatus.State.Pending, first.StateValue);
+    }
+
+    /// <summary>The statuses' map, running a test's step once, right after the next read of it.</summary>
+    private sealed class ReadHook : IDictionary<long, EventRecoveryStatuses.Kept>
+    {
+        private readonly Dictionary<long, EventRecoveryStatuses.Kept> _inner = new();
+
+        internal Action? AfterNextGet { get; set; }
+
+        public EventRecoveryStatuses.Kept this[long key]
+        {
+            get => _inner[key];
+            set => _inner[key] = value;
+        }
+
+        public ICollection<long> Keys => _inner.Keys;
+
+        public ICollection<EventRecoveryStatuses.Kept> Values => _inner.Values;
+
+        public int Count => _inner.Count;
+
+        public bool IsReadOnly => false;
+
+        public void Add(long key, EventRecoveryStatuses.Kept value) => _inner.Add(key, value);
+
+        public void Add(KeyValuePair<long, EventRecoveryStatuses.Kept> item)
+            => ((ICollection<KeyValuePair<long, EventRecoveryStatuses.Kept>>)_inner).Add(item);
+
+        public void Clear() => _inner.Clear();
+
+        public bool Contains(KeyValuePair<long, EventRecoveryStatuses.Kept> item)
+            => ((ICollection<KeyValuePair<long, EventRecoveryStatuses.Kept>>)_inner).Contains(item);
+
+        public bool ContainsKey(long key) => _inner.ContainsKey(key);
+
+        public void CopyTo(KeyValuePair<long, EventRecoveryStatuses.Kept>[] array, int arrayIndex)
+            => ((ICollection<KeyValuePair<long, EventRecoveryStatuses.Kept>>)_inner).CopyTo(array, arrayIndex);
+
+        public IEnumerator<KeyValuePair<long, EventRecoveryStatuses.Kept>> GetEnumerator() => _inner.GetEnumerator();
+
+        public bool Remove(long key) => _inner.Remove(key);
+
+        public bool Remove(KeyValuePair<long, EventRecoveryStatuses.Kept> item)
+            => ((ICollection<KeyValuePair<long, EventRecoveryStatuses.Kept>>)_inner).Remove(item);
+
+        public bool TryGetValue(long key, out EventRecoveryStatuses.Kept value)
+        {
+            bool found = _inner.TryGetValue(key, out value!);
+            Action? step = AfterNextGet;
+            if (step != null)
+            {
+                AfterNextGet = null;
+                step();
+            }
+
+            return found;
+        }
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
     private EventRecoveryStatus Status(IOutbox.Call call)
     {
         EventRecoveryStatus? status = feed.RecoveryStatuses.Get(call.RequestId);

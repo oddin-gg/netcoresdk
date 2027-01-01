@@ -6,18 +6,21 @@ internal sealed partial class RecoveryActor
 {
     private void Run()
     {
+        // whether the loop ran: a close that came before it finds nothing handled, and only ends the machine
+        bool ran = false;
         try
         {
             // by difference only, as the monotonic clock is read
             long nextTick = _clock.MonoNanos();
             while (!_closed)
             {
+                ran = true;
                 Volatile.Write(ref _turnedAt, _clock.MonoNanos());
                 Interlocked.Increment(ref _turns);
                 _signal.Reset();
                 bool worked = DrainEssential();
-                worked |= DrainLesser(_control, _requestsPerTurn, BeforeRequestPoll);
-                worked |= DrainLesser(_samples, _samplesPerTurn, BeforeSamplePoll);
+                worked |= DrainLesser(_control, false, _requestsPerTurn, BeforeRequestPoll);
+                worked |= DrainLesser(_samples, true, _samplesPerTurn, BeforeSamplePoll);
                 long now = _clock.MonoNanos();
                 if (now - nextTick >= 0)
                 {
@@ -53,7 +56,24 @@ internal sealed partial class RecoveryActor
         {
             // however the loop ended: nothing posts to a queue nobody takes from
             Stop();
-            Finish();
+            try
+            {
+                if (ran)
+                {
+                    Finish();
+                }
+            }
+            finally
+            {
+                try
+                {
+                    CloseMachine();
+                }
+                finally
+                {
+                    End();
+                }
+            }
         }
     }
 
@@ -72,7 +92,7 @@ internal sealed partial class RecoveryActor
                 break;
             }
 
-            Handle(fact);
+            Handle(fact, true);
             taken = true;
         }
 
@@ -87,23 +107,50 @@ internal sealed partial class RecoveryActor
     /// never ends the turn of the lesser ones: the tick would judge a session late by the samples left waiting.
     /// </summary>
     /// <param name="queue">The queue to take from.</param>
+    /// <param name="sample">Whether the queue is the samples': one taken is held while the actor yields.</param>
     /// <param name="most">How many to take at most this turn.</param>
     /// <param name="beforePoll">A test's hook, run before the take.</param>
-    private bool DrainLesser(Channel<Fact> queue, int most, Action beforePoll)
+    private bool DrainLesser(Channel<Fact> queue, bool sample, int most, Action beforePoll)
     {
         bool took = false;
         for (int i = 0; i < most && !_closed; i++)
         {
             beforePoll();
-            if (!queue.Reader.TryRead(out Fact? fact))
+            Fact? fact;
+            if (sample && _setAside.Count > 0)
+            {
+                fact = _setAside.Dequeue();
+                Volatile.Write(ref _setAsideCount, _setAside.Count);
+            }
+            else if (!queue.Reader.TryRead(out fact))
             {
                 break;
             }
 
             took = true;
+            if (sample)
+            {
+                // held while the actor yields: its session's closure among the essential facts reads it first
+                _heldSample = fact;
+            }
+
             DrainEssential();
-            // one look at the close decides for the fact
-            if (!_closed)
+            // one look at the close decides for the fact: handled here, or left in its slot for the close to read
+            bool open = !_closed;
+            if (sample)
+            {
+                fact = _heldSample;
+                if (fact == null || !open)
+                {
+                    // read at a closure already; or taken as the close came, and read at the close, not handled
+                    continue;
+                }
+
+                BeforeSampleHandled();
+                _heldSample = null;
+            }
+
+            if (open)
             {
                 Handle(fact);
             }
@@ -146,9 +193,13 @@ internal sealed partial class RecoveryActor
             return;
         }
 
-        long millis = WaitMillis(remaining, _waitingResets.Count > 0);
-#pragma warning disable RS0030 // The one blocking wait: the time to the next tick, or to the next look at a waiting reset; whether the tick is due is read from the TimeProvider, and a test moves its clock and calls Wake().
-        _signal.Wait(TimeSpan.FromMilliseconds(millis));
+        WaitOnSignal(TimeSpan.FromMilliseconds(WaitMillis(remaining, _waitingResets.Count > 0)));
+    }
+
+    private void WaitOnSignal(TimeSpan wait)
+    {
+#pragma warning disable RS0030 // The one blocking wait: the time to the next tick, to the next look at a waiting reset, or to the end of the time to finish; whether the time is due is read from the feed's clock, and a test moves its clock and calls Wake().
+        _signal.Wait(wait);
 #pragma warning restore RS0030
     }
 
@@ -167,7 +218,13 @@ internal sealed partial class RecoveryActor
     /// machine failed on part way. A fact the machine fails on is counted, and the actor goes on: one
     /// bad fact must not end the recovery of every producer.
     /// </summary>
-    internal void Handle(Fact fact)
+    internal void Handle(Fact fact) => Handle(fact, false);
+
+    /// <summary>
+    /// As above; an essential fact is followed, once the feed is closing, by a look at the lanes it made
+    /// quiet, published with it before the next fact can close their session.
+    /// </summary>
+    internal void Handle(Fact fact, bool essential)
     {
         bool failed = false;
         try
@@ -181,14 +238,20 @@ internal sealed partial class RecoveryActor
                     break;
                 case Fact.Closed closed:
                     ForgetSession(closed.Session);
-                    // later (recovery-8): read the session's samples before its closure once the feed is closing
+                    if (_machine.ClosingBegun())
+                    {
+                        // the feed closes its sessions once it is closing, while the actor still runs: a late
+                        // sample of this one, held or queued, is read before its lanes go
+                        ReadSamplesBeforeClosure(closed.Session);
+                    }
+
                     _machine.SessionClosed(closed.Session);
                     break;
                 case Fact.Start start:
                     _machine.Start(start.At);
                     break;
                 case Fact.Alives alives:
-                    HandOverAlives(alives.ProducerId, alives.Slot, false);
+                    HandOverAlives(alives.ProducerId, alives.Slot, _finishing);
                     break;
                 case Fact.Processed processed:
                     _machine.Processed(
@@ -281,7 +344,10 @@ internal sealed partial class RecoveryActor
                     throw new UnhandledFactException(fact);
             }
 
-            // later (recovery-8): quietLanesAtClose after an essential fact once the feed is closing
+            if (essential)
+            {
+                _machine.QuietLanesAtClose();
+            }
         }
         catch (UnhandledFactException)
         {
