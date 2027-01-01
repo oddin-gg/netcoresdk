@@ -261,6 +261,203 @@ public class BrokerTransportReconnectTest : LossTests
     }
 
     [Fact]
+    public async Task ALossOfResourcesBetweenTheLastChannelAndUpGetsTheResourcePause()
+    {
+        BrokerTransport transport = Transport();
+        transport.AddSession(["#"], new RecordingSessionEvents());
+        _broker.Script(
+            FakeBroker.ConsumeStep,
+            StepScript.Pass,
+            StepScript.Pass,
+            StepScript.Pass,
+            StepScript.Pass.Then(Loss.Connection, Failure.Resources),
+            StepScript.Pass,
+            StepScript.Pass);
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+
+        _broker.Connections[0].LoseConnection();
+        await RecoverAndAdvanceAsync(1, 1000);
+        await Wait.UntilAsync(
+            () => _connectionEvents.Events.Count(e => e == "recovering") == 2, "the second recovering");
+
+        Assert.Equal(60000, _connectionEvents.Waits[1]);
+        Assert.Equal(
+            ["connecting", "up", "down", "recovering", "up", "down", "recovering"],
+            _connectionEvents.Events.Select(e => e.Split(':')[0]));
+        await _time.WhenTimersAsync(2).OrHang("the resource pause");
+        _time.Advance(TimeSpan.FromMilliseconds(60000));
+        await Wait.UntilAsync(() => _connectionEvents.Events.Count(e => e == "up") == 3, "the third up");
+
+        Assert.Equal(2, transport.Reconnects);
+        Assert.True(transport.IsConnected);
+        await CloseAsync(transport);
+    }
+
+    [Fact]
+    public async Task ChannelRefusalsThatGoOnForTheWindowEndTheReconnectingAndNothingIsTriedAfter()
+    {
+        BrokerTransport transport = Transport(refusalWindow: TimeSpan.FromSeconds(10));
+        transport.AddSession(["#"], new RecordingSessionEvents());
+        BrokerException refused = FakeBroker.BrokerError("the bind was refused", Failure.Refused, code: 403);
+        _broker.Script(
+            FakeBroker.BindStep,
+            StepScript.Pass,
+            StepScript.Pass,
+            StepScript.Fail(refused),
+            StepScript.Fail(refused),
+            StepScript.Fail(refused),
+            StepScript.Fail(refused),
+            StepScript.Pass,
+            StepScript.Pass);
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+
+        _broker.Connections[0].LoseConnection();
+        await RecoverAndAdvanceAsync(1, 1000);
+        await RecoverAndAdvanceAsync(2, 2000);
+        await RecoverAndAdvanceAsync(3, 4000);
+        await RecoverAndAdvanceAsync(4, 8000);
+        await _connectionEvents.WhenAsync(e => e.StartsWith("fatal:", StringComparison.Ordinal)).OrHang("the fatal");
+
+        string fatal = _connectionEvents.Events.Single(e => e.StartsWith("fatal:", StringComparison.Ordinal));
+        Assert.Equal("fatal: the broker refused the login 4 times over 14 s: the bind was refused", fatal);
+        Assert.True(transport.HasFailed);
+        Assert.False(transport.IsConnected);
+        int connects = _broker.StepCount(FakeBroker.ConnectStep);
+        _time.Advance(TimeSpan.FromMinutes(5));
+        Assert.Equal(connects, _broker.StepCount(FakeBroker.ConnectStep));
+        Assert.Single(_connectionEvents.Events, e => e.StartsWith("fatal:", StringComparison.Ordinal));
+
+        TransportCloseReport report = await CloseAsync(transport);
+        Assert.True(report.AllEnded);
+        Assert.True(transport.LoopTask!.IsCompleted);
+    }
+
+    [Fact]
+    public async Task ChannelRefusalsThatEndBeforeTheWindowAreForgottenOnceTheConnectionIsUp()
+    {
+        BrokerTransport transport = Transport(refusalWindow: TimeSpan.FromSeconds(10));
+        transport.AddSession(["#"], new RecordingSessionEvents());
+        BrokerException refused = FakeBroker.BrokerError("the bind was refused", Failure.Refused, code: 403);
+        _broker.Script(
+            FakeBroker.BindStep,
+            StepScript.Pass,
+            StepScript.Pass,
+            StepScript.Fail(refused),
+            StepScript.Fail(refused),
+            StepScript.Pass,
+            StepScript.Pass,
+            StepScript.Fail(refused),
+            StepScript.Pass,
+            StepScript.Pass);
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+
+        _broker.Connections[0].LoseConnection();
+        await RecoverAndAdvanceAsync(1, 1000);
+        await RecoverAndAdvanceAsync(2, 2000);
+        await RecoverAndAdvanceAsync(3, 4000);
+        await Wait.UntilAsync(() => _connectionEvents.Events.Count(e => e == "up") == 2, "the second up");
+
+        _time.Advance(TimeSpan.FromSeconds(10));
+        _broker.Connections[^1].LoseConnection();
+        await RecoverAndAdvanceAsync(4, 1000);
+        await RecoverAndAdvanceAsync(5, 2000);
+        await Wait.UntilAsync(() => _connectionEvents.Events.Count(e => e == "up") == 3, "the third up");
+
+        Assert.Equal([1000L, 2000L, 4000L, 1000L, 2000L], _connectionEvents.Waits);
+        Assert.False(transport.HasFailed);
+        Assert.Equal(2, transport.Reconnects);
+        Assert.DoesNotContain(_connectionEvents.Events, e => e.StartsWith("fatal:", StringComparison.Ordinal));
+        await CloseAsync(transport);
+    }
+
+    [Theory]
+    [InlineData(0.0, 700L, 1400L, 21000L)]
+    [InlineData(1.0, 1300L, 2600L, 39000L)]
+    public async Task TheBackoffDoublesFromOneSecondAndIsCappedAtThirtySecondsTimesTheFactor(
+        double random, long first, long second, long capped)
+    {
+        BrokerTransport transport = Transport(random: () => random);
+        transport.AddSession(["#"], new RecordingSessionEvents());
+        _broker.Script(
+            FakeBroker.ConnectStep,
+            StepScript.Pass,
+            StepScript.Fail(FakeBroker.BrokerError("the broker could not be reached")),
+            StepScript.Fail(FakeBroker.BrokerError("the broker could not be reached")),
+            StepScript.Fail(FakeBroker.BrokerError("the broker could not be reached")),
+            StepScript.Fail(FakeBroker.BrokerError("the broker could not be reached")),
+            StepScript.Fail(FakeBroker.BrokerError("the broker could not be reached")),
+            StepScript.Pass);
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+        _broker.Connections[0].LoseConnection();
+
+        long[] waits = [first, second, second * 2, second * 4, second * 8, capped];
+        for (int i = 0; i < waits.Length; i++)
+            await RecoverAndAdvanceAsync(i + 1, waits[i]);
+        await Wait.UntilAsync(() => _connectionEvents.Events.Count(e => e == "up") == 2, "the second up");
+
+        Assert.Equal(waits, _connectionEvents.Waits);
+        await CloseAsync(transport);
+    }
+
+    [Fact]
+    public async Task SeventyFailedConnectsInARowKeepTheCapAndStillComeUp()
+    {
+        BrokerTransport transport = Transport();
+        transport.AddSession(["#"], new RecordingSessionEvents());
+        var scripts = new List<StepScript> { StepScript.Pass };
+        for (int i = 0; i < 70; i++)
+            scripts.Add(StepScript.Fail(FakeBroker.BrokerError("the broker could not be reached")));
+        scripts.Add(StepScript.Pass);
+        _broker.Script(FakeBroker.ConnectStep, [.. scripts]);
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+        _broker.Connections[0].LoseConnection();
+
+        for (int round = 1; round <= 71; round++)
+        {
+            long expected = round <= 5 ? 1000L << (round - 1) : 30000L;
+            await RecoverAndAdvanceAsync(round, expected);
+        }
+
+        await Wait.UntilAsync(() => _connectionEvents.Events.Count(e => e == "up") == 2, "the second up");
+
+        Assert.Equal(71, _connectionEvents.Waits.Count);
+        Assert.All(_connectionEvents.Waits.Skip(5), wait => Assert.Equal(30000, wait));
+        Assert.True(transport.IsConnected);
+        Assert.Equal(1, transport.Reconnects);
+        await CloseAsync(transport);
+    }
+
+    [Fact]
+    public async Task TheOldConnectionsCloseFinishesBeforeTheNextConnectBegins()
+    {
+        BrokerTransport transport = Transport();
+        transport.AddSession(["#"], new RecordingSessionEvents());
+        _broker.Script(FakeBroker.CloseConnectionStep, StepScript.Hold());
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+
+        _broker.Connections[0].LoseConnection();
+        await _broker.WhenStepCountAsync(FakeBroker.CloseConnectionStep, 1).OrHang("the held close");
+        await Task.Yield();
+        Assert.Equal(0, _time.PendingTimers);
+        // over the pause, but not over the close's own limit
+        _time.Advance(TimeSpan.FromSeconds(2));
+        Assert.Equal(1, _broker.StepCount(FakeBroker.ConnectStep));
+        Assert.DoesNotContain("recovering", _connectionEvents.Events);
+
+        _broker.Release(FakeBroker.CloseConnectionStep);
+        await _connectionEvents.WhenAsync(e => e == "recovering").OrHang("the recovering");
+        await _time.WhenTimersAsync(1).OrHang("the pause");
+        Assert.Equal(1000, _connectionEvents.Waits[0]);
+        _time.Advance(TimeSpan.FromMilliseconds(1000));
+        await Wait.UntilAsync(() => _connectionEvents.Events.Count(e => e == "up") == 2, "the second up");
+
+        Assert.Equal(2, _broker.StepCount(FakeBroker.ConnectStep));
+        Assert.True(transport.IsConnected);
+        Assert.Equal(1, transport.Reconnects);
+        await CloseAsync(transport);
+    }
+
+    [Fact]
     public async Task AResetWhileTheConnectionIsDownMovesTheEpochAndLeavesTheOpeningToTheReconnect()
     {
         var events = new RecordingSessionEvents();
@@ -474,6 +671,9 @@ public class BrokerTransportReconnectTest : LossTests
         await RecoverAndAdvanceAsync(3, 4000);
         await RecoverAndAdvanceAsync(4, 8000);
         await _connectionEvents.WhenAsync(e => e.StartsWith("fatal:", StringComparison.Ordinal)).OrHang("the fatal");
+        await Wait.UntilAsync(
+            () => transport.ListenerFailures == 5 && _logger.Lines.Count == 5,
+            "the listener failures and their log lines");
 
         Assert.True(transport.HasFailed);
         Assert.Equal(5, transport.ListenerFailures);
@@ -560,10 +760,14 @@ public class BrokerTransportReconnectTest : LossTests
         await RecoverAndAdvanceAsync(1, 1000);
         await Wait.UntilAsync(() => _connectionEvents.Events.Count(e => e == "up") == 2, "the second up");
         await Wait.UntilAsync(() => session.IsOpen(), "the reopened session");
+        await Wait.UntilAsync(
+            () => transport.ListenerFailures == 2 && _logger.Lines.Count == 2,
+            "the listener failures and their log lines");
         CurrentSessionChannel().Deliver(1, "key", [1]);
 
         Assert.Equal(1, session.Queue.Size);
         Assert.Equal(2, transport.ListenerFailures);
+        Assert.Equal(2, _logger.Lines.Count);
         await CloseAsync(transport);
     }
 

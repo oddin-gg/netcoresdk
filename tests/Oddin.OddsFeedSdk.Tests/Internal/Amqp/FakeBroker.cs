@@ -37,6 +37,8 @@ internal sealed class StepScript
 
     internal Loss LossAfter { get; init; } = Loss.None;
 
+    internal Failure LossKind { get; init; } = Failure.Network;
+
     internal static StepScript Pass => new();
 
     internal static StepScript Fail(BrokerException? error = null) =>
@@ -66,7 +68,7 @@ internal sealed class StepScript
 
     internal static StepScript Never() => Hold(honorCancellation: false);
 
-    internal StepScript Then(Loss loss) =>
+    internal StepScript Then(Loss loss, Failure kind = Failure.Network) =>
         new()
         {
             Outcome = Outcome,
@@ -76,6 +78,7 @@ internal sealed class StepScript
             CloseEnded = CloseEnded,
             DisposeEnded = DisposeEnded,
             LossAfter = loss,
+            LossKind = kind,
         };
 }
 
@@ -384,7 +387,7 @@ internal sealed class FakeBroker : IBrokerConnector
             usable: script.Outcome != StepOutcome.AnswerWithoutApply);
         ConnectionCreated(connection, open: connection.Usable);
         if (connection.Usable && script.LossAfter != Loss.None)
-            connection.LoseConnection();
+            connection.LoseConnection(kind: script.LossKind);
         return connection;
     }
 
@@ -595,7 +598,7 @@ internal sealed class FakeBrokerConnection : IBrokerConnection
         }
 
         if (script.LossAfter != Loss.None)
-            ApplyLoss(channel, script.LossAfter);
+            ApplyLoss(channel, script.LossAfter, script.LossKind);
         if (script.Outcome == StepOutcome.ApplyThenFail)
             throw script.Error ?? FakeBroker.DefaultError();
         return channel;
@@ -639,7 +642,7 @@ internal sealed class FakeBrokerConnection : IBrokerConnection
         return task;
     }
 
-    internal void LoseConnection(string? reason = null)
+    internal void LoseConnection(string? reason = null, Failure kind = Failure.Network)
     {
         List<FakeBrokerChannel> channels;
         lock (_gate)
@@ -654,8 +657,9 @@ internal sealed class FakeBrokerConnection : IBrokerConnection
         _broker.ConnectionClosed(this);
         // The library's order: every channel first, then the connection.
         foreach (FakeBrokerChannel channel in channels)
-            channel.LoseFromConnection(reason);
-        _listener.Lost(FakeBroker.BrokerError(reason ?? "the connection was lost", connectionLost: true).Failure);
+            channel.LoseFromConnection(reason, kind);
+        _listener.Lost(FakeBroker.BrokerError(
+            reason ?? "the connection was lost", kind, connectionLost: true).Failure);
     }
 
     /// <summary>A loss report of this connection that comes late, after it was closed and replaced.</summary>
@@ -703,7 +707,7 @@ internal sealed class FakeBrokerConnection : IBrokerConnection
         completion.TrySetResult(new CloseReport(closeEnded, disposeEnded));
     }
 
-    private static void ApplyLoss(FakeBrokerChannel channel, Loss loss)
+    private static void ApplyLoss(FakeBrokerChannel channel, Loss loss, Failure kind)
     {
         switch (loss)
         {
@@ -714,7 +718,7 @@ internal sealed class FakeBrokerConnection : IBrokerConnection
                 channel.CancelConsumer();
                 break;
             case Loss.Connection:
-                channel.Connection.LoseConnection();
+                channel.Connection.LoseConnection(kind: kind);
                 break;
         }
     }
@@ -813,18 +817,18 @@ internal sealed class FakeBrokerChannel : IBrokerChannel
         string name = _broker.NextQueueName();
         if (script.Outcome == StepOutcome.AnswerWithoutApply)
         {
-            ApplyLoss(script.LossAfter);
+            ApplyLoss(script.LossAfter, script.LossKind);
             return name;
         }
 
         _broker.QueueDeclared(name, Connection);
         if (script.Outcome == StepOutcome.ApplyThenFail)
         {
-            ApplyLoss(script.LossAfter);
+            ApplyLoss(script.LossAfter, script.LossKind);
             throw script.Error ?? FakeBroker.DefaultError();
         }
 
-        ApplyLoss(script.LossAfter);
+        ApplyLoss(script.LossAfter, script.LossKind);
         return name;
     }
 
@@ -843,7 +847,7 @@ internal sealed class FakeBrokerChannel : IBrokerChannel
             throw FakeBroker.BrokerError("404 NOT_FOUND - no queue '" + queue + "'", code: 404);
         if (script.Outcome == StepOutcome.AnswerWithoutApply)
         {
-            ApplyLoss(script.LossAfter);
+            ApplyLoss(script.LossAfter, script.LossKind);
             return;
         }
 
@@ -851,11 +855,11 @@ internal sealed class FakeBrokerChannel : IBrokerChannel
             _bindings.Add(routingKey);
         if (script.Outcome == StepOutcome.ApplyThenFail)
         {
-            ApplyLoss(script.LossAfter);
+            ApplyLoss(script.LossAfter, script.LossKind);
             throw script.Error ?? FakeBroker.DefaultError();
         }
 
-        ApplyLoss(script.LossAfter);
+        ApplyLoss(script.LossAfter, script.LossKind);
     }
 
     public async Task QosAsync(ushort prefetch, CancellationToken cancellationToken)
@@ -870,7 +874,7 @@ internal sealed class FakeBrokerChannel : IBrokerChannel
         EnsureUsable();
         if (script.Outcome == StepOutcome.AnswerWithoutApply)
         {
-            ApplyLoss(script.LossAfter);
+            ApplyLoss(script.LossAfter, script.LossKind);
             return;
         }
 
@@ -878,11 +882,11 @@ internal sealed class FakeBrokerChannel : IBrokerChannel
             _prefetch = prefetch;
         if (script.Outcome == StepOutcome.ApplyThenFail)
         {
-            ApplyLoss(script.LossAfter);
+            ApplyLoss(script.LossAfter, script.LossKind);
             throw script.Error ?? FakeBroker.DefaultError();
         }
 
-        ApplyLoss(script.LossAfter);
+        ApplyLoss(script.LossAfter, script.LossKind);
     }
 
     public async Task ConsumeAsync(string queue, bool autoAck, CancellationToken cancellationToken)
@@ -896,7 +900,7 @@ internal sealed class FakeBrokerChannel : IBrokerChannel
             throw FakeBroker.BrokerError("404 NOT_FOUND - no queue '" + queue + "'", code: 404);
         if (script.Outcome == StepOutcome.AnswerWithoutApply)
         {
-            ApplyLoss(script.LossAfter);
+            ApplyLoss(script.LossAfter, script.LossKind);
             return;
         }
 
@@ -909,11 +913,11 @@ internal sealed class FakeBrokerChannel : IBrokerChannel
 
         if (script.Outcome == StepOutcome.ApplyThenFail)
         {
-            ApplyLoss(script.LossAfter);
+            ApplyLoss(script.LossAfter, script.LossKind);
             throw script.Error ?? FakeBroker.DefaultError();
         }
 
-        ApplyLoss(script.LossAfter);
+        ApplyLoss(script.LossAfter, script.LossKind);
     }
 
     public async Task AckAsync(ulong deliveryTag, CancellationToken cancellationToken)
@@ -928,7 +932,7 @@ internal sealed class FakeBrokerChannel : IBrokerChannel
         EnsureUsable();
         if (script.Outcome == StepOutcome.AnswerWithoutApply)
         {
-            ApplyLoss(script.LossAfter);
+            ApplyLoss(script.LossAfter, script.LossKind);
             return;
         }
 
@@ -936,11 +940,11 @@ internal sealed class FakeBrokerChannel : IBrokerChannel
             _acks.Add(deliveryTag);
         if (script.Outcome == StepOutcome.ApplyThenFail)
         {
-            ApplyLoss(script.LossAfter);
+            ApplyLoss(script.LossAfter, script.LossKind);
             throw script.Error ?? FakeBroker.DefaultError();
         }
 
-        ApplyLoss(script.LossAfter);
+        ApplyLoss(script.LossAfter, script.LossKind);
     }
 
     public async Task DeleteQueueAsync(string queue, CancellationToken cancellationToken)
@@ -952,7 +956,7 @@ internal sealed class FakeBrokerChannel : IBrokerChannel
         EnsureUsable();
         if (script.Outcome == StepOutcome.AnswerWithoutApply)
         {
-            ApplyLoss(script.LossAfter);
+            ApplyLoss(script.LossAfter, script.LossKind);
             return;
         }
 
@@ -961,11 +965,11 @@ internal sealed class FakeBrokerChannel : IBrokerChannel
             _consumedQueues.Remove(queue);
         if (script.Outcome == StepOutcome.ApplyThenFail)
         {
-            ApplyLoss(script.LossAfter);
+            ApplyLoss(script.LossAfter, script.LossKind);
             throw script.Error ?? FakeBroker.DefaultError();
         }
 
-        ApplyLoss(script.LossAfter);
+        ApplyLoss(script.LossAfter, script.LossKind);
     }
 
     public Task CloseAsync()
@@ -1027,7 +1031,7 @@ internal sealed class FakeBrokerChannel : IBrokerChannel
         _listener.Lost(FakeBroker.BrokerError("the broker cancelled the consumer").Failure, connectionLost: false);
     }
 
-    internal void LoseFromConnection(string? reason = null)
+    internal void LoseFromConnection(string? reason = null, Failure kind = Failure.Network)
     {
         lock (_gate)
         {
@@ -1040,7 +1044,7 @@ internal sealed class FakeBrokerChannel : IBrokerChannel
         DeleteConsumedQueues();
         _broker.ChannelClosed(this);
         _listener.Lost(
-            FakeBroker.BrokerError(reason ?? "the connection was lost", connectionLost: true).Failure,
+            FakeBroker.BrokerError(reason ?? "the connection was lost", kind, connectionLost: true).Failure,
             connectionLost: true);
     }
 
@@ -1078,7 +1082,7 @@ internal sealed class FakeBrokerChannel : IBrokerChannel
             throw FakeBroker.BrokerError("the channel does not exist");
     }
 
-    private void ApplyLoss(Loss loss)
+    private void ApplyLoss(Loss loss, Failure kind = Failure.Network)
     {
         switch (loss)
         {
@@ -1089,7 +1093,7 @@ internal sealed class FakeBrokerChannel : IBrokerChannel
                 CancelConsumer();
                 break;
             case Loss.Connection:
-                Connection.LoseConnection();
+                Connection.LoseConnection(kind: kind);
                 break;
         }
     }

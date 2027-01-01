@@ -100,7 +100,7 @@ internal sealed class RecordingConnectionEvents : IConnectionEvents
     {
         lock (_gate)
         {
-            _waits.Add((long)wait.TotalMilliseconds);
+            _waits.Add((long)Math.Round(wait.TotalMilliseconds));
             _reasons.Add(reason);
             _told.Add(reason);
         }
