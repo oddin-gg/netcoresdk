@@ -41,15 +41,30 @@ public class RecoveryActorTests
         Assert.Contains(nameof(Fact.Tick), thrown.Message, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task TheFeedsClosingIsHandled()
+    /// <summary>The same without the closing brings the producer up: no session is left to wait for.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OnceTheFeedIsClosingASessionThatLeavesCompletesNoRecovery(bool closing)
     {
         await using var harness = new ActorHarness();
+        var takes = harness.Open(1, MessageInterest.AllMessages);
+        var leaves = harness.Open(2, MessageInterest.AllMessages);
+        harness.StartUp();
+        harness.Actor.Alive(Harness.Pre, harness.Now(), Stamp.Of(harness.Now()), true);
+        var request = await harness.Requests.NextForAsync(Harness.Pre).OrHang("a request");
+        takes.SnapshotComplete(request.ProducerId, request.RequestId);
 
-        harness.Actor.Handle(new Fact.Closing());
+        if (closing)
+        {
+            harness.Actor.Closing();
+        }
 
+        leaves.Closed();
+        await harness.Actor.Barrier().OrHang("everything handled");
+
+        Assert.Equal(!closing, harness.Told.Causes.Any(change => change.ProducerId == Harness.Pre && !change.Down));
         Assert.Equal(0, harness.Actor.Counters().FactsFailed());
-        Assert.Empty(harness.Log.Exceptions);
     }
 
     [Fact]
@@ -356,10 +371,6 @@ public class RecoveryActorTests
             catch (UnhandledFactException e)
             {
                 throw new InvalidOperationException($"The handler does not handle {type.Name}", e);
-            }
-            catch (NotImplementedException)
-            {
-                // The machine and the cases not written yet throw until their part is written.
             }
         }
     }

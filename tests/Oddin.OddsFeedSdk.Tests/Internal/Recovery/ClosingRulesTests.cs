@@ -456,4 +456,33 @@ public class ClosingRulesTests
         Assert.Equal(EventRecoveryStatus.State.Failed, feed.RecoveryStatuses.Get(firstCall.RequestId)!.StateValue);
         Assert.Equal(EventRecoveryStatus.State.Failed, feed.RecoveryStatuses.Get(secondCall.RequestId)!.StateValue);
     }
+
+    [Fact]
+    public void WhenTheFirstCallerIsAnsweredAtCloseEveryEventRecoveryHasEnded()
+    {
+        var feed = new Harness();
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.RecoverEvent(Harness.Pre);
+        long first = feed.Calls[^1].RequestId;
+        feed.RecoverEvent(Harness.Pre);
+        long second = feed.Calls[^1].RequestId;
+        var seen = new List<EventRecoveryStatus.State>();
+        var cancelled = new List<long>();
+        feed.OnReply = () =>
+        {
+            if (feed.Replied.Count == 1)
+            {
+                seen.Add(feed.RecoveryStatuses.Get(first)!.StateValue);
+                seen.Add(feed.RecoveryStatuses.Get(second)!.StateValue);
+                cancelled.AddRange(feed.Cancelled);
+            }
+        };
+
+        feed.Machine.Close();
+
+        Assert.Equal(2, feed.Replied.Count);
+        Assert.Equal(new[] { EventRecoveryStatus.State.Failed, EventRecoveryStatus.State.Failed }, seen);
+        Assert.Equal(new[] { first, second }, cancelled);
+    }
 }

@@ -645,7 +645,7 @@ internal sealed partial class RecoveryMachine
 
     /// <summary>
     /// Ends an event recovery, whichever way: it frees its place, cancels its call, ends its status,
-    /// counts, and then answers a caller still waiting.
+    /// counts (not when the feed closes), and then answers a caller still waiting.
     /// </summary>
     private void End(
         EventRecovery recovery,
