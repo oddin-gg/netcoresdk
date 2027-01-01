@@ -35,7 +35,8 @@ internal sealed class SessionRegistry
     /// <summary>
     ///     Takes the sessions for the feed's open, which can take them once: from now on no session can be built. A
     ///     feed without sessions throws as 1.1's open did, and stays as it was, so a client can still build one and
-    ///     open it then; interests that do not combine are refused the same way.
+    ///     open it then. Whether the interests combine is for <see cref="Sessions.Plan" /> to say: a feed refused
+    ///     there has used up its open.
     /// </summary>
     internal IReadOnlyList<OddsFeedSession> Open()
     {
@@ -51,7 +52,6 @@ internal sealed class SessionRegistry
                 throw new InvalidOperationException(NoSessionsMessage);
             }
 
-            Sessions.Validate(_sessions.Select(session => session.Interest).ToList());
             _open = true;
             return _sessions.ToList().AsReadOnly();
         }

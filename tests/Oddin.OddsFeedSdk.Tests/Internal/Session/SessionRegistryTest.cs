@@ -1,8 +1,11 @@
+using System.Collections.Immutable;
 using Microsoft.Extensions.Logging.Abstractions;
+using Oddin.OddsFeedSdk.API.Entities;
 using Oddin.OddsFeedSdk.Internal.Session;
 using Oddin.OddsFeedSdk.Sessions;
 using Oddin.OddsFeedSdk.Sessions.Abstractions;
 using Xunit;
+using SessionRules = Oddin.OddsFeedSdk.Internal.Session.Sessions;
 
 namespace Oddin.OddsFeedSdk.Tests.Internal.Session;
 
@@ -32,29 +35,22 @@ public class SessionRegistryTest
         Assert.True(_registry.IsOpen);
     }
 
+    /// <summary>A feed needs a new one after a failed open; only an open without sessions can be repeated.</summary>
     [Fact]
-    public void ARefusedOpenOfInterestsThatDoNotCombineChangesNothingAndCanBeRepeated()
+    public void InterestsThatDoNotCombineAreRefusedByThePlanAndUseUpTheOpen()
     {
         _registry.CreateBuilder().SetMessageInterest(MessageInterest.AllMessages).Build();
         _registry.CreateBuilder().SetMessageInterest(MessageInterest.LiveMessagesOnly).Build();
 
-        for (int i = 0; i < 2; i++)
-        {
-            var exception = Assert.Throws<InvalidOperationException>(() => _registry.Open());
-            Assert.Equal(AllAlone, exception.Message);
-            Assert.False(_registry.IsOpen);
-            Assert.Null(_registry.Session(1));
-            Assert.Null(_registry.Session(2));
-        }
+        var taken = _registry.Open();
+        var refused = Assert.Throws<InvalidOperationException>(
+            () => SessionRules.Plan(taken, new Dictionary<long, ImmutableHashSet<ProducerScope>>(), null));
 
-        // the registry is as it was: a session can still be built, and the open tried again
-        IOddsFeedSession third = _registry.CreateBuilder()
-            .SetMessageInterest(MessageInterest.PrematchMessagesOnly)
-            .Build();
-        Assert.Equal(3, Assert.IsType<OddsFeedSession>(third).Id);
-        var again = Assert.Throws<InvalidOperationException>(() => _registry.Open());
-        Assert.Equal(AllAlone, again.Message);
-        Assert.False(_registry.IsOpen);
+        Assert.Equal(AllAlone, refused.Message);
+        Assert.True(_registry.IsOpen);
+        Assert.Equal(AlreadyOpen, Assert.Throws<InvalidOperationException>(() => _registry.Open()).Message);
+        var builder = _registry.CreateBuilder().SetMessageInterest(MessageInterest.PrematchMessagesOnly);
+        Assert.Equal(FeedOpen, Assert.Throws<InvalidOperationException>(() => builder.Build()).Message);
     }
 
     [Fact]
