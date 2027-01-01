@@ -86,6 +86,18 @@ public abstract class ScenarioTest : IAsyncLifetime
             throw new AggregateException("disposing the scenario failed", errors);
     }
 
+    /// <summary>Waits for a condition the broker's real-time answer brings, with the scenario's clock.</summary>
+    protected async Task WaitUntilAsync(Func<bool> condition, string what)
+    {
+        long started = Clock.GetTimestamp();
+        while (!condition())
+        {
+            if (Clock.GetElapsedTime(started) > TimeSpan.FromSeconds(30))
+                throw new TimeoutException($"waited 30 s for {what}");
+            await Task.Delay(TimeSpan.FromMilliseconds(10), Clock, TestContext.Current.CancellationToken);
+        }
+    }
+
     private static string Whoami(BrokerSpace broker)
     {
         var xml = Fixtures.Read("rest/whoami/bookmaker_details.xml");

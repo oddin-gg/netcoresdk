@@ -10,8 +10,8 @@ using Xunit;
 
 namespace Oddin.OddsFeedSdk.ScenarioTests;
 
-/// <summary>The transport against the real broker: deliveries, bounds, channel replacement and close.</summary>
-public class AmqpTransportTest : ScenarioTest
+/// <summary>The transport against the real broker: deliveries, bounds, channel replacement, reconnect and close.</summary>
+public partial class AmqpTransportTest : ScenarioTest
 {
     private const string OddsChange = "feed/odds_change/odds_change_markets_only.xml";
     private const string Alive = "feed/alive/alive.xml";
@@ -24,7 +24,7 @@ public class AmqpTransportTest : ScenarioTest
     [Fact]
     public async Task ASessionGetsWhatItsKeysSelectAndTheSdksConsumerTheAlives()
     {
-        var events = new ScenarioConnectionEvents();
+        var events = new RecordedConnectionEvents();
         string connectionName = "of-sdk-test-" + Guid.NewGuid().ToString("N");
         BrokerTransport transport = Transport(events: events, connectionName: connectionName);
         var session = transport.AddSession(
@@ -229,7 +229,7 @@ public class AmqpTransportTest : ScenarioTest
     [Fact]
     public async Task AnOpenThatFailsLeavesNothingOpen()
     {
-        var events = new ScenarioConnectionEvents();
+        var events = new RecordedConnectionEvents();
         BrokerTransport transport = Transport(events: events, exchange: "no-such-exchange");
         transport.AddSession(
             RoutingKeys.ForSession(MessageInterest.AllMessages, null),
@@ -325,14 +325,15 @@ public class AmqpTransportTest : ScenarioTest
         TimeSpan? stepLimit = null,
         TimeSpan? closeGrace = null,
         TimeSpan? closeLimit = null,
-        string connectionName = "of-sdk-test") =>
+        string connectionName = "of-sdk-test",
+        TimeSpan? heartbeat = null) =>
         new(
             Broker.Host,
             Broker.Port,
             Broker.Token,
             connectionName,
             [TestCertificates.AuthorityCertificate()],
-            TimeSpan.FromSeconds(10),
+            heartbeat ?? TimeSpan.FromSeconds(10),
             stepLimit ?? TimeSpan.FromSeconds(10),
             maxMessageSize,
             prefetch,
@@ -344,7 +345,12 @@ public class AmqpTransportTest : ScenarioTest
         IConnectionEvents? events = null,
         Func<long>? aliveAtReceipt = null,
         string exchange = BrokerSpace.Exchange,
-        string? connectionName = null)
+        string? connectionName = null,
+        Func<double>? random = null,
+        TimeSpan? firstBackoff = null,
+        TimeSpan? maxBackoff = null,
+        TimeSpan? resourceBackoff = null,
+        TimeSpan? refusalWindow = null)
     {
         AmqpSettings actual = settings ?? Settings(connectionName: connectionName ?? "of-sdk-test");
         var connector = new RabbitBrokerConnector(actual, NullLogger.Instance, Clock);
@@ -353,9 +359,14 @@ public class AmqpTransportTest : ScenarioTest
             connector,
             exchange,
             FeedClock.Of(Clock),
-            events ?? new ScenarioConnectionEvents(),
+            events ?? new RecordedConnectionEvents(),
             NullLogger.Instance,
-            aliveAtReceipt);
+            aliveAtReceipt,
+            random,
+            firstBackoff,
+            maxBackoff,
+            resourceBackoff,
+            refusalWindow);
     }
 
     private async Task OpenAsync(BrokerTransport transport)
@@ -373,50 +384,6 @@ public class AmqpTransportTest : ScenarioTest
     {
         TransportCloseReport report = await transport.CloseAsync().OrHang("the close");
         Assert.True(report.AllEnded, report.NotEnded);
-    }
-
-    private static async Task WaitUntilAsync(Func<bool> condition, string what)
-    {
-#pragma warning disable RS0030 // The broker lives in real time; the condition is the broker's answer.
-        long started = TimeProvider.System.GetTimestamp();
-        while (!condition())
-        {
-            if (TimeProvider.System.GetElapsedTime(started) > TimeSpan.FromSeconds(30))
-                throw new TimeoutException($"waited 30 s for {what}");
-            await Task.Delay(TimeSpan.FromMilliseconds(10), TimeProvider.System);
-        }
-#pragma warning restore RS0030
-    }
-
-    private sealed class ScenarioConnectionEvents : IConnectionEvents
-    {
-        private readonly object _gate = new();
-        private readonly List<string> _events = [];
-
-        internal IReadOnlyList<string> Events
-        {
-            get
-            {
-                lock (_gate)
-                    return [.. _events];
-            }
-        }
-
-        public void Connecting() => Add("connecting");
-
-        public void Up() => Add("up");
-
-        public void Down(string reason) => Add("down:" + reason);
-
-        private void Add(string text)
-        {
-            lock (_gate)
-                _events.Add(text);
-        }
-    }
-
-    private sealed class NoSessionEvents : ISessionChannelEvents
-    {
     }
 
     private sealed class ScenarioSessionEvents : ISessionChannelEvents

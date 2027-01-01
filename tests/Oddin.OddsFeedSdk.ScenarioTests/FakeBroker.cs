@@ -30,6 +30,10 @@ public sealed class FakeBroker : IAsyncLifetime
 
     private readonly string _managementPassword = Guid.NewGuid().ToString("N");
     private readonly ConcurrentDictionary<string, string> _tokens = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, bool> _refusingLogins = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, bool> _refusingVirtualHosts = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, bool> _refusingResources = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, int> _refusedLogins = new(StringComparer.Ordinal);
     private WebApplication? _login;
     private IContainer? _container;
     private HttpClient? _management;
@@ -229,6 +233,24 @@ public sealed class FakeBroker : IAsyncLifetime
 
     internal void ForgetToken(string token) => _tokens.TryRemove(token, out _);
 
+    internal void RegisterToken(string token, string virtualHost) => _tokens[token] = virtualHost;
+
+    internal void RefuseLogin(string token) => _refusingLogins[token] = true;
+
+    internal void RefuseVirtualHost(string token) => _refusingVirtualHosts[token] = true;
+
+    internal void RefuseResources(string token) => _refusingResources[token] = true;
+
+    internal void AllowLogins(string token)
+    {
+        _refusingLogins[token] = false;
+        _refusingVirtualHosts[token] = false;
+    }
+
+    internal void AllowResources(string token) => _refusingResources[token] = false;
+
+    internal int RefusedLogins(string token) => _refusedLogins.TryGetValue(token, out int count) ? count : 0;
+
     private static string Config(string auth)
     {
         return $"""
@@ -314,22 +336,57 @@ public sealed class FakeBroker : IAsyncLifetime
             if (username == ManagementUser && password == _managementPassword)
                 answer = "allow administrator";
             else if (password.Length == 0 && _tokens.ContainsKey(username))
-                answer = "allow";
+            {
+                if (_refusingLogins.TryGetValue(username, out bool refusing) && refusing)
+                {
+                    _refusedLogins.AddOrUpdate(username, 1, (_, count) => count + 1);
+                    answer = "deny";
+                }
+                else
+                {
+                    answer = "allow";
+                }
+            }
             else
+            {
                 answer = "deny";
+            }
         }
         else if (path == "/vhost")
         {
             if (username == ManagementUser)
                 answer = "allow";
             else if (_tokens.TryGetValue(username, out var own) && own == virtualHost)
-                answer = "allow";
+            {
+                if (_refusingVirtualHosts.TryGetValue(username, out bool refusing) && refusing)
+                {
+                    _refusedLogins.AddOrUpdate(username, 1, (_, count) => count + 1);
+                    answer = "deny";
+                }
+                else
+                {
+                    answer = "allow";
+                }
+            }
             else
+            {
                 answer = "deny";
+            }
         }
         else if (path is "/resource" or "/topic")
         {
-            answer = username == ManagementUser || _tokens.ContainsKey(username) ? "allow" : "deny";
+            if (username == ManagementUser || _tokens.ContainsKey(username))
+            {
+                answer = path == "/resource"
+                    && _refusingResources.TryGetValue(username, out bool refusing)
+                    && refusing
+                    ? "deny"
+                    : "allow";
+            }
+            else
+            {
+                answer = "deny";
+            }
         }
         else
         {
