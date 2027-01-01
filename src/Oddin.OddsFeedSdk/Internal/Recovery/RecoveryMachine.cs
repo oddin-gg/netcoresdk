@@ -532,11 +532,9 @@ internal sealed partial class RecoveryMachine
     /// start of its own, the interval back from its now, which would skip what lies between the point the
     /// producer had and that start. It also goes back to where the facts left could have taken it further
     /// (<paramref name="backTo"/>, by producer): a lane an alive left makes quiet (<see cref="QuietStartsWithAlive"/>), and a
-    /// lost queue or connection (<see cref="LostAtClose"/>). An unsubscribed alive opens its gap from the last
-    /// subscribed alive, or, with none, from the producer's first alive; the actor works that start out with
-    /// <see cref="ProducerGapStartsWithAlive"/> and passes it in <paramref name="backTo"/>, so the point goes back to it
-    /// even when the producer's clock runs behind by more than the initial snapshot interval and the cold start lies
-    /// after the gap's start. A discard of a recovery's
+    /// lost queue or connection (<see cref="LostAtClose"/>). An alive left could
+    /// have taken it back further than the cold start, as that is by the SDK's clock and not by the producer's: the actor
+    /// asks <see cref="AliveAtClose"/> for each and passes the earliest in <paramref name="backTo"/>. A discard of a recovery's
     /// messages the actor hands to <see cref="DiscardedAtClose(long, long)"/> before this. A session
     /// opened among them starts from the point there is or that alive; a reset done opened its lanes' gaps from
     /// where its loss starts already as it was made, and its session took no completion since; the rest move
