@@ -97,7 +97,7 @@ internal sealed class Entry
     internal bool IsFresh(Endpoint endpoint, CultureInfo locale, long nowNanos, TimeSpan age)
     {
         return _loaded.TryGetValue(new Loaded(endpoint, locale), out long at)
-               && nowNanos - at <= age.Ticks * 100L;
+               && nowNanos - at <= checked(age.Ticks * 100L);
     }
 
     /// <summary>Whether an authoritative endpoint wrote or cleared this field in <paramref name="locale"/>.</summary>

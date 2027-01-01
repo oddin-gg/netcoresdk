@@ -54,4 +54,19 @@ public class EntryTest
         Assert.Equal(2, entry.SharedFrom(Profile));
         Assert.Equal("new.png", entry.Get(Icon, null));
     }
+
+    [Fact]
+    public void EndpointsOfOneNameAndTheSameFieldsAreOne()
+    {
+        var same = new Endpoint("profile", [Icon, Name], [Name, Icon]);
+        Assert.Equal(Profile, same);
+        Assert.Equal(Profile.GetHashCode(), same.GetHashCode());
+        Assert.NotEqual(Profile, new Endpoint("summary", [Name, Icon], [Name, Icon]));
+        Assert.NotEqual(Profile, new Endpoint("profile", [Name], [Name]));
+        Assert.NotEqual(Profile, new Endpoint("profile", [Name, Icon], [Name]));
+
+        var entry = Entry.Empty(1).Authoritative(Write.From(Profile, En).Put(Name, "One"), 0, 3);
+        Assert.True(entry.IsFresh(same, En, 0, TimeSpan.Zero));
+        Assert.Equal(3, entry.SharedFrom(same));
+    }
 }

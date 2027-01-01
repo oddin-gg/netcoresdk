@@ -529,6 +529,7 @@ public class EntityCacheTest
             third.Start();
             third.Join();
             Assert.False(entered);
+            Assert.True(invalidation.IsAlive); // it waits for the entry being made
         };
         var onNothing = _cache.Stamp("c8");
         var write = new Thread(() =>
@@ -593,6 +594,7 @@ public class EntityCacheTest
             third.Start();
             third.Join();
             Assert.False(entered);
+            Assert.True(clear.IsAlive); // it waits for the entry being made
         };
         var onNothing = _cache.Stamp("c6");
         var write = new Thread(() =>
@@ -706,7 +708,7 @@ public class EntityCacheTest
 
     private static Write ProfileWrite(CultureInfo locale, string name)
     {
-        return Write.From(NameOnly, locale)
+        return Write.From(new Endpoint("name only", [Name], []), locale)
             .Put(Name, name);
     }
 
