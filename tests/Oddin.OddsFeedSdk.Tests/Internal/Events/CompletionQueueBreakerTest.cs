@@ -54,7 +54,9 @@ public class CompletionQueueBreakerTest : IAsyncLifetime
     }
 
     private IProducer ProducerFor(long id)
-        => _producers.TryGetValue(id, out IProducer? producer) ? producer : new TestProducer((int)id, "unknown");
+        => _producers.TryGetValue(id, out IProducer? producer)
+            ? producer
+            : new TestProducer((int)id, "unknown", known: false);
 
     private EventsDispatcher Started()
     {
@@ -76,6 +78,31 @@ public class CompletionQueueBreakerTest : IAsyncLifetime
     {
         _dispatcher!.EventRecoveryCompleted(Producer, Sentinel, long.MaxValue);
         Assert.Equal("EventRecoveryCompleted " + Sentinel + " " + long.MaxValue, await _listener.NextAsync());
+    }
+
+    [Fact]
+    public async Task ABurstOfCompletionsFarPastTheCapacityIsHeardInFullAndInOrderBesideTheStatusChanges()
+    {
+        EventsDispatcher dispatcher = Started();
+        await WedgeAsync(dispatcher);
+        var expected = new List<string> { "EventRecoveryCompleted od:match:1 0" };
+        for (int i = 1; i <= 50; i++)
+        {
+            dispatcher.EventRecoveryCompleted(Producer, Match1, i);
+            expected.Add("EventRecoveryCompleted od:match:2 " + i);
+            // the status has one slot: the newest stands, where it was reported last
+            dispatcher.ProducerStatus(
+                new ProducerStatusChange(Producer, i % 2 == 0, false, StatusCause.Unsubscribed, i));
+        }
+
+        expected.Add("ProducerDown oddsfeed-events");
+        Assert.Equal(0, dispatcher.DroppedLosses);
+
+        _listener.Release();
+
+        Assert.Equal(expected, await _listener.TakeAsync(expected.Count));
+        await AssertSentinelNextAsync();
+        Assert.Equal(0, dispatcher.Queued);
     }
 
     [Fact]
