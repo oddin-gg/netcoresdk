@@ -175,7 +175,7 @@ internal sealed class EventsListener : IDisposable
 
         if (callback == ErrorOn)
         {
-            throw new InvalidOperationException("an error of the client's");
+            throw new ClientError("an error of the client's");
         }
 
         if (callback == InterruptOn)
@@ -196,15 +196,26 @@ internal sealed class EventsListener : IDisposable
             InterruptedAfter = true;
         }
     }
+
+    private sealed class ClientError : Exception
+    {
+        internal ClientError(string message)
+            : base(message)
+        {
+        }
+    }
 }
 
 /// <summary>A producer for the events tests.</summary>
 internal sealed class TestProducer : IProducer
 {
-    internal TestProducer(int id, string name)
+    private readonly bool _known;
+
+    internal TestProducer(int id, string name, bool known = true)
     {
         Id = id;
         Name = name;
+        _known = known;
     }
 
     public int Id { get; }
@@ -215,9 +226,9 @@ internal sealed class TestProducer : IProducer
 
     public long LastMessageTimestamp => 0;
 
-    public bool IsAvailable => true;
+    public bool IsAvailable => _known;
 
-    public bool IsDisabled => false;
+    public bool IsDisabled => !_known;
 
     public bool IsProducerDown => false;
 

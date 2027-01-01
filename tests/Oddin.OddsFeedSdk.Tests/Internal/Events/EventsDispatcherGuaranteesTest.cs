@@ -63,7 +63,9 @@ public class EventsDispatcherGuaranteesTest : IAsyncLifetime
     }
 
     private IProducer ProducerFor(long id)
-        => _producers.TryGetValue(id, out IProducer? producer) ? producer : new TestProducer((int)id, "unknown");
+        => _producers.TryGetValue(id, out IProducer? producer)
+            ? producer
+            : new TestProducer((int)id, "unknown", known: false);
 
     private EventsDispatcher Make(Func<long, IProducer>? producers = null, ILogger? logger = null)
     {
@@ -138,17 +140,20 @@ public class EventsDispatcherGuaranteesTest : IAsyncLifetime
     public async Task TheSenderOfEveryEventIsTheOneGlobalEventsHolds()
     {
         var sender = new object();
-        _events.Sender = sender;
+        var events = new GlobalEvents { Sender = sender };
         var seen = new ConcurrentQueue<object?>();
-        _events.ProducerDown += (s, _) => seen.Enqueue(s);
-        _events.ProducerUp += (s, _) => seen.Enqueue(s);
-        _events.ProducerCauseChanged += (s, _) => seen.Enqueue(s);
-        _events.EventRecoveryCompleted += (s, _) => seen.Enqueue(s);
-        _events.Closed += (s, _) => seen.Enqueue(s);
-        _events.ReconnectingEnded += (s, _) => seen.Enqueue(s);
-        _events.CallbackFailed += (s, _) => seen.Enqueue(s);
+        events.ProducerDown += (s, _) => seen.Enqueue(s);
+        events.ProducerUp += (s, _) => seen.Enqueue(s);
+        events.ProducerCauseChanged += (s, _) => seen.Enqueue(s);
+        events.EventRecoveryCompleted += (s, _) => seen.Enqueue(s);
+        events.Closed += (s, _) => seen.Enqueue(s);
+        events.ReconnectingEnded += (s, _) => seen.Enqueue(s);
+        events.CallbackFailed += (s, _) => seen.Enqueue(s);
+        using var listener = new EventsListener(events);
 
-        EventsDispatcher dispatcher = Started();
+        var dispatcher = new EventsDispatcher(events, ProducerFor, _clock, _log);
+        _dispatcher = dispatcher;
+        dispatcher.Start();
         dispatcher.ProducerStatus(new ProducerStatusChange(Producer, true, false, StatusCause.ConnectionLost, 1));
         dispatcher.ProducerStatus(new ProducerStatusChange(2, false, false, StatusCause.RecoveryCompleted, 2));
         dispatcher.ProducerCause(new ProducerStatusChange(Producer, true, false, StatusCause.Unsubscribed, 3));
@@ -158,7 +163,7 @@ public class EventsDispatcherGuaranteesTest : IAsyncLifetime
         dispatcher.CallbackFailed("build", false, new InvalidOperationException("x"), null);
         dispatcher.EventRecoveryCompleted(Producer, Sentinel, long.MaxValue);
 
-        Assert.Equal(8, (await _listener.TakeAsync(8)).Count);
+        Assert.Equal(8, (await listener.TakeAsync(8)).Count);
         Assert.Equal(8, seen.Count);
         Assert.All(seen, s => Assert.Same(sender, s));
     }
@@ -456,7 +461,7 @@ public class EventsDispatcherGuaranteesTest : IAsyncLifetime
         EventsDispatcher dispatcher = Started(
             id => id == Producer
                 ? throw new InvalidOperationException("lookup failed")
-                : new TestProducer((int)id, "unknown"));
+                : new TestProducer((int)id, "unknown", known: false));
         dispatcher.ProducerStatus(new ProducerStatusChange(Producer, true, false, StatusCause.ConnectionLost, 1));
         dispatcher.EventRecoveryCompleted(Producer, null!, 1);
         dispatcher.EventRecoveryCompleted(Producer, Match1, 2);
@@ -582,6 +587,9 @@ public class EventsDispatcherGuaranteesTest : IAsyncLifetime
         Assert.Equal("EventRecoveryCompleted od:match:1 0", await _listener.NextAsync());
         dispatcher.EventRecoveryCompleted(Producer, Sentinel, long.MaxValue);
         Assert.Equal("EventRecoveryCompleted " + Sentinel + " " + long.MaxValue, await _listener.NextAsync());
+        dispatcher.Stop();
+        Assert.True(await dispatcher.AwaitStop(clock.MonoMillis() + 10_000, Thread.CurrentThread)
+            .OrHang("the events dispatcher stopped"));
         Assert.Null(dispatcher.BusySince);
     }
 

@@ -1,4 +1,4 @@
-odds-feed:com.oddin.oddsfeedsdk.internal.events.CompletionQueueBreakerTest#aBurstOfCompletionsFarPastTheCapacityIsHeardInFullAndInOrderBesideTheStatusChanges	part	replay-health
+odds-feed:com.oddin.oddsfeedsdk.internal.events.CompletionQueueBreakerTest#aBurstOfCompletionsFarPastTheCapacityIsHeardInFullAndInOrderBesideTheStatusChanges	difference	ordinary control events have no capacity of their own here, so it is not made small first
 odds-feed:com.oddin.oddsfeedsdk.internal.events.CompletionQueueBreakerTest#aCompletionFromTheCallbackItselfIsQueuedBehindWhatIsThereAndHeardOnce	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.events.CompletionQueueBreakerTest#aCompletionWhoseCallbackThrowsLeavesNothingCountedAndTheNextOnesAreHeard	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.events.CompletionQueueBreakerTest#aStatusThatReplacesAnotherAcrossACompletionIsHeardAfterTheCompletion	twin	=
@@ -20,7 +20,7 @@ odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#aFloodOfRep
 odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#aFullControlQueueDropsNeitherTheNewestProducerStatusNorTheConnectionsState	part	replay-health
 odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#aFullTelemetryQueueDropsTheOldest	part	replay-health
 odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#aHealthEventReachesItsCallbackOnTheEventsThread	part	replay-health
-odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#aMarkerTakenWhileItsSlotIsFilledAgainIsSkipped	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#aMarkerTakenWhileItsSlotIsFilledAgainIsSkipped	difference	here the slot and its place in the list change under one lock, so the state between the two that Java's test holds open does not exist
 odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#aNewCallbackThatThrowsIsReportedAndTheNextEventStillArrives	part	replay-health
 odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#aProducerStatusReachesItsCallbackOnTheEventsThread	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#aProducerTheListDoesNotHaveIsReportedWithoutOne	difference	the producer of a status change is never null here: one the list does not have is given as an unknown, disabled producer, where Java gives none
@@ -54,7 +54,7 @@ odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#rawApiDataB
 odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#rawApiDataDroppedAsTheOldestFreesItsBytes	part	replay-health
 odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#rawApiDataWhoseFirstCallbackThrowsStillGetsItsBytes	part	replay-health
 odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#reportingNeverWaitsForAWedgedClient	part	replay-health
-odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#reportsForOneSlotAtOnceKeepOneEntryQueued	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#reportsForOneSlotAtOnceKeepOneEntryQueued	difference	here the slot and its place in the list change under one lock, so the state between the two that Java's test holds open does not exist
 odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#theConnectionsStatesReachTheirCallbackAndALossTheLegacyOneFirst	part	replay-health
 odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#theRawApiDataReachesBothRawCallbacksOfTheExtendedListener	part	replay-health
 odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#theSafetyNetAndLaggingCarryTheTimeTheyWereReported	part	replay-health

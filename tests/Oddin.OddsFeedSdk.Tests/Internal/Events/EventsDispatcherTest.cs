@@ -59,7 +59,9 @@ public class EventsDispatcherTest : IAsyncLifetime
     }
 
     private IProducer ProducerFor(long id)
-        => _producers.TryGetValue(id, out IProducer? producer) ? producer : new TestProducer((int)id, "unknown");
+        => _producers.TryGetValue(id, out IProducer? producer)
+            ? producer
+            : new TestProducer((int)id, "unknown", known: false);
 
     private EventsDispatcher Make()
     {
@@ -117,6 +119,8 @@ public class EventsDispatcherTest : IAsyncLifetime
         IProducerStatusChange status = args.GetProducerStatusChange();
         Assert.Equal(99, status.Producer.Id);
         Assert.Equal("unknown", status.Producer.Name);
+        Assert.True(status.Producer.IsDisabled);
+        Assert.False(status.Producer.IsAvailable);
         Assert.Equal(ProducerStatusReason.DownOther, status.ProducerStatusReason);
     }
 
@@ -215,6 +219,9 @@ public class EventsDispatcherTest : IAsyncLifetime
         _listener.Release();
         Assert.Equal("ProducerUp oddsfeed-events", await _listener.NextAsync());
         await AssertSentinelNextAsync();
+        dispatcher.Stop();
+        Assert.True(await dispatcher.AwaitStop(_clock.MonoMillis() + 10_000, Thread.CurrentThread)
+            .OrHang("the events dispatcher stopped"));
         Assert.Null(dispatcher.BusySince);
     }
 
@@ -222,7 +229,8 @@ public class EventsDispatcherTest : IAsyncLifetime
     public async Task EventsReportedBeforeTheStartArriveOnceItStarts()
     {
         EventsDispatcher dispatcher = Make();
-        dispatcher.ProducerStatus(new ProducerStatusChange(Producer, false, false, StatusCause.RecoveryCompleted, 1));
+        dispatcher.ProducerStatus(new ProducerStatusChange(Producer, true, false, StatusCause.ConnectionLost, 1));
+        dispatcher.ProducerStatus(new ProducerStatusChange(Producer, false, false, StatusCause.RecoveryCompleted, 2));
         dispatcher.EventRecoveryCompleted(Producer, Match1, 1);
         Assert.False(_listener.TryRead(out _));
         dispatcher.Start();
@@ -303,6 +311,7 @@ public class EventsDispatcherTest : IAsyncLifetime
             .OrHang("the events dispatcher stopped");
         dispatcher.Down("late");
         dispatcher.EventRecoveryCompleted(Producer, Match1, 1);
+        dispatcher.CallbackFailed("build", false, new InvalidOperationException("x"), null);
         Assert.False(_listener.TryRead(out _));
         Assert.Equal(0, dispatcher.Queued);
     }
@@ -331,7 +340,9 @@ public class EventsDispatcherTest : IAsyncLifetime
         dispatcher.Stop();
         Task<bool> waiting = dispatcher.AwaitStop(_clock.MonoMillis() + 200, Thread.CurrentThread);
         await _time.WhenTimersAsync(1).OrHang("the deadline timer");
-        _time.Advance(TimeSpan.FromMilliseconds(200));
+        _time.Advance(TimeSpan.FromMilliseconds(199));
+        Assert.False(waiting.IsCompleted);
+        _time.Advance(TimeSpan.FromMilliseconds(1));
         Assert.False(await waiting.OrHang("the deadline"));
         Assert.Equal(0, dispatcher.Queued);
 
@@ -397,6 +408,8 @@ public class EventsDispatcherTest : IAsyncLifetime
         Assert.Equal(99, change.ProducerId);
         Assert.Equal(99, change.Producer.Id);
         Assert.Equal("unknown", change.Producer.Name);
+        Assert.True(change.Producer.IsDisabled);
+        Assert.False(change.Producer.IsAvailable);
         Assert.Equal(ProducerStatusCause.Unsubscribed, change.Cause);
     }
 
@@ -489,16 +502,24 @@ public class EventsDispatcherTest : IAsyncLifetime
     {
         // not started: every entry stays queued
         EventsDispatcher dispatcher = Make();
-        for (int round = 0; round < 5; round++)
+        var go = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        const int TellerCount = 4;
+        const int Reports = 250;
+        Task[] tellers = Enumerable.Range(0, TellerCount).Select(teller => Task.Run(async () =>
         {
-            dispatcher.Fatal("first", null);
-            dispatcher.Fatal("second", null);
-        }
+            await go.Task;
+            for (int i = 0; i < Reports; i++)
+            {
+                dispatcher.Fatal("teller " + teller + " report " + i, null);
+            }
+        })).ToArray();
+        go.SetResult();
+        await Task.WhenAll(tellers).OrHang("the tellers finished");
 
         Assert.Equal(1, dispatcher.Queued);
 
         dispatcher.Start();
-        Assert.Equal("ReconnectingEnded second null", await _listener.NextAsync());
+        Assert.StartsWith("ReconnectingEnded teller ", await _listener.NextAsync());
         await AssertSentinelNextAsync();
     }
 }

@@ -46,7 +46,7 @@ namespace Oddin.OddsFeedSdk.Internal.Events;
 [SuppressMessage(
     "Design",
     "CA1001:Types that own disposable fields should be disposable",
-    Justification = "The signal and the interrupt probe are never disposed: a late tell or a callback still running may use them, and their wait handles are not asked for.")]
+    Justification = "The signal and the interrupt probe are never disposed: a late tell or a callback still running may use them, and disposing either would race with that use.")]
 internal sealed class EventsDispatcher : IRecoveryEvents, IConnectionEvents
 {
     /// <summary>The most connection losses that wait in the control queue.</summary>
@@ -69,7 +69,7 @@ internal sealed class EventsDispatcher : IRecoveryEvents, IConnectionEvents
     private readonly Dictionary<SlotKey, LinkedListNode<Entry>> _slots = new();
     private readonly Queue<LinkedListNode<Entry>> _lossNodes = new();
     private readonly Queue<FailureEntry> _failures = new();
-    private readonly SemaphoreSlim _signal = new(0);
+    private readonly AutoResetEvent _signal = new(false);
     private readonly ManualResetEvent _interruptProbe = new(true);
 
     private volatile bool _stopped;
@@ -175,7 +175,7 @@ internal sealed class EventsDispatcher : IRecoveryEvents, IConnectionEvents
             _completions = 0;
         }
 
-        _signal.Release();
+        _signal.Set();
     }
 
     /// <summary>Waits for the thread to end until <paramref name="deadline"/> on the feed's monotonic clock.</summary>
@@ -217,7 +217,7 @@ internal sealed class EventsDispatcher : IRecoveryEvents, IConnectionEvents
             _completions++;
         }
 
-        _signal.Release();
+        _signal.Set();
     }
 
     /// <inheritdoc />
@@ -255,7 +255,7 @@ internal sealed class EventsDispatcher : IRecoveryEvents, IConnectionEvents
             }
         }
 
-        _signal.Release();
+        _signal.Set();
 
         if (dropped && Throttle.Due(droppedCount))
         {
@@ -302,7 +302,7 @@ internal sealed class EventsDispatcher : IRecoveryEvents, IConnectionEvents
             }
         }
 
-        _signal.Release();
+        _signal.Set();
 
         if (dropped && Throttle.Due(droppedCount))
         {
@@ -329,7 +329,7 @@ internal sealed class EventsDispatcher : IRecoveryEvents, IConnectionEvents
             _slots[key] = _control.AddLast(entry);
         }
 
-        _signal.Release();
+        _signal.Set();
     }
 
     private Entry? TakeNext()
@@ -388,9 +388,11 @@ internal sealed class EventsDispatcher : IRecoveryEvents, IConnectionEvents
 
             if (entry is null)
             {
+                // no wake-up is lost: the thread waits only after it saw both queues empty under the
+                // lock, and whoever queues after that sets the event
                 try
                 {
-                    _signal.Wait();
+                    _signal.WaitOne();
                 }
                 catch (ThreadInterruptedException)
                 {
