@@ -11,7 +11,7 @@ public sealed class ProducerCauseChangeEventArgs : EventArgs
 {
     internal ProducerCauseChangeEventArgs(
         int producerId,
-        IProducer? producer,
+        IProducer producer,
         bool isDown,
         bool isDelayed,
         ProducerStatusReason reason,
@@ -30,8 +30,8 @@ public sealed class ProducerCauseChangeEventArgs : EventArgs
     /// <summary>The id of the producer.</summary>
     public int ProducerId { get; }
 
-    /// <summary>The producer as the producer manager has it; null for one its list does not have.</summary>
-    public IProducer? Producer { get; }
+    /// <summary>The producer; one marked as unknown and disabled when the SDK does not have it, never null.</summary>
+    public IProducer Producer { get; }
 
     /// <summary>Whether the producer is down now.</summary>
     public bool IsDown { get; }

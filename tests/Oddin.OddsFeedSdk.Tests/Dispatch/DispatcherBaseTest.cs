@@ -72,20 +72,24 @@ public class DispatcherBaseTest
         var dispatcher = new TestDispatcher();
         var args = new EventArgs();
         var senders = new List<object?>();
-        EventHandler<EventArgs> handler = (sender, received) =>
+        var received = new List<EventArgs>();
+        EventHandler<EventArgs> handler = (sender, given) =>
         {
             senders.Add(sender);
-            Assert.Same(args, received);
+            received.Add(given);
         };
-        handler += (sender, received) =>
+        handler += (sender, given) =>
         {
             senders.Add(sender);
-            Assert.Same(args, received);
+            received.Add(given);
         };
 
         dispatcher.Dispatch(handler, args, "OnOddsChange");
 
         Assert.Equal(new object?[] { dispatcher, dispatcher }, senders);
+        Assert.Equal(2, received.Count);
+        Assert.All(received, given => Assert.Same(args, given));
+        Assert.Equal(0, dispatcher.Failures);
     }
 
     private sealed class TestDispatcher : DispatcherBase

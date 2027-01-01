@@ -2,14 +2,14 @@ odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#aBuildForget
 odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#aFeedWithoutAnExtendedListenerGivesItsSessionsNone	difference	1.1.39's builder has no extended listener
 odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#aFeedWithoutSessionsStaysUnopenedSoASessionCanStillBeBuilt	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#aReplaySessionIsBothKindsOfSessionTakesAllAndForgetsNothing	part	replay-health
-odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#aSessionIsRegisteredWithWhatItWasBuiltWith	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#aSessionIsRegisteredWithWhatItWasBuiltWith	difference	1.1.39's sessions have no listener, and the replay flag comes with the replay session
 odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#anInterestSetAfterTheEventsWinsAndTheEventsAreKeptAsIn0x	difference	events belong to MessageInterest.SpecificEventsOnly, not to a builder
 odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#buildingWithoutAListenerSaysSo	difference	1.1.39's builder has no listener; a null interest is refused at Build
 odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#buildingWithoutAnInterestSaysSoBeforeItLooksAtTheListener	difference	1.1.39's builder has no listener and refuses a null interest at Build with ArgumentNullException
 odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#nullArgumentsAreRefusedAndChangeNothing	difference	1.1.39's builder has no listener or specific-event setters and checks a null interest at Build
-odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#onceTheFeedIsOpenNoSessionCanBeBuilt	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#onceTheFeedIsOpenNoSessionCanBeBuilt	difference	builds with a builder made before the open and one made after; there is no replay build yet
 odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#specificEventsAccumulateInTheirOrderAndMakeTheInterestSpecifiedMatches	difference	events accumulate in Java's builder; in 2.0 they are given to MessageInterest.SpecificEventsOnly
-odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#theArgumentsABuildChecksStillComeFirstOnceTheFeedIsOpen	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#theArgumentsABuildChecksStillComeFirstOnceTheFeedIsOpen	difference	1.1.39's builder has no listener, so the interest is the only argument it checks
 odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#theBuildersOfAFeedNumberItsSessionsInTheOrderTheyWereBuilt	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#theEventsASessionWasBuiltWithAreItsOwn	difference	events belong to MessageInterest.SpecificEventsOnly, not to a builder
 odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#theRegistryNamesASessionByItsIdOnceTheFeedIsOpen	twin	=
@@ -23,20 +23,20 @@ odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionReceiversTest#receivesMa
 odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionReceiversTest#theEventsAFeedHandedOverAreCopiedSoALaterChangeOfTheirSetChangesNothing	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionReceiversTest#theEventsOfAnInfoCannotBeChangedThroughIt	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#aPlanNeedsSessions	twin	=
-odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#aPlanOfSessionsThatDoNotCombineIsRefused	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#aPlanOfSessionsThatDoNotCombineIsRefused	difference	an all-messages session in place of the replay one, which takes all messages too
 odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#aPriorityInterestIsRefusedNextToALiveOrAPrematchOne	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#aReplaySessionAloneMakesAReplayFeed	part	replay-health
 odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#aSpecifiedMatchesSessionIsBoundToEachOfItsEvents	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#aSpecifiedMatchesSessionWithoutEventsIsBoundToTheAlivesOnly	difference	a specified-matches interest without events cannot be made in 2.0; takesSnapshotComplete is always true
 odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#allIsRefusedNextToAnyOtherSession	twin	=
-odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#anotherInterestIgnoresTheEventsItWasGiven	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#anotherInterestIgnoresTheEventsItWasGiven	difference	only MessageInterest.SpecificEventsOnly can be given events; the test checks that the others have none
 odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#eachSessionIsBoundWithItsInterestsKeysTheCompletionsOfItsNodeAndTheAlives	twin	=
-odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#everyAllowedCombinationIsBoundAs0xBoundIt	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#everyAllowedCombinationIsBoundAs0xBoundIt	difference	the events belong to the interest, so the second run without events is left out: 56 combinations, each once
 odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#everyCombinationOfDistinctInterestsFollowsTheRules	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#oneSessionMayHaveAnyInterest	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#theCombinationsClientsUseAreAllowed	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#theDisabledProducersAreInIdOrder	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#theLowPrioritySessionNextToAHighPriorityOneTakesItsOwnCopyOfTheCompletions	twin	=
-odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#theProducersNoSessionAsksForAreDisabled	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#theProducersNoSessionAsksForAreDisabled	difference	an all-messages session in place of the replay one, which takes all messages too
 odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#theSessionTheRecoveryActorKnowsCarriesItsEvents	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#twoSessionsOfOneInterestAreRefusedBeforeAnythingElse	twin	=

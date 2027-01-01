@@ -1805,7 +1805,7 @@ Oddin.OddsFeedSdk.Dispatch.EventArguments.ProducerCauseChangeEventArgs.At.get ->
 Oddin.OddsFeedSdk.Dispatch.EventArguments.ProducerCauseChangeEventArgs.Cause.get -> Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusCause
 Oddin.OddsFeedSdk.Dispatch.EventArguments.ProducerCauseChangeEventArgs.IsDelayed.get -> bool
 Oddin.OddsFeedSdk.Dispatch.EventArguments.ProducerCauseChangeEventArgs.IsDown.get -> bool
-Oddin.OddsFeedSdk.Dispatch.EventArguments.ProducerCauseChangeEventArgs.Producer.get -> Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer?
+Oddin.OddsFeedSdk.Dispatch.EventArguments.ProducerCauseChangeEventArgs.Producer.get -> Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer!
 Oddin.OddsFeedSdk.Dispatch.EventArguments.ProducerCauseChangeEventArgs.ProducerId.get -> int
 Oddin.OddsFeedSdk.Dispatch.EventArguments.ProducerCauseChangeEventArgs.Reason.get -> Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusReason
 Oddin.OddsFeedSdk.Dispatch.EventArguments.ProducerStatusChangeEventArgs

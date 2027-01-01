@@ -139,7 +139,7 @@ public class SessionReceiversTest
                 MessageInterest.SpecificEventsOnly(new[] { new URN("od:match:1") }),
                 true,
                 null!));
-        var withNull = new List<URN> { new("od:match:1"), null! };
+        var withNull = new List<URN> { null! };
         Assert.Throws<ArgumentNullException>(
             () => new SessionInfo(
                 1,

@@ -5,7 +5,7 @@ namespace Oddin.OddsFeedSdk.Dispatch.Abstractions;
 
 /// <summary>
 ///     A change of a producer's status. When the SDK does not have the producer, <see cref="IMessage.Producer" />
-///     is null.
+///     is one marked as unknown and disabled, never null.
 /// </summary>
 public interface IProducerStatusChange : IMessage
 {

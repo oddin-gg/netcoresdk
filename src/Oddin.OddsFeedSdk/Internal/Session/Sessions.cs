@@ -7,9 +7,9 @@ using Oddin.OddsFeedSdk.Sessions;
 namespace Oddin.OddsFeedSdk.Internal.Session;
 
 /// <summary>
-///     What the feed's open does with its sessions, worked out before it does any of it, as 1.1 did: whether their
-///     interests combine, the keys each session's queue is bound with, and the producers no session asks for, which
-///     the feed disables. Pure: it reads what it is given and touches nothing.
+///     What the feed's open does with its sessions, worked out before it does any of it: whether their interests
+///     combine, the keys each session's queue is bound with, and the producers no session asks for, which the feed
+///     disables. Pure: it reads what it is given and touches nothing.
 /// </summary>
 internal static class Sessions
 {
@@ -73,7 +73,7 @@ internal static class Sessions
         var planned = sessions.Select(session => new Planned(
             session,
             RoutingKeys.ForSession(session.Interest, nodeId),
-            new SessionInfo(session.Id, session.Interest, true, session.Interest.Events))).ToList();
+            new SessionInfo(session.Id, session.Interest, true, session.Interest.Events))).ToList().AsReadOnly();
         return new PlanResult(planned, Disabled(interests, producers));
     }
 
