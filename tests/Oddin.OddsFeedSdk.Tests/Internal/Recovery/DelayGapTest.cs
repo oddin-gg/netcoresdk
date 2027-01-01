@@ -2084,6 +2084,106 @@ public class DelayGapTest
         feed.Machine.Processed(1, Harness.Pre, generated, generated, feed.FeedClock.Stamp(), epoch, 0);
     }
 
+    /// <summary>A late delivery of a lost queue, handled while the channel is lost or after it was bound again, is nothing.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ALateDeliveryOfALostQueueKeepsNoStart(bool afterRebind)
+    {
+        long from = LateOnTheFirstQueue();
+        LateFor(TimeSpan.FromSeconds(40));
+        Stamp taken = feed.FeedClock.Stamp();
+        long generated = feed.Now() - (long)LateBy.TotalMilliseconds;
+        feed.Clock.Advance(TimeSpan.FromMilliseconds(10));
+        feed.Machine.ChannelLost(1, 1);
+        if (!afterRebind)
+        {
+            feed.Machine.Processed(1, Harness.Pre, generated, generated, taken, 1, 0);
+            Assert.False(KeepsLateStart(1));
+        }
+
+        feed.Machine.ChannelReopened(1, 2);
+        var recovery = Last();
+        Assert.Equal(At(from), recovery.After); // "the loss recovery starts at the late start"
+        if (afterRebind)
+        {
+            feed.Machine.Processed(1, Harness.Pre, generated, generated, taken, 1, 0);
+        }
+
+        Assert.False(KeepsLateStart(1));
+        feed.Complete(recovery, 1);
+        feed.RunWithAlives(TimeSpan.FromSeconds(2));
+        Live(2, TimeSpan.FromSeconds(1));
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        Assert.Equal(recovery.RequestId, Last().RequestId); // "no second recovery"
+        Assert.False(Down());
+    }
+
+    /// <summary>A late delivery of the replacement queue handled before its bind is told is evidence, which the bind keeps.</summary>
+    [Fact]
+    public void ADeliveryOfTheNewQueueHandledBeforeItsBindIsEvidence()
+    {
+        LateOnTheFirstQueue();
+        feed.Machine.ChannelLost(1, 1);
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        Live(2, LateBy);
+        Assert.True(KeepsLateStart(1));
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        feed.Machine.ChannelReopened(1, 2);
+        Assert.True(KeepsLateStart(1));
+        var recovery = Last();
+        feed.Complete(recovery, 1);
+        feed.Complete(feed.LastSnapshot(Harness.Live), 1);
+        Assert.True(Down(), "the late start is not recovered");
+        feed.Advance(TimeSpan.FromSeconds(1));
+        Live(2, TimeSpan.FromSeconds(1));
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        var second = Last();
+        Assert.NotEqual(recovery.RequestId, second.RequestId);
+        feed.Complete(second, 1);
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        Assert.False(Down());
+    }
+
+    /// <summary>One handled before the loss of the old queue is kept by that loss too.</summary>
+    [Fact]
+    public void ADeliveryOfTheNewQueueHandledBeforeTheLossOfTheOldIsKept()
+    {
+        LateOnTheFirstQueue();
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        Live(2, LateBy);
+        feed.Machine.ChannelLost(1, 1);
+        Assert.True(KeepsLateStart(1));
+    }
+
+    /// <summary>The queue a reconnect lost: a delivery of it handled after the loss is no evidence.</summary>
+    [Fact]
+    public void ADeliveryOfTheQueueASecondReconnectLostIsNoEvidence()
+    {
+        feed = new Harness();
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Machine.ChannelReopened(1, 1);
+        feed.BothUp(1);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        for (long epoch = 2; epoch <= 3; epoch++)
+        {
+            feed.Machine.ConnectionDown();
+            feed.Machine.ConnectionUp();
+            feed.Machine.ChannelReopened(1, epoch);
+            feed.Alive(Harness.Pre);
+            feed.Complete(Last(), 1);
+            feed.Complete(feed.LastSnapshot(Harness.Live), 1);
+            feed.RunWithAlives(TimeSpan.FromSeconds(10));
+        }
+
+        Stamp taken = feed.FeedClock.Stamp();
+        feed.Machine.ConnectionDown();
+        long generated = taken.Wall - (long)LateBy.TotalMilliseconds;
+        feed.Machine.Processed(1, Harness.Pre, generated, generated, taken, 3, 0);
+        Assert.False(KeepsLateStart(1));
+    }
+
     // ---- what counts as on time again
 
     /// <summary>With the offset lapsed there is no age: no evidence the lane is on time. The start is kept.</summary>
