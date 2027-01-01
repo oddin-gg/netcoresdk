@@ -250,6 +250,30 @@ public class BrokerTransportLossTest
         Assert.Equal(1, session.SkippedAcks);
     }
 
+    /// <summary>A told loss, and the connection goes as the broker answers the reopen's consume: no Reopened.</summary>
+    [Fact]
+    public async Task AReopenAnsweredAsTheConnectionGoesTellsDownAndNoReopened()
+    {
+        var events = new RecordingSessionEvents();
+        BrokerTransport transport = Transport();
+        var session = transport.AddSession(["#"], events);
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+        events.Clear();
+        _broker.Channels[1].LoseChannel();
+        await events.WhenAsync(e => e.StartsWith("lost:", StringComparison.Ordinal)).OrHang("the told loss");
+        events.Clear();
+        _broker.Script(FakeBroker.ConsumeStep, StepScript.Pass.Then(Loss.Connection));
+
+        session.Reset();
+        await _connectionEvents.WhenAsync(e => e.StartsWith("down:", StringComparison.Ordinal)).OrHang("the down");
+
+        Assert.Equal(3, _broker.CompletedCount(FakeBroker.ConsumeStep));
+        Assert.Empty(events.Events);
+        Assert.False(session.IsOpen());
+        await transport.CloseAsync().OrHang("the close");
+        Assert.Empty(events.Events);
+    }
+
     /// <summary>A channel lost alone and, before the loop looked, the connection: Down covers it.</summary>
     [Fact]
     public async Task AChannelLostAloneAndThenTheConnectionBeforeTheLoopLooks()

@@ -37,19 +37,18 @@ public class BrokerTransportCloseTest
 
         channel.LoseChannel();
         await entered.Task.OrHang("the held lost listener");
-        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        Task<TransportCloseReport> closing = Task.Run(
-            () =>
-            {
-                started.TrySetResult();
-                return transport.CloseAsync();
-            },
-            TestContext.Current.CancellationToken);
-        await started.Task.OrHang("the close to start");
-        Assert.False(closing.IsCompleted);
+        var returned = new TaskCompletionSource<Task<TransportCloseReport>>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var closer = new Thread(() => returned.SetResult(transport.CloseAsync())) { IsBackground = true };
+        closer.Start();
+        await Wait.UntilAsync(
+            () => returned.Task.IsCompleted || (closer.ThreadState & ThreadState.WaitSleepJoin) != 0,
+            "the close at the listener's lock");
+        Assert.False(returned.Task.IsCompleted);
+        Assert.False(transport.IsClosed);
 
         release.Set();
-        TransportCloseReport report = await closing.OrHang("the close");
+        TransportCloseReport report = await (await returned.Task.OrHang("the close to return")).OrHang("the close");
         await transport.LoopTask!.OrHang("the loop");
 
         Assert.True(report.AllEnded);
