@@ -64,7 +64,9 @@ internal sealed partial class BrokerTransport
                     + " s";
                 string refusedReason = cause?.Reason ?? "the login was refused";
                 string fatalReason = _mask.Text("the broker refused the login " + observed + ": " + refusedReason);
-                Exception? fatalCause = cause is null ? null : MaskedCause(cause);
+                Exception? fatalCause = cause is null
+                    ? null
+                    : new BrokerException(cause, timedOut: false, connectionLost: false);
                 TellEvent("fatal", () =>
                 {
                     // Before the listener: it may ask.
@@ -309,12 +311,4 @@ internal sealed partial class BrokerTransport
 
     private BrokerFailure FailureOf(Exception exception) =>
         exception is BrokerException broker ? broker.Failure : Failures.FromException(exception, _mask);
-
-    private Exception MaskedCause(BrokerFailure cause)
-    {
-        Exception source = cause.Exception is { } inner
-            ? inner
-            : new BrokerException(cause, timedOut: false, connectionLost: false);
-        return _mask.Exception(source) ?? source;
-    }
 }
