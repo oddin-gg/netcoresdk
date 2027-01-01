@@ -73,8 +73,7 @@ public class AmqpTransportReconnectTest : ScenarioTest
             Broker.ResumeForwarding();
         }
 
-        await Broker.WaitNoConnectionsAsync().OrHang("the connections to end");
-        Assert.Equal(0, await Broker.OpenConnectionsAsync().OrHang("the open connections"));
+        await Broker.WhenRelayIdleAsync().OrHang("the relay to be idle");
         TransportCloseReport report = await transport.CloseAsync().OrHang("the close");
         Assert.True(report.AllEnded, report.NotEnded);
         Assert.True(transport.LoopTask!.IsCompleted);

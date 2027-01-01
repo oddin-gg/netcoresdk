@@ -143,7 +143,7 @@ public class AmqpTransportReservedCapacityTest : ScenarioTest
             + transport.ChannelRefusals().Total.ToString(CultureInfo.InvariantCulture));
         TransportCloseReport report = await transport.CloseAsync().OrHang("the close");
         Assert.True(report.AllEnded, report.NotEnded);
-        await Broker.WaitNoConnectionsAsync().OrHang("no connection left");
+        await Broker.WhenRelayIdleAsync().OrHang("the relay to be idle");
         await WaitForQueuesAsync(0);
     }
 

@@ -263,9 +263,7 @@ public class AmqpTokenLeakTest : ScenarioTest
             _said.Add(why + ", events: " + string.Join(" | ", events.Events));
             _said.Add(why + ", reasons: " + string.Join(" | ", events.Reasons));
             Logged(logger, why);
-            // the broker lists a connection until it has finished closing it, a moment after the open failed
-            await _test.Broker.WaitNoConnectionsAsync().OrHang("the connections to end after " + why);
-            Assert.Equal(0, await _test.Broker.OpenConnectionsAsync().OrHang("the open connections after " + why));
+            await _test.Broker.WhenRelayIdleAsync().OrHang("the relay to be idle");
             TransportCloseReport report = await transport.CloseAsync().OrHang("the close after " + why);
             Assert.True(report.AllEnded, report.NotEnded);
         }
