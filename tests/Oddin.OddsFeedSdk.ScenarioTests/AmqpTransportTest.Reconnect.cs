@@ -72,10 +72,7 @@ public partial class AmqpTransportTest
         // and the SDK's own alive consumer
         string aliveQueue = await Broker.AliveQueueAsync().OrHang("the alive queue");
         await Broker.CloseChannelAsync(aliveQueue).OrHang("the broker's close of the alive channel");
-        await WaitUntilAsync(() => !transport.AliveOpen, "the alive channel's loss");
-        await WaitUntilAsync(() => transport.AliveOpen, "the alive channel's reopen");
-        string newAliveQueue = await Broker.AliveQueueAsync().OrHang("the new alive queue");
-        Assert.NotEqual(aliveQueue, newAliveQueue);
+        await Broker.WaitForAliveQueueAfterAsync(aliveQueue).OrHang("the new alive queue");
         await Broker.PublishAsync(Fixtures.Read(Alive)).OrHang("publishing an alive");
         RawDelivery alive = await NextAsync(transport.AliveQueue, "the alive on the SDK's consumer");
         Assert.Contains(".alive.", alive.RoutingKey, StringComparison.Ordinal);
