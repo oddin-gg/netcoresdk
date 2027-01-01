@@ -3,7 +3,9 @@ namespace Oddin.OddsFeedSdk.API.Entities;
 /// <summary>The states of an event recovery, as the Go SDK has them.</summary>
 public enum EventRecoveryState
 {
-    /// <summary>Asked for; not every session that awaits its snapshot has seen it complete yet.</summary>
+    /// <summary>
+    /// Asked for: the API has not answered yet, or not every session that awaits its snapshot has seen it complete.
+    /// </summary>
     Pending = 0,
 
     /// <summary>
@@ -29,8 +31,8 @@ public enum EventRecoveryState
     /// Nothing of its snapshot came for five minutes after the API accepted it or after the last
     /// of it came - nor anything the snapshot queues behind, as the snapshot of the producer's
     /// recovery in flight, or a message sent before the request - or its snapshot did not
-    /// complete within the maximum recovery time. A snapshot that keeps arriving, or is still
-    /// queued behind one that does, is not cut.
+    /// complete within the maximum recovery time. The five minutes do not end one whose snapshot keeps
+    /// arriving, or is still queued behind one that does; the maximum recovery time does.
     /// </summary>
     TimedOut = 3
 }

@@ -674,7 +674,7 @@ public class RecoveryActorLoopTests
     }
 
     [Fact]
-    public async Task AFullSampleAndControlInboxDropsOrAnswersNullAndLogsTheFirstAndEveryThousandth()
+    public async Task AFullSampleAndControlInboxDropsOrRefusesAndLogsTheFirstAndEveryThousandth()
     {
         await using var harness = new ActorHarness(controlCapacity: 2, sampleCapacity: 2);
         ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
@@ -1096,7 +1096,7 @@ public class RecoveryActorLoopTests
     }
 
     [Fact]
-    public async Task CloseAnswersAHeldRecoverEventNull()
+    public async Task CloseAnswersAHeldRecoverEventAsRefused()
     {
         await using var harness = new ActorHarness();
         harness.Open(1, MessageInterest.AllMessages);

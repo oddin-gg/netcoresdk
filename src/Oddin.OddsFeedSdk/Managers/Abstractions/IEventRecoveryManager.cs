@@ -42,7 +42,7 @@ public interface IEventRecoveryManager
     /// for an id this feed never started an event recovery with, and for one that ended more than five
     /// minutes ago - or sooner, once 10,000 event recoveries have ended after it: the feed keeps that
     /// many ended ones at most. Still readable once the feed is closed, with the event recoveries it
-    /// closed on failed: "the feed closed". New in 1.0.
+    /// closed on failed: "the feed closed". New in 2.0.
     /// </summary>
     /// <param name="requestId">The request id the recovery was started with.</param>
     /// <returns>The status, or null for an unknown id.</returns>

@@ -50,6 +50,9 @@ public class RecoveryManagerTests
         UnknownProducer,
         NoReceiver,
         OverLimit,
+        QueueFull,
+        TooManyCompletions,
+        DeferredPastTheMaximum,
         CallThrows,
         LostQueue,
         LastReceiverClosed,
@@ -250,7 +253,9 @@ public class RecoveryManagerTests
         EventRecoveryResult result = await call.OrHang("the timeout");
         Assert.Equal(EventRecoveryOutcome.TimedOut, result.Outcome);
 
+        Task given = h.AnswerGiven();
         answer.SetResult(new RequestOutcome.Accepted(202));
+        await given.OrHang("the answer given to the actor");
         await h.Actor.Actor.Barrier().OrHang("the answer handled");
         PublicEventRecoveryStatus pending = h.Manager.GetEventRecoveryStatus(request.RequestId)!;
         Assert.Equal(EventRecoveryState.Pending, pending.State);
@@ -325,10 +330,10 @@ public class RecoveryManagerTests
         await using var h = new ManagerHarness();
         await h.OpenAsync();
         var answer = new TaskCompletionSource<RequestOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
-        CancellationToken requestToken = default;
+        var sent = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
         h.Actor.Requests.OnSend = (_, token) =>
         {
-            requestToken = token;
+            sent.SetResult(token);
             return answer.Task;
         };
         using var cts = new CancellationTokenSource();
@@ -338,9 +343,12 @@ public class RecoveryManagerTests
         await cts.CancelAsync();
         OperationCanceledException failure = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => call);
         Assert.Equal(cts.Token, failure.CancellationToken);
+        CancellationToken requestToken = await sent.Task.OrHang("the request's token");
         Assert.False(requestToken.IsCancellationRequested);
 
+        Task given = h.AnswerGiven();
         answer.SetResult(new RequestOutcome.Accepted(202));
+        await given.OrHang("the answer given to the actor");
         await h.Actor.Actor.Barrier().OrHang("the answer handled");
         PublicEventRecoveryStatus pending = h.Manager.GetEventRecoveryStatus(request.RequestId)!;
         Assert.Equal(EventRecoveryState.Pending, pending.State);
@@ -351,14 +359,14 @@ public class RecoveryManagerTests
         Assert.Equal(EventRecoveryState.Completed, completed.State);
     }
 
-    // ---- the timer and the registration
+    // ---- the timer
 
     [Theory]
     [InlineData("answered")]
     [InlineData("refused")]
     [InlineData("timedOut")]
     [InlineData("token")]
-    public async Task TheTimerAndTheTokenRegistrationAreGoneAfterTheCallEnds(string way)
+    public async Task TheTimerIsGoneAfterTheCallEnds(string way)
     {
         await using var h = new ManagerHarness();
         await h.OpenAsync();
@@ -400,12 +408,6 @@ public class RecoveryManagerTests
         }
 
         Assert.Equal(1, h.Clock.CreatedTimers);
-        Assert.Equal(0, h.Clock.ActiveTimers);
-        if (!cts.IsCancellationRequested)
-        {
-            await cts.CancelAsync();
-        }
-
         Assert.Equal(0, h.Clock.ActiveTimers);
     }
 
@@ -671,14 +673,14 @@ public class RecoveryManagerTests
     private static async Task<RunResult> RunOldAsync(
         Scenario scenario, ExceptionHandlingStrategy strategy, bool stateful)
     {
-        await using var h = new ManagerHarness(strategy, open: scenario != Scenario.NotOpen);
+        await using ManagerHarness h = HarnessFor(scenario, strategy);
         await ArrangeAsync(h, scenario);
         Task<HttpStatusCode> call = Task.Run(
             () => stateful
                 ? h.Manager.InitiateEventStatefulMessagesRecovery(h.Producer, h.EventId)
                 : h.Manager.InitiateEventOddsMessagesRecovery(h.Producer, h.EventId),
             TestContext.Current.CancellationToken);
-        await DriveAsync(scenario, h, call);
+        await DriveAsync(scenario, h);
         HttpStatusCode? status = null;
         Exception? error = null;
         try
@@ -702,12 +704,12 @@ public class RecoveryManagerTests
     private static async Task<RunResult> RunAsyncMethodAsync(
         Scenario scenario, ExceptionHandlingStrategy strategy, bool stateful)
     {
-        await using var h = new ManagerHarness(strategy, open: scenario != Scenario.NotOpen);
+        await using ManagerHarness h = HarnessFor(scenario, strategy);
         await ArrangeAsync(h, scenario);
         Task<EventRecoveryResult> call = stateful
             ? h.Manager.RecoverEventStatefulMessagesAsync(h.Producer, h.EventId, TestContext.Current.CancellationToken)
             : h.Manager.RecoverEventOddsMessagesAsync(h.Producer, h.EventId, TestContext.Current.CancellationToken);
-        await DriveAsync(scenario, h, call);
+        await DriveAsync(scenario, h);
         EventRecoveryResult? result = null;
         Exception? error = null;
         try
@@ -727,6 +729,16 @@ public class RecoveryManagerTests
             h.LastRequestPath,
             h.Log.Lines);
     }
+
+    private static ManagerHarness HarnessFor(Scenario scenario, ExceptionHandlingStrategy strategy)
+        => new(
+            strategy,
+            // past the maximum recovery time, so that the refusal comes before the caller's own deadline
+            httpClientTimeout: scenario == Scenario.DeferredPastTheMaximum
+                ? Harness.Settings().MaxRecoveryTime + TimeSpan.FromHours(1)
+                : null,
+            open: scenario != Scenario.NotOpen,
+            controlCapacity: scenario == Scenario.QueueFull ? 2 : RecoveryActor.ControlCapacity);
 
     private static async Task ArrangeAsync(ManagerHarness h, Scenario scenario)
     {
@@ -795,11 +807,25 @@ public class RecoveryManagerTests
                 }
 
                 break;
+            case Scenario.QueueFull:
+                // the actor is not started, so what is asked first stays in its queue
+                h.Session = h.Actor.Open(1, MessageInterest.AllMessages);
+                for (int i = 0; i < 2; i++)
+                {
+                    _ = h.Actor.Actor.RecoverEvent(Harness.Pre, Harness.Match, false);
+                }
+
+                break;
+            case Scenario.TooManyCompletions:
+                h.Actor.Told.Undelivered = RecoveryMachine.MaxPendingCompletions;
+                await h.OpenAsync();
+                break;
             case Scenario.CallThrows:
                 h.Actor.Requests.OnSend = (_, _) => throw new InvalidOperationException("boom");
                 await h.OpenAsync();
                 break;
             case Scenario.TimedOutDeferred:
+            case Scenario.DeferredPastTheMaximum:
                 await h.OpenAsync();
                 h.Session.ChannelLost();
                 await h.Actor.Actor.Barrier().OrHang("the loss handled");
@@ -817,7 +843,7 @@ public class RecoveryManagerTests
         }
     }
 
-    private static async Task DriveAsync(Scenario scenario, ManagerHarness h, Task call)
+    private static async Task DriveAsync(Scenario scenario, ManagerHarness h)
     {
         switch (scenario)
         {
@@ -852,6 +878,14 @@ public class RecoveryManagerTests
                     h.Clock.Advance(TimeSpan.FromSeconds(31));
                     break;
                 }
+            case Scenario.DeferredPastTheMaximum:
+                {
+                    await h.Deferred.Task.OrHang("the ask deferred");
+                    await h.Actor.Actor.Barrier().OrHang("the ask deferred");
+                    h.Clock.Advance(Harness.Settings().MaxRecoveryTime + TimeSpan.FromSeconds(1));
+                    h.Session.ChannelReopened();
+                    break;
+                }
             default:
                 break;
         }
@@ -862,7 +896,8 @@ public class RecoveryManagerTests
     private static int ExpectedRequests(Scenario scenario) => scenario switch
     {
         Scenario.NotOpen or Scenario.ActorClosed or Scenario.NotConnected or Scenario.UnknownProducer
-            or Scenario.NoReceiver or Scenario.TimedOutDeferred => 0,
+            or Scenario.NoReceiver or Scenario.QueueFull or Scenario.TooManyCompletions
+            or Scenario.DeferredPastTheMaximum or Scenario.TimedOutDeferred => 0,
         Scenario.OverLimit => 128,
         _ => 1
     };
@@ -878,6 +913,9 @@ public class RecoveryManagerTests
         Scenario.UnknownProducer => "unknown producer 99",
         Scenario.NoReceiver => "no session can receive it",
         Scenario.OverLimit => "too many event recoveries in flight for producer 1",
+        Scenario.QueueFull => "the recovery actor's queue is full",
+        Scenario.TooManyCompletions => "too many completions are waiting to be told",
+        Scenario.DeferredPastTheMaximum => "waited for a session's channel longer than the maximum recovery time",
         Scenario.CallThrows => "the API did not accept it: boom",
         Scenario.LostQueue => "its snapshot went with a lost queue",
         Scenario.LastReceiverClosed => EventRecoveryStatuses.ReceiversGone,
@@ -889,7 +927,8 @@ public class RecoveryManagerTests
     {
         Scenario.Api200 or Scenario.Api202 or Scenario.MarkerBeforeAnswer => EventRecoveryOutcome.Accepted,
         Scenario.NotOpen or Scenario.ActorClosed or Scenario.NotConnected or Scenario.UnknownProducer
-            or Scenario.NoReceiver or Scenario.OverLimit => EventRecoveryOutcome.Refused,
+            or Scenario.NoReceiver or Scenario.OverLimit or Scenario.QueueFull or Scenario.TooManyCompletions
+            or Scenario.DeferredPastTheMaximum => EventRecoveryOutcome.Refused,
         Scenario.Api404 or Scenario.Api503Answer or Scenario.Api401 or Scenario.CallThrows
             or Scenario.LostQueue or Scenario.LastReceiverClosed => EventRecoveryOutcome.Failed,
         Scenario.TimedOutInFlight or Scenario.TimedOutDeferred => EventRecoveryOutcome.TimedOut,
@@ -918,7 +957,8 @@ public class RecoveryManagerTests
         {
             Scenario.MarkerBeforeAnswer => HttpStatusCode.Accepted,
             Scenario.NotOpen or Scenario.ActorClosed or Scenario.NotConnected or Scenario.UnknownProducer
-                or Scenario.NoReceiver or Scenario.OverLimit => HttpStatusCode.ServiceUnavailable,
+                or Scenario.NoReceiver or Scenario.OverLimit or Scenario.QueueFull or Scenario.TooManyCompletions
+            or Scenario.DeferredPastTheMaximum => HttpStatusCode.ServiceUnavailable,
             _ => strategy == ExceptionHandlingStrategy.THROW
                 ? throw new InvalidOperationException("the scenario throws")
                 : HttpStatusCode.InternalServerError
@@ -928,7 +968,8 @@ public class RecoveryManagerTests
     private static LogKind ExpectedLog(Scenario scenario) => scenario switch
     {
         Scenario.NotOpen or Scenario.ActorClosed or Scenario.NotConnected or Scenario.UnknownProducer
-            or Scenario.NoReceiver or Scenario.OverLimit => LogKind.Refused,
+            or Scenario.NoReceiver or Scenario.OverLimit or Scenario.QueueFull or Scenario.TooManyCompletions
+            or Scenario.DeferredPastTheMaximum => LogKind.Refused,
         Scenario.CallThrows or Scenario.LostQueue or Scenario.LastReceiverClosed
             or Scenario.TimedOutInFlight or Scenario.TimedOutDeferred => LogKind.Failed,
         _ => LogKind.None
@@ -963,9 +1004,10 @@ public class RecoveryManagerTests
         internal ManagerHarness(
             ExceptionHandlingStrategy strategy = ExceptionHandlingStrategy.CATCH,
             TimeSpan? httpClientTimeout = null,
-            bool open = true)
+            bool open = true,
+            int controlCapacity = RecoveryActor.ControlCapacity)
         {
-            Actor = new ActorHarness(clock: Clock);
+            Actor = new ActorHarness(clock: Clock, controlCapacity: controlCapacity);
             Manager = new RecoveryManager(
                 () => open ? Actor.Actor : null,
                 httpClientTimeout ?? TimeSpan.FromSeconds(30),
@@ -990,7 +1032,21 @@ public class RecoveryManagerTests
             await Actor.Actor.Barrier().OrHang("the actor started");
         }
 
-        internal TaskCompletionSource<RequestOutcome> HoldRequest()
+        /// <summary>Ends once the actor is given the answer of an event recovery's request; a barrier after it has it handled.</summary>
+        internal Task AnswerGiven()
+        {
+            var given = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Actor.Actor.BeforeHandle = fact =>
+            {
+                if (fact is Fact.EventAnswered)
+                {
+                    given.TrySetResult();
+                }
+            };
+            return given.Task;
+        }
+
+        internal void HoldRequest()
         {
             var held = new TaskCompletionSource<RequestOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
             Actor.Requests.OnSend = (_, token) =>
@@ -998,7 +1054,6 @@ public class RecoveryManagerTests
                 token.Register(() => held.TrySetCanceled(token));
                 return held.Task;
             };
-            return held;
         }
 
         public async ValueTask DisposeAsync() => await Actor.DisposeAsync();

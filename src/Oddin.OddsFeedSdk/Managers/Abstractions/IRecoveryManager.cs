@@ -26,8 +26,9 @@ namespace Oddin.OddsFeedSdk.Managers.Abstractions;
 /// </item>
 /// <item>
 /// <term>The SDK refused it: the feed is not open, the recovery actor is closed, the connection is not up, the
-/// producer is unknown, no session can receive the event, too many event recoveries are in flight, or the
-/// recovery actor's queue is full</term>
+/// producer is unknown, no session can receive the event, too many event recoveries are in flight, too many
+/// completions wait to be told, the recovery actor's queue is full, or the ask waited for a session's channel
+/// longer than the maximum recovery time</term>
 /// <description>503 ServiceUnavailable, the reason logged</description>
 /// <description>503 ServiceUnavailable, the reason logged</description>
 /// </item>

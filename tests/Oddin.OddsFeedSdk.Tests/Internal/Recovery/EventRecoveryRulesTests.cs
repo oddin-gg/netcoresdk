@@ -114,7 +114,7 @@ public class EventRecoveryRulesTests
         feed.Machine.CompletionCapacity = 0;
         calls = feed.Calls.Count;
         var overBound = Assert.IsType<EventRecoveryReply.Refused>(Harness.Done(feed.RecoverEvent(Harness.Live)));
-        Assert.NotEmpty(overBound.Reason);
+        Assert.Equal("too many completions are waiting to be told", overBound.Reason);
         Assert.Equal(calls, feed.Calls.Count);
 
         feed = new Harness();
@@ -124,7 +124,7 @@ public class EventRecoveryRulesTests
         var deferred = feed.RecoverEvent(Harness.Live);
         feed.Advance(TimeSpan.FromHours(6) + TimeSpan.FromSeconds(1));
         var expired = Assert.IsType<EventRecoveryReply.Refused>(Harness.Done(deferred));
-        Assert.NotEmpty(expired.Reason);
+        Assert.Equal("waited for a session's channel longer than the maximum recovery time", expired.Reason);
         Assert.DoesNotContain(feed.Calls, call => call is IOutbox.Call.Event);
     }
 
