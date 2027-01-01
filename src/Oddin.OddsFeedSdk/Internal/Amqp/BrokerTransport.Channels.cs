@@ -382,33 +382,23 @@ internal sealed partial class BrokerTransport
     /// </summary>
     private bool HandleLostLink(ChannelEntry entry, ConnectionState state)
     {
-        BrokerLink? lost = null;
+        BrokerLink lost;
         lock (entry.Gate)
         {
-            if (entry.Current is { IsLost: true } current)
-                lost = current;
+            if (entry.Current is not { IsLost: true } current)
+                return false;
+            lost = current;
+            entry.Current = null;
+            lost.Retire();
+            if (!entry.Retired.Contains(lost))
+                entry.Retired.Add(lost);
+            entry.OpenWanted = true;
+            entry.DueAtMono = _clock.MonoMillis() + BackoffMillis((int)entry.FailedReopens + 1);
         }
 
-        if (lost is null)
-            return false;
-        bool moved = false;
-        lock (entry.Gate)
-        {
-            if (ReferenceEquals(entry.Current, lost))
-            {
-                entry.Current = null;
-                lost.Retire();
-                if (!entry.Retired.Contains(lost))
-                    entry.Retired.Add(lost);
-                entry.OpenWanted = true;
-                entry.DueAtMono = _clock.MonoMillis() + BackoffMillis((int)entry.FailedReopens + 1);
-                moved = true;
-            }
-        }
-
-        if (moved && entry.IsSession && !state.Lost && !IsClosed)
+        if (entry.IsSession && !state.Lost && !IsClosed)
             TellLostIfNeeded(entry, lost);
-        return moved;
+        return true;
     }
 
     private async Task<bool> CloseOneRetiredAsync(ChannelEntry entry, ConnectionState state)
@@ -581,7 +571,11 @@ internal sealed partial class BrokerTransport
             TellEvent("lost", () => entry.Events.Lost(link.Epoch));
     }
 
-    private async Task<TransportCloseReport> TeardownAsync(ConnectionState? state)
+    /// <summary>
+    /// Ends a connection and everything on it, and notes how its close ended. Once it is torn down, a second
+    /// call changes nothing.
+    /// </summary>
+    private async Task TeardownAsync(ConnectionState? state)
     {
         var links = new List<BrokerLink>();
         RetireLinks(_alive, links);
@@ -605,16 +599,17 @@ internal sealed partial class BrokerTransport
         IBrokerConnection? connection = state?.Connection;
         state?.MarkDisconnected();
 
-        if (connection is null)
+        if (connection is not null)
         {
-            ClearRetired();
-            return TransportCloseReport.Ended;
+            CloseReport report = await connection.CloseAsync().ConfigureAwait(false);
+            state?.ClearConnection(connection);
+            _closeReport = new TransportCloseReport(
+                LoopEnded: true,
+                CloseEnded: report.CloseEnded,
+                DisposeEnded: report.DisposeEnded);
         }
 
-        CloseReport report = await connection.CloseAsync().ConfigureAwait(false);
-        state?.ClearConnection(connection);
-        ClearRetired();
-        return new TransportCloseReport(LoopEnded: true, CloseEnded: report.CloseEnded, DisposeEnded: report.DisposeEnded);
+        ForgetWhatTheConnectionHeld();
     }
 
     private static void RetireLinks(ChannelEntry entry, List<BrokerLink> links)
@@ -640,14 +635,19 @@ internal sealed partial class BrokerTransport
         }
     }
 
-    private void ClearRetired()
+    /// <summary>
+    /// The links and the queues of a connection end with it. A queue left over must not be deleted from the
+    /// next one: the broker may still hold it for the old connection, and refuses that.
+    /// </summary>
+    private void ForgetWhatTheConnectionHeld()
     {
-        lock (_alive.Gate)
-            _alive.Retired.Clear();
-        foreach (ChannelEntry entry in _sessions)
+        foreach (ChannelEntry entry in AllEntries())
         {
             lock (entry.Gate)
+            {
                 entry.Retired.Clear();
+                entry.OrphanQueue = null;
+            }
         }
     }
 }
