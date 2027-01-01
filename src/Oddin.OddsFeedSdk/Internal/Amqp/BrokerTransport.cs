@@ -296,7 +296,10 @@ internal sealed class BrokerTransport
         }
     }
 
-    /// <summary>Closes one session's channel for good: a reset after this opens nothing.</summary>
+    /// <summary>
+    /// Closes one session's channel for good: a reset after this opens nothing. It does not wait for the loop: an
+    /// event of this session that the loop is about to tell or is telling still comes.
+    /// </summary>
     internal void CloseSession(ChannelEntry entry)
     {
         CloseEntry(entry);
