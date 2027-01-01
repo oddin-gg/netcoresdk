@@ -229,6 +229,34 @@ public class MarkerAwaitBreakerTest
         Assert.Equal(0, ToldCompleted(eventId));
     }
 
+    // ---- a producer disabled and enabled between the replay and the marker
+
+    /// <summary>
+    /// The client disables the producer while the low priority session holds the replay of an event recovery, enables it
+    /// again before the session has run the rest of it: the message of the replay it took while the producer was
+    /// disabled is discarded, which takes the session out of the request, and the rest of the replay reaches the
+    /// client. The high priority session's marker must not tell the recovery completed while that session is running
+    /// what it took after the enable.
+    /// </summary>
+    [Fact]
+    public void AnEventRecoveryIsNotToldWhileASessionTakenOutByADiscardMayStillRunTheRestOfItsReplay()
+    {
+        ProducerUp();
+        long request = EventRecovery();
+        _feed.Producers.SetProducerState(Harness.Pre, false);
+        _feed.Machine.RecoveryDiscarded(Low, Harness.Pre, request, true);
+        _feed.Producers.SetProducerState(Harness.Pre, true);
+
+        _feed.Machine.SnapshotComplete(High, Harness.Pre, request);
+
+        // the low priority session's marker, behind the rest of its replay, is not taken yet
+        Assert.Equal(0, ToldCompleted(request));
+
+        _feed.Machine.SnapshotComplete(Low, Harness.Pre, request);
+
+        Assert.Equal(1, ToldCompleted(request));
+    }
+
     [Fact]
     public void AnEventRecoveryAskedWhileTheLowPrioritySessionHasNoChannelAwaitsItsMarkerOnTheNewQueue()
     {

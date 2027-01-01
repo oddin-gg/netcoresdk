@@ -224,6 +224,46 @@ public class MarkerAwaitTest
         Assert.Equal(2, _feed.Snapshots(Harness.Pre).Count);
     }
 
+    /// <summary>
+    /// The first marker of a session is a sign of life for an event recovery too: a marker taken just before the
+    /// deadline leaves the session whose copy is still on its way as long as the silence has always been allowed from
+    /// there. The producer's recovery's counterpart is <see cref="TheFirstMarkerOfASessionPutsOffTheDeadlineForTheOthers"/>.
+    /// </summary>
+    [Fact]
+    public void TheFirstMarkerOfASessionPutsOffTheDeadlineOfAnEventRecoveryForTheOthers()
+    {
+        ProducerUp();
+        long request = EventRecovery();
+        TimeSpan almost = Harness.Settings().SnapshotCompleteTimeout - TimeSpan.FromSeconds(10);
+        _feed.RunWithAlives(almost);
+        _feed.Machine.SnapshotComplete(High, Harness.Pre, request);
+        _feed.RunWithAlives(almost);
+
+        // not timed out: the deadline began at the marker
+        Assert.Equal(EventRecoveryStatus.State.Pending, State(request));
+
+        _feed.Machine.SnapshotComplete(Low, Harness.Pre, request);
+
+        Assert.Equal(EventRecoveryStatus.State.Completed, State(request));
+        Assert.Single(_feed.Events, e => e == Completed(request));
+    }
+
+    /// <summary>A session's second marker is no sign of life for an event recovery's other sessions either.</summary>
+    [Fact]
+    public void ASecondMarkerOfTheSameSessionDoesNotPutOffTheDeadlineOfAnEventRecovery()
+    {
+        ProducerUp();
+        long request = EventRecovery();
+        TimeSpan almost = Harness.Settings().SnapshotCompleteTimeout - TimeSpan.FromSeconds(10);
+        _feed.RunWithAlives(almost);
+        _feed.Machine.SnapshotComplete(High, Harness.Pre, request);
+        _feed.RunWithAlives(almost);
+        _feed.Machine.SnapshotComplete(High, Harness.Pre, request);
+        _feed.RunWithAlives(TimeSpan.FromSeconds(30));
+
+        Assert.Equal(EventRecoveryStatus.State.TimedOut, State(request));
+    }
+
     /// <summary>A session that keeps taking messages of the request's producer is alive: its copy is on its way.</summary>
     [Fact]
     public void ASessionThatKeepsTakingMessagesPutsOffTheDeadlineForItsCopy()
@@ -432,6 +472,51 @@ public class MarkerAwaitTest
 
         // what it had queued is run or dropped
         Assert.Single(_feed.Events, e => e == Completed(request));
+    }
+
+    /// <summary>
+    /// A session that dropped a message of the replay while the producer was disabled is alive for the request: its
+    /// discard puts off the deadline like a message it delivered, so a marker that comes later than five minutes after
+    /// the other session's is still taken.
+    /// </summary>
+    [Fact]
+    public void TheFirstDiscardOfAnAwaitedSessionPutsOffTheDeadlineOfTheEventRecovery()
+    {
+        ProducerUp();
+        long request = EventRecovery();
+        _feed.Machine.SnapshotComplete(High, Harness.Pre, request);
+        _feed.Producers.SetProducerState(Harness.Pre, false);
+        _feed.RunWithAlives(TimeSpan.FromMinutes(4));
+        Assert.Equal(EventRecoveryStatus.State.Pending, State(request));
+
+        _feed.Machine.RecoveryDiscarded(Low, Harness.Pre, request, true);
+        _feed.RunWithAlives(TimeSpan.FromMinutes(2));
+
+        // six minutes after the first marker, two after the discard
+        Assert.Equal(EventRecoveryStatus.State.Pending, State(request));
+
+        _feed.Machine.SnapshotComplete(Low, Harness.Pre, request);
+
+        Assert.Equal(EventRecoveryStatus.State.Completed, State(request));
+        Assert.Single(_feed.Events, e => e == Completed(request));
+    }
+
+    /// <summary>What a session tells again of a discard says nothing new: it does not hold the request any longer.</summary>
+    [Fact]
+    public void ADiscardToldAgainDoesNotPutOffTheDeadlineOfTheEventRecoveryAgain()
+    {
+        ProducerUp();
+        long request = EventRecovery();
+        _feed.Machine.SnapshotComplete(High, Harness.Pre, request);
+        _feed.Producers.SetProducerState(Harness.Pre, false);
+        _feed.Machine.RecoveryDiscarded(Low, Harness.Pre, request, true);
+        _feed.RunWithAlives(TimeSpan.FromMinutes(4));
+
+        _feed.Machine.RecoveryDiscarded(Low, Harness.Pre, request, true);
+        _feed.RunWithAlives(TimeSpan.FromMinutes(2));
+
+        // six minutes after the first discard, two after the second
+        Assert.Equal(EventRecoveryStatus.State.TimedOut, State(request));
     }
 
     [Fact]

@@ -247,9 +247,12 @@ internal sealed partial class RecoveryMachine
             {
                 // a session's second snapshot complete is no sign of life for the sessions still awaited
                 bool first = recovery.Seen.Add(id);
-                // later (recovery-7): a session that discarded part of the replay has not delivered it all: its
-                // marker ends its wait, and says nothing of the payload
-                recovery.SawComplete = true;
+                // a session that discarded part of the replay has not delivered it all: its marker ends its wait,
+                // and says nothing of the payload
+                if (!recovery.Discarded.Contains(id))
+                {
+                    recovery.SawComplete = true;
+                }
                 if (recovery.Seen.IsSupersetOf(recovery.Awaited))
                 {
                     // its status ends before a caller still waiting hears the API took it
@@ -339,7 +342,24 @@ internal sealed partial class RecoveryMachine
             return;
         }
 
-        // later (recovery-7): an event recovery's discard
+        EventRecovery? recovery = _eventRecoveries.GetValueOrDefault(requestId);
+        if (recovery != null)
+        {
+            if (recovery.ProducerId == producerId && recovery.Awaited.Contains(id) && !recovery.Seen.Contains(id))
+            {
+                // the session stays awaited: it takes its marker, in its place in the queue, after whatever it still
+                // runs of the replay, and the event recovery is not told before. Its dispatcher dropped a message of
+                // it, so the session is alive: the first discard of a session puts off the deadline like a message
+                // it delivered, and one told again does not
+                if (recovery.Discarded.Add(id))
+                {
+                    recovery.HeardAt = Mono();
+                }
+            }
+
+            return;
+        }
+
         if (session.Info.TakesSnapshotComplete())
         {
             return;
@@ -360,9 +380,8 @@ internal sealed partial class RecoveryMachine
                 DownWhileDropped(track);
             }
         }
-        else if (!eventRecovery && !HasEnded(track, requestId))
+        else if (!eventRecovery && !HasEnded(track, requestId) && !HasEndedEvent(track, requestId))
         {
-            // later (recovery-7): && track.endedEvents has no such request
             ForgottenDiscarded(track, session, requestId);
         }
     }
@@ -386,16 +405,34 @@ internal sealed partial class RecoveryMachine
     }
 
     /// <summary>
-    /// What a session took says the recovery in flight is still on its way to it: a message of its
-    /// snapshot, or one the snapshot and its snapshot complete queue behind - a live message or an
-    /// alive sent before the request, or a snapshot message of an earlier recovery of the producer
-    /// that failed, was given up or completed. Any of them puts off the deadline for its snapshot
-    /// complete. A session not awaited, one already in <see cref="Active.Seen"/>, and a live message
-    /// or alive generated at or after the request do not refresh it.
+    /// Whether what a session took says the recovery in flight is still on its way to it: a message
+    /// of its snapshot, or one the snapshot and its snapshot complete queue behind - a live message or
+    /// an alive sent before the request, or a snapshot message of an earlier recovery of the producer
+    /// that failed, was given up or completed - a session taken out of it for what it discarded takes
+    /// the rest of it once the producer is enabled again - or of an event recovery asked for before it,
+    /// in flight, ended without completing, or completed after a session was taken out of it. Any of
+    /// them puts off the deadline for its snapshot complete. An event recovery asked for since does
+    /// not: one after another, they would hold a recovery whose snapshot complete is lost for the
+    /// maximum recovery time. An event recovery's deadline is put
+    /// off the same way, by its own snapshot and by what queues ahead of it: a recovery asked for before
+    /// it, in flight or ended, or an event recovery asked for before it, in flight, ended without
+    /// completing, or completed after a session was taken out of it. Before is the order the
+    /// requests were sent in, <see cref="_sentSeq"/>: two sent at one clock reading are still one before the
+    /// other.
     /// </summary>
     private void Heard(Track track, int id, long generatedAt, long requestId)
     {
-        // later (recovery-7): event recoveries
+        foreach (EventRecovery recovery in _eventRecoveries.Values)
+        {
+            if (recovery.ProducerId == track.Id
+                && recovery.Awaited.Contains(id)
+                && !recovery.Seen.Contains(id)
+                && Ahead(track, recovery, generatedAt, requestId))
+            {
+                recovery.HeardAt = Mono();
+            }
+        }
+
         Active? active = track.ActiveRecovery;
         if (active != null
             && active.Awaited.Contains(id)
@@ -407,17 +444,78 @@ internal sealed partial class RecoveryMachine
     }
 
     /// <summary>
-    /// Whether a snapshot message of <paramref name="requestId"/> is the recovery's own, or queued
-    /// ahead of it: what ended or completed before the one in flight was asked for, as the one in
-    /// flight is the only one at a time.
+    /// Whether what a session took is the event recovery's own snapshot, or queued ahead of it: a
+    /// live message or an alive generated before it was asked for, or a snapshot message of a
+    /// recovery of the producer asked for before it, in flight still or ended, or of an event recovery
+    /// of the producer asked for before it, in flight still, ended without completing, or completed after a session
+    /// was taken out of it.
     /// </summary>
-    private static bool Ahead(Track track, Active active, long requestId)
+    private bool Ahead(Track track, EventRecovery recovery, long generatedAt, long requestId)
     {
-        // later (recovery-7): an event recovery asked for before it
-        // later (recovery-7): askedBefore(track.endedEvents, requestId, active.Seq)
-        return requestId == active.RequestId
-               || HasEnded(track, requestId)
-               || FinishedOf(track, requestId) != null;
+        if (requestId == 0)
+        {
+            return generatedAt < recovery.RequestedAt;
+        }
+
+        if (requestId == recovery.RequestId)
+        {
+            return true;
+        }
+
+        Active? active = track.ActiveRecovery;
+        if (active != null && active.RequestId == requestId)
+        {
+            return active.Seq < recovery.Seq;
+        }
+
+        EventRecovery? other = _eventRecoveries.GetValueOrDefault(requestId);
+        if (other != null)
+        {
+            return other.ProducerId == track.Id && other.Seq < recovery.Seq;
+        }
+
+        Finished? finished = FinishedOf(track, requestId);
+        if (finished != null)
+        {
+            return finished.Seq < recovery.Seq;
+        }
+
+        return AskedBefore(track.EndedList, requestId, recovery.Seq)
+               || AskedBefore(track.EndedEvents, requestId, recovery.Seq);
+    }
+
+    /// <summary>Whether the request id is one of <paramref name="ended"/>, sent before the request numbered <paramref name="seq"/>.</summary>
+    private static bool AskedBefore(LinkedList<Ended> ended, long requestId, long seq)
+    {
+        foreach (Ended one in ended)
+        {
+            if (one.RequestId == requestId)
+            {
+                return one.Seq < seq;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Whether a snapshot message of <paramref name="requestId"/> is the recovery's own, or queued ahead of it.</summary>
+    private bool Ahead(Track track, Active active, long requestId)
+    {
+        if (requestId == active.RequestId)
+        {
+            return true;
+        }
+
+        EventRecovery? recovery = _eventRecoveries.GetValueOrDefault(requestId);
+        if (recovery != null)
+        {
+            return recovery.ProducerId == track.Id && recovery.Seq < active.Seq;
+        }
+
+        // what ended or completed before the one in flight was asked for: the one in flight is the only one at a time
+        return HasEnded(track, requestId)
+               || FinishedOf(track, requestId) != null
+               || AskedBefore(track.EndedEvents, requestId, active.Seq);
     }
 
     /// <summary>

@@ -501,6 +501,267 @@ public class EventRecoveryRulesTests
         Assert.Equal(202, accepted.HttpStatus);
     }
 
+    // ---- i. what a discard of another producer's session does to an event recovery
+
+    [Fact]
+    public void ADiscardOfOneProducersSessionToldForAnEventRecoveryOfAnotherProducerChangesNothingOfIt()
+    {
+        var feed = new Harness();
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+
+        // a marker still completes it: the discard counted for no session of it
+        _ = feed.RecoverEvent(Harness.Pre);
+        IOutbox.Call call = feed.Calls[^1];
+        feed.Accept(call);
+        feed.Advance(TimeSpan.FromMinutes(4));
+        feed.Machine.RecoveryDiscarded(1, Harness.Live, call.RequestId, true);
+        feed.Machine.SnapshotComplete(1, Harness.Pre, call.RequestId);
+        Assert.Equal(EventRecoveryStatus.State.Completed, feed.RecoveryStatuses.Get(call.RequestId)!.StateValue);
+
+        // and its deadline is not put off
+        _ = feed.RecoverEvent(Harness.Pre);
+        IOutbox.Call secondCall = feed.Calls[^1];
+        feed.Accept(secondCall);
+        feed.Advance(TimeSpan.FromMinutes(4));
+        feed.Machine.RecoveryDiscarded(1, Harness.Live, secondCall.RequestId, true);
+        feed.Advance(TimeSpan.FromMinutes(1) + TimeSpan.FromSeconds(1));
+        Assert.Equal(EventRecoveryStatus.State.TimedOut, feed.RecoveryStatuses.Get(secondCall.RequestId)!.StateValue);
+        Assert.Equal(1, feed.Counters.EventExpired());
+    }
+
+    [Fact]
+    public void TheNinthEventRecoveryThatEndsWithoutCompletingPushesTheOldestOutOfTheRememberedOnes()
+    {
+        var feed = new Harness();
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+
+        var ended = new List<long>();
+        for (int i = 0; i < 9; i++)
+        {
+            _ = feed.RecoverEvent(Harness.Live);
+            IOutbox.Call call = feed.Calls[^1];
+            feed.Refuse(call);
+            ended.Add(call.RequestId);
+        }
+
+        // the oldest is forgotten: what it sent puts off nothing any more
+        _ = feed.RecoverEvent(Harness.Live);
+        IOutbox.Call later = feed.Calls[^1];
+        feed.Accept(later);
+        feed.Advance(TimeSpan.FromMinutes(4));
+        feed.Machine.Processed(1, Harness.Live, feed.Now(), Stamp.Of(feed.Now()), ended[0]);
+        feed.Advance(TimeSpan.FromMinutes(1) + TimeSpan.FromSeconds(1));
+        Assert.Equal(EventRecoveryStatus.State.TimedOut, feed.RecoveryStatuses.Get(later.RequestId)!.StateValue);
+        Assert.Equal(1, feed.Counters.EventExpired());
+
+        // the newest still remembered: what it sent puts the deadline off
+        _ = feed.RecoverEvent(Harness.Live);
+        IOutbox.Call later2 = feed.Calls[^1];
+        feed.Accept(later2);
+        feed.Advance(TimeSpan.FromMinutes(4));
+        feed.Machine.Processed(1, Harness.Live, feed.Now(), Stamp.Of(feed.Now()), ended[^1]);
+        feed.Advance(TimeSpan.FromMinutes(1) + TimeSpan.FromSeconds(1));
+        Assert.Equal(EventRecoveryStatus.State.Pending, feed.RecoveryStatuses.Get(later2.RequestId)!.StateValue);
+        Assert.Equal(1, feed.Counters.EventExpired());
+        feed.Advance(TimeSpan.FromMinutes(4));
+        Assert.Equal(EventRecoveryStatus.State.TimedOut, feed.RecoveryStatuses.Get(later2.RequestId)!.StateValue);
+        Assert.Equal(2, feed.Counters.EventExpired());
+    }
+
+    [Fact]
+    public void AnEventRecoveryThatCompletedWithNoDiscardIsNotRemembered()
+    {
+        var feed = new Harness();
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+
+        _ = feed.RecoverEvent(Harness.Live);
+        IOutbox.Call first = feed.Calls[^1];
+        feed.Accept(first);
+        feed.Machine.SnapshotComplete(1, Harness.Live, first.RequestId);
+        Assert.Equal(EventRecoveryStatus.State.Completed, feed.RecoveryStatuses.Get(first.RequestId)!.StateValue);
+
+        _ = feed.RecoverEvent(Harness.Live);
+        IOutbox.Call later = feed.Calls[^1];
+        feed.Accept(later);
+        feed.Advance(TimeSpan.FromMinutes(4));
+        feed.Machine.Processed(1, Harness.Live, feed.Now(), Stamp.Of(feed.Now()), first.RequestId);
+        feed.Advance(TimeSpan.FromMinutes(1) + TimeSpan.FromSeconds(1));
+        Assert.Equal(EventRecoveryStatus.State.TimedOut, feed.RecoveryStatuses.Get(later.RequestId)!.StateValue);
+        Assert.Equal(1, feed.Counters.EventExpired());
+    }
+
+    [Fact]
+    public void AMessageOfAnotherProducerDoesNotPutOffTheDeadlineOfAnEventRecovery()
+    {
+        var feed = new Harness();
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        _ = feed.RecoverEvent(Harness.Pre);
+        IOutbox.Call call = feed.Calls[^1];
+        long askedAt = feed.Now();
+        feed.Accept(call);
+        feed.Advance(TimeSpan.FromMinutes(4));
+        // a message of the other producer, generated before the request
+        feed.Machine.Processed(1, Harness.Live, askedAt - 1, Stamp.Of(feed.Now()), 0);
+        feed.Advance(TimeSpan.FromMinutes(1) + TimeSpan.FromSeconds(1));
+        Assert.Equal(EventRecoveryStatus.State.TimedOut, feed.RecoveryStatuses.Get(call.RequestId)!.StateValue);
+        Assert.Equal(1, feed.Counters.EventExpired());
+    }
+
+    [Fact]
+    public void AMessageOfAnEventRecoveryTakenByASessionThatGaveItsMarkerDoesNotPutOffTheDeadlineForTheOthers()
+    {
+        var feed = new Harness();
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Open(2, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1, 2);
+        _ = feed.RecoverEvent(Harness.Live);
+        IOutbox.Call call = feed.Calls[^1];
+        feed.Accept(call);
+        feed.Advance(TimeSpan.FromMinutes(4));
+        feed.Machine.SnapshotComplete(1, Harness.Live, call.RequestId);
+        feed.Advance(TimeSpan.FromMinutes(1));
+        // session 1 already gave its marker; a message of the recovery it takes says nothing for session 2
+        feed.Machine.Processed(1, Harness.Live, feed.Now(), Stamp.Of(feed.Now()), call.RequestId);
+        feed.Advance(TimeSpan.FromMinutes(4) + TimeSpan.FromSeconds(1));
+        Assert.Equal(EventRecoveryStatus.State.TimedOut, feed.RecoveryStatuses.Get(call.RequestId)!.StateValue);
+        Assert.Equal(1, feed.Counters.EventExpired());
+    }
+
+    [Fact]
+    public void AnEventRecoveryOfAnotherProducerDoesNotCountAsAheadOfAnEventRecovery()
+    {
+        var feed = new Harness();
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        _ = feed.RecoverEvent(Harness.Live);
+        IOutbox.Call live = feed.Calls[^1];
+        feed.Accept(live);
+        _ = feed.RecoverEvent(Harness.Pre);
+        IOutbox.Call pre = feed.Calls[^1];
+        feed.Accept(pre);
+        feed.Advance(TimeSpan.FromMinutes(4));
+        feed.Machine.Processed(1, Harness.Live, feed.Now(), Stamp.Of(feed.Now()), live.RequestId);
+        // a message of the prematch producer carrying the request id of the live producer's event recovery
+        feed.Machine.Processed(1, Harness.Pre, feed.Now(), Stamp.Of(feed.Now()), live.RequestId);
+        feed.Advance(TimeSpan.FromMinutes(1) + TimeSpan.FromSeconds(1));
+        Assert.Equal(EventRecoveryStatus.State.TimedOut, feed.RecoveryStatuses.Get(pre.RequestId)!.StateValue);
+        Assert.Equal(EventRecoveryStatus.State.Pending, feed.RecoveryStatuses.Get(live.RequestId)!.StateValue);
+        Assert.Equal(1, feed.Counters.EventExpired());
+    }
+
+    [Fact]
+    public void TheSnapshotOfACompletedProducerRecoveryPutsOffAnEventRecoveryAskedForAfterItOnly()
+    {
+        var feed = new Harness();
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        var earlier = feed.LastSnapshot(Harness.Pre);
+        _ = feed.RecoverEvent(Harness.Pre);
+        IOutbox.Call eventAfter = feed.Calls[^1];
+        feed.Accept(eventAfter);
+        feed.Advance(TimeSpan.FromMinutes(4));
+        feed.Machine.Processed(1, Harness.Pre, feed.Now(), Stamp.Of(feed.Now()), earlier.RequestId);
+        feed.Advance(TimeSpan.FromMinutes(1) + TimeSpan.FromSeconds(1));
+        Assert.Equal(EventRecoveryStatus.State.Pending, feed.RecoveryStatuses.Get(eventAfter.RequestId)!.StateValue);
+        feed.Advance(TimeSpan.FromMinutes(4));
+        Assert.Equal(EventRecoveryStatus.State.TimedOut, feed.RecoveryStatuses.Get(eventAfter.RequestId)!.StateValue);
+
+        // a producer recovery asked after an event recovery: its snapshot does not put the event recovery's deadline off
+        _ = feed.RecoverEvent(Harness.Pre);
+        IOutbox.Call eventBefore = feed.Calls[^1];
+        feed.Accept(eventBefore);
+        feed.Unsubscribed(Harness.Pre);
+        var later = feed.LastSnapshot(Harness.Pre);
+        feed.Accept(later);
+        feed.Machine.SnapshotComplete(1, Harness.Pre, later.RequestId);
+        feed.Advance(TimeSpan.FromMinutes(4));
+        feed.Machine.Processed(1, Harness.Pre, feed.Now(), Stamp.Of(feed.Now()), later.RequestId);
+        feed.Advance(TimeSpan.FromMinutes(1) + TimeSpan.FromSeconds(1));
+        Assert.Equal(EventRecoveryStatus.State.TimedOut, feed.RecoveryStatuses.Get(eventBefore.RequestId)!.StateValue);
+    }
+
+    [Fact]
+    public void AnEventRecoveryOfAnotherProducerDoesNotCountAsAheadOfAProducerRecovery()
+    {
+        var feed = new Harness();
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        _ = feed.RecoverEvent(Harness.Live);
+        IOutbox.Call liveEvent = feed.Calls[^1];
+        feed.Accept(liveEvent);
+        feed.Unsubscribed(Harness.Pre);
+        var recovery = feed.LastSnapshot(Harness.Pre);
+        feed.Accept(recovery);
+        feed.RunWithAlives(TimeSpan.FromMinutes(4));
+        // a message of the prematch producer carrying the request id of the live producer's event recovery
+        feed.Machine.Processed(1, Harness.Pre, feed.Now(), Stamp.Of(feed.Now()), liveEvent.RequestId);
+        feed.Advance(TimeSpan.FromMinutes(1) + TimeSpan.FromSeconds(1));
+        Assert.Equal(1, feed.Counters.TimedOut());
+        Assert.Equal(0, feed.Machine.InFlightRecovery(Harness.Pre));
+    }
+
+    [Fact]
+    public void ADiscardOfASessionThatIsNotAwaitedForAnEventRecoveryChangesNothingOfIt()
+    {
+        var feed = new Harness();
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Open(new SessionInfo(2, MessageInterest.LowPriorityMessages, false));
+        feed.Start();
+        feed.BothUp(1);
+
+        // the deadline is not put off
+        _ = feed.RecoverEvent(Harness.Pre);
+        IOutbox.Call call = feed.Calls[^1];
+        feed.Accept(call);
+        feed.Advance(TimeSpan.FromMinutes(4));
+        feed.Machine.RecoveryDiscarded(2, Harness.Pre, call.RequestId, true);
+        feed.Advance(TimeSpan.FromMinutes(1) + TimeSpan.FromSeconds(1));
+        Assert.Equal(EventRecoveryStatus.State.TimedOut, feed.RecoveryStatuses.Get(call.RequestId)!.StateValue);
+
+        // and it does not count as a session that discarded part of it
+        _ = feed.RecoverEvent(Harness.Pre);
+        IOutbox.Call second = feed.Calls[^1];
+        feed.Accept(second);
+        feed.Machine.RecoveryDiscarded(2, Harness.Pre, second.RequestId, true);
+        feed.Close(1);
+        EventRecoveryStatus status = feed.RecoveryStatuses.Get(second.RequestId)!;
+        Assert.Equal(EventRecoveryStatus.State.Failed, status.StateValue);
+        Assert.Equal(EventRecoveryStatuses.NotAwaited, status.Reason);
+    }
+
+    [Fact]
+    public void ADiscardOfAnAwaitedSessionAfterItsMarkerChangesNothingOfTheEventRecovery()
+    {
+        var feed = new Harness();
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Open(2, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1, 2);
+        _ = feed.RecoverEvent(Harness.Live);
+        IOutbox.Call call = feed.Calls[^1];
+        feed.Accept(call);
+        feed.Advance(TimeSpan.FromMinutes(4));
+        feed.Machine.SnapshotComplete(1, Harness.Live, call.RequestId);
+        feed.Advance(TimeSpan.FromMinutes(1));
+        // the session gave its marker already: its discard says nothing and puts off nothing
+        feed.Machine.RecoveryDiscarded(1, Harness.Live, call.RequestId, true);
+        feed.Advance(TimeSpan.FromMinutes(4) + TimeSpan.FromSeconds(1));
+        Assert.Equal(EventRecoveryStatus.State.TimedOut, feed.RecoveryStatuses.Get(call.RequestId)!.StateValue);
+        Assert.Equal(1, feed.Counters.EventExpired());
+    }
+
     /// <summary>An outbox that runs a test's step as a reply is posted, before the caller hears it.</summary>
     private sealed class ObservingOutbox : IOutbox
     {

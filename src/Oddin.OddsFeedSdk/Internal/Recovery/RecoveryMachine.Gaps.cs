@@ -1352,4 +1352,18 @@ internal sealed partial class RecoveryMachine
 
         return false;
     }
+
+    /// <summary>Whether the producer's ended event recoveries still remember this request id.</summary>
+    private static bool HasEndedEvent(Track track, long requestId)
+    {
+        foreach (Ended one in track.EndedEvents)
+        {
+            if (one.RequestId == requestId)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 }
