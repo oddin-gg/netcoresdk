@@ -88,10 +88,13 @@ public class AmqpTransportTest
         });
         transport.AddSession(["#"], new RecordingSessionEvents());
         await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
-        order.Clear();
         FakeBrokerChannel aliveChannel = AliveChannel();
 
+        // the transport's loop reads the clock too, on its own thread
+        order.Clear();
+        clock.RecordedThread = Thread.CurrentThread;
         aliveChannel.Deliver(1, "-.-.-.alive.-.-.-.-", body);
+        clock.RecordedThread = null;
 
         RawDelivery alive = Take(transport.AliveQueue);
         Assert.Equal(["wall", "mono", "at-receipt"], order);
@@ -631,18 +634,29 @@ public class AmqpTransportTest
             _order = order;
         }
 
+        /// <summary>The thread whose reads are recorded; none while null.</summary>
+        internal volatile Thread? RecordedThread;
+
         public override long TimestampFrequency => _inner.TimestampFrequency;
 
         public override DateTimeOffset GetUtcNow()
         {
-            _order.Add("wall");
+            Record("wall");
             return _inner.GetUtcNow();
         }
 
         public override long GetTimestamp()
         {
-            _order.Add("mono");
+            Record("mono");
             return _inner.GetTimestamp();
+        }
+
+        private void Record(string read)
+        {
+            if (ReferenceEquals(RecordedThread, Thread.CurrentThread))
+            {
+                _order.Add(read);
+            }
         }
 
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
