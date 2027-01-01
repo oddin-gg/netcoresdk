@@ -5,7 +5,8 @@ namespace Oddin.OddsFeedSdk.Internal.Amqp;
 /// <summary>What the transport does when its connection is lost: backoff, reconnect, and giving up after refusals.</summary>
 internal sealed partial class BrokerTransport
 {
-    private async Task<TransportCloseReport> SteadyLoopAsync(
+    /// <summary>Keeps the connection and its channels until the transport is closed.</summary>
+    private async Task SteadyLoopAsync(
         ConnectionState state,
         string virtualHost,
         CancellationToken token)
@@ -14,25 +15,17 @@ internal sealed partial class BrokerTransport
         {
             ClearWake();
             if (IsClosed)
-            {
-                _closeReport = await TeardownAsync(state).ConfigureAwait(false);
-                return _closeReport;
-            }
-
+                return;
             if (state.Lost)
             {
-                TransportCloseReport? ended = await ReconnectAsync(state, virtualHost, token).ConfigureAwait(false);
-                if (ended is not null)
-                    return ended;
+                if (!await ReconnectAsync(state, virtualHost, token).ConfigureAwait(false))
+                    return;
                 state = CurrentState!;
                 continue;
             }
 
             if (token.IsCancellationRequested)
-            {
-                _closeReport = await TeardownAsync(state).ConfigureAwait(false);
-                return _closeReport;
-            }
+                return;
 
             bool worked = await DoOneStepAsync(state, token).ConfigureAwait(false);
             if (!worked)
@@ -41,11 +34,11 @@ internal sealed partial class BrokerTransport
     }
 
     /// <summary>
-    /// Makes the connection again after its loss, with backoff, and opens every channel on it. Returns
-    /// null once a connection is up and its channels are open; otherwise the report of the close or the
-    /// end after refusals.
+    /// Makes the connection again after its loss, with backoff, and opens every channel on it. True once
+    /// a connection is up and its channels are open; false when the transport was closed, also after the
+    /// refusals that end the reconnecting. What is left open then is the caller's to tear down.
     /// </summary>
-    private async Task<TransportCloseReport?> ReconnectAsync(
+    private async Task<bool> ReconnectAsync(
         ConnectionState lostState,
         string virtualHost,
         CancellationToken token)
@@ -53,7 +46,7 @@ internal sealed partial class BrokerTransport
         BrokerFailure? loss = lostState.Loss;
         string reason = _mask.Text(loss?.Reason ?? "the connection was lost");
         TellDown(reason);
-        _closeReport = await TeardownAsync(lostState).ConfigureAwait(false);
+        await TeardownAsync(lostState).ConfigureAwait(false);
         ResetChannelsForReconnect();
 
         Failure failure = loss?.Kind ?? Failure.Network;
@@ -62,7 +55,7 @@ internal sealed partial class BrokerTransport
         while (true)
         {
             if (IsClosed || token.IsCancellationRequested)
-                return await TeardownAsync(CurrentState).ConfigureAwait(false);
+                return false;
 
             if (failure == Failure.Refused && _refusals.RefusedTooOften())
             {
@@ -73,18 +66,22 @@ internal sealed partial class BrokerTransport
                 string refusedReason = cause?.Reason ?? "the login was refused";
                 string fatalReason = _mask.Text("the broker refused the login " + observed + ": " + refusedReason);
                 Exception? fatalCause = cause is null ? null : MaskedCause(cause);
-                if (TellEvent("fatal", () => _connectionEvents.Fatal(fatalReason, fatalCause)))
+                TellEvent("fatal", () =>
+                {
+                    // Before the listener: it may ask.
                     _hasFailed = true;
+                    _connectionEvents.Fatal(fatalReason, fatalCause);
+                });
                 await WaitForCloseAsync(token).ConfigureAwait(false);
-                return await TeardownAsync(CurrentState).ConfigureAwait(false);
+                return false;
             }
 
             TimeSpan wait = failure == Failure.Resources ? _resourceBackoff : Backoff(attempt);
             string why = _mask.Text(cause?.Reason ?? "the connection was lost");
             if (!TellEvent("recovering", () => _connectionEvents.Recovering(attempt, wait, why)))
-                return await TeardownAsync(CurrentState).ConfigureAwait(false);
+                return false;
             if (await PauseAsync(wait, token).ConfigureAwait(false))
-                return await TeardownAsync(CurrentState).ConfigureAwait(false);
+                return false;
 
             ConnectionState state = NewState();
             IBrokerConnection connection;
@@ -95,8 +92,7 @@ internal sealed partial class BrokerTransport
             }
             catch (OperationCanceledException) when (IsClosed || token.IsCancellationRequested)
             {
-                await TeardownAsync(state).ConfigureAwait(false);
-                return await TeardownAsync(CurrentState).ConfigureAwait(false);
+                return false;
             }
             catch (Exception exception)
             {
@@ -109,10 +105,7 @@ internal sealed partial class BrokerTransport
             }
 
             if (IsClosed || token.IsCancellationRequested)
-            {
-                await TeardownAsync(state).ConfigureAwait(false);
-                return await TeardownAsync(CurrentState).ConfigureAwait(false);
-            }
+                return false;
 
             OpenOutcome? openFailure = null;
             foreach (ChannelEntry entry in AllEntries())
@@ -135,7 +128,7 @@ internal sealed partial class BrokerTransport
             {
                 await TeardownAsync(state).ConfigureAwait(false);
                 if (IsClosed || token.IsCancellationRequested)
-                    return await TeardownAsync(CurrentState).ConfigureAwait(false);
+                    return false;
                 if (state.Lost)
                 {
                     failure = state.Loss?.Kind ?? Failure.Network;
@@ -158,18 +151,12 @@ internal sealed partial class BrokerTransport
             }
 
             if (IsClosed || token.IsCancellationRequested)
-            {
-                await TeardownAsync(state).ConfigureAwait(false);
-                return await TeardownAsync(CurrentState).ConfigureAwait(false);
-            }
+                return false;
 
             _refusals.Clear();
             Interlocked.Increment(ref _reconnects);
             if (!TellEvent("up", _connectionEvents.Up) || IsClosed)
-            {
-                await TeardownAsync(state).ConfigureAwait(false);
-                return await TeardownAsync(CurrentState).ConfigureAwait(false);
-            }
+                return false;
 
             _downTold = false;
             if (state.Lost)
@@ -177,7 +164,7 @@ internal sealed partial class BrokerTransport
                 // lost between the last channel and up: up, then down, and the backoff starts again
                 string again = _mask.Text(state.Loss?.Reason ?? "the connection was lost again as it came up");
                 TellDown(again);
-                _closeReport = await TeardownAsync(state).ConfigureAwait(false);
+                await TeardownAsync(state).ConfigureAwait(false);
                 ResetChannelsForReconnect();
                 failure = Failure.Network;
                 cause = state.Loss
@@ -186,7 +173,7 @@ internal sealed partial class BrokerTransport
                 continue;
             }
 
-            return null;
+            return true;
         }
     }
 

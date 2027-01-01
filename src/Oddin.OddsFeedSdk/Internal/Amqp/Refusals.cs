@@ -6,7 +6,7 @@ namespace Oddin.OddsFeedSdk.Internal.Amqp;
 /// deployed, a virtual host or its permissions being written, refuse for a while and then let the
 /// same token in. Counted by the time, not by attempts, which the backoff spaces closer at first:
 /// by the monotonic clock, so a wall clock set forward makes no refusal fatal early, nor one set
-/// back postpones it. Used under the transport's lock.
+/// back postpones it. Used by the transport's loop only, so without a lock.
 /// </summary>
 internal sealed class Refusals
 {

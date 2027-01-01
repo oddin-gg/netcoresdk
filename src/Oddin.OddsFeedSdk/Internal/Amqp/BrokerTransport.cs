@@ -78,7 +78,7 @@ internal sealed partial class BrokerTransport
     private TaskCompletionSource<TransportCloseReport>? _closeTcs;
     private Task<TransportCloseReport>? _closeTask;
     private ConnectionState? _state;
-    private TransportCloseReport? _closeReport;
+    private TransportCloseReport _closeReport = TransportCloseReport.Ended;
     private long _listenerFailures;
     private long _reconnects;
     private volatile bool _hasFailed;
@@ -175,20 +175,20 @@ internal sealed partial class BrokerTransport
     /// The channels that could not be opened again on the live connection: how many reopens failed in
     /// all, and each channel whose latest reopens failed in a row. A streak ends with the channel's next
     /// open, with the connection's loss - a lost connection is the connection's to tell - and with the
-    /// close.
+    /// close of its session or of the transport.
     /// </summary>
     internal ChannelRefusalReport ChannelRefusals()
     {
         long total = 0;
         var streaks = new List<ChannelRefusalReport.Streak>();
-        ConnectionState? live = CurrentState;
+        ConnectionState? live = IsConnected ? CurrentState : null;
         long now = _clock.MonoMillis();
         foreach (ChannelEntry entry in AllEntries())
         {
             lock (entry.Gate)
             {
                 total += entry.Refusals;
-                if (live is not null && live.IsConnected && entry.StreakCount > 0
+                if (live is not null && !entry.ClosedForGood && entry.StreakCount > 0
                     && ReferenceEquals(entry.StreakOn, live))
                 {
                     streaks.Add(new ChannelRefusalReport.Streak(
@@ -543,13 +543,15 @@ internal sealed partial class BrokerTransport
                 throw ClosedAsOpened();
             _openTcs?.TrySetResult(null);
             opened = true;
-            return await SteadyLoopAsync(state, virtualHost, token).ConfigureAwait(false);
+            await SteadyLoopAsync(state, virtualHost, token).ConfigureAwait(false);
+            await TeardownAsync(CurrentState).ConfigureAwait(false);
+            return _closeReport;
         }
         catch (Exception exception) when (!opened)
         {
             Exception failure = ClassifyOpenFailure(exception, virtualHost, token, callerToken);
             await CloseAfterFailureAsync(failure).ConfigureAwait(false);
-            return _closeReport ?? TransportCloseReport.Ended;
+            return _closeReport;
         }
         catch (Exception exception)
         {
@@ -557,7 +559,7 @@ internal sealed partial class BrokerTransport
             if (!_downTold)
                 TellDown(_mask.Text(exception.Message));
             await CloseAfterFailureAsync(null).ConfigureAwait(false);
-            return _closeReport ?? TransportCloseReport.Ended;
+            return _closeReport;
         }
     }
 
@@ -572,7 +574,7 @@ internal sealed partial class BrokerTransport
         ConnectionState? state = CurrentState;
         ConnectionState.Cancel(state?.InterruptCts);
         CloseQueuesAndSessions();
-        _closeReport = await TeardownAsync(state).ConfigureAwait(false);
+        await TeardownAsync(state).ConfigureAwait(false);
         if (openFailure is not null)
             _openTcs?.TrySetResult(openFailure);
     }
