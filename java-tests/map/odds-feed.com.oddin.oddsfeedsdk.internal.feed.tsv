@@ -1,3 +1,11 @@
 odds-feed:com.oddin.oddsfeedsdk.internal.feed	part	feed-9
+odds-feed:com.oddin.oddsfeedsdk.internal.feed.ConnectionTeeTest#aListenerThatThrowsKeepsNoOtherFromHearing	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.feed.ConnectionTeeTest#aSessionsChannelEventsTellNothingUntilBoundThenWhatTheyAreBoundTo	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.feed.ConnectionTeeTest#eachListenerIsToldEveryEventInTurn	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.feed.HealthMonitorTest	part	replay-health
+odds-feed:com.oddin.oddsfeedsdk.internal.feed.OpenFeedTest#aCloseThatComesAsTheTransportOpensFailsTheStart	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.feed.OpenFeedTest#aSessionIsClosedToTheActorOnlyOnceItsDispatcherHasEnded	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.feed.OpenFeedTest#closedBeforeItStartsItStartsNoThreadAndConnectsNowhere	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.feed.OpenFeedTest#theRecoveryActorHearsOfTheConnectionBeforeTheClientAndAReplayFeedRunsNone	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.feed.OpenFeedTest#theRecoveryActorRunsBeforeTheTransportOpens	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.feed.WatchdogTest	part	replay-health
