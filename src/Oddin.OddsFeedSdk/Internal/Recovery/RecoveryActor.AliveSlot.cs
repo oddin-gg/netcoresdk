@@ -184,6 +184,44 @@ internal sealed partial class RecoveryActor
         /// <summary>The alive that counts that shows the producer's clock earliest at its receipt, or null for none.</summary>
         internal Seen? Lowest() => _lowest;
 
+        /// <summary>
+        /// The earliest receipt of the alives the slot holds: those kept for their offsets, the held
+        /// unsubscribed one, the first, the last ones and the lowest, or null without one.
+        /// </summary>
+        internal Stamp? EarliestReceipt()
+        {
+            Stamp? earliest = null;
+            foreach (Seen alive in _all)
+            {
+                earliest = Earlier(earliest, alive.Received);
+            }
+
+            if (_heldUnsubscribed != null)
+            {
+                earliest = Earlier(earliest, _heldUnsubscribed.Received);
+            }
+
+            if (_first != null)
+            {
+                earliest = Earlier(earliest, _first.Received);
+            }
+
+            foreach (Seen alive in InOrder())
+            {
+                earliest = Earlier(earliest, alive.Received);
+            }
+
+            if (_lowest != null)
+            {
+                earliest = Earlier(earliest, _lowest.Received);
+            }
+
+            return earliest;
+        }
+
+        private static Stamp Earlier(Stamp? first, Stamp received)
+            => first == null || received.Mono < first.Value.Mono ? received : first.Value;
+
         /// <summary>What to hand the machine of the alives that count, in the order they came; none when none counts.</summary>
         internal List<Seen> InOrder()
         {

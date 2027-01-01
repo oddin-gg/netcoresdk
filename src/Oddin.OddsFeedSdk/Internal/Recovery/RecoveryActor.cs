@@ -78,6 +78,30 @@ internal sealed partial class RecoveryActor : IAliveFacts
     /// </summary>
     internal const int IssuedKept = 10_000;
 
+    /// <summary>How long <see cref="Close()"/> waits for the actor's thread to end, unless given a deadline.</summary>
+    private static readonly TimeSpan CloseWait = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// How long <see cref="Close(long)"/> waits for the thread past a deadline already spent: enough for the
+    /// fact being handled to end and the points to be taken back, which take microseconds.
+    /// </summary>
+    internal static readonly TimeSpan CloseFloor = TimeSpan.FromMilliseconds(200);
+
+    /// <summary>
+    /// How long before the caller's wait ends the actor stops handling the essential facts left, so the
+    /// take-back is done before the caller's wait ends.
+    /// </summary>
+    internal static readonly TimeSpan FinishMargin = TimeSpan.FromMilliseconds(100);
+
+    /// <summary>
+    /// How long the actor, closing, spends at most on the essential facts already queued: well
+    /// within <see cref="CloseWait"/>, so the machine still closes before close() stops waiting.
+    /// </summary>
+    private static readonly TimeSpan FinishWaitDefault = TimeSpan.FromSeconds(2);
+
+    /// <summary>No deadline set by a close yet.</summary>
+    private const long NoDeadline = long.MinValue;
+
     /// <summary>The longest message of a failure told in <see cref="EndedBy"/>.</summary>
     private const int EndedMessageMax = 200;
 
@@ -149,11 +173,35 @@ internal sealed partial class RecoveryActor : IAliveFacts
 
     /// <summary>
     /// Where the actor is in its life, moved by interlocked exchange only, so it starts at most once
-    /// and is ended exactly once: by <see cref="Close"/> when it never started, else by its thread.
+    /// and is ended exactly once: by <see cref="Close()"/> when it never started, else by its thread.
     /// </summary>
     private int _lifecycle = LifecycleNew;
 
     private volatile bool _closed;
+
+    /// <summary>When the closing actor stops handling the essential facts left, on the monotonic clock; set once by the first close.</summary>
+    private long _handleUntil = NoDeadline;
+
+    /// <summary>The essential posts between their look at the close and their offer.</summary>
+    private int _posting;
+
+    /// <summary>Completed when the closing actor first waits for an essential post under way; for a test.</summary>
+    private readonly TaskCompletionSource _postsAwaited = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>Whether the closing actor has handled every essential fact left; the actor's thread only.</summary>
+    private bool _finishing;
+
+    /// <summary>How long the actor spends on the facts queued when it closes, in nanos; a test shortens it.</summary>
+    private long _finishWaitNanos = Nanos(FinishWaitDefault);
+
+    /// <summary>The sample the actor has taken off its queue and not handled; the actor's thread only.</summary>
+    private Fact? _heldSample;
+
+    /// <summary>Samples of other sessions set aside while one session's were read, in order; the actor's thread only.</summary>
+    private readonly Queue<Fact> _setAside = new();
+
+    /// <summary>The count of <see cref="_setAside"/>, read by <see cref="Pending"/> from any thread.</summary>
+    private int _setAsideCount;
 
     /// <summary>When the actor last began a turn, on the monotonic clock; 0 before the first; for the watchdog.</summary>
     private long _turnedAt;
@@ -170,14 +218,14 @@ internal sealed partial class RecoveryActor : IAliveFacts
     /// <summary>The facts whose publishing failed, one line each in a thousand; the rest are debug.</summary>
     private long _publishFailures;
 
-    /// <summary>The tasks of the REST calls and of the cancellations, awaited by <see cref="Close"/>.</summary>
+    /// <summary>The tasks of the REST calls and of the cancellations, awaited by <see cref="Close()"/>.</summary>
     private readonly Lock _tasksLock = new();
 
     private readonly HashSet<Task> _tasks = new();
     private bool _loopEnded;
     private volatile bool _loopEndedFlag;
 
-    /// <summary>The task <see cref="Close"/> returns; it completes when the loop and every call have ended.</summary>
+    /// <summary>Completes when the loop and every call have ended: what <see cref="Close()"/> waits for.</summary>
     private readonly TaskCompletionSource _closeTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>The barrier a test awaits: completed when the loop is about to wait with nothing waiting.</summary>
@@ -190,6 +238,10 @@ internal sealed partial class RecoveryActor : IAliveFacts
     private volatile Action _beforeRequestPoll = () => { };
     private volatile Action<Fact> _beforePostWrite = _ => { };
     private volatile Action<Fact> _afterPostWrite = _ => { };
+    private volatile Action _beforeThreadStart = () => { };
+    private volatile Action _beforeEssentialOffer = () => { };
+    private volatile Action _beforeMachineClose = () => { };
+    private volatile Action _beforeSampleHandled = () => { };
 
     /// <summary>A test's hook, run inside the handling of each fact, with the fact.</summary>
     internal Action<Fact> BeforeHandle
@@ -225,6 +277,43 @@ internal sealed partial class RecoveryActor : IAliveFacts
         get => _afterPostWrite;
         set => _afterPostWrite = value;
     }
+
+    /// <summary>A test's hook, run in <see cref="Start"/> once it has the start, before the thread starts.</summary>
+    internal Action BeforeThreadStart
+    {
+        get => _beforeThreadStart;
+        set => _beforeThreadStart = value;
+    }
+
+    /// <summary>A test's hook, run in an essential post after its look at the close, before what it queues.</summary>
+    internal Action BeforeEssentialOffer
+    {
+        get => _beforeEssentialOffer;
+        set => _beforeEssentialOffer = value;
+    }
+
+    /// <summary>A test's hook, run as the machine closes, on the thread that closes it.</summary>
+    internal Action BeforeMachineClose
+    {
+        get => _beforeMachineClose;
+        set => _beforeMachineClose = value;
+    }
+
+    /// <summary>A test's hook, run once the actor has decided to handle the sample it holds, before it takes it from its slot.</summary>
+    internal Action BeforeSampleHandled
+    {
+        get => _beforeSampleHandled;
+        set => _beforeSampleHandled = value;
+    }
+
+    /// <summary>How long the actor spends on the facts queued when it closes; a test shortens it.</summary>
+    internal TimeSpan FinishWait
+    {
+        get => TimeSpan.FromTicks(Interlocked.Read(ref _finishWaitNanos) / 100);
+        set => Interlocked.Exchange(ref _finishWaitNanos, Nanos(value));
+    }
+
+    private static long Nanos(TimeSpan span) => span.Ticks * 100;
 
     /// <summary>
     /// With random request ids and the queue sizes of a feed.
@@ -350,7 +439,7 @@ internal sealed partial class RecoveryActor : IAliveFacts
     /// channel is bound: a recovery sent before would reach no queue.
     /// </summary>
     /// <remarks>
-    /// Once only: a second start does nothing, and so does a start after <see cref="Close"/>, whose
+    /// Once only: a second start does nothing, and so does a start after <see cref="Close()"/>, whose
     /// actor stays closed with its thread never run.
     /// </remarks>
     internal void Start()
@@ -365,14 +454,17 @@ internal sealed partial class RecoveryActor : IAliveFacts
             // read before the transport opens, so before anything it delivers: what a producer disabled by then
             // sends is dropped after this, however late the actor handles the start
             PostEssential(new Fact.Start(_clock.Stamp()));
+            BeforeThreadStart();
             // without the caller's execution context, which the thread would hold for as long as the feed lives
             _thread.UnsafeStart();
         }
         catch
         {
             // no thread, the system refused it say: nobody else would end the actor, and its close would wait for ever
+            Interlocked.Exchange(ref _lifecycle, LifecycleClosed);
             Stop();
-            Finish();
+            CloseMachine();
+            End();
             throw;
         }
     }
@@ -389,71 +481,80 @@ internal sealed partial class RecoveryActor : IAliveFacts
     public void Alive(
         long producerId, long generatedAt, long markAt, Stamp received, bool subscribed, long stateChanges)
     {
-        // later (recovery-8): count the essential post under way, so the closing actor waits for it
-        if (_closed)
+        // one essential post, counted from its look at the close until its slot and fact are in:
+        // the closing actor waits for it, or takes the points back without it
+        Interlocked.Increment(ref _posting);
+        try
         {
-            return;
-        }
-
-        if (!_producers.IsKnown(producerId))
-        {
-            long unknown = _counters.IncrementUnknownProducers();
-            if (unknown == 1 || unknown % 1_000 == 0)
+            if (_closed)
             {
-                _log.UnknownAlive(producerId, unknown);
+                return;
             }
 
-            return;
-        }
-
-        // as it was delivered, before the machine reads the producer's state: an alive that came while the client
-        // had the producer disabled tells its offset alone, however long it waited in the alive dispatcher or
-        // here, so it takes no place in the slot of those that come after the enable; one that came before a
-        // change counts in its epoch
-        long enableEpoch = _producers.EnableEpochAt(producerId, stateChanges);
-        bool counts = _producers.EnabledIn(producerId, enableEpoch);
-        // one that came while the producer was enabled, and no longer counts after a disable and an enable since,
-        // still tells the machine the producer had stopped sending
-        bool held = !counts && !subscribed && _producers.MayHaveBeenEnabledAt(producerId, enableEpoch);
-        var alive = new AliveSlot.Seen(generatedAt, markAt, received, subscribed, enableEpoch);
-        long queued = NoSlot;
-        lock (_alivesLock)
-        {
-            if (!_alives.TryGetValue(producerId, out AliveSlot? slot))
+            BeforeEssentialOffer();
+            if (!_producers.IsKnown(producerId))
             {
-                slot = new AliveSlot(Interlocked.Increment(ref _slotIds));
-                queued = slot.Id();
-                _alives[producerId] = slot;
-            }
-            else if (counts)
-            {
-                AliveSlot.Seen? first = slot.First();
-                if (first == null || !_producers.EnabledIn(producerId, first.EnableEpoch))
+                long unknown = _counters.IncrementUnknownProducers();
+                if (unknown == 1 || unknown % 1_000 == 0)
                 {
-                    // the first alive that counts, in a slot whose fact was queued for alives of the disabled time
-                    // or for alives from before a disable and an enable since, which the machine ignores: those
-                    // take no place among the ones after, the first unsubscribed one say, and their offsets are
-                    // kept. The slot is handed over in this alive's place in the queue, not in the place of a fact
-                    // queued before it, ahead of what was queued between the two; that fact finds another id
-                    slot.StartAgain(Interlocked.Increment(ref _slotIds));
+                    _log.UnknownAlive(producerId, unknown);
+                }
+
+                return;
+            }
+
+            // as it was delivered, before the machine reads the producer's state: an alive that came while the client
+            // had the producer disabled tells its offset alone, however long it waited in the alive dispatcher or
+            // here, so it takes no place in the slot of those that come after the enable; one that came before a
+            // change counts in its epoch
+            long enableEpoch = _producers.EnableEpochAt(producerId, stateChanges);
+            bool counts = _producers.EnabledIn(producerId, enableEpoch);
+            // one that came while the producer was enabled, and no longer counts after a disable and an enable since,
+            // still tells the machine the producer had stopped sending
+            bool held = !counts && !subscribed && _producers.MayHaveBeenEnabledAt(producerId, enableEpoch);
+            var alive = new AliveSlot.Seen(generatedAt, markAt, received, subscribed, enableEpoch);
+            long queued = NoSlot;
+            lock (_alivesLock)
+            {
+                if (!_alives.TryGetValue(producerId, out AliveSlot? slot))
+                {
+                    slot = new AliveSlot(Interlocked.Increment(ref _slotIds));
                     queued = slot.Id();
+                    _alives[producerId] = slot;
+                }
+                else if (counts)
+                {
+                    AliveSlot.Seen? first = slot.First();
+                    if (first == null || !_producers.EnabledIn(producerId, first.EnableEpoch))
+                    {
+                        // the first alive that counts, in a slot whose fact was queued for alives of the disabled time
+                        // or for alives from before a disable and an enable since, which the machine ignores: those
+                        // take no place among the ones after, the first unsubscribed one say, and their offsets are
+                        // kept. The slot is handed over in this alive's place in the queue, not in the place of a fact
+                        // queued before it, ahead of what was queued between the two; that fact finds another id
+                        slot.StartAgain(Interlocked.Increment(ref _slotIds));
+                        queued = slot.Id();
+                    }
+                }
+
+                slot.Add(alive, counts);
+                if (held)
+                {
+                    slot.HoldUnsubscribed(alive);
                 }
             }
 
-            slot.Add(alive, counts);
-            if (held)
+            if (queued != NoSlot)
             {
-                slot.HoldUnsubscribed(alive);
+                // no second look at the close: counted since the first, the fact is waited for
+                _essential.Writer.TryWrite(new Fact.Alives(producerId, queued));
             }
         }
-
-        if (queued != NoSlot)
+        finally
         {
-            // refused when the close came since the look above
-            _essential.Writer.TryWrite(new Fact.Alives(producerId, queued));
+            Interlocked.Decrement(ref _posting);
+            _signal.Set();
         }
-
-        _signal.Set();
     }
 
     /// <summary>An alive whose stamp is not ahead of the producer's now: its own stamp is its mark.</summary>
@@ -521,7 +622,7 @@ internal sealed partial class RecoveryActor : IAliveFacts
 
     /// <summary>The facts waiting, of every queue; for the watchdog.</summary>
     internal int Pending()
-        => _essential.Reader.Count + _control.Reader.Count + _samples.Reader.Count;
+        => _essential.Reader.Count + _control.Reader.Count + _samples.Reader.Count + Volatile.Read(ref _setAsideCount);
 
     /// <summary>How many turns the actor has taken.</summary>
     internal long Turns() => Interlocked.Read(ref _turns);
@@ -531,7 +632,7 @@ internal sealed partial class RecoveryActor : IAliveFacts
 
     /// <summary>
     /// What ended the actor's thread - the class and message of the exception that escaped its loop -
-    /// or null while it runs, and after a <see cref="Close"/> that ended it as asked: a close is no
+    /// or null while it runs, and after a <see cref="Close()"/> that ended it as asked: a close is no
     /// failure. Short, on one line; the stack is in the log.
     /// </summary>
     internal string? EndedBy() => _endedBy;
@@ -539,28 +640,21 @@ internal sealed partial class RecoveryActor : IAliveFacts
     /// <summary>How many request ids the actor remembers, for a test.</summary>
     internal int IssuedSize() => _issued.Count;
 
-    /// <summary>
-    /// Stops the actor. Posts from now on are refused; a waiting or held event recovery is answered
-    /// as refused; the calls in flight are cancelled and waited for, and the machine is not told.
-    /// </summary>
-    /// <remarks>
-    /// Never started, the actor is ended here; started, its thread ends it as its loop ends. The
-    /// returned task completes when the loop has ended, every reply posted is given, and every REST
-    /// task and cancellation has ended. Later (recovery-8): an event recovery the machine has
-    /// deferred or in flight gets its reply here too.
-    /// A call that ignores its cancellation holds that task, not the actor; the caller has its own
-    /// deadline.
-    /// </remarks>
-    internal Task Close()
-    {
-        Stop();
-        if (Interlocked.Exchange(ref _lifecycle, LifecycleClosed) == LifecycleNew)
-        {
-            Finish();
-        }
+    /// <summary>Whether close() has begun, for a test.</summary>
+    internal bool CloseBegun() => _closed;
 
-        Task closed = _closeTcs.Task;
-        return closed;
+    /// <summary>Completes when the closing actor first waits for an essential post under way, for a test.</summary>
+#pragma warning disable VSTHRD003 // A test awaits the closing actor's signal; the actor's thread completes it, not the caller.
+    internal Task PostsAwaitedAsync() => _postsAwaited.Task;
+#pragma warning restore VSTHRD003
+
+    /// <summary>How many tasks have not ended, for a test.</summary>
+    internal int TrackedTasks()
+    {
+        lock (_tasksLock)
+        {
+            return _tasks.Count;
+        }
     }
 
     /// <summary>Sets the signal, so the loop looks again; for a test that moved its clock.</summary>
@@ -588,35 +682,23 @@ internal sealed partial class RecoveryActor : IAliveFacts
         }
     }
 
-    /// <summary>Sets the actor closed, completes the three queues' writers and wakes the loop.</summary>
+    /// <summary>Sets the actor closed, completes the lesser queues' writers and wakes the loop.</summary>
     private void Stop()
     {
         _closed = true;
-        _essential.Writer.TryComplete();
         _control.Writer.TryComplete();
         _samples.Writer.TryComplete();
         _signal.Set();
     }
 
     /// <summary>
-    /// The actor's end: answers the event recoveries that wait as refused, cancels the
-    /// calls and marks the loop ended, without waiting for anything.
+    /// The actor's end: cancels the calls, marks the loop ended and completes the barrier, without
+    /// waiting for anything.
     /// </summary>
-    private void Finish()
+    private void End()
     {
         try
         {
-            // whoever calls this has called Stop first: a fact written at the last moment is in the queue by now,
-            // or its post fails and answers the caller itself
-            // later (recovery-8): handle the essential facts and samples that still wait, and close the machine
-            while (_control.Reader.TryRead(out Fact? waiting))
-            {
-                if (waiting is Fact.RecoverEvent recover && recover.Reply is not null)
-                {
-                    Answer(recover.Reply, new EventRecoveryReply.Refused("the recovery actor is closed"));
-                }
-            }
-
             _work.CancelAll();
         }
         catch (Exception e)
@@ -625,14 +707,19 @@ internal sealed partial class RecoveryActor : IAliveFacts
         }
         finally
         {
-            lock (_barrierLock)
+            try
             {
-                _barrier?.TrySetResult();
-                _barrier = null;
                 _loopEndedFlag = true;
+                MarkLoopEnded();
             }
-
-            MarkLoopEnded();
+            finally
+            {
+                lock (_barrierLock)
+                {
+                    _barrier?.TrySetResult();
+                    _barrier = null;
+                }
+            }
         }
     }
 

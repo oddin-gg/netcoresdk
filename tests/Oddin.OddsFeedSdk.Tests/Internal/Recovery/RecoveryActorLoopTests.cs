@@ -85,9 +85,16 @@ public class RecoveryActorLoopTests
         };
         harness.Actor.Up();
         await entered.Task.OrHang("the loop held");
-        clock.Advance(TimeSpan.FromSeconds(21));
-        Post();
-        release.Set();
+        try
+        {
+            clock.Advance(TimeSpan.FromSeconds(21));
+            Post();
+            release.Set();
+        }
+        finally
+        {
+            release.Set();
+        }
 
         ProducerStatusChange silent = await harness.Told.WaitForCauseAsync(Harness.Pre, true).OrHang("the silence found");
         Volatile.Write(ref streaming, false);
@@ -125,10 +132,17 @@ public class RecoveryActorLoopTests
         session.Processed(Harness.Pre, now, Stamp.Of(now), 0);
         await entered.Task.OrHang("the sample held");
         long later = now + 21_000;
-        clock.Advance(TimeSpan.FromSeconds(21));
-        harness.Actor.Alive(Harness.Pre, later, Stamp.Of(later), true);
-        harness.Actor.Alive(Harness.Live, later, Stamp.Of(later), true);
-        release.Set();
+        try
+        {
+            clock.Advance(TimeSpan.FromSeconds(21));
+            harness.Actor.Alive(Harness.Pre, later, Stamp.Of(later), true);
+            harness.Actor.Alive(Harness.Live, later, Stamp.Of(later), true);
+            release.Set();
+        }
+        finally
+        {
+            release.Set();
+        }
         await harness.Actor.Barrier().OrHang("the facts handled");
 
         // the session took nothing for 21 s: down for the processing delay, not for silence
@@ -918,6 +932,7 @@ public class RecoveryActorLoopTests
         failing.Broken = true;
         harness.Actor.Wake();
         await failing.Thrown.Task.OrHang("the loop to fail");
+        failing.Broken = false;
         await harness.Actor.Close().OrHang("the close");
 
         Assert.False(harness.Actor.Running());
@@ -944,6 +959,7 @@ public class RecoveryActorLoopTests
         harness.Actor.Wake();
         await failing.Thrown.Task.OrHang("the loop to fail");
         await harness.Actor.Barrier().OrHang("the loop ended");
+        failing.Broken = false;
 
         var refused = Assert.IsType<EventRecoveryReply.Refused>(
             await harness.Actor.RecoverEvent(Harness.Pre, Harness.Match, false).OrHang("the refused reply"));
@@ -973,6 +989,7 @@ public class RecoveryActorLoopTests
         failing.Broken = true;
         harness.Actor.Wake();
         await failing.Thrown.Task.OrHang("the loop to fail");
+        failing.Broken = false;
         await harness.Actor.Close().OrHang("the close");
 
         Assert.Contains("ERROR The recovery actor stopped", harness.Log.Lines);
@@ -1087,10 +1104,16 @@ public class RecoveryActorLoopTests
         await started.Task.OrHang("the call started");
 
         Task close = harness.Actor.Close();
-        await cancelled.Task.OrHang("the cancellation");
-        Assert.False(close.IsCompleted);
+        try
+        {
+            await cancelled.Task.OrHang("the cancellation");
+            Assert.False(close.IsCompleted);
+        }
+        finally
+        {
+            release.TrySetResult(new RequestOutcome.Accepted(null));
+        }
 
-        release.SetResult(new RequestOutcome.Accepted(null));
         await close.OrHang("the close after the call ended");
         Assert.False(harness.Actor.Running());
     }
@@ -1127,9 +1150,16 @@ public class RecoveryActorLoopTests
         harness.Actor.Wake();
         await entered.Task.OrHang("the essential fact handled");
 
-        Task close = harness.Actor.Close();
-        release.Set();
-        await close.OrHang("the close");
+        try
+        {
+            Task close = harness.Actor.Close();
+            release.Set();
+            await close.OrHang("the close");
+        }
+        finally
+        {
+            release.Set();
+        }
 
         var refused = Assert.IsType<EventRecoveryReply.Refused>(await reply!.OrHang("the held reply"));
         Assert.Equal("the recovery actor is closed", refused.Reason);
@@ -1295,6 +1325,7 @@ public class RecoveryActorLoopTests
         failing.Broken = true;
 
         Assert.Throws<InvalidOperationException>(harness.Actor.Start);
+        failing.Broken = false;
 
         await harness.Actor.Close().OrHang("the close");
         var waitingReply = Assert.IsType<EventRecoveryReply.Refused>(await waiting.OrHang("the waiting reply"));
@@ -1549,10 +1580,16 @@ public class RecoveryActorLoopTests
 
         Task<EventRecoveryReply> first = harness.Actor.RecoverEvent(Harness.Pre, Harness.Match, false);
         Task<EventRecoveryReply> second = harness.Actor.RecoverEvent(Harness.Pre, Harness.Match, false);
-        Assert.IsType<EventRecoveryReply.Refused>(await harness.Actor.RecoverEvent(Harness.Pre, Harness.Match, false).OrHang("the refused reply"));
-        Assert.Equal(1, harness.Actor.Counters().FactsDropped());
+        try
+        {
+            Assert.IsType<EventRecoveryReply.Refused>(await harness.Actor.RecoverEvent(Harness.Pre, Harness.Match, false).OrHang("the refused reply"));
+            Assert.Equal(1, harness.Actor.Counters().FactsDropped());
+        }
+        finally
+        {
+            held.TrySetResult(new RequestOutcome.Accepted(null));
+        }
 
-        held.SetResult(new RequestOutcome.Accepted(null));
         Assert.Equal(request.RequestId, await answered.Task.OrHang("the answer handled"));
         Assert.False(first.IsCompleted || second.IsCompleted, "the requests still wait");
 
@@ -1589,8 +1626,15 @@ public class RecoveryActorLoopTests
             CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,
             InlineScheduler.Instance);
-        release.Set();
-        await chained.OrHang("the chained continuation");
+        try
+        {
+            release.Set();
+            await chained.OrHang("the chained continuation");
+        }
+        finally
+        {
+            release.Set();
+        }
 
         Assert.True(onPool, "the continuation ran on the thread pool");
     }

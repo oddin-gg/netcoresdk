@@ -35,24 +35,34 @@ internal sealed partial class RecoveryActor
     }
 
     /// <summary>
-    /// An essential fact, never taken back, since the actor then handles it. Its queue has no
-    /// capacity of its own.
+    /// An essential fact, counted from before its look at the close until it is queued, so the
+    /// closing actor, which waits until none is counted, finds every one queued before the close: a
+    /// fact either sees the close, and is dropped as one posted after it, or is in the queue by then.
+    /// Never taken back, since the actor then handles it. Its queue has no capacity of its own.
     /// </summary>
     private bool PostEssential(Fact fact)
     {
-        // later (recovery-8): count the essential post under way, so the closing actor waits for it
-        if (_closed)
+        Interlocked.Increment(ref _posting);
+        try
         {
-            return false;
-        }
+            if (_closed)
+            {
+                return false;
+            }
 
-        if (!_essential.Writer.TryWrite(fact))
+            BeforeEssentialOffer();
+            if (!_essential.Writer.TryWrite(fact))
+            {
+                return false;
+            }
+
+            return true;
+        }
+        finally
         {
-            return false;
+            Interlocked.Decrement(ref _posting);
+            _signal.Set();
         }
-
-        _signal.Set();
-        return true;
     }
 
     private void Dropped(Fact fact)

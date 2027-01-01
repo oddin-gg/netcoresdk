@@ -633,8 +633,8 @@ public class RecoveryManagerTests
         h.Clock.Advance(TimeSpan.FromSeconds(31));
 
         EventRecoveryResult result = await call!.OrHang("the result");
-        Assert.Equal(EventRecoveryOutcome.TimedOut, result.Outcome);
-        Assert.Equal("no answer within 31 s", result.Reason);
+        Assert.Equal(EventRecoveryOutcome.Failed, result.Outcome);
+        Assert.Equal(EventRecoveryStatuses.FeedClosed, result.Reason);
     }
 
     [Fact]
