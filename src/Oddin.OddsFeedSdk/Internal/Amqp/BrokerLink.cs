@@ -21,6 +21,7 @@ internal sealed class BrokerLink : IChannelListener
 
     private readonly object _gate = new();
     private readonly BrokerTransport _transport;
+    private readonly ConnectionState _connectionState;
     private readonly FeedClock _clock;
     private readonly int _maxMessageSize;
     private readonly CancellationTokenSource _ackCts = new();
@@ -41,18 +42,23 @@ internal sealed class BrokerLink : IChannelListener
         ChannelEntry entry,
         FeedClock clock,
         int maxMessageSize,
-        BrokerTransport transport)
+        BrokerTransport transport,
+        ConnectionState connectionState)
     {
         Epoch = epoch;
         Entry = entry;
         _clock = clock;
         _maxMessageSize = maxMessageSize;
         _transport = transport;
+        _connectionState = connectionState;
     }
 
     internal long Epoch { get; }
 
     internal ChannelEntry Entry { get; }
+
+    /// <summary>The connection this link was opened on: its loss reports go to that connection's state.</summary>
+    internal ConnectionState ConnectionState => _connectionState;
 
     internal bool IsConsumed => _consumed;
 
@@ -128,7 +134,7 @@ internal sealed class BrokerLink : IChannelListener
         ArgumentNullException.ThrowIfNull(failure);
         // Before the link is marked: who sees the link lost must see whose loss it is.
         if (connectionLost)
-            _transport.ReportConnectionLost(failure);
+            _connectionState.ReportLost(failure);
         if (MarkLost(failure))
             _transport.Wake();
     }
@@ -247,7 +253,7 @@ internal sealed class BrokerLink : IChannelListener
     internal void AckFailed(Exception exception)
     {
         if (exception is BrokerException { ConnectionLost: true } broker)
-            _transport.ReportConnectionLost(broker.Failure);
+            _connectionState.ReportLost(broker.Failure);
         if (MarkLost(AckFailure))
             _transport.Wake();
     }

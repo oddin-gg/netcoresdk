@@ -27,6 +27,16 @@ internal sealed class ManualTimeProvider : TimeProvider
             return _dueTimes[index];
     }
 
+    /// <summary>How many timers are still pending, not disposed.</summary>
+    internal int PendingTimers
+    {
+        get
+        {
+            lock (_lock)
+                return _timers.Count;
+        }
+    }
+
     /// <summary>Completes once this many timers have been created.</summary>
     internal Task WhenTimersAsync(int count)
     {

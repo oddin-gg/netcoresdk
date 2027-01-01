@@ -29,6 +29,10 @@ internal sealed class RecordingConnectionEvents : IConnectionEvents
 {
     private readonly object _gate = new();
     private readonly List<string> _events = [];
+    private readonly List<long> _waits = [];
+    private readonly List<string> _reasons = [];
+    private readonly List<string> _told = [];
+    private readonly List<Exception?> _fatalCauses = [];
     private readonly List<(Func<string, bool> Match, TaskCompletionSource Signal)> _waiters = [];
 
     internal Action<string>? OnEvent { get; set; }
@@ -42,11 +46,78 @@ internal sealed class RecordingConnectionEvents : IConnectionEvents
         }
     }
 
+    /// <summary>The waits told with each recovering event, in milliseconds.</summary>
+    internal IReadOnlyList<long> Waits
+    {
+        get
+        {
+            lock (_gate)
+                return [.. _waits];
+        }
+    }
+
+    /// <summary>The reasons told with each down, recovering and fatal event.</summary>
+    internal IReadOnlyList<string> Reasons
+    {
+        get
+        {
+            lock (_gate)
+                return [.. _reasons];
+        }
+    }
+
+    /// <summary>Every reason told: of each down, recovering and fatal.</summary>
+    internal IReadOnlyList<string> Told
+    {
+        get
+        {
+            lock (_gate)
+                return [.. _told];
+        }
+    }
+
+    internal IReadOnlyList<Exception?> FatalCauses
+    {
+        get
+        {
+            lock (_gate)
+                return [.. _fatalCauses];
+        }
+    }
+
     public void Connecting() => Add("connecting");
 
     public void Up() => Add("up");
 
-    public void Down(string reason) => Add("down:" + reason);
+    public void Down(string reason)
+    {
+        lock (_gate)
+            _told.Add(reason);
+        Add("down:" + reason);
+    }
+
+    public void Recovering(int attempt, TimeSpan wait, string reason)
+    {
+        lock (_gate)
+        {
+            _waits.Add((long)wait.TotalMilliseconds);
+            _reasons.Add(reason);
+            _told.Add(reason);
+        }
+
+        Add("recovering");
+    }
+
+    public void Fatal(string reason, Exception? cause)
+    {
+        lock (_gate)
+        {
+            _told.Add(reason);
+            _fatalCauses.Add(cause);
+        }
+
+        Add("fatal: " + reason);
+    }
 
     internal Task WhenAsync(Func<string, bool> match)
     {
@@ -171,6 +242,7 @@ internal sealed class RecordingLogger : ILogger
 {
     private readonly object _gate = new();
     private readonly List<string> _lines = [];
+    private readonly List<LogLevel> _levels = [];
     private readonly List<Exception> _exceptions = [];
 
     internal IReadOnlyList<string> Lines
@@ -179,6 +251,15 @@ internal sealed class RecordingLogger : ILogger
         {
             lock (_gate)
                 return [.. _lines];
+        }
+    }
+
+    internal IReadOnlyList<LogLevel> Levels
+    {
+        get
+        {
+            lock (_gate)
+                return [.. _levels];
         }
     }
 
@@ -206,6 +287,7 @@ internal sealed class RecordingLogger : ILogger
         lock (_gate)
         {
             _lines.Add(formatter(state, exception));
+            _levels.Add(logLevel);
             if (exception is not null)
                 _exceptions.Add(exception);
         }
