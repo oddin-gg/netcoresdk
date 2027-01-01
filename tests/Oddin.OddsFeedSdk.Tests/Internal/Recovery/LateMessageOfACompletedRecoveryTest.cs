@@ -111,6 +111,7 @@ public class LateMessageOfACompletedRecoveryTest
         await using ActorHarness harness = setup.Harness;
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var release = new ManualResetEventSlim(false);
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
         bool lost = false;
         Action hook = harness.Actor.BeforeSamplePoll;
         harness.Actor.BeforeSamplePoll = () =>
@@ -120,7 +121,7 @@ public class LateMessageOfACompletedRecoveryTest
             {
                 lost = true;
                 entered.TrySetResult();
-                release.Wait(TestContext.Current.CancellationToken);
+                release.Wait(cancellation);
                 // the late message waits in the queue, and the actor is past its look at the essential facts: it takes
                 // the message, sees the loss and handles that first
                 setup.Two.ChannelLost();
@@ -128,8 +129,15 @@ public class LateMessageOfACompletedRecoveryTest
         };
         harness.Actor.Wake();
         await entered.Task.OrHang("the actor held before it takes a sample");
-        PostLateMessage(setup);
-        release.Set();
+        try
+        {
+            PostLateMessage(setup);
+        }
+        finally
+        {
+            release.Set();
+        }
+
         await harness.Actor.Barrier().OrHang("the loss and the late message handled");
         harness.Actor.BeforeSamplePoll = hook;
 
@@ -150,6 +158,7 @@ public class LateMessageOfACompletedRecoveryTest
         await using ActorHarness harness = setup.Harness;
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var release = new ManualResetEventSlim(false);
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
         int armed = 0;
         Action hook = setup.Harness.Actor.BeforeSamplePoll;
         setup.Harness.Actor.BeforeSamplePoll = () =>
@@ -158,18 +167,26 @@ public class LateMessageOfACompletedRecoveryTest
             if (Volatile.Read(ref armed) == 1)
             {
                 entered.TrySetResult();
-                release.Wait(TestContext.Current.CancellationToken);
+                release.Wait(cancellation);
             }
         };
         long dropped = setup.Harness.Actor.Counters().FactsDropped();
         Volatile.Write(ref armed, 1);
-        // a sample fills the queue of one while the actor is held before its take
-        setup.One.Processed(Harness.Pre, setup.LateAt, Stamp.Of(setup.LateAt), 0);
+        setup.Harness.Actor.Wake();
         await entered.Task.OrHang("the actor held before the sample");
-        PostLateMessage(setup);
-        Assert.Equal(dropped + 1, setup.Harness.Actor.Counters().FactsDropped());
-        Volatile.Write(ref armed, 0);
-        release.Set();
+        try
+        {
+            // a sample fills the queue of one while the actor is held before its take
+            setup.One.Processed(Harness.Pre, setup.LateAt, Stamp.Of(setup.LateAt), 0);
+            PostLateMessage(setup);
+            Assert.Equal(dropped + 1, setup.Harness.Actor.Counters().FactsDropped());
+        }
+        finally
+        {
+            Volatile.Write(ref armed, 0);
+            release.Set();
+        }
+
         await setup.Harness.Actor.Barrier().OrHang("the filler handled");
         setup.Harness.Actor.BeforeSamplePoll = hook;
 

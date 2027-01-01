@@ -34,22 +34,23 @@ public class GivenUpRecoveryCallTest
         RecordedHttpRequest first = await feed.Api.AwaitRequestAsync("POST", PreRecovery);
         string requestId = Parameter(first, "request_id");
         await feed.PauseArmed.OrHang("the Retry-After pause");
+        Assert.Single(Requests(feed.Api, PreRecovery));
 
         // the machine gives the request up: its snapshot would have gone with the channel
         feed.Session.ChannelLost();
         await feed.GivenUp.Task.OrHang("the request given up");
-        // the machine cancels the call before it tells it gave up: what was sent so far was sent before
-        int sentBefore = Requests(feed.Api, PreRecovery).Count;
+        // a request sent while the call is being cancelled would be the second
+        Assert.Single(Requests(feed.Api, PreRecovery));
 
         await feed.Answered.Task.OrHang("the answer of the given-up call");
         await IdleAsync(feed);
-        Assert.Equal(sentBefore, Requests(feed.Api, PreRecovery).Count);
+        Assert.Single(Requests(feed.Api, PreRecovery));
         Assert.All(Requests(feed.Api, PreRecovery), request => Assert.Equal(requestId, Parameter(request, "request_id")));
         // the Retry-After passes, and the given-up request is not sent again
         feed.Clock.Advance(TimeSpan.FromSeconds(2));
         feed.Actor.Wake();
         await feed.Actor.Barrier().OrHang("the retry time passed");
-        Assert.Equal(sentBefore, Requests(feed.Api, PreRecovery).Count);
+        Assert.Single(Requests(feed.Api, PreRecovery));
     }
 
     [Fact]
@@ -62,20 +63,21 @@ public class GivenUpRecoveryCallTest
         RecordedHttpRequest first = await feed.Api.AwaitRequestAsync("POST", PreRecovery);
         string requestId = Parameter(first, "request_id");
         await feed.PauseArmed.OrHang("the Retry-After pause");
+        Assert.Single(Requests(feed.Api, PreRecovery));
 
         feed.Actor.Down("test: the connection was lost");
         await feed.GivenUp.Task.OrHang("the request given up");
-        // the machine cancels the call before it tells it gave up: what was sent so far was sent before
-        int sentBefore = Requests(feed.Api, PreRecovery).Count;
+        // a request sent while the call is being cancelled would be the second
+        Assert.Single(Requests(feed.Api, PreRecovery));
 
         await feed.Answered.Task.OrHang("the answer of the given-up call");
         await IdleAsync(feed);
-        Assert.Equal(sentBefore, Requests(feed.Api, PreRecovery).Count);
+        Assert.Single(Requests(feed.Api, PreRecovery));
         Assert.All(Requests(feed.Api, PreRecovery), request => Assert.Equal(requestId, Parameter(request, "request_id")));
         feed.Clock.Advance(TimeSpan.FromSeconds(2));
         feed.Actor.Wake();
         await feed.Actor.Barrier().OrHang("the retry time passed");
-        Assert.Equal(sentBefore, Requests(feed.Api, PreRecovery).Count);
+        Assert.Single(Requests(feed.Api, PreRecovery));
     }
 
     [Fact]
@@ -97,15 +99,16 @@ public class GivenUpRecoveryCallTest
         RecordedHttpRequest first = await feed.Api.AwaitRequestAsync("POST", LiveEventOdds);
         string requestId = Parameter(first, "request_id");
         await feed.PauseArmed.OrHang("the Retry-After pause");
+        Assert.Single(Requests(feed.Api, LiveEventOdds));
 
         feed.Session.ChannelLost();
         await feed.GivenUp.Task.OrHang("the event request given up");
-        // the machine cancels the call before it tells it gave up: what was sent so far was sent before
-        int sentBefore = Requests(feed.Api, LiveEventOdds).Count;
+        // a request sent while the call is being cancelled would be the second
+        Assert.Single(Requests(feed.Api, LiveEventOdds));
 
         await feed.Answered.Task.OrHang("the answer of the given-up call");
         await IdleAsync(feed);
-        Assert.Equal(sentBefore, Requests(feed.Api, LiveEventOdds).Count);
+        Assert.Single(Requests(feed.Api, LiveEventOdds));
         Assert.All(Requests(feed.Api, LiveEventOdds), request => Assert.Equal(requestId, Parameter(request, "request_id")));
         // the caller hears the request was not accepted, once the reply thread has completed it
         var failed = Assert.IsType<EventRecoveryReply.Failed>(await reply.OrHang("the reply"));
@@ -113,7 +116,7 @@ public class GivenUpRecoveryCallTest
         feed.Clock.Advance(TimeSpan.FromSeconds(2));
         feed.Actor.Wake();
         await feed.Actor.Barrier().OrHang("the retry time passed");
-        Assert.Equal(sentBefore, Requests(feed.Api, LiveEventOdds).Count);
+        Assert.Single(Requests(feed.Api, LiveEventOdds));
     }
 
     [Fact]

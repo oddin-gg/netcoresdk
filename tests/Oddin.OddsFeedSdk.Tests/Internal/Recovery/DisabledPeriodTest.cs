@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Oddin.OddsFeedSdk.Internal.Clock;
 using Oddin.OddsFeedSdk.Internal.Recovery;
 using Oddin.OddsFeedSdk.Managers.Recovery;
@@ -531,21 +530,32 @@ public class DisabledPeriodTest
         int told = feed.StatusesOf(Harness.Live).Count;
 
         feed.HoldChanges();
-        bool changed = false;
+        int reads = 0;
         feed.Machine.EnabledView = id =>
         {
-            if (id == Harness.Live && ReadForABringUp() && !changed)
+            if (id == Harness.Live)
             {
-                changed = true;
-                feed.Producers.SetProducerState(Harness.Live, false);
-                feed.Producers.SetProducerState(Harness.Live, true);
+                reads++;
+                if (reads == 1)
+                {
+                    // the bring-up's read: the completion has ended the recovery and the producer is still down
+                    Assert.Equal(0, feed.Machine.InFlightRecovery(Harness.Live));
+                    Assert.True(feed.Producers.IsProducerDown(Harness.Live));
+                    Assert.True(feed.Producers.IsProducerEnabled(Harness.Live));
+                    long epoch = feed.Producers.EnableEpoch(Harness.Live);
+                    feed.Producers.SetProducerState(Harness.Live, false);
+                    feed.Producers.SetProducerState(Harness.Live, true);
+                    // enabled before and after the read, with the epoch raised by the change
+                    Assert.True(feed.Producers.IsProducerEnabled(Harness.Live));
+                    Assert.True(feed.Producers.EnableEpoch(Harness.Live) > epoch);
+                }
             }
 
             return feed.Producers.IsProducerEnabled(id);
         };
         feed.Machine.SnapshotComplete(1, Harness.Live, inFlight.RequestId);
         // changed as the bring-up read the state
-        Assert.True(changed);
+        Assert.Equal(1, reads);
         // not up before the changes are handled
         Assert.True(feed.Producers.IsProducerDown(Harness.Live));
         // nothing told
@@ -554,21 +564,6 @@ public class DisabledPeriodTest
         feed.HandOverChanges();
         Assert.Equal(StatusCause.EnabledAgain, feed.LastStatus(Harness.Live)!.Cause);
         Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(atDisable), feed.LastSnapshot(Harness.Live).After);
-    }
-
-    /// <summary>Whether the machine's bring-up is what reads the producer's state now.</summary>
-    private static bool ReadForABringUp()
-    {
-        var trace = new StackTrace();
-        foreach (StackFrame frame in trace.GetFrames())
-        {
-            if (frame.GetMethod()?.Name == "MarkUp")
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /// <summary>
