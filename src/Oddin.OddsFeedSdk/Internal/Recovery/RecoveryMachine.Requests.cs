@@ -652,7 +652,7 @@ internal sealed partial class RecoveryMachine
         EventRecoveryStatus.State state,
         string? reason,
         EventRecoveryReply answer,
-        EventEnd counted)
+        EventEnd? counted = null)
     {
         if (state != EventRecoveryStatus.State.Completed || recovery.TookOut)
         {
@@ -742,9 +742,23 @@ internal sealed partial class RecoveryMachine
         foreach (Track track in _tracks.Values)
         {
             long point = PublishedPoint(track);
-            // later (recovery-8): once the feed is closing, a producer's own gap takes the point back
+            Gap? gap = track.ProducerGap;
+            if (point == NoPoint && _closing && gap != null)
+            {
+                // every session closed at shutdown, before what the producer's gap says they
+                // missed: the point the client keeps goes back to its start all the same; one
+                // never published stays so, since NO_POINT is below any point
+                point = Math.Min(track.Published, gap.From);
+                if (point != NoPoint && OwesFullSnapshot(track))
+                {
+                    point = OwedPoint(point);
+                }
+            }
+
             point = Capped(track, point);
-            if (point != NoPoint && point != track.Published)
+            if (point != NoPoint
+                && point != track.Published
+                && (!_closing || track.Published == NoPoint || point < track.Published))
             {
                 track.Published = point;
                 _producers.SetResumePoint(track.Id, point);

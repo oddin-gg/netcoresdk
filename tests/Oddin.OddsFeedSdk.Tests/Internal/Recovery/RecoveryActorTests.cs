@@ -41,23 +41,15 @@ public class RecoveryActorTests
         Assert.Contains(nameof(Fact.Tick), thrown.Message, StringComparison.Ordinal);
     }
 
-    /// <summary>
-    /// A fact of a later part goes to its method of the machine, which throws until its part is
-    /// written; the actor counts the failure and goes on.
-    /// </summary>
-    [Theory]
-    [InlineData(typeof(Fact.Closing), "Closing")]
-    public async Task AFactOfALaterPartGoesToItsMethodOfTheMachineAndIsCounted(Type factType, string method)
+    [Fact]
+    public async Task TheFeedsClosingIsHandled()
     {
         await using var harness = new ActorHarness();
 
-        harness.Actor.Handle(Create(factType));
+        harness.Actor.Handle(new Fact.Closing());
 
-        Assert.Equal(1, harness.Actor.Counters().FactsFailed());
-        Exception exception = Assert.Single(harness.Log.Exceptions.OfType<Exception>());
-        Assert.IsType<NotImplementedException>(exception);
-        Assert.Equal(typeof(RecoveryMachine), exception.TargetSite?.DeclaringType);
-        Assert.Equal(method, exception.TargetSite?.Name);
+        Assert.Equal(0, harness.Actor.Counters().FactsFailed());
+        Assert.Empty(harness.Log.Exceptions);
     }
 
     [Fact]

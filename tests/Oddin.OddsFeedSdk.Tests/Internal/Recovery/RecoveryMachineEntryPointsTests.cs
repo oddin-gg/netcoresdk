@@ -22,6 +22,7 @@ public class RecoveryMachineEntryPointsTests
         ("LostAtClose", new[] { typeof(int), typeof(IDictionary<long, long>) }),
         ("ConnectionLostAtClose", new[] { typeof(IDictionary<long, long>) }),
         ("UnhandledAtClose", new[] { typeof(IDictionary<long, long>) }),
+        ("ProducerGapStartsWithAlive", new[] { typeof(long), typeof(long), typeof(IDictionary<long, long>) }),
         ("Close", Type.EmptyTypes),
         ("ConnectionDown", Type.EmptyTypes),
         ("ConnectionUp", Type.EmptyTypes),
@@ -82,20 +83,6 @@ public class RecoveryMachineEntryPointsTests
         ("ReplayEpisodes", new[] { typeof(int) })
     };
 
-    private static readonly (string Name, Type[] Parameters)[] NotYet =
-    {
-        ("Closing", Type.EmptyTypes),
-        ("ClosingBegun", Type.EmptyTypes),
-        ("QuietLanesAtClose", Type.EmptyTypes),
-        ("SampleAtClose", new[] { typeof(int), typeof(long), typeof(long), typeof(Stamp), typeof(long), typeof(long) }),
-        ("QuietStartsWithAlive", new[] { typeof(long), typeof(long), typeof(IDictionary<long, long>) }),
-        ("LostAtClose", new[] { typeof(int), typeof(IDictionary<long, long>) }),
-        ("ConnectionLostAtClose", new[] { typeof(IDictionary<long, long>) }),
-        ("UnhandledAtClose", new[] { typeof(IDictionary<long, long>) }),
-        ("Close", Type.EmptyTypes),
-        ("DiscardedAtClose", new[] { typeof(long), typeof(long) })
-    };
-
     [Fact]
     public void DeclaredNonPrivateMethodsEqualTheListInBothDirections()
     {
@@ -110,27 +97,6 @@ public class RecoveryMachineEntryPointsTests
         foreach (var method in actual)
         {
             Assert.Contains(All, expected => Matches(expected, method));
-        }
-    }
-
-    [Fact]
-    public void EveryMethodNotWrittenYetThrowsNotImplemented()
-    {
-        var machine = new Harness().Machine;
-        var actual = DeclaredNonPrivateMethods();
-
-        foreach (var expected in NotYet)
-        {
-            var method = Assert.Single(actual, candidate => Matches(expected, candidate));
-            var arguments = method.GetParameters()
-                .Select(parameter => parameter.ParameterType.IsValueType
-                    ? Activator.CreateInstance(parameter.ParameterType)
-                    : null)
-                .ToArray();
-            var target = method.IsStatic ? null : machine;
-
-            var thrown = Assert.Throws<TargetInvocationException>(() => method.Invoke(target, arguments));
-            Assert.IsType<NotImplementedException>(thrown.InnerException);
         }
     }
 

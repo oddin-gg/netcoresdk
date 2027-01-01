@@ -137,6 +137,15 @@ internal sealed partial class RecoveryMachine
 
     private bool _started;
 
+    /// <summary>
+    /// Whether the feed is closing: from then on a resume point is published only when it goes back,
+    /// so sessions closing one by one at shutdown cannot carry it past what one of them had left.
+    /// </summary>
+    private bool _closing;
+
+    /// <summary>Whether <see cref="Close"/> has run: a second one does nothing more.</summary>
+    private bool _closed;
+
     private long _startedAt;
 
     /// <summary>Whether the transport has reported its connection up, with every session's channel bound.</summary>
@@ -249,16 +258,17 @@ internal sealed partial class RecoveryMachine
 
     /// <summary>
     /// A session closed: it leaves the checkpoints and the completions at once, so a recovery that
-    /// waited only for it completes.
+    /// waited only for it completes. Once the feed is <see cref="Closing()"/>, which is when the sessions
+    /// close, it leaves the checkpoints only: a recovery or an event recovery it was waiting for has
+    /// not completed - an event recovery fails as the machine closes - and no producer is up for it.
     /// </summary>
     internal void SessionClosed(int id)
     {
-        if (!_sessions.Remove(id, out var session))
+        if (!_sessions.Remove(id, out var session) || _closing)
         {
             return;
         }
 
-        // later (recovery-8): once the feed is closing, a session leaves the checkpoints only
         long mono = Mono();
         foreach (long producerId in session.Lanes.Keys)
         {
@@ -356,32 +366,267 @@ internal sealed partial class RecoveryMachine
     /// <summary>The feed is open now: see <see cref="Start(Stamp)"/>.</summary>
     internal void Start() => Start(_clock.Stamp());
 
-    internal void Closing() => throw new NotImplementedException();
+    /// <summary>
+    /// The feed has begun to close: from now on the published resume points only go back. A session
+    /// that closes takes its checkpoint out of the point; at shutdown that would move the point past
+    /// its unprocessed messages, and the point the client persists would depend on the order the
+    /// sessions close in. A gap opened meanwhile still takes the point back.
+    ///
+    /// <para>
+    /// A lane that has turned quiet since the last look at the clock keeps where it was late from, as that look
+    /// would have kept it (<see cref="QuietLanesAtClose"/>): the next look comes after the close, and a session's closure
+    /// would take the lane, and its late start, with it.
+    /// </para>
+    /// </summary>
+    internal void Closing()
+    {
+        _closing = true;
+        QuietLanesAtClose();
+    }
 
-    internal bool ClosingBegun() => throw new NotImplementedException();
+    /// <summary>Whether the feed has begun to close (<see cref="Closing()"/>).</summary>
+    internal bool ClosingBegun() => _closing;
 
-    internal void QuietLanesAtClose() => throw new NotImplementedException();
+    /// <summary>
+    /// Once the feed is closing, each lane that has turned quiet - it took nothing for longer than the maximum
+    /// inactivity while its producer's alives say it sends - keeps where it was late from, as the tick's look would
+    /// (<see cref="CheckDelay"/>). The actor looks again after each essential fact it handles from then on: a fresh alive
+    /// among them makes a lane quiet that the stale alives before it did not, and a session's closure after it would
+    /// take the lane away. Nothing while the feed runs: the tick looks then.
+    /// </summary>
+    internal void QuietLanesAtClose()
+    {
+        if (!_closing)
+        {
+            return;
+        }
 
+        long mono = Mono();
+        foreach (Track track in _tracks.Values)
+        {
+            if (!EnabledAsHeard(track))
+            {
+                continue;
+            }
+
+            foreach (SessionState session in _sessions.Values)
+            {
+                Lane? lane = session.Lanes.GetValueOrDefault(track.Id);
+                if (lane != null && Bound(session) && Quiet(track, lane, mono))
+                {
+                    LateWhileQuiet(session, track, lane, mono);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// A sample the actor still held as it closed, not handled: a late live delivery or alive of the session's current
+    /// queue is a start of its lane, judged as <see cref="Processed(int, long, long, long, Stamp, long, long, long)"/> and
+    /// <see cref="SessionAlive(int, long, long, long, Stamp, long, bool)"/> judge it, so the point
+    /// published does not pass what the queue may have dropped before it. It moves no checkpoint; where the lane held
+    /// from when it was taken accounts for a completion handled ahead of it. A replayed message says nothing of the
+    /// queue's delay.
+    ///
+    /// <para>
+    /// With the producer's clock offset lapsed the sample has no age, and an alive still queued, which the actor
+    /// handles after the samples are read, would give it one. It keeps its start all the same: a start kept for a
+    /// sample that was on time costs a repeat at the restart, and one not kept for a late one skips what its queue may
+    /// have dropped.
+    /// </para>
+    /// </summary>
     internal void SampleAtClose(
         int id, long producerId, long generatedAt, Stamp taken, long queueEpoch, long requestId)
     {
-        // later (recovery-8): sampleAtClose, with repeatAt
-        throw new NotImplementedException();
+        SessionState? session = _sessions.GetValueOrDefault(id);
+        Track? track = Known(producerId);
+        Lane? lane = session == null || track == null ? null : session.Lanes.GetValueOrDefault(producerId);
+        if (session != null
+            && track != null
+            && lane != null
+            && requestId == 0
+            && generatedAt > 0
+            && Current(session, queueEpoch))
+        {
+            long from = StartAt(lane, taken.Mono);
+            long repeat = RepeatAt(lane, taken.Mono);
+            Starts asked = HeldAsked(lane);
+            if (OffsetFresh(track, Mono()))
+            {
+                Judge(
+                    session,
+                    lane,
+                    track,
+                    taken.Wall - generatedAt - OffsetAt(track, taken),
+                    taken.Mono,
+                    from,
+                    repeat,
+                    asked);
+            }
+            else
+            {
+                LateFound(track, lane, from, repeat, asked, taken.Mono, false);
+            }
+        }
     }
 
+    /// <summary>
+    /// Where an alive of the producer left unhandled at the close, received at <paramref name="received"/> on the monotonic
+    /// clock, would make each of its lanes late from were it handled now: a lane it makes quiet, silent for longer than
+    /// the limit since <see cref="SilentFrom"/>, is late from where it held from at its last take (<see
+    /// cref="QuietLanesAtClose"/>). The earliest goes into <paramref name="backTo"/>.
+    /// </summary>
     internal void QuietStartsWithAlive(long producerId, long received, IDictionary<long, long> backTo)
     {
-        // later (recovery-8): quietStartsWithAlive, with repeatAt
-        throw new NotImplementedException();
+        Track? track = Known(producerId);
+        long mono = Mono();
+        long limit = Millis(_settings.MaxInactivity);
+        if (track == null || !EnabledAsHeard(track) || mono - received > limit)
+        {
+            return;
+        }
+
+        foreach (SessionState session in _sessions.Values)
+        {
+            Lane? lane = session.Lanes.GetValueOrDefault(producerId);
+            if (lane != null && Bound(session) && lane.LastAt != 0 && mono - SilentFrom(track, lane) > limit)
+            {
+                MergeInto(backTo, producerId, Math.Min(StartAt(lane, lane.LastAt), RepeatAt(lane, lane.LastAt)));
+            }
+        }
     }
 
-    internal void LostAtClose(int id, IDictionary<long, long> backTo) => throw new NotImplementedException();
+    /// <summary>
+    /// Where a loss of the session's queue left unhandled at the close would open each of its lanes' gaps (<see
+    /// cref="LostFrom"/>), into <paramref name="backTo"/>: before the published point when a completion has moved a checkpoint past
+    /// a delivery not handled yet, or a lane was late.
+    /// </summary>
+    internal void LostAtClose(int id, IDictionary<long, long> backTo)
+    {
+        SessionState? session = _sessions.GetValueOrDefault(id);
+        if (session == null)
+        {
+            return;
+        }
 
-    internal void ConnectionLostAtClose(IDictionary<long, long> backTo) => throw new NotImplementedException();
+        foreach (var entry in session.Lanes)
+        {
+            MergeInto(backTo, entry.Key, LostFrom(TrackOf(entry.Key), session, entry.Value));
+        }
+    }
 
-    internal void UnhandledAtClose(IDictionary<long, long> backTo) => throw new NotImplementedException();
+    /// <summary><see cref="LostAtClose"/> for every session: a lost connection left unhandled at the close lost every queue.</summary>
+    internal void ConnectionLostAtClose(IDictionary<long, long> backTo)
+    {
+        foreach (int id in _sessions.Keys)
+        {
+            LostAtClose(id, backTo);
+        }
+    }
 
-    internal void Close() => throw new NotImplementedException();
+    /// <summary>
+    /// The actor closed with facts still queued, not handled: each published resume point goes back
+    /// to its producer's last subscribed alive, or, without one, to the start a cold start asks from: 0,
+    /// a full snapshot, with no initial snapshot interval, or that interval counted back from the feed's
+    /// start (<see cref="Track.ColdStart"/>). With an interval 0 is not a full snapshot to a restart but a cold
+    /// start of its own, the interval back from its now, which would skip what lies between the point the
+    /// producer had and that start. It also goes back to where the facts left could have taken it further
+    /// (<paramref name="backTo"/>, by producer): a lane an alive left makes quiet (<see cref="QuietStartsWithAlive"/>), and a
+    /// lost queue or connection (<see cref="LostAtClose"/>). An unsubscribed alive opens its gap from the last
+    /// subscribed alive, or, with none, from the producer's first alive; the actor works that start out with
+    /// <see cref="ProducerGapStartsWithAlive"/> and passes it in <paramref name="backTo"/>, so the point goes back to it
+    /// even when the producer's clock runs behind by more than the initial snapshot interval and the cold start lies
+    /// after the gap's start. A discard of a recovery's
+    /// messages the actor hands to <see cref="DiscardedAtClose(long, long)"/> before this. A session
+    /// opened among them starts from the point there is or that alive; a reset done opened its lanes' gaps from
+    /// where its loss starts already as it was made, and its session took no completion since; the rest move
+    /// nothing back. So the point is never
+    /// ahead of what a fact left could have needed; and it only goes back, as every point does once the feed
+    /// is closing. A producer that owes a full snapshot (<see cref="OwesFullSnapshot"/>) goes back to the
+    /// point <see cref="OwedPoint"/> gives: 0, a full snapshot, or, with an initial snapshot interval, the
+    /// point itself.
+    /// </summary>
+    internal void UnhandledAtClose(IDictionary<long, long> backTo)
+    {
+        foreach (Track track in _tracks.Values)
+        {
+            // NO_POINT is below any point, so a producer with nothing published - the feed never
+            // started, or no session received it, and nothing was processed - keeps the client's start
+            long floor = Math.Min(track.Published, track.SafePoint > 0 ? track.SafePoint : track.ColdStart);
+            if (backTo.TryGetValue(track.Id, out long back))
+            {
+                floor = Math.Min(floor, back);
+            }
+
+            if (floor != NoPoint && OwesFullSnapshot(track))
+            {
+                floor = OwedPoint(floor);
+            }
+
+            if (floor != track.Published)
+            {
+                string fromText = floor == 0 ? "a full snapshot" : InstantText(floor);
+                _log.UnhandledAtClose(track.Id, fromText);
+                track.Published = floor;
+                _producers.SetResumePoint(track.Id, floor);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The feed is closing: a caller still waiting for an event recovery's API answer or a session's
+    /// channel hears a refusal, an HTTP success handled during shutdown can still have returned its request
+    /// id, and the event recoveries still in flight have failed. The calls of every request still in
+    /// flight are cancelled, a producer's recovery too: the client may stay open after the machine.
+    /// </summary>
+    internal void Close()
+    {
+        if (_closed)
+        {
+            return;
+        }
+
+        _closed = true;
+        foreach (Track track in _tracks.Values)
+        {
+            // a producer recovery's call may wait to retry on a worker, and the client may outlive the actor
+            Active? active = track.ActiveRecovery;
+            if (active != null)
+            {
+                _outbox.Cancel(active.RequestId);
+            }
+        }
+
+        foreach (EventRecovery recovery in new List<EventRecovery>(_eventRecoveries.Values))
+        {
+            End(
+                recovery,
+                EventRecoveryStatus.State.Failed,
+                EventRecoveryStatuses.FeedClosed,
+                new EventRecoveryReply.Failed(EventRecoveryStatuses.FeedClosed, null));
+        }
+
+        _eventRecoveries.Clear();
+        foreach (DeferredEvent waiting in _deferred)
+        {
+            _outbox.Reply(waiting.Reply, new EventRecoveryReply.Refused("the recovery actor is closed"));
+        }
+
+        _deferred.Clear();
+    }
+
+    /// <summary>Puts <paramref name="point"/> into <paramref name="backTo"/>, keeping the earlier of the two.</summary>
+    private static void MergeInto(IDictionary<long, long> backTo, long producerId, long point)
+    {
+        if (backTo.TryGetValue(producerId, out long earlier))
+        {
+            backTo[producerId] = Math.Min(earlier, point);
+        }
+        else
+        {
+            backTo[producerId] = point;
+        }
+    }
 
     // ---- the transport
 

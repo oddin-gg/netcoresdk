@@ -214,6 +214,18 @@ internal sealed partial class RecoveryLog
     [LoggerMessage(EventId = 49, Level = LogLevel.Debug, Message = "Event recovery of {EventId} waited for a reset longer than {Limit}")]
     internal partial void EventDeferredExpiredDebug(URN eventId, string limit);
 
+    [LoggerMessage(EventId = 50, Level = LogLevel.Debug, Message = "Snapshot complete of producer {ProducerId} for request {RequestId} ignored: the feed is closing")]
+    internal partial void SnapshotCompleteAtClose(long producerId, long requestId);
+
+    [LoggerMessage(EventId = 51, Level = LogLevel.Information, Message = "Recovery {RequestId} of producer {ProducerId} was discarded as the feed closed: the producer resumes from {From}")]
+    internal partial void DiscardedAtClose(long requestId, long producerId, string from);
+
+    [LoggerMessage(EventId = 52, Level = LogLevel.Debug, Message = "The safety net did not reset session {Session}: the feed is closing")]
+    internal partial void SafetyNetResetNotMadeAtClose(int session);
+
+    [LoggerMessage(EventId = 53, Level = LogLevel.Warning, Message = "The recovery actor closed with facts it could not handle: producer {ProducerId} resumes from {From}")]
+    internal partial void UnhandledAtClose(long producerId, string from);
+
     /// <summary>The causes as Java's <c>EnumSet.toString</c> writes them.</summary>
     private static string CausesText(SortedSet<StatusCause> causes)
     {

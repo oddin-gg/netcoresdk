@@ -119,7 +119,7 @@ internal sealed partial class RecoveryMachine
     private void UpIfNothingKeepsItDown(Track track)
     {
         if (track.Down
-            // later (recovery-8): && !closing
+            && !_closing
             && track.AliveEpoch == _producers.EnableEpoch(track.Id)
             && (track.Cause switch
             {

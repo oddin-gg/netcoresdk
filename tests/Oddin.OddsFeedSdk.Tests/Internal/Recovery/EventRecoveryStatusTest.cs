@@ -398,6 +398,19 @@ public class EventRecoveryStatusTest
         Assert.Single(log.Lines);
     }
 
+    [Fact]
+    public void TheOnesInFlightHaveFailedOnceTheFeedCloses()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        Assert.False(feed.RecoverEvent(Harness.Live).Task.IsCompleted);
+        IOutbox.Call call = feed.Calls[^1];
+        feed.Accept(call);
+        feed.Machine.Close();
+        Assert.Equal(EventRecoveryStatus.State.Failed, Status(call).StateValue);
+        Assert.Equal("the feed closed", Status(call).Reason);
+    }
+
     private EventRecoveryStatus Status(IOutbox.Call call)
     {
         EventRecoveryStatus? status = feed.RecoveryStatuses.Get(call.RequestId);

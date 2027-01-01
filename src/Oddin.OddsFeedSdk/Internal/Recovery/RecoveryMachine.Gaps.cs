@@ -57,12 +57,43 @@ internal sealed partial class RecoveryMachine
     /// </summary>
     private void OpenProducerGap(Track track, long fallback)
     {
-        // a bad stamp may have placed the first alive before 1970: no start to ask from
-        long unseen = track.FirstPoint > 0 ? Math.Min(fallback, track.FirstPoint) : fallback;
-        long from = track.SafePoint > 0 ? track.SafePoint : unseen;
+        long from = ProducerGapStart(track, fallback);
         if (from > 0)
         {
             track.ProducerGap = OpenGap(track, track.ProducerGap, from, false);
+        }
+    }
+
+    /// <summary>
+    /// Where the producer's gap starts for <paramref name="fallback"/>: its last subscribed alive, or, with none, the
+    /// producer's first alive when that is earlier, else <paramref name="fallback"/>.
+    /// </summary>
+    private static long ProducerGapStart(Track track, long fallback)
+    {
+        // a bad stamp may have placed the first alive before 1970: no start to ask from
+        long unseen = track.FirstPoint > 0 ? Math.Min(fallback, track.FirstPoint) : fallback;
+        return track.SafePoint > 0 ? track.SafePoint : unseen;
+    }
+
+    /// <summary>
+    /// Where the gap of an unsubscribed alive left at the close would start, merged into <paramref name="backTo"/>: the
+    /// same start <see cref="OpenProducerGap"/> gives it (<see cref="ProducerGapStart"/>), worked out here so that the
+    /// point goes back to where that gap starts, not to the cold start. The cold start is by the SDK's clock, and a
+    /// producer whose clock runs behind by more than the initial snapshot interval has its gap start before it.
+    /// Nothing for an unknown producer or when the start is not above 0.
+    /// </summary>
+    internal void ProducerGapStartsWithAlive(long producerId, long fallback, IDictionary<long, long> backTo)
+    {
+        Track? track = _tracks.GetValueOrDefault(producerId);
+        if (track == null)
+        {
+            return;
+        }
+
+        long from = ProducerGapStart(track, fallback);
+        if (from > 0)
+        {
+            MergeInto(backTo, producerId, from);
         }
     }
 

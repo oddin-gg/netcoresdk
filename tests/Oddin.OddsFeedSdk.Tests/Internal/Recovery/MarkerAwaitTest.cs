@@ -553,4 +553,21 @@ public class MarkerAwaitTest
 
         Assert.Single(_feed.Events, e => e == Completed(request));
     }
+
+    [Fact]
+    public void AMarkerTakenAfterTheFeedBeganToCloseCompletesNoRecoveryOfTheProducer()
+    {
+        Sessions();
+        _feed.Alive(Harness.Pre);
+        var recovery = _feed.LastSnapshot(Harness.Pre);
+        _feed.Accept(recovery);
+        _feed.Machine.SnapshotComplete(High, Harness.Pre, recovery.RequestId);
+
+        _feed.Machine.Closing();
+        _feed.Machine.SnapshotComplete(Low, Harness.Pre, recovery.RequestId);
+
+        // no recovery completes at shutdown
+        Assert.Equal(0, _feed.Counters.Completed());
+        Assert.True(_feed.Producers.IsProducerDown(Harness.Pre));
+    }
 }

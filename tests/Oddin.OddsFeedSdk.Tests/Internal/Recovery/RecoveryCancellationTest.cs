@@ -161,4 +161,29 @@ public class RecoveryCancellationTest
 
         Assert.Equal(new[] { call.RequestId }, _feed.Cancelled);
     }
+
+    [Fact]
+    public void AnEventRecoveryInFlightWhenTheFeedClosesIsCancelled()
+    {
+        OpenedAndStarted();
+        Assert.False(_feed.RecoverEvent(Harness.Live).Task.IsCompleted);
+        long requestId = _feed.Calls[^1].RequestId;
+
+        _feed.Machine.Close();
+
+        Assert.Equal(new[] { requestId }, _feed.Cancelled);
+    }
+
+    [Fact]
+    public void AProducerRecoveryInFlightWhenTheFeedClosesIsCancelled()
+    {
+        OpenedAndStarted();
+        _feed.Alive(Harness.Pre);
+        long requestId = _feed.LastSnapshot(Harness.Pre).RequestId;
+        Assert.Empty(_feed.Cancelled);
+
+        _feed.Machine.Close();
+
+        Assert.Equal(new[] { requestId }, _feed.Cancelled);
+    }
 }

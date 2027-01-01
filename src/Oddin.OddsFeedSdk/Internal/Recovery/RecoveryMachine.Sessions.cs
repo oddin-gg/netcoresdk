@@ -199,7 +199,14 @@ internal sealed partial class RecoveryMachine
             return;
         }
 
-        // later (recovery-8): once the feed is closing, a snapshot complete completes nothing
+        if (_closing)
+        {
+            // as a session's close does: at shutdown no recovery completes, no event recovery is told and no
+            // producer comes up on a marker; an event recovery fails as the machine closes
+            _log.SnapshotCompleteAtClose(producerId, requestId);
+            return;
+        }
+
         Active? active = track.ActiveRecovery;
         if (active != null && active.RequestId == requestId)
         {
@@ -302,11 +309,16 @@ internal sealed partial class RecoveryMachine
             return;
         }
 
-        // later (recovery-8): once the feed is closing, the point goes back to where the recovery's messages began
+        if (_closing)
+        {
+            // the feed closes its sessions before their dispatchers are done: this one may have closed already
+            DiscardedAtClose(track, requestId);
+        }
+
         SessionState? session = _sessions.GetValueOrDefault(id);
         if (session == null)
         {
-            // later (recovery-8): a discard of a session that has left takes it out of the recovery it still awaits
+            DiscardedByLeftSession(track, id, requestId);
             return;
         }
 
@@ -389,7 +401,110 @@ internal sealed partial class RecoveryMachine
     internal void RecoveryDiscarded(int id, long producerId, long requestId)
         => RecoveryDiscarded(id, producerId, requestId, false);
 
-    internal void DiscardedAtClose(long producerId, long requestId) => throw new NotImplementedException();
+    internal void DiscardedAtClose(long producerId, long requestId)
+    {
+        Track? track = _tracks.GetValueOrDefault(producerId);
+        if (track != null)
+        {
+            DiscardedAtClose(track, requestId);
+        }
+    }
+
+    /// <summary>
+    /// A session discarded a message of the recovery, or its snapshot complete, once the feed is closing: the
+    /// published resume point goes back to where the recovery's messages began, if it is past that, whether the
+    /// session has closed since and whether the actor handled the discard or closed with it still queued. So the
+    /// point a client persists at shutdown never passes what a session did not get. Which session it was, and
+    /// whether it had the marker already, are not looked at: the point only goes back, and the cost is at most a
+    /// larger recovery at the next start. A request neither in flight nor among the producer's last completed ones
+    /// needs nothing here: the gaps of one that ended without completing are still open, and a completed one the
+    /// machine no longer remembers began no earlier than where a lane may still hold what it sent (<see
+    /// cref="HeldFrom"/>), which the published point has not passed; a session still open gets its gap from there in
+    /// <see cref="RecoveryDiscarded(int, long, long, bool)"/>. A discarded full snapshot publishes the point <see
+    /// cref="OwedPoint"/> gives: 0, a full snapshot, or, with an initial snapshot interval, the timed start of its messages.
+    /// </summary>
+    private void DiscardedAtClose(Track track, long requestId)
+    {
+        Active? active = track.ActiveRecovery;
+        Finished? finished = FinishedOf(track, requestId);
+        bool full;
+        if (active != null && active.RequestId == requestId)
+        {
+            full = active.After == 0;
+        }
+        else
+        {
+            full = finished != null && finished.Asked == 0;
+        }
+
+        long from = active != null && active.RequestId == requestId
+            ? RecoveryStart(track, active)
+            : finished != null ? finished.From : NoPoint;
+        // NO_POINT is below any point: one never published stays so
+        if (!_started || from == NoPoint)
+        {
+            return;
+        }
+
+        if (full)
+        {
+            from = OwedPoint(from);
+        }
+
+        if (from >= track.Published)
+        {
+            return;
+        }
+
+        string fromText = from == 0 ? "a full snapshot" : InstantText(from);
+        _log.DiscardedAtClose(requestId, track.Id, fromText);
+        track.Published = from;
+        _producers.SetResumePoint(track.Id, from);
+    }
+
+    /// <summary>
+    /// A discard of a session that has left, which a dispatcher posts after its session's close when the feed is
+    /// closing: the session was not taken out of the recoveries it still awaits, as a close at shutdown leaves them,
+    /// so it is now, and its marker, which follows, completes nothing. An event recovery with no session left ends
+    /// as failed, as any whose snapshot was discarded; a recovery of the producer goes on without the session and is
+    /// not completed here, as a close at shutdown completes none.
+    /// </summary>
+    private void DiscardedByLeftSession(Track track, int id, long requestId)
+    {
+        Active? active = track.ActiveRecovery;
+        if (active != null && active.RequestId == requestId)
+        {
+            if (!active.Seen.Contains(id) && active.Awaited.Remove(id))
+            {
+                active.TookOut = true;
+            }
+
+            return;
+        }
+
+        EventRecovery? recovery = _eventRecoveries.GetValueOrDefault(requestId);
+        if (recovery != null && recovery.ProducerId == track.Id && recovery.Awaited.Contains(id) && !recovery.Seen.Contains(id))
+        {
+            LeaveEventRecovery(recovery, id);
+        }
+    }
+
+    /// <summary>
+    /// A session that closed at shutdown, and discarded a message of the event recovery, leaves it: it cannot take its
+    /// marker any more. The feed is closing, so nothing is told here: with no session left the event recovery ends as
+    /// failed, as the client has not got its payload, and the caller still hears its request id, which a message of
+    /// the request says the API took; with sessions left it waits for the close, which fails it. A session that is
+    /// open is not taken out by a discard: it is awaited until its marker or its close.
+    /// </summary>
+    private void LeaveEventRecovery(EventRecovery recovery, int id)
+    {
+        recovery.Awaited.Remove(id);
+        recovery.Discarded.Add(id);
+        if (recovery.Awaited.Count == 0)
+        {
+            FailedDiscarded(recovery);
+        }
+    }
 
     /// <summary>
     /// Whether a delivery of the queue of <paramref name="queueEpoch"/> is evidence of how the session reads

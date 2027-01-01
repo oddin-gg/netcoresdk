@@ -1509,4 +1509,202 @@ public class DisabledPeriodTest
         Assert.False(feed.Producers.IsProducerDown(Harness.Live));
         Assert.DoesNotContain(feed.StatusesOf(Harness.Live), change => change.Cause == StatusCause.ProcessingDelay);
     }
+
+    [Fact]
+    public void AFeedClosedWhileAProducerIsDisabledPublishesAResumePointAtOrBeforeTheDisabledStartAndARestartRecoversFromIt()
+    {
+        long atDisable = UpWithACheckpoint();
+        // the actor publishes the points after every fact
+        feed.TimestampForRecovery(Harness.Live);
+        feed.Producers.SetProducerState(Harness.Live, false);
+        feed.TimestampForRecovery(Harness.Live);
+        // a message the dispatcher took before the disable, told after it: it moves the checkpoint, not the point
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        feed.LiveMessage(1, Harness.Live, TimeSpan.Zero);
+        Assert.True(feed.Machine.Checkpoint(1, Harness.Live) > atDisable);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(atDisable), feed.TimestampForRecovery(Harness.Live));
+        feed.Advance(TimeSpan.FromSeconds(5));
+        feed.TimestampForRecovery(Harness.Live);
+        feed.Machine.Closing();
+        feed.Close(1);
+        var point = feed.TimestampForRecovery(Harness.Live);
+        Assert.NotNull(point);
+        Assert.True(point.Value <= DateTimeOffset.FromUnixTimeMilliseconds(atDisable));
+
+        var restart = new Harness();
+        restart.Clock.Advance(TimeSpan.FromSeconds(30));
+        restart.Producers.SetProducerRecoveryFromTimestamp(Harness.Live, point.Value.ToUnixTimeMilliseconds());
+        restart.Open(1, MessageInterest.AllMessages);
+        restart.Start();
+        restart.Alive(Harness.Live);
+        // the disabled period is asked for
+        Assert.Equal(point, restart.LastSnapshot(Harness.Live).After);
+    }
+
+    [Fact]
+    public void AFeedClosedAfterTheEnableBeforeTheRecoveryCompletesKeepsTheResumePointAtTheDisabledStart()
+    {
+        long atDisable = UpWithACheckpoint();
+        feed.Producers.SetProducerState(Harness.Live, false);
+        feed.Advance(TimeSpan.FromSeconds(5));
+        feed.Producers.SetProducerState(Harness.Live, true);
+        feed.Accept(feed.LastSnapshot(Harness.Live));
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        // taken after the enable: it says nothing of what was dropped before
+        feed.LiveMessage(1, Harness.Live, TimeSpan.Zero);
+        Assert.True(feed.Machine.Checkpoint(1, Harness.Live) > atDisable);
+        Assert.True(feed.TimestampForRecovery(Harness.Live) <= DateTimeOffset.FromUnixTimeMilliseconds(atDisable));
+
+        feed.Machine.Closing();
+        feed.Close(1);
+        Assert.True(feed.TimestampForRecovery(Harness.Live) <= DateTimeOffset.FromUnixTimeMilliseconds(atDisable));
+    }
+
+    /// <summary>
+    /// The client's start lies ahead of the producer's clock, and the producer is disabled before its first alive: the
+    /// published resume point moves no further than the disable while the producer's clock is unknown, and stays
+    /// there as the feed closes, so a restart from it skips nothing that was dropped. The disable is placed by the
+    /// SDK's clock then, which says nothing of the producer's, so the point is a full snapshot.
+    /// </summary>
+    [Fact]
+    public void AStartAheadOfTheProducersClockMovesNoResumePointPastADisableBeforeTheFirstAlive()
+    {
+        feed.Producers.SetProducerRecoveryFromTimestamp(
+            Harness.Live, feed.Now() + (long)TimeSpan.FromHours(1).TotalMilliseconds);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Clock.Advance(TimeSpan.FromSeconds(2));
+        feed.Producers.SetProducerState(Harness.Live, false);
+        for (int second = 1; second <= 30; second++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(1));
+            // while disabled: a full snapshot
+            Assert.Null(feed.TimestampForRecovery(Harness.Live));
+        }
+
+        feed.Machine.Closing();
+        feed.Close(1);
+        // at the close: a full snapshot
+        Assert.Null(feed.TimestampForRecovery(Harness.Live));
+    }
+
+    /// <summary>
+    /// The same with the producer's clock a minute behind the SDK's: what it sends after the disable is stamped up to
+    /// a minute before the SDK's time of the disable. The feed closes while the producer is disabled, before its first
+    /// alive, and a restart from the point it published, five minutes later, skips nothing that was dropped.
+    /// </summary>
+    [Fact]
+    public void AFeedClosedWhileDisabledBeforeTheFirstAliveOfAProducerBehindTheSdksClockLetsARestartSkipNothingDropped()
+    {
+        long behind = (long)TimeSpan.FromMinutes(1).TotalMilliseconds;
+        feed.Producers.SetProducerRecoveryFromTimestamp(
+            Harness.Live, feed.Now() + (long)TimeSpan.FromHours(1).TotalMilliseconds);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Clock.Advance(TimeSpan.FromSeconds(2));
+        // the producer's clock at the disable: what it sends from here on is dropped
+        long droppedFrom = feed.Now() - behind;
+        feed.Producers.SetProducerState(Harness.Live, false);
+        feed.Advance(TimeSpan.FromSeconds(30));
+        // the actor publishes the points after every fact
+        feed.TimestampForRecovery(Harness.Live);
+        feed.Machine.Closing();
+        feed.Close(1);
+        var point = feed.TimestampForRecovery(Harness.Live);
+
+        var restart = new Harness();
+        restart.Clock.Advance(TimeSpan.FromMinutes(5));
+        restart.Producers.SetProducerRecoveryFromTimestamp(
+            Harness.Live, point == null ? 0 : point.Value.ToUnixTimeMilliseconds());
+        restart.Open(1, MessageInterest.AllMessages);
+        restart.Start();
+        restart.Machine.Alive(Harness.Live, restart.Now() - behind, restart.FeedClock.Stamp(), true);
+        var after = restart.LastSnapshot(Harness.Live).After;
+        Assert.True(
+            after == null || !(after > DateTimeOffset.FromUnixTimeMilliseconds(droppedFrom)),
+            "the restart's recovery from " + after + ", the published point " + point
+            + ": nothing after " + DateTimeOffset.FromUnixTimeMilliseconds(droppedFrom) + " skipped");
+    }
+
+    /// <summary>
+    /// The same with the client's start a few seconds before the SDK's time of the disable, not ahead of it: by the
+    /// producer's clock, a minute behind, that start still lies after what the producer sent once disabled, and the
+    /// SDK cannot tell the two clocks apart before the producer's first alive. The point published while the producer
+    /// is disabled, and at the close, is a full snapshot, and a restart from it skips nothing that was dropped.
+    /// </summary>
+    [Theory]
+    [InlineData(5)]
+    [InlineData(30)]
+    public void AStartBeforeTheDisableOfAProducerBehindTheSdksClockLetsARestartSkipNothingDroppedBeforeTheFirstAlive(
+        long secondsBeforeTheDisable)
+    {
+        long behind = (long)TimeSpan.FromMinutes(1).TotalMilliseconds;
+        long disabledAt = feed.Now() + (long)TimeSpan.FromSeconds(2).TotalMilliseconds;
+        feed.Producers.SetProducerRecoveryFromTimestamp(
+            Harness.Live, disabledAt - (long)TimeSpan.FromSeconds(secondsBeforeTheDisable).TotalMilliseconds);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Clock.Advance(TimeSpan.FromSeconds(2));
+        // the producer's clock at the disable: what it sends from here on is dropped
+        long droppedFrom = feed.Now() - behind;
+        feed.Producers.SetProducerState(Harness.Live, false);
+        feed.Advance(TimeSpan.FromSeconds(30));
+        // while disabled: a full snapshot
+        Assert.Null(feed.TimestampForRecovery(Harness.Live));
+        feed.Machine.Closing();
+        feed.Close(1);
+        var point = feed.TimestampForRecovery(Harness.Live);
+        // at the close: a full snapshot
+        Assert.Null(point);
+
+        var restart = new Harness();
+        restart.Clock.Advance(TimeSpan.FromMinutes(5));
+        restart.Producers.SetProducerRecoveryFromTimestamp(
+            Harness.Live, point == null ? 0 : point.Value.ToUnixTimeMilliseconds());
+        restart.Open(1, MessageInterest.AllMessages);
+        restart.Start();
+        restart.Machine.Alive(Harness.Live, restart.Now() - behind, restart.FeedClock.Stamp(), true);
+        var after = restart.LastSnapshot(Harness.Live).After;
+        Assert.True(
+            after == null || !(after > DateTimeOffset.FromUnixTimeMilliseconds(droppedFrom)),
+            "the restart's recovery from " + after + ", the published point " + point
+            + ": nothing after " + DateTimeOffset.FromUnixTimeMilliseconds(droppedFrom) + " skipped");
+    }
+
+    /// <summary>
+    /// A producer disabled before its first alive, with an initial snapshot interval of five minutes: a point published
+    /// for a restart that is a full snapshot, 0, is read by the restart as a cold start, which asks only the interval
+    /// back, so a restart ten minutes after the disable would skip what the producer sent in the first five. The
+    /// point published is the start the cold start asked from.
+    /// </summary>
+    [Fact]
+    public void ARestartFromThePointPublishedForADisableBeforeTheFirstAliveSkipsNothingWithAnInitialSnapshotInterval()
+    {
+        var withInterval = Harness.WithInitialSnapshotInterval(TimeSpan.FromMinutes(5));
+        var first = new Harness(withInterval);
+        first.Open(1, MessageInterest.AllMessages);
+        first.Start();
+        first.Clock.Advance(TimeSpan.FromSeconds(2));
+        long droppedFrom = first.Now();
+        first.Producers.SetProducerState(Harness.Live, false);
+        first.Advance(TimeSpan.FromSeconds(30));
+        // the actor publishes after every fact
+        first.Machine.PublishResumePoints();
+        first.Machine.Closing();
+        first.Close(1);
+        var point = first.TimestampForRecovery(Harness.Live);
+
+        var restart = new Harness(withInterval);
+        restart.Clock.Advance(TimeSpan.FromMinutes(10));
+        restart.Producers.SetProducerRecoveryFromTimestamp(
+            Harness.Live, point == null ? 0 : point.Value.ToUnixTimeMilliseconds());
+        restart.Open(1, MessageInterest.AllMessages);
+        restart.Start();
+        restart.Machine.Alive(Harness.Live, restart.Now(), restart.FeedClock.Stamp(), true);
+        var after = restart.LastSnapshot(Harness.Live).After;
+        Assert.True(
+            after == null || !(after > DateTimeOffset.FromUnixTimeMilliseconds(droppedFrom)),
+            "the restart's recovery from " + after + ", the published point " + point
+            + ": nothing after " + DateTimeOffset.FromUnixTimeMilliseconds(droppedFrom) + " skipped");
+    }
 }

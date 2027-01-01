@@ -1,0 +1,459 @@
+using Oddin.OddsFeedSdk.Internal.Clock;
+using Oddin.OddsFeedSdk.Internal.Recovery;
+using Oddin.OddsFeedSdk.Sessions;
+using Xunit;
+
+namespace Oddin.OddsFeedSdk.Tests.Internal.Recovery;
+
+/// <summary>
+/// The machine's closing rules that Java does not have, and the close itself: an unsubscribed alive left at the close
+/// takes the point back to where its gap would start, an API answer after the closing still brings the producer up,
+/// and the close settles every pending ask once.
+/// </summary>
+public class ClosingRulesTests
+{
+    private static readonly TimeSpan Interval = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan Behind = TimeSpan.FromMinutes(10);
+
+    private static Harness StartedWithInterval(long? seed = null)
+    {
+        var feed = new Harness(Harness.WithInitialSnapshotInterval(Interval));
+        if (seed != null)
+        {
+            feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, seed.Value);
+        }
+
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        return feed;
+    }
+
+    /// <summary>
+    /// A producer whose only alive is unsubscribed and whose clock runs behind the SDK's by more than the initial
+    /// snapshot interval, with a completed recovery and a live message that moved the point on.
+    /// </summary>
+    private static Harness WithCompletedRecoveryAndLiveMessage()
+    {
+        var feed = StartedWithInterval();
+        long firstAlive = feed.Now() - (long)Behind.TotalMilliseconds;
+        feed.Machine.Alive(Harness.Pre, firstAlive, feed.FeedClock.Stamp(), false);
+        feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        feed.TimestampForRecovery(Harness.Pre);
+        return feed;
+    }
+
+    /// <summary>The point the handled machine publishes after it handles the unsubscribed alive left at the close.</summary>
+    private static DateTimeOffset? HandledFurtherAlive(Harness feed, long generatedAt)
+    {
+        feed.Machine.Closing();
+        feed.Machine.Alive(Harness.Pre, generatedAt, feed.FeedClock.Stamp(), false);
+        return feed.TimestampForRecovery(Harness.Pre);
+    }
+
+    /// <summary>The point the left machine publishes from the same alive through the actor's fallback.</summary>
+    private static DateTimeOffset? LeftFurtherAlive(Harness feed, long generatedAt)
+    {
+        feed.Machine.Closing();
+        long fallback = Math.Min(generatedAt, feed.FeedClock.Stamp().Wall);
+        var backTo = new Dictionary<long, long>();
+        feed.Machine.ProducerGapStartsWithAlive(Harness.Pre, fallback, backTo);
+        feed.Machine.UnhandledAtClose(backTo);
+        return feed.TimestampForRecovery(Harness.Pre);
+    }
+
+    [Fact]
+    public void AnUnsubscribedAliveLeftAtTheCloseTakesThePointBackToWhereItsGapStarts()
+    {
+        long firstAlive = Harness.StartAt.ToUnixTimeMilliseconds() - (long)Behind.TotalMilliseconds;
+
+        var handled = WithCompletedRecoveryAndLiveMessage();
+        var handledPoint = HandledFurtherAlive(handled, handled.Now() - (long)Behind.TotalMilliseconds);
+
+        var left = WithCompletedRecoveryAndLiveMessage();
+        var leftPoint = LeftFurtherAlive(left, left.Now() - (long)Behind.TotalMilliseconds);
+
+        Assert.NotNull(handledPoint);
+        Assert.NotNull(leftPoint);
+        // the second point is not later than the first
+        Assert.True(leftPoint.Value <= handledPoint.Value);
+        // where the gap would start, the first alive's mark
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(firstAlive), leftPoint);
+    }
+
+    [Fact]
+    public void TheFirstAliveOfTheProducerLeftAtTheCloseTakesThePointBackToItsOwnStamp()
+    {
+        long seed = Harness.StartAt.ToUnixTimeMilliseconds();
+        long coldStart = seed - (long)Interval.TotalMilliseconds;
+
+        var handled = StartedWithInterval(seed);
+        handled.TimestampForRecovery(Harness.Pre);
+        long handledAlive = handled.Now() - (long)Behind.TotalMilliseconds;
+        var handledPoint = HandledFurtherAlive(handled, handledAlive);
+
+        var left = StartedWithInterval(seed);
+        left.TimestampForRecovery(Harness.Pre);
+        long leftAlive = left.Now() - (long)Behind.TotalMilliseconds;
+        var leftPoint = LeftFurtherAlive(left, leftAlive);
+
+        Assert.NotNull(handledPoint);
+        Assert.NotNull(leftPoint);
+        // the second point is not later than the first
+        Assert.True(leftPoint.Value <= handledPoint.Value);
+        // its own stamp, before the cold start by the SDK's clock
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(leftAlive), leftPoint);
+        Assert.True(leftPoint.Value.ToUnixTimeMilliseconds() < coldStart);
+    }
+
+    [Fact]
+    public void AnUnsubscribedAliveStampedBeforeTheFirstLeftAtTheCloseTakesThePointBackToItsOwnStamp()
+    {
+        long firstAlive = Harness.StartAt.ToUnixTimeMilliseconds() - (long)Behind.TotalMilliseconds;
+        long earlier = firstAlive - 5_000;
+
+        var handled = WithCompletedRecoveryAndLiveMessage();
+        var handledPoint = HandledFurtherAlive(handled, earlier);
+
+        var left = WithCompletedRecoveryAndLiveMessage();
+        var leftPoint = LeftFurtherAlive(left, earlier);
+
+        Assert.NotNull(handledPoint);
+        Assert.NotNull(leftPoint);
+        // the second point is not later than the first
+        Assert.True(leftPoint.Value <= handledPoint.Value);
+        // its own stamp
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(earlier), leftPoint);
+    }
+
+    [Fact]
+    public void AnUnsubscribedAliveLeftAtTheCloseWithASubscribedAliveBeforeTakesThePointBackToThatAlive()
+    {
+        long first = Harness.StartAt.ToUnixTimeMilliseconds() - (long)Behind.TotalMilliseconds;
+        long subscribed = Harness.StartAt.ToUnixTimeMilliseconds() + 10_000 - (long)Behind.TotalMilliseconds;
+
+        Harness WithSubscribedAlive()
+        {
+            var feed = StartedWithInterval();
+            feed.Machine.Alive(Harness.Pre, first, feed.FeedClock.Stamp(), false);
+            feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+            feed.Clock.Advance(TimeSpan.FromSeconds(10));
+            feed.Machine.Alive(Harness.Pre, subscribed, feed.FeedClock.Stamp(), true);
+            feed.Clock.Advance(TimeSpan.FromSeconds(10));
+            feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+            feed.TimestampForRecovery(Harness.Pre);
+            return feed;
+        }
+
+        var handled = WithSubscribedAlive();
+        var handledPoint = HandledFurtherAlive(handled, handled.Now() - (long)Behind.TotalMilliseconds);
+
+        var left = WithSubscribedAlive();
+        var leftPoint = LeftFurtherAlive(left, left.Now() - (long)Behind.TotalMilliseconds);
+
+        Assert.NotNull(handledPoint);
+        Assert.NotNull(leftPoint);
+        // the second point is not later than the first
+        Assert.True(leftPoint.Value <= handledPoint.Value);
+        // the last subscribed alive's mark
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(subscribed), leftPoint);
+    }
+
+    [Fact]
+    public void AfterClosingAnApiAnswerThatEndsTheLastThingMissingStillMarksTheProducerUp()
+    {
+        var feed = new Harness();
+        long seed = feed.Now() - 60_000;
+        feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, seed);
+        feed.Open(new SessionInfo(1, MessageInterest.AllMessages, false));
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        var recovery = feed.LastSnapshot(Harness.Pre);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(seed), recovery.After);
+        var before = feed.TimestampForRecovery(Harness.Pre);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(seed), before);
+
+        feed.Machine.Closing();
+        feed.Accept(recovery);
+
+        // the producer's view reads up
+        Assert.False(feed.Producers.IsProducerDown(Harness.Pre));
+        // its published resume point has not moved forward
+        Assert.Equal(before, feed.TimestampForRecovery(Harness.Pre));
+    }
+
+    [Fact]
+    public void UnhandledAtCloseWithASubscribedAliveGoesBackToItAndASecondCallChangesAndLogsNothing()
+    {
+        var feed = Harness.UpWith(MessageInterest.AllMessages);
+        long aliveAt = feed.Now();
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        var moved = feed.TimestampForRecovery(Harness.Pre);
+        Assert.NotNull(moved);
+        Assert.True(moved.Value > DateTimeOffset.FromUnixTimeMilliseconds(aliveAt));
+
+        Assert.False(feed.Machine.ClosingBegun());
+        feed.Machine.Closing();
+        Assert.True(feed.Machine.ClosingBegun());
+        int lines = feed.Log.Lines.Count;
+        feed.Machine.UnhandledAtClose(new Dictionary<long, long>());
+        var point = feed.TimestampForRecovery(Harness.Pre);
+        // back to the subscribed alive
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(aliveAt), point);
+        int afterFirst = feed.Log.Lines.Count;
+        Assert.True(afterFirst > lines, "the first call logs the fallback");
+
+        feed.Machine.UnhandledAtClose(new Dictionary<long, long>());
+        Assert.Equal(point, feed.TimestampForRecovery(Harness.Pre));
+        Assert.Equal(afterFirst, feed.Log.Lines.Count);
+    }
+
+    [Fact]
+    public void BackToKeepsTheEarlierOfTwoAndALossLeftAtTheCloseGoesBackToWhereItWouldStart()
+    {
+        var feed = Harness.UpWith(MessageInterest.AllMessages);
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        long checkpoint = feed.Machine.Checkpoint(1, Harness.Pre);
+        var backTo = new Dictionary<long, long>();
+        feed.Machine.LostAtClose(1, backTo);
+        // the loss opens each lane's gap at its checkpoint
+        Assert.Equal(checkpoint, backTo[Harness.Pre]);
+        Assert.True(backTo.ContainsKey(Harness.Live));
+        feed.Machine.LostAtClose(99, backTo);
+        Assert.Equal(2, backTo.Count);
+
+        var connection = new Dictionary<long, long>();
+        feed.Machine.ConnectionLostAtClose(connection);
+        Assert.Equal(checkpoint, connection[Harness.Pre]);
+        Assert.True(connection.ContainsKey(Harness.Live));
+
+        var fresh = new Harness();
+        fresh.Open(1, MessageInterest.AllMessages);
+        fresh.Start();
+        var merged = new Dictionary<long, long>();
+        fresh.Machine.ProducerGapStartsWithAlive(Harness.Pre, 5_000, merged);
+        fresh.Machine.ProducerGapStartsWithAlive(Harness.Pre, 3_000, merged);
+        // a merge keeps the earlier of the two
+        Assert.Equal(3_000, merged[Harness.Pre]);
+        fresh.Machine.ProducerGapStartsWithAlive(Harness.Pre, 4_000, merged);
+        Assert.Equal(3_000, merged[Harness.Pre]);
+        // nothing for an unknown producer or a start not above 0
+        fresh.Machine.ProducerGapStartsWithAlive(999, 1_000, merged);
+        fresh.Machine.ProducerGapStartsWithAlive(Harness.Pre, 0, merged);
+        Assert.Single(merged);
+        Assert.Equal(3_000, merged[Harness.Pre]);
+        var none = new Dictionary<long, long>();
+        fresh.Machine.ProducerGapStartsWithAlive(Harness.Pre, 0, none);
+        Assert.Empty(none);
+    }
+
+    [Fact]
+    public void QuietStartsWithAliveTakesNothingBackForADisabledProducer()
+    {
+        var feed = Harness.UpWith(MessageInterest.AllMessages);
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        feed.Clock.Advance(TimeSpan.FromSeconds(25));
+        feed.Producers.SetProducerState(Harness.Pre, false);
+        var backTo = new Dictionary<long, long>();
+        feed.Machine.QuietStartsWithAlive(Harness.Pre, feed.FeedClock.MonoMillis(), backTo);
+        Assert.Empty(backTo);
+    }
+
+    [Fact]
+    public void QuietLanesAtCloseKeepsNoLateStartForASessionWhoseQueueIsLost()
+    {
+        var feed = Harness.UpWith(MessageInterest.AllMessages);
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        long now = feed.Now();
+        feed.Machine.Processed(1, Harness.Pre, now, now, Stamp.Of(now), 2, 0);
+        feed.Machine.ChannelLost(1, 1);
+        feed.Clock.Advance(TimeSpan.FromSeconds(25));
+        feed.Alive(Harness.Pre);
+        feed.Machine.Closing();
+        Assert.Null(feed.Machine.LateFrom(1, Harness.Pre));
+        var backTo = new Dictionary<long, long>();
+        feed.Machine.QuietStartsWithAlive(Harness.Pre, feed.FeedClock.MonoMillis(), backTo);
+        Assert.Empty(backTo);
+
+        // a lane that has taken nothing is no quiet lane
+        var untouched = Harness.UpWith(MessageInterest.AllMessages);
+        untouched.Clock.Advance(TimeSpan.FromSeconds(25));
+        untouched.Alive(Harness.Pre);
+        var taken = new Dictionary<long, long>();
+        untouched.Machine.QuietStartsWithAlive(Harness.Pre, untouched.FeedClock.MonoMillis(), taken);
+        Assert.Empty(taken);
+    }
+
+    [Fact]
+    public void DiscardedAtCloseForAProducerGoesBackToWhereTheRecoverysMessagesBegan()
+    {
+        var feed = Harness.UpWith(MessageInterest.AllMessages);
+        var first = feed.LastSnapshot(Harness.Pre);
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        Assert.NotNull(feed.TimestampForRecovery(Harness.Pre));
+
+        feed.Machine.Closing();
+        feed.Machine.DiscardedAtClose(999, first.RequestId);
+        Assert.NotNull(feed.TimestampForRecovery(Harness.Pre));
+        feed.Machine.DiscardedAtClose(Harness.Pre, first.RequestId);
+        Assert.Null(feed.TimestampForRecovery(Harness.Pre));
+    }
+
+    [Fact]
+    public void AProducerDownForAResetWithNothingLeftIsNotBroughtUpAtTheTickWhileTheFeedIsClosing()
+    {
+        var feed = Harness.UpWith(MessageInterest.AllMessages);
+        int before = feed.Calls.Count;
+        // 55 s of stale samples: the window is not over yet
+        for (int second = 1; second <= 55; second++)
+        {
+            feed.Clock.Advance(TimeSpan.FromSeconds(1));
+            if (second % 10 == 0)
+            {
+                feed.Alive(Harness.Pre);
+                feed.Alive(Harness.Live);
+            }
+
+            long now = feed.Now();
+            feed.Machine.Processed(
+                1, Harness.Pre, now - (long)TimeSpan.FromMinutes(3).TotalMilliseconds, Stamp.Of(now), 0);
+            feed.Machine.Tick();
+        }
+
+        Assert.Equal(before, feed.Calls.Count);
+        feed.Producers.SetProducerState(Harness.Live, false);
+        for (int second = 56; second <= 300 && feed.Calls.Count == before; second++)
+        {
+            feed.Clock.Advance(TimeSpan.FromSeconds(1));
+            if (second % 10 == 0)
+            {
+                feed.Alive(Harness.Pre);
+                feed.Alive(Harness.Live);
+            }
+
+            long now = feed.Now();
+            feed.Machine.Processed(
+                1, Harness.Pre, now - (long)TimeSpan.FromMinutes(3).TotalMilliseconds, Stamp.Of(now), 0);
+            feed.Machine.Tick();
+        }
+
+        Assert.True(feed.Calls.Count > before, "the net asked for a recovery");
+        feed.Accept(feed.LastSnapshot(Harness.Pre));
+        feed.ResetDone();
+        feed.Producers.SetProducerState(Harness.Live, true);
+        feed.Advance(TimeSpan.FromSeconds(1));
+        Assert.True(feed.Producers.IsProducerDown(Harness.Live));
+        Assert.NotEqual(0, feed.Machine.InFlightRecovery(Harness.Live));
+
+        // live disabled again, its recovery completed meanwhile: down for the reset, no gap, no recovery
+        feed.Producers.SetProducerState(Harness.Live, false);
+        feed.Advance(TimeSpan.FromSeconds(1));
+        feed.Complete(feed.LastSnapshot(Harness.Live), 1);
+        Assert.Equal(0, feed.Machine.InFlightRecovery(Harness.Live));
+
+        // session 2 opens while live is disabled and does not receive live; session 1 closes at shutdown
+        feed.Machine.Closing();
+        feed.Open(new SessionInfo(2, MessageInterest.PrematchMessagesOnly, false));
+        feed.Close(1);
+        feed.Producers.SetProducerState(Harness.Live, true);
+        feed.Alive(Harness.Live);
+        feed.Advance(TimeSpan.FromSeconds(1));
+
+        Assert.True(feed.Producers.IsProducerDown(Harness.Live));
+    }
+
+    [Fact]
+    public void AfterTheDiscardsOfSessionsThatClosedAtShutdownTheApisAnswerCompletesNoRecovery()
+    {
+        var feed = new Harness();
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Open(2, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        var recovery = feed.LastSnapshot(Harness.Pre);
+        feed.Machine.SnapshotComplete(1, Harness.Pre, recovery.RequestId);
+
+        feed.Machine.Closing();
+        feed.Close(1);
+        feed.Close(2);
+        feed.Machine.RecoveryDiscarded(1, Harness.Pre, recovery.RequestId);
+        feed.Machine.RecoveryDiscarded(2, Harness.Pre, recovery.RequestId);
+        feed.Accept(recovery);
+
+        Assert.Equal(0, feed.Counters.Completed());
+        Assert.Equal(0, feed.Counters.Abandoned());
+    }
+
+    [Fact]
+    public void CloseSettlesTwoEventRecoveriesInFlightOneDeferredAndAProducerRecoveryOnce()
+    {
+        var feed = new Harness();
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Open(new SessionInfo(2, MessageInterest.AllMessages, false));
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        var producerCall = feed.LastSnapshot(Harness.Pre);
+        var first = feed.RecoverEvent(Harness.Pre);
+        var firstCall = (IOutbox.Call.Event)feed.Calls[^1];
+        var second = feed.RecoverEvent(Harness.Pre);
+        var secondCall = (IOutbox.Call.Event)feed.Calls[^1];
+        // session 2's channel is lost: a new event recovery waits for it, deferred
+        feed.Machine.ChannelLost(2);
+        var deferred = feed.RecoverEvent(Harness.Pre);
+        Assert.Equal(3, feed.Calls.Count);
+        Assert.True(firstCall.RequestId < secondCall.RequestId);
+
+        long refusedBefore = feed.Counters.EventRefused();
+        long expiredBefore = feed.Counters.EventExpired();
+        long abandonedBefore = feed.Counters.EventAbandoned();
+        feed.Machine.Close();
+
+        // one reply each, in the order sent
+        Assert.Equal(3, feed.Replied.Count);
+        Assert.Same(first, feed.Replied[0]);
+        Assert.Same(second, feed.Replied[1]);
+        Assert.Same(deferred, feed.Replied[2]);
+        var firstAnswer = Assert.IsType<EventRecoveryReply.Failed>(Harness.Done(first));
+        Assert.Equal(EventRecoveryStatuses.FeedClosed, firstAnswer.Reason);
+        Assert.Null(firstAnswer.HttpStatus);
+        var secondAnswer = Assert.IsType<EventRecoveryReply.Failed>(Harness.Done(second));
+        Assert.Equal(EventRecoveryStatuses.FeedClosed, secondAnswer.Reason);
+        Assert.Null(secondAnswer.HttpStatus);
+        var deferredAnswer = Assert.IsType<EventRecoveryReply.Refused>(Harness.Done(deferred));
+        Assert.Equal("the recovery actor is closed", deferredAnswer.Reason);
+        // statuses failed with the reason, in the order sent
+        var firstStatus = feed.RecoveryStatuses.Get(firstCall.RequestId);
+        var secondStatus = feed.RecoveryStatuses.Get(secondCall.RequestId);
+        Assert.NotNull(firstStatus);
+        Assert.NotNull(secondStatus);
+        Assert.Equal(EventRecoveryStatus.State.Failed, firstStatus.StateValue);
+        Assert.Equal(EventRecoveryStatuses.FeedClosed, firstStatus.Reason);
+        Assert.Equal(EventRecoveryStatus.State.Failed, secondStatus.StateValue);
+        Assert.Equal(EventRecoveryStatuses.FeedClosed, secondStatus.Reason);
+        // every call cancelled once
+        Assert.Equal(
+            new[] { producerCall.RequestId, firstCall.RequestId, secondCall.RequestId }, feed.Cancelled);
+        // no counter of ended event recoveries moves
+        Assert.Equal(refusedBefore, feed.Counters.EventRefused());
+        Assert.Equal(expiredBefore, feed.Counters.EventExpired());
+        Assert.Equal(abandonedBefore, feed.Counters.EventAbandoned());
+        Assert.Equal(2, feed.Counters.EventRequested());
+        Assert.Equal(0, feed.Machine.PendingCompletions());
+
+        feed.Machine.Close();
+
+        // a second close adds nothing
+        Assert.Equal(3, feed.Replied.Count);
+        Assert.Equal(3, feed.Cancelled.Count);
+        Assert.Equal(refusedBefore, feed.Counters.EventRefused());
+        Assert.Equal(expiredBefore, feed.Counters.EventExpired());
+        Assert.Equal(abandonedBefore, feed.Counters.EventAbandoned());
+        Assert.Equal(2, feed.Counters.EventRequested());
+        Assert.Equal(EventRecoveryStatus.State.Failed, feed.RecoveryStatuses.Get(firstCall.RequestId)!.StateValue);
+        Assert.Equal(EventRecoveryStatus.State.Failed, feed.RecoveryStatuses.Get(secondCall.RequestId)!.StateValue);
+    }
+}

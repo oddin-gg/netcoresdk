@@ -41,9 +41,9 @@ internal sealed partial class RecoveryMachine
             return;
         }
 
-        if (mono < session.NextResetAt || session.Underway != 0)
+        if (mono < session.NextResetAt || _closing || session.Underway != 0)
         {
-            // later (recovery-8): closing: a reset drops what the shutdown is about to settle, and the requests would go out for none
+            // closing: a reset drops what the shutdown is about to settle, and the requests would go out for none
             return;
         }
 
@@ -246,7 +246,14 @@ internal sealed partial class RecoveryMachine
     /// </summary>
     private void ResetOrCancel(SessionState session, PendingReset pending, long mono)
     {
-        // later (recovery-8): closing: debug log, cancelReset(session, mono, true), return
+        if (_closing)
+        {
+            int id = session.Info.Id();
+            _log.SafetyNetResetNotMadeAtClose(id);
+            CancelReset(session, mono, true);
+            return;
+        }
+
         foreach (var entry in session.Lanes)
         {
             long producerId = entry.Key;
