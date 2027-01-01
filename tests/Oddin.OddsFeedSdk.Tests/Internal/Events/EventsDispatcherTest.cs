@@ -58,9 +58,12 @@ public class EventsDispatcherTest : IAsyncLifetime
         _listener.Dispose();
     }
 
+    private IProducer ProducerFor(long id)
+        => _producers.TryGetValue(id, out IProducer? producer) ? producer : new TestProducer((int)id, "unknown");
+
     private EventsDispatcher Make()
     {
-        var made = new EventsDispatcher(_events, id => _producers.GetValueOrDefault(id), _clock, NullLogger.Instance);
+        var made = new EventsDispatcher(_events, ProducerFor, _clock, NullLogger.Instance);
         _dispatcher = made;
         return made;
     }
@@ -112,7 +115,8 @@ public class EventsDispatcherTest : IAsyncLifetime
         dispatcher.ProducerStatus(new ProducerStatusChange(99, true, false, StatusCause.ConnectionLost, 1));
         ProducerStatusChangeEventArgs args = await _listener.NextStatusAsync();
         IProducerStatusChange status = args.GetProducerStatusChange();
-        Assert.Null(status.Producer);
+        Assert.Equal(99, status.Producer.Id);
+        Assert.Equal("unknown", status.Producer.Name);
         Assert.Equal(ProducerStatusReason.DownOther, status.ProducerStatusReason);
     }
 
@@ -274,6 +278,21 @@ public class EventsDispatcherTest : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ACloseFromTheFirstCallbackOfAnEventLeavesTheSecondUnheard()
+    {
+        EventsDispatcher dispatcher = Started();
+        _listener.OnClosed = dispatcher.Stop;
+        var secondCalled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _events.Closed += (_, _) => secondCalled.TrySetResult();
+        dispatcher.Down("lost");
+        Assert.Equal("Closed lost", await _listener.NextAsync());
+        Assert.True(await dispatcher.AwaitStop(_clock.MonoMillis() + 10_000, Thread.CurrentThread)
+            .OrHang("the events dispatcher stopped"));
+        Assert.False(secondCalled.Task.IsCompleted);
+        Assert.False(_listener.TryRead(out _));
+    }
+
+    [Fact]
     public async Task AfterTheCloseNothingIsDelivered()
     {
         EventsDispatcher dispatcher = Started();
@@ -376,7 +395,8 @@ public class EventsDispatcherTest : IAsyncLifetime
         dispatcher.ProducerCause(new ProducerStatusChange(99, true, false, StatusCause.Unsubscribed, 1));
         ProducerCauseChangeEventArgs change = await _listener.NextCauseAsync();
         Assert.Equal(99, change.ProducerId);
-        Assert.Null(change.Producer);
+        Assert.Equal(99, change.Producer.Id);
+        Assert.Equal("unknown", change.Producer.Name);
         Assert.Equal(ProducerStatusCause.Unsubscribed, change.Cause);
     }
 

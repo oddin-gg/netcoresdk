@@ -53,9 +53,12 @@ public class CompletionQueueBreakerTest : IAsyncLifetime
         _listener.Dispose();
     }
 
+    private IProducer ProducerFor(long id)
+        => _producers.TryGetValue(id, out IProducer? producer) ? producer : new TestProducer((int)id, "unknown");
+
     private EventsDispatcher Started()
     {
-        var made = new EventsDispatcher(_events, id => _producers.GetValueOrDefault(id), _clock, NullLogger.Instance);
+        var made = new EventsDispatcher(_events, ProducerFor, _clock, NullLogger.Instance);
         _dispatcher = made;
         made.Start();
         return made;

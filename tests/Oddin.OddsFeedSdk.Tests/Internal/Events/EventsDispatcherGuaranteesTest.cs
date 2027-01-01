@@ -19,7 +19,8 @@ namespace Oddin.OddsFeedSdk.Tests.Internal.Events;
 /// <summary>
 /// The guarantees of the events dispatcher that the Java tests do not state: losses told one by
 /// one, the order across tellers, tellers that never wait, bounded failures and losses, the
-/// machine's bound on completions, the one admission of an event, and item failures.
+/// machine's bound on completions, the stop checked before each subscriber of an event, and item
+/// failures.
 /// </summary>
 public class EventsDispatcherGuaranteesTest : IAsyncLifetime
 {
@@ -61,18 +62,21 @@ public class EventsDispatcherGuaranteesTest : IAsyncLifetime
         _listener.Dispose();
     }
 
-    private EventsDispatcher Make(Func<long, IProducer?>? producers = null, ILogger? logger = null)
+    private IProducer ProducerFor(long id)
+        => _producers.TryGetValue(id, out IProducer? producer) ? producer : new TestProducer((int)id, "unknown");
+
+    private EventsDispatcher Make(Func<long, IProducer>? producers = null, ILogger? logger = null)
     {
         var made = new EventsDispatcher(
             _events,
-            producers ?? (id => _producers.GetValueOrDefault(id)),
+            producers ?? ProducerFor,
             _clock,
             logger ?? _log);
         _dispatcher = made;
         return made;
     }
 
-    private EventsDispatcher Started(Func<long, IProducer?>? producers = null, ILogger? logger = null)
+    private EventsDispatcher Started(Func<long, IProducer>? producers = null, ILogger? logger = null)
     {
         EventsDispatcher made = Make(producers, logger);
         made.Start();
@@ -236,6 +240,7 @@ public class EventsDispatcherGuaranteesTest : IAsyncLifetime
                 int t = number / 1_000;
                 int i = number % 1_000;
                 Assert.Equal(lastCompletion[t] + 1, i);
+                Assert.Equal(i - 1, lastLoss[t]);
                 lastCompletion[t] = i;
                 completions++;
             }
@@ -244,6 +249,7 @@ public class EventsDispatcherGuaranteesTest : IAsyncLifetime
                 int t = int.Parse(parts[2], CultureInfo.InvariantCulture);
                 int i = int.Parse(parts[3], CultureInfo.InvariantCulture);
                 Assert.Equal(lastLoss[t] + 1, i);
+                Assert.Equal(i, lastCompletion[t]);
                 lastLoss[t] = i;
                 losses++;
             }
@@ -403,23 +409,6 @@ public class EventsDispatcherGuaranteesTest : IAsyncLifetime
     }
 
     [Fact]
-    public async Task StopBetweenTheAdmissionAndTheSecondSubscriberStillCallsTheSecond()
-    {
-        EventsDispatcher dispatcher = Started();
-        var secondCalled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        _events.ProducerUp += (_, _) => dispatcher.Stop();
-        _events.ProducerUp += (_, _) => secondCalled.TrySetResult();
-        dispatcher.ProducerStatus(new ProducerStatusChange(Producer, false, false, StatusCause.RecoveryCompleted, 1));
-        dispatcher.EventRecoveryCompleted(Producer, Match1, 1);
-
-        await secondCalled.Task.OrHang("the second subscriber called");
-        Assert.True(await dispatcher.AwaitStop(_clock.MonoMillis() + 10_000, Thread.CurrentThread)
-            .OrHang("the events dispatcher stopped"));
-        Assert.Equal(["ProducerUp oddsfeed-events"], await _listener.TakeAsync(1));
-        Assert.False(_listener.TryRead(out _));
-    }
-
-    [Fact]
     public async Task AHandlerThatClosesFromItsOwnThreadEndsTheDispatcher()
     {
         EventsDispatcher dispatcher = Started();
@@ -465,7 +454,9 @@ public class EventsDispatcherGuaranteesTest : IAsyncLifetime
     public async Task AnItemFailureInLookupOrBuildingTheArgsIsCountedLoggedAndTheThreadGoesOn()
     {
         EventsDispatcher dispatcher = Started(
-            id => id == Producer ? throw new InvalidOperationException("lookup failed") : null);
+            id => id == Producer
+                ? throw new InvalidOperationException("lookup failed")
+                : new TestProducer((int)id, "unknown"));
         dispatcher.ProducerStatus(new ProducerStatusChange(Producer, true, false, StatusCause.ConnectionLost, 1));
         dispatcher.EventRecoveryCompleted(Producer, null!, 1);
         dispatcher.EventRecoveryCompleted(Producer, Match1, 2);
@@ -581,7 +572,7 @@ public class EventsDispatcherGuaranteesTest : IAsyncLifetime
     {
         var time = new ManualTimeProvider(DateTimeOffset.UnixEpoch);
         var clock = FeedClock.Following(time);
-        var dispatcher = new EventsDispatcher(_events, id => _producers.GetValueOrDefault(id), clock, _log);
+        var dispatcher = new EventsDispatcher(_events, ProducerFor, clock, _log);
         _dispatcher = dispatcher;
         dispatcher.Start();
         await WedgeAsync(dispatcher);
@@ -617,7 +608,7 @@ public class EventsDispatcherGuaranteesTest : IAsyncLifetime
         EventsDispatcher dispatcher = Make(id =>
         {
             _dispatcher!.Stop();
-            return _producers.GetValueOrDefault(id);
+            return ProducerFor(id);
         });
         dispatcher.Start();
         dispatcher.ProducerStatus(new ProducerStatusChange(Producer, true, false, StatusCause.ConnectionLost, 1));

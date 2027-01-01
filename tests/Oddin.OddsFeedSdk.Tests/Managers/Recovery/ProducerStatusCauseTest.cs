@@ -46,6 +46,10 @@ public class ProducerStatusCauseTest
         {
             Assert.Equal(i, (int)(ProducerStatusCause)i);
         }
+
+        Assert.Equal(
+            Enumerable.Range(0, Enum.GetValues<ProducerStatusCause>().Length),
+            Enum.GetValues<ProducerStatusCause>().Select(cause => (int)cause));
     }
 
     [Fact]

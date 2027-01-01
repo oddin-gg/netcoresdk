@@ -18,6 +18,7 @@ public sealed class ProducerCauseChangeEventArgs : EventArgs
         ProducerStatusCause cause,
         DateTimeOffset at)
     {
+        ArgumentNullException.ThrowIfNull(producer);
         ProducerId = producerId;
         Producer = producer;
         IsDown = isDown;
