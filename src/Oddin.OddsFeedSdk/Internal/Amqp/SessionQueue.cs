@@ -51,7 +51,7 @@ internal sealed class SessionQueue
     private long _removed;
 
     /// <param name="capacity">How many deliveries it holds.</param>
-    /// <param name="maxBytes">An optional byte limit over all deliveries it holds.</param>
+    /// <param name="maxBytes">An optional limit over the bodies it holds; one that came without its body takes nothing.</param>
     /// <param name="breaks">
     /// Whether a delivery that finds no room breaks its epoch: from then on every delivery of that epoch is
     /// refused. The alive queue does not break; no room drops the delivery and counts it.
@@ -87,7 +87,7 @@ internal sealed class SessionQueue
             if (delivery.Epoch <= _brokenEpoch)
                 return OfferResult.Broken;
 
-            if (_deliveries.Count >= _capacity || (_maxBytes is { } max && _bytes + delivery.Size > max))
+            if (_deliveries.Count >= _capacity || (_maxBytes is { } max && _bytes + HeldBytes(delivery) > max))
             {
                 _overflowed++;
                 if (_breaks && delivery.Epoch > _brokenEpoch)
@@ -96,7 +96,7 @@ internal sealed class SessionQueue
             }
 
             _deliveries.Enqueue(delivery);
-            _bytes += delivery.Size;
+            _bytes += HeldBytes(delivery);
             Monitor.PulseAll(_gate);
             return OfferResult.Queued;
         }
@@ -160,7 +160,7 @@ internal sealed class SessionQueue
                 else
                 {
                     kept.Add(delivery);
-                    bytes += delivery.Size;
+                    bytes += HeldBytes(delivery);
                 }
             }
 
@@ -201,7 +201,7 @@ internal sealed class SessionQueue
             }
 
             delivery = _deliveries.Dequeue();
-            _bytes -= delivery.Size;
+            _bytes -= HeldBytes(delivery);
             return true;
         }
     }
@@ -219,10 +219,13 @@ internal sealed class SessionQueue
             if (_deliveries.Count == 0)
                 return null;
             RawDelivery delivery = _deliveries.Dequeue();
-            _bytes -= delivery.Size;
+            _bytes -= HeldBytes(delivery);
             return delivery;
         }
     }
+
+    /// <summary>Not the delivery's size: a body over the maximum is not copied, only its size is known.</summary>
+    private static int HeldBytes(RawDelivery delivery) => delivery.Body?.Length ?? 0;
 
     internal int Size
     {
