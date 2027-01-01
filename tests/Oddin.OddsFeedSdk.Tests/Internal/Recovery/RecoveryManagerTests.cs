@@ -611,8 +611,12 @@ public class RecoveryManagerTests
                 releasePoster.Wait(cancellation);
             }
         };
-        Task<EventRecoveryResult> call = Task.Run(
-            () => h.Manager.RecoverEventOddsMessagesAsync(h.Producer, h.EventId, TestContext.Current.CancellationToken),
+        Task<EventRecoveryResult>? call = null;
+        Task poster = Task.Run(
+            () =>
+            {
+                call = h.Manager.RecoverEventOddsMessagesAsync(h.Producer, h.EventId, TestContext.Current.CancellationToken);
+            },
             cancellation);
         await posted.Task.OrHang("the fact written");
         h.Actor.Actor.Wake();
@@ -621,10 +625,12 @@ public class RecoveryManagerTests
 
         await h.Actor.Actor.Close().OrHang("the close");
         releasePoster.Set();
+        // the post has returned, with whatever it answered, before the wait can end
+        await poster.OrHang("the post returned");
         h.Actor.Actor.AfterPostWrite = _ => { };
         h.Clock.Advance(TimeSpan.FromSeconds(31));
 
-        EventRecoveryResult result = await call.OrHang("the result");
+        EventRecoveryResult result = await call!.OrHang("the result");
         Assert.Equal(EventRecoveryOutcome.TimedOut, result.Outcome);
         Assert.Equal("no answer within 31 s", result.Reason);
     }

@@ -631,6 +631,75 @@ public class EventRecoveryRulesTests
     }
 
     [Fact]
+    public void WhatAnEndedEventRecoveryAskedForLaterSentDoesNotPutOffTheDeadlineOfAnEarlierOne()
+    {
+        var feed = new Harness();
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        _ = feed.RecoverEvent(Harness.Live);
+        IOutbox.Call earlier = feed.Calls[^1];
+        feed.Accept(earlier);
+        _ = feed.RecoverEvent(Harness.Live);
+        IOutbox.Call later = feed.Calls[^1];
+        feed.Refuse(later);
+
+        feed.Advance(TimeSpan.FromMinutes(4));
+        feed.Machine.Processed(1, Harness.Live, feed.Now(), Stamp.Of(feed.Now()), later.RequestId);
+        feed.Advance(TimeSpan.FromMinutes(1) + TimeSpan.FromSeconds(1));
+        Assert.Equal(EventRecoveryStatus.State.TimedOut, feed.RecoveryStatuses.Get(earlier.RequestId)!.StateValue);
+        Assert.Equal(1, feed.Counters.EventExpired());
+    }
+
+    [Fact]
+    public void TheRestOfTheReplayOfASessionThatDiscardedAPartPutsOffTheDeadline()
+    {
+        var feed = new Harness();
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Open(2, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1, 2);
+        _ = feed.RecoverEvent(Harness.Live);
+        IOutbox.Call call = feed.Calls[^1];
+        feed.Accept(call);
+        feed.Machine.RecoveryDiscarded(1, Harness.Live, call.RequestId, true);
+        feed.Machine.SnapshotComplete(2, Harness.Live, call.RequestId);
+        for (int i = 0; i < 3; i++)
+        {
+            feed.Advance(TimeSpan.FromMinutes(4));
+            feed.Machine.Processed(1, Harness.Live, feed.Now(), Stamp.Of(feed.Now()), call.RequestId);
+        }
+
+        Assert.Equal(EventRecoveryStatus.State.Pending, feed.RecoveryStatuses.Get(call.RequestId)!.StateValue);
+        feed.Machine.SnapshotComplete(1, Harness.Live, call.RequestId);
+        Assert.Equal(EventRecoveryStatus.State.Completed, feed.RecoveryStatuses.Get(call.RequestId)!.StateValue);
+        Assert.Equal(0, feed.Counters.EventExpired());
+    }
+
+    [Fact]
+    public void TheMarkerOfASessionThatDiscardedAPartPutsOffTheDeadlineForTheOthers()
+    {
+        var feed = new Harness();
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Open(2, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1, 2);
+        _ = feed.RecoverEvent(Harness.Live);
+        IOutbox.Call call = feed.Calls[^1];
+        feed.Accept(call);
+        feed.Machine.RecoveryDiscarded(1, Harness.Live, call.RequestId, true);
+        feed.Advance(TimeSpan.FromMinutes(4));
+        feed.Machine.SnapshotComplete(1, Harness.Live, call.RequestId);
+
+        // five minutes from the marker, not from the discard
+        feed.Advance(feed.ConfiguredSettings.SnapshotCompleteTimeout);
+        Assert.Equal(EventRecoveryStatus.State.Pending, feed.RecoveryStatuses.Get(call.RequestId)!.StateValue);
+        feed.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(EventRecoveryStatus.State.TimedOut, feed.RecoveryStatuses.Get(call.RequestId)!.StateValue);
+        Assert.Equal(1, feed.Counters.EventExpired());
+    }
+
+    [Fact]
     public void AnEventRecoveryOfAnotherProducerDoesNotCountAsAheadOfAnEventRecovery()
     {
         var feed = new Harness();
