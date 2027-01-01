@@ -3065,6 +3065,64 @@ public partial class RecoveryActorTest
         Assert.Equal(StatusCause.ConnectionLost, first.Cause);
     }
 
+    [Fact]
+    public async Task AResetIsReportedDoneOnlyOnceTheSessionHasAChannelAgain()
+    {
+        var clock = new HarnessClock(false);
+        var transport = new FakeTransport { ReopenLater = true };
+        await using var harness = new ActorHarness(Settings() with { StaleWindow = TimeSpan.Zero }, clock: clock);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages, transport);
+        harness.StartUp();
+        await harness.BothUpAsync(session);
+        // the new channel cannot be opened at once: the transport opens it later
+        Stale(harness, session);
+        RecordedRequest netPre = await harness.Requests.NextForAsync(Harness.Pre).OrHang("the net's request of pre");
+        RecordedRequest netLive = await harness.Requests.NextForAsync(Harness.Live).OrHang("the net's request of live");
+        long asked = harness.Actor.Counters().Requested();
+        await transport.ResetCalled.OrHang("the reset called");
+        await harness.Actor.Barrier().OrHang("the reset waits for its channel");
+        Assert.Equal(asked, harness.Actor.Counters().Requested());
+        await TickAsync(harness, clock);
+        Assert.Equal(asked, harness.Actor.Counters().Requested()); // "asked for while no one reads the session"
+        transport.Open = true;
+        harness.Actor.Wake();
+        RecordedRequest againPre = await harness.Requests.NextForAsync(Harness.Pre).OrHang("pre asked again");
+        RecordedRequest againLive = await harness.Requests.NextForAsync(Harness.Live).OrHang("live asked again");
+        Assert.NotEqual(netPre.RequestId, againPre.RequestId);
+        Assert.NotEqual(netLive.RequestId, againLive.RequestId);
+        Assert.Equal(asked + 2, harness.Actor.Counters().Requested());
+    }
+
+    [Fact]
+    public async Task ADeferredEventRecoveryDoesNotMakeTheCloseWait()
+    {
+        var clock = new HarnessClock(false);
+        var transport = new FakeTransport { ReopenLater = true };
+        await using var harness = new ActorHarness(Settings() with { StaleWindow = TimeSpan.Zero }, clock: clock);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages, transport);
+        harness.StartUp();
+        await harness.BothUpAsync(session);
+        // the reset never gets its channel back: the session awaits one, so an event recovery waits
+        Stale(harness, session);
+        await harness.Requests.NextForAsync(Harness.Pre).OrHang("the net's request of pre");
+        await harness.Requests.NextForAsync(Harness.Live).OrHang("the net's request of live");
+        await transport.ResetCalled.OrHang("the reset called");
+
+        long requested = harness.Actor.Counters().EventRequested();
+        Task<EventRecoveryReply> reply = harness.Actor.RecoverEvent(Harness.Pre, Harness.Match, false);
+        await harness.Actor.Barrier().OrHang("the event recovery waits for the channel");
+        Assert.False(reply.IsCompleted, "deferred: waiting for the session's channel");
+        Assert.Equal(requested, harness.Actor.Counters().EventRequested()); // "no request made for it"
+        Assert.DoesNotContain(harness.Requests.Recorded, request => request.Call is IOutbox.Call.Event);
+
+        Assert.True(await harness.Actor.Close().OrHang("the close"));
+        var refused = Assert.IsType<EventRecoveryReply.Refused>(await reply.OrHang("the reply"));
+        Assert.Equal("the recovery actor is closed", refused.Reason); // "a deferred recovery has no id"
+        Assert.Equal(requested, harness.Actor.Counters().EventRequested());
+        Assert.DoesNotContain(harness.Requests.Recorded, request => request.Call is IOutbox.Call.Event);
+        Assert.False(harness.Actor.Running());
+    }
+
     /// <summary>An event recovery asked for, accepted and completed by its snapshot complete; its request id.</summary>
     private static async Task<long> EndedEventRecoveryAsync(ActorHarness harness, ISessionFacts session)
     {

@@ -68,6 +68,7 @@ public class RecoveryActorResetTests
         Assert.Equal(0, transport.ResetCount);
         Assert.Equal(0, harness.Actor.Counters().Resets());
         Assert.Equal(0, harness.Actor.Counters().ResetDropped());
+        Assert.Equal(0, harness.Actor.Counters().FactsFailed());
         Assert.DoesNotContain(
             harness.Told.Others,
             line => line.Contains("reset for producer", StringComparison.Ordinal));
@@ -185,10 +186,14 @@ public class RecoveryActorResetTests
         Stale(harness, session);
         (RecordedRequest netPre, RecordedRequest netLive) = await NetRequestsAsync(harness);
         await transport.ResetCalled.OrHang("the reset called");
+        long asked = harness.Actor.Counters().Requested();
         session.SnapshotComplete(Harness.Pre, netPre.RequestId);
         session.SnapshotComplete(Harness.Live, netLive.RequestId);
         await TickAsync(harness, clock);
         Assert.Equal(2, harness.Actor.Counters().Completed());
+        Assert.Equal(asked, harness.Actor.Counters().Requested());
+        Assert.True(harness.Producers.IsProducerDown(Harness.Pre));
+        Assert.True(harness.Producers.IsProducerDown(Harness.Live));
         Assert.False(reports.TryRead(out _));
 
         transport.Open = true;
@@ -198,8 +203,9 @@ public class RecoveryActorResetTests
         Assert.True(done.Replaced);
         RecordedRequest againPre = await harness.Requests.NextForAsync(Harness.Pre).OrHang("pre asked again");
         RecordedRequest againLive = await harness.Requests.NextForAsync(Harness.Live).OrHang("live asked again");
-        Assert.NotEqual(netPre.RequestId, againPre.RequestId);
-        Assert.NotEqual(netLive.RequestId, againLive.RequestId);
+        long[] given = [netPre.RequestId, netLive.RequestId];
+        Assert.DoesNotContain(againPre.RequestId, given);
+        Assert.DoesNotContain(againLive.RequestId, given);
         session.SnapshotComplete(Harness.Pre, againPre.RequestId);
         session.SnapshotComplete(Harness.Live, againLive.RequestId);
         await harness.Told.WaitForCauseAsync(Harness.Pre, false).OrHang("producer pre up");
@@ -226,7 +232,7 @@ public class RecoveryActorResetTests
         session.Closed();
         await harness.Actor.Barrier().OrHang("the close handled");
         int looked = transport.LookCalls;
-        int asked = harness.Requests.Count;
+        long asked = harness.Actor.Counters().Requested();
 
         transport.Open = true;
         harness.Actor.Wake();
@@ -234,7 +240,7 @@ public class RecoveryActorResetTests
 
         Assert.Equal(looked, transport.LookCalls);
         Assert.False(reports.TryRead(out _));
-        Assert.Equal(asked, harness.Requests.Count);
+        Assert.Equal(asked, harness.Actor.Counters().Requested());
         Assert.Equal(1, transport.ResetCount);
     }
 
@@ -252,9 +258,11 @@ public class RecoveryActorResetTests
         Stale(harness, session);
         await NetRequestsAsync(harness);
         await transport.ResetCalled.OrHang("the reset called");
+        long asked = harness.Actor.Counters().Requested();
         await harness.Actor.Close().OrHang("the actor's close");
 
         Assert.False(harness.Actor.Running());
+        Assert.Equal(asked, harness.Actor.Counters().Requested());
         Assert.False(reports.TryRead(out _));
     }
 

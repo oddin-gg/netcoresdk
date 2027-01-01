@@ -13,7 +13,7 @@ feed-7	open	sports data: matches, tournaments, competitors, players
 feed-8	open	market descriptions, names, void reasons and match statuses
 feed-9	open	open, close and dispose of the whole feed
 in-feed	open	recovery in the feed
-joined	open	recovery actor with the connection, the sessions and the REST client
+joined	finished	recovery actor with the connection, the sessions and the REST client
 recovery-1	finished	contracts of the recovery, request ids, clocks
 recovery-2	finished	liveness and the first recovery, minimal actor
 recovery-3	finished	asking again, cool-down, give-up and both timers
