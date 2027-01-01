@@ -93,7 +93,11 @@ public class BrokerTransportReconnectTest : LossTests
     {
         BrokerTransport transport = Transport(refusalWindow: TimeSpan.FromSeconds(10));
         transport.AddSession(["#"], new RecordingSessionEvents());
-        BrokerException refused = FakeBroker.BrokerError("the broker refused the login", Failure.Refused, code: 403);
+        var library = new IOException("None of the specified endpoints were reachable");
+        var refused = new BrokerException(
+            new BrokerFailure(Failure.Refused, 403, "the broker refused the login", library),
+            timedOut: false,
+            connectionLost: false);
         _broker.Script(
             FakeBroker.ConnectStep,
             StepScript.Pass,
@@ -115,7 +119,10 @@ public class BrokerTransportReconnectTest : LossTests
         Assert.Equal("fatal: the broker refused the login 4 times over 14 s: the broker refused the login", fatal);
         Assert.True(transport.HasFailed);
         Assert.False(transport.IsConnected);
-        Assert.NotNull(_connectionEvents.FatalCauses[0]);
+        Exception? cause = _connectionEvents.FatalCauses[0];
+        Assert.NotNull(cause);
+        Assert.Equal("the broker refused the login", cause.Message);
+        Assert.Same(library, cause.InnerException);
         int connects = _broker.StepCount(FakeBroker.ConnectStep);
         _time.Advance(TimeSpan.FromMinutes(5));
         Assert.Equal(connects, _broker.StepCount(FakeBroker.ConnectStep));
