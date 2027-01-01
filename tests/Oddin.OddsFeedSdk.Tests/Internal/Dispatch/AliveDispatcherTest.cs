@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO.Compression;
 using System.Text;
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
@@ -138,7 +139,7 @@ public class AliveDispatcherTest : IAsyncLifetime
     public async Task AGzipBodyThatCouldNotBeDecodedIsCountedAndLoggedWithItsReason()
     {
         var log = new CapturingLogger();
-        byte[] refused = Encoding.UTF8.GetBytes("not gzip");
+        byte[] refused = CutGzip();
         string reason = MessageBody.Read(refused, "gzip", MaxMessageSize).Refusal!;
         AliveDispatcher dispatcher = Started(logger: log);
         Enqueue(new RawDelivery(
@@ -156,6 +157,18 @@ public class AliveDispatcherTest : IAsyncLifetime
         Assert.Equal(
             "WARN An alive on -.-.-.alive.-.-.-.- could not be read, 1 so far: System.ArgumentException: " + reason,
             Assert.Single(log.Lines));
+    }
+
+    /// <summary>A gzip stream cut in half, as Java's GzipRefusals makes it.</summary>
+    private static byte[] CutGzip()
+    {
+        using var output = new MemoryStream();
+        using (var gzip = new GZipStream(output, CompressionLevel.Optimal, leaveOpen: true))
+        {
+            gzip.Write(Encoding.UTF8.GetBytes(AliveXml(2, true, FixedTimestamp)));
+        }
+
+        return output.ToArray()[..(int)(output.Length / 2)];
     }
 
     [Fact]

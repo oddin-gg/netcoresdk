@@ -7,7 +7,7 @@ odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.AliveDispatcherTest#alivesInAR
 odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.AliveDispatcherTest#alivesMoreThanADayBehindThatDoNotMoveOnWithTheTimeAreNoClock	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.AliveDispatcherTest#alivesOfProducersTheListDoesNotHaveSpendNoRoomOfTheRunsOfThoseItHas	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.AliveDispatcherTest#anActorThatThrowsDoesNotEndTheDispatcher	twin	=
-odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.AliveDispatcherTest#anAliveHandedOverAsTheCloseDrainsTheQueueIsGivenBackToo	twin	SessionQueueTest.AnAliveQueueClosedAsAnAliveComesDropsWhatItHeldAndTakesNoMore
+odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.AliveDispatcherTest#anAliveHandedOverAsTheCloseDrainsTheQueueIsGivenBackToo	difference	an offer and the close take the queue's one lock, so no alive can come between the check and the drain; that a closed queue holds and takes none is tested
 odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.AliveDispatcherTest#anAliveOfAProducerTheListDoesNotHaveKeepsNoOffset	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.AliveDispatcherTest#anAliveOfAProducerTheListDoesNotHaveStampedFarBehindIsLoggedAsOfAnUnknownProducer	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.dispatch.AliveDispatcherTest#anAliveOnTimeAfterTheSdksClockSteppedForwardByMoreThanADayIsATime	twin	=
