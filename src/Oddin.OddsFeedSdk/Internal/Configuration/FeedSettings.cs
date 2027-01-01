@@ -25,6 +25,9 @@ internal sealed record FeedSettings(
 
     internal TimeSpan MaxRecoveryTime => TimeSpan.FromMinutes(MaxRecoveryExecutionMinutes);
 
+    /// <summary>How long a close waits for the feed's threads together.</summary>
+    internal TimeSpan ShutdownTimeout => Options.ShutdownTimeout;
+
     /// <summary>Makes the settings from a configuration, checking every value and filling in the computed ones.</summary>
     internal static FeedSettings From(IFeedConfiguration configuration)
     {
