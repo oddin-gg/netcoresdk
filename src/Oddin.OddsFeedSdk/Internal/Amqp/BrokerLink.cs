@@ -136,7 +136,11 @@ internal sealed class BrokerLink : IChannelListener
     public void Delivered(in BrokerDelivery delivery)
     {
         if (_retired || _lost)
+        {
+            Entry.Queue.TurnAway(Epoch);
             return;
+        }
+
         try
         {
             Stamp receivedAt = _clock.Stamp();
