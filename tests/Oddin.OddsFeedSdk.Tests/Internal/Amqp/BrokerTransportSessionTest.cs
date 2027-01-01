@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using Oddin.OddsFeedSdk.Internal.Amqp;
 using Oddin.OddsFeedSdk.Internal.Clock;
 using Oddin.OddsFeedSdk.TestFakes;
@@ -139,6 +140,24 @@ public class BrokerTransportSessionTest
     }
 
     [Fact]
+    public async Task ADeliveryKeepsItsEncodingAndItsBytesForTheDecode()
+    {
+        BrokerTransport transport = Transport();
+        var session = transport.AddSession(["#"], new RecordingSessionEvents());
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+        byte[] plain = [1, 2, 3, 4];
+        byte[] packed = Gzip(plain);
+
+        _broker.Channels[1].Deliver(1, "key", packed, contentEncoding: "gzip");
+        RawDelivery delivery = Take(session.Queue);
+
+        Assert.Equal("gzip", delivery.ContentEncoding);
+        Assert.Equal(packed, delivery.Body);
+        Assert.Equal(plain, MessageBody.Read(delivery.Body!, delivery.ContentEncoding, 1 << 20).Body);
+        await CloseAsync(transport);
+    }
+
+    [Fact]
     public async Task ADeliveryWhoseAdmissionThrowsBreaksTheChannelAndTellsLostOnce()
     {
         var events = new RecordingSessionEvents();
@@ -223,6 +242,14 @@ public class BrokerTransportSessionTest
             FeedClock.Of(time ?? _time),
             _connectionEvents,
             _logger);
+    }
+
+    private static byte[] Gzip(byte[] plain)
+    {
+        using var output = new MemoryStream();
+        using (var gzip = new GZipStream(output, CompressionLevel.Optimal, leaveOpen: true))
+            gzip.Write(plain, 0, plain.Length);
+        return output.ToArray();
     }
 
     private static RawDelivery Take(SessionQueue queue)

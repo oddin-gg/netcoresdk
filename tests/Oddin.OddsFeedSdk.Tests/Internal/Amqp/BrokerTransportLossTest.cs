@@ -274,6 +274,55 @@ public class BrokerTransportLossTest
         Assert.Empty(events.Events);
     }
 
+    /// <summary>A channel lost and reset while the loop is at another session: the loss is told before the new channel.</summary>
+    [Fact]
+    public async Task ALossThatAResetOvertakesIsStillToldBeforeReopened()
+    {
+        var events = new RecordingSessionEvents();
+        BrokerTransport transport = Transport();
+        var session = transport.AddSession(["a"], events);
+        var busy = transport.AddSession(["b"], new RecordingSessionEvents());
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+        events.Clear();
+        long lost = session.Epoch();
+        _broker.Script(FakeBroker.DeclareStep, StepScript.Hold());
+        busy.Reset();
+        await _broker.WhenStepCountAsync(FakeBroker.DeclareStep, 4).OrHang("the held declare");
+
+        _broker.Channels[1].LoseChannel();
+        session.Reset();
+        _broker.Release(FakeBroker.DeclareStep);
+        await events.WhenAsync(e => e == "reopened:" + (lost + 1)).OrHang("the reopened");
+        await transport.CloseAsync().OrHang("the close");
+
+        Assert.Equal(["lost:" + lost, "reopened:" + (lost + 1)], events.Events);
+    }
+
+    /// <summary>A told loss waits for the channel that does open, through every one that does not.</summary>
+    [Theory]
+    [InlineData(FakeBroker.DeclareStep)]
+    [InlineData(FakeBroker.ConsumeStep)]
+    public async Task AToldLossIsFollowedByReopenedAfterAReopenThatFailed(string step)
+    {
+        var events = new RecordingSessionEvents();
+        BrokerTransport transport = Transport();
+        var session = transport.AddSession(["#"], events);
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+        events.Clear();
+        long lost = session.Epoch();
+        _broker.Channels[1].LoseChannel();
+        await events.WhenAsync(e => e == "lost:" + lost).OrHang("the told loss");
+        _broker.Script(step, StepScript.Fail());
+
+        session.Reset();
+        await _broker.WhenCompletedCountAsync(FakeBroker.CloseChannelStep, 2).OrHang("the failed channel closed");
+        session.Reset();
+        await events.WhenAsync(e => e == "reopened:" + (lost + 2)).OrHang("the reopened");
+        await transport.CloseAsync().OrHang("the close");
+
+        Assert.Equal(["lost:" + lost, "reopened:" + (lost + 2)], events.Events);
+    }
+
     /// <summary>A channel lost alone and, before the loop looked, the connection: Down covers it.</summary>
     [Fact]
     public async Task AChannelLostAloneAndThenTheConnectionBeforeTheLoopLooks()
