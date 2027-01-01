@@ -148,6 +148,22 @@ public class EventArgumentsTest
     }
 
     [Fact]
+    public void ProducerCauseChangeEventArgsRefusesANullProducer()
+    {
+        var exception = Assert.Throws<ArgumentNullException>(
+            () => new ProducerCauseChangeEventArgs(
+                5,
+                null!,
+                true,
+                false,
+                ProducerStatusReason.DownAliveIntervalViolation,
+                ProducerStatusCause.AliveIntervalViolation,
+                new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero)));
+
+        Assert.Equal("producer", exception.ParamName);
+    }
+
+    [Fact]
     public void ReconnectingEndedEventArgsKeepsItsReasonAndException()
     {
         var error = new InvalidOperationException("boom");

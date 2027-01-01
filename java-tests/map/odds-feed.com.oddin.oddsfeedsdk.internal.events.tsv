@@ -8,8 +8,8 @@ odds-feed:com.oddin.oddsfeedsdk.internal.events.CompletionQueueBreakerTest#theCo
 odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#aCallbackThatClosesTheDispatcherIsNotHeldUpByItsOwnThread	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#aCallbackThatThrowsIsReportedAndTheNextEventStillArrives	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#aCauseAloneReachesOnlyTheCauseCallbackAndAStatusChangeBoth	twin	=
-odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#aCauseOfAProducerTheListDoesNotHaveIsReportedWithoutOne	twin	=
-odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#aCloseFromTheFirstCallbackOfAnEventLeavesTheSecondUnheard	difference	one event is one admission here: all its subscribers are called once the first is admitted, so a stop in the first does not leave the second unheard
+odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#aCauseOfAProducerTheListDoesNotHaveIsReportedWithoutOne	difference	the producer of a cause change is never null here: one the list does not have is given as an unknown, disabled producer, where Java gives none
+odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#aCloseFromTheFirstCallbackOfAnEventLeavesTheSecondUnheard	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#aConnectionLossWhoseLegacyCallbackThrowsStillTellsTheState	part	replay-health
 odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#aControlEventReportedWhileTelemetryIsDeliveredGoesBeforeTheRestOfIt	part	replay-health
 odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#aDispatcherNeverStartedIsWaitedForAtOnce	twin	=
@@ -23,7 +23,7 @@ odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#aHealthEven
 odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#aMarkerTakenWhileItsSlotIsFilledAgainIsSkipped	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#aNewCallbackThatThrowsIsReportedAndTheNextEventStillArrives	part	replay-health
 odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#aProducerStatusReachesItsCallbackOnTheEventsThread	twin	=
-odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#aProducerTheListDoesNotHaveIsReportedWithoutOne	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#aProducerTheListDoesNotHaveIsReportedWithoutOne	difference	the producer of a status change is never null here: one the list does not have is given as an unknown, disabled producer, where Java gives none
 odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#aProducersCauseReachesItsCallbackOnTheEventsThread	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#aReportThatFillsTheSlotAsTheEventsThreadTakesTheOlderOneIsHeard	difference	the slot is emptied and its node taken under one lock, so a newer report cannot replace one already taken; the older is heard before the newer
 odds-feed:com.oddin.oddsfeedsdk.internal.events.EventsDispatcherTest#aSafetyNetRequestTheApiRefusedReachesItsCallbackWithTheReason	part	replay-health

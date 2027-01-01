@@ -115,6 +115,7 @@ public class SessionsTest
                 MessageInterest.LiveMessagesOnly,
             },
             Duplicate);
+        Refused(new[] { Specific(Match), Specific(Tournament) }, Duplicate);
     }
 
     [Fact]

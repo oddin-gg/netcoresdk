@@ -33,26 +33,24 @@ public class ProducerStatusMessageTest
     }
 
     [Fact]
-    public void AllowsNoProducer()
+    public void RefusesNoProducer()
     {
-        var message = new ProducerStatusMessage(
-            null,
-            new MessageTimestamp(1, 1, 1, 1),
-            down: false,
-            delayed: false,
-            ProducerStatusReason.UpFirstRecoveryCompleted);
+        var exception = Assert.Throws<ArgumentNullException>(
+            () => new ProducerStatusMessage(
+                null!,
+                new MessageTimestamp(1, 1, 1, 1),
+                down: false,
+                delayed: false,
+                ProducerStatusReason.UpFirstRecoveryCompleted));
 
-        Assert.Null(message.Producer);
-        Assert.False(message.IsDown);
-        Assert.False(message.IsDelayed);
-        Assert.Equal(ProducerStatusReason.UpFirstRecoveryCompleted, message.ProducerStatusReason);
+        Assert.Equal("producer", exception.ParamName);
     }
 
     [Fact]
     public void AChangeWithOneTimeHasItInAllFourPlaces()
     {
         var message = new ProducerStatusMessage(
-            null,
+            new TestProducer(1, "pre"),
             new MessageTimestamp(1_000, 1_000, 1_000, 1_000),
             down: false,
             delayed: false,
@@ -69,7 +67,7 @@ public class ProducerStatusMessageTest
     public void IsAProducerStatusChange()
     {
         var message = new ProducerStatusMessage(
-            null,
+            new TestProducer(1, "pre"),
             new MessageTimestamp(1, 2, 3, 4),
             down: true,
             delayed: false,

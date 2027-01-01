@@ -37,9 +37,9 @@ namespace Oddin.OddsFeedSdk.Internal.Events;
 /// <para>A callback that throws is logged, counted and reported through
 /// <see cref="GlobalEvents.CallbackFailed"/>; the next event is delivered as usual. An interrupt a
 /// callback leaves behind is consumed right after it. Any other failure of one event - the
-/// producer lookup, building its arguments - is logged and counted, and the thread goes on. One
-/// event is one admission: the stop is checked once before its first subscriber, and then all its
-/// subscribers are called.</para>
+/// producer lookup, building its arguments - is logged and counted, and the thread goes on. The
+/// stop is checked before each subscriber of an event: a stop in one subscriber leaves the rest of
+/// that event's subscribers unheard.</para>
 ///
 /// <para>Safe for concurrent use.</para>
 /// </summary>
@@ -60,7 +60,7 @@ internal sealed class EventsDispatcher : IRecoveryEvents, IConnectionEvents
     private static readonly SlotKey FatalSlot = new(SlotKind.Fatal, 0);
 
     private readonly GlobalEvents _events;
-    private readonly Func<long, IProducer?> _producers;
+    private readonly Func<long, IProducer> _producers;
     private readonly FeedClock _clock;
     private readonly EventsDispatcherLog _log;
     private readonly DispatcherThread _thread;
@@ -82,12 +82,19 @@ internal sealed class EventsDispatcher : IRecoveryEvents, IConnectionEvents
     private long _busySince;
 
     /// <param name="events">The client's events, and the sender they are raised with.</param>
-    /// <param name="producers">The producer a status or a cause names, by id; asked only when it is delivered.</param>
+    /// <param name="producers">
+    /// The producer a status or a cause names, by id; asked only when it is delivered. The feed gives
+    /// an unknown, disabled producer for an id it does not know.
+    /// </param>
     /// <param name="clock">The feed's clock, whose monotonic side the close's deadline and busy-since are on.</param>
-    /// <param name="logger">Where failed callbacks, dropped events and item failures are logged.</param>
+    /// <param name="logger">
+    /// Where failed callbacks, dropped events and item failures are logged; must be a logger of the
+    /// feed's guarded logger factory (<see cref="FeedLoggerFactory"/>), which catches what the
+    /// client's logger throws.
+    /// </param>
     internal EventsDispatcher(
         GlobalEvents events,
-        Func<long, IProducer?> producers,
+        Func<long, IProducer> producers,
         FeedClock clock,
         ILogger? logger = null)
     {
@@ -148,8 +155,8 @@ internal sealed class EventsDispatcher : IRecoveryEvents, IConnectionEvents
     internal void Start() => _thread.Start();
 
     /// <summary>
-    /// Tells the thread to stop once the event it runs returns, and returns at once: nothing more is
-    /// queued, what is queued is dropped, and nothing is heard except the event already admitted.
+    /// Tells the thread to stop once the callback it runs returns, and returns at once: nothing more
+    /// is queued, what is queued is dropped, and nothing is heard except the callback already running.
     /// </summary>
     internal void Stop()
     {
@@ -248,12 +255,12 @@ internal sealed class EventsDispatcher : IRecoveryEvents, IConnectionEvents
             }
         }
 
+        _signal.Release();
+
         if (dropped && Throttle.Due(droppedCount))
         {
             _log.LossDropped(LossCapacity, droppedCount);
         }
-
-        _signal.Release();
     }
 
     /// <inheritdoc />
@@ -295,12 +302,12 @@ internal sealed class EventsDispatcher : IRecoveryEvents, IConnectionEvents
             }
         }
 
+        _signal.Release();
+
         if (dropped && Throttle.Due(droppedCount))
         {
             _log.FailureDropped(FailureCapacity, droppedCount);
         }
-
-        _signal.Release();
     }
 
     // ------------------------------------------------------------------ queues
@@ -375,7 +382,7 @@ internal sealed class EventsDispatcher : IRecoveryEvents, IConnectionEvents
                     break;
                 }
 
-                // taken while not stopped: this is the event's admission, and all its subscribers are called
+                // taken while not stopped; the stop is checked again before each subscriber is called
                 entry = TakeNext();
             }
 
@@ -452,7 +459,7 @@ internal sealed class EventsDispatcher : IRecoveryEvents, IConnectionEvents
 
     private void DeliverStatus(ProducerStatusChange change)
     {
-        IProducer? producer = _producers(change.ProducerId);
+        IProducer producer = _producers(change.ProducerId);
         var timestamp = new MessageTimestamp(
             change.Timestamp,
             change.Timestamp,
@@ -477,7 +484,7 @@ internal sealed class EventsDispatcher : IRecoveryEvents, IConnectionEvents
 
     private void DeliverCause(ProducerStatusChange change)
     {
-        IProducer? producer = _producers(change.ProducerId);
+        IProducer producer = _producers(change.ProducerId);
         var args = new ProducerCauseChangeEventArgs(
             (int)change.ProducerId,
             producer,
@@ -491,14 +498,14 @@ internal sealed class EventsDispatcher : IRecoveryEvents, IConnectionEvents
 
     private void DeliverEvent<TArgs>(string name, EventHandler<TArgs>? handler, TArgs args)
     {
-        // one event is one admission: the stop is checked once, before its first subscriber
-        if (_stopped)
-        {
-            return;
-        }
-
+        // the stop is checked before each subscriber: a stop in one leaves the rest unheard
         foreach (EventHandler<TArgs> subscriber in Delegate.EnumerateInvocationList(handler))
         {
+            if (_stopped)
+            {
+                return;
+            }
+
             Call(name, subscriber, args);
         }
     }

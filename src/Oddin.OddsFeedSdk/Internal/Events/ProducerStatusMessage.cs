@@ -12,16 +12,17 @@ namespace Oddin.OddsFeedSdk.Internal.Events;
 /// </summary>
 internal sealed class ProducerStatusMessage : IProducerStatusChange
 {
-    private readonly IProducer? _producer;
+    private readonly IProducer _producer;
     private readonly MessageTimestamp _timestamp;
 
     internal ProducerStatusMessage(
-        IProducer? producer,
+        IProducer producer,
         MessageTimestamp timestamp,
         bool down,
         bool delayed,
         ProducerStatusReason reason)
     {
+        ArgumentNullException.ThrowIfNull(producer);
         ArgumentNullException.ThrowIfNull(timestamp);
         _producer = producer;
         _timestamp = timestamp;
@@ -30,7 +31,7 @@ internal sealed class ProducerStatusMessage : IProducerStatusChange
         ProducerStatusReason = reason;
     }
 
-    public IProducer Producer => _producer!;
+    public IProducer Producer => _producer;
 
     public IMessageTimestamp Timestamps => _timestamp;
 
