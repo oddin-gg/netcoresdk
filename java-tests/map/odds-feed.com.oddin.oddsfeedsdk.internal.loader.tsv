@@ -1,4 +1,3 @@
-odds-feed:com.oddin.oddsfeedsdk.internal.loader	part	feed-6
 odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest#aCallerJoinsTheRunningFetchUntilItsTimeIsOutOnTheMonotonicClock	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest#aCallerThatJoinedAFetchThatCannotStartGetsTheSameFailure	difference	the thread pool runs every fetch: nothing can refuse to start one
 odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest#aCallerThatJoinsLateSharesTheFlightsDeadline	twin	=
@@ -25,3 +24,11 @@ odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest#theCallersNeedIsLooke
 odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest#theFetchIsGivenItsFlightsOneDeadlineForEveryCallItMakes	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.loader.LoaderTest#waitersThatRunOutOfTimeFailAndStartNoFetchOfTheirOwn	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.loader.NestedLoadTest#nestedLoadsFinishWithOnePermitBetweenThem	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.loader.SideLoadsTest#aFullQueueDropsAndCountsInsteadOfWaiting	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.loader.SideLoadsTest#aLoadForIdleWorkersThatThrowsGivesItsPlaceBack	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.loader.SideLoadsTest#aLoadForIdleWorkersWaitsForTheMainQueueToEmpty	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.loader.SideLoadsTest#aLoadThatSwallowsTheCloseDoesNotKeepItsWorker	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.loader.SideLoadsTest#aLoadThatThrowsIsCountedAndTheWorkerCarriesOn	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.loader.SideLoadsTest#aLoadsDeadlineCountsOnTheFeedsMonotonicClockWhateverTheWallClockSays	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.loader.SideLoadsTest#eachLoadHasTheWholeDeadlineFromWhenItStarts	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.loader.SideLoadsTest#loadsForIdleWorkersTakeNeitherTheQueuesRoomNorEveryWorker	twin	=
