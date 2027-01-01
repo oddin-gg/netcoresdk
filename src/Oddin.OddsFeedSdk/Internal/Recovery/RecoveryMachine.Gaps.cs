@@ -107,7 +107,7 @@ internal sealed partial class RecoveryMachine
         long from = subscribed ? point : Math.Min(point, ProducerGapStart(track, point));
         if (!track.EverRecovered)
         {
-            long at = Math.Min(point, ShownAt(markAt, received, track.FirstClock ?? first));
+            long at = ShownAt(markAt, received, track.FirstClock ?? first);
             Stamp? disabled = track.DisabledClock ?? track.RevisableDisable;
             if (disabled != null)
             {
