@@ -37,6 +37,7 @@ internal sealed record RecordedRequest(IOutbox.Call Call, string? Thread)
 internal sealed class FakeRequests : IRecoveryRequests
 {
     private readonly Channel<RecordedRequest> _calls = Channel.CreateUnbounded<RecordedRequest>();
+    private readonly ConcurrentQueue<RecordedRequest> _recorded = new();
     private readonly Channel<CancellationToken> _checks = Channel.CreateUnbounded<CancellationToken>();
     private readonly List<RecordedRequest> _passedOver = new();
     private int _count;
@@ -50,6 +51,9 @@ internal sealed class FakeRequests : IRecoveryRequests
 
     internal int Count => Volatile.Read(ref _count);
 
+    /// <summary>Every request recorded so far, oldest first.</summary>
+    internal IReadOnlyList<RecordedRequest> Recorded => _recorded.ToArray();
+
     internal int CheckCount => Volatile.Read(ref _checkCount);
 
     public long LastSuccessAt
@@ -61,7 +65,9 @@ internal sealed class FakeRequests : IRecoveryRequests
     public Task<RequestOutcome> SendAsync(IOutbox.Call call, CancellationToken cancellation)
     {
         Interlocked.Increment(ref _count);
-        _calls.Writer.TryWrite(new RecordedRequest(call, Thread.CurrentThread.Name));
+        var recorded = new RecordedRequest(call, Thread.CurrentThread.Name);
+        _recorded.Enqueue(recorded);
+        _calls.Writer.TryWrite(recorded);
         if (OnSend != null)
         {
             return OnSend(call, cancellation);

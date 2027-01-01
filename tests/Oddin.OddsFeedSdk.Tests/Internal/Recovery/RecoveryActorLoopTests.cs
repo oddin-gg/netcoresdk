@@ -694,7 +694,8 @@ public class RecoveryActorLoopTests
             refused.Add(harness.Actor.RecoverEvent(Harness.Pre, Harness.Match, false));
         }
 
-        Assert.IsType<EventRecoveryReply.Refused>(await refused[2].OrHang("the refused reply"));
+        var refusedReply = Assert.IsType<EventRecoveryReply.Refused>(await refused[2].OrHang("the refused reply"));
+        Assert.Equal("the recovery actor's queue is full", refusedReply.Reason);
         Assert.Equal(1_001, harness.Actor.Counters().FactsDropped());
         for (int i = 0; i < 999; i++)
         {
@@ -921,7 +922,9 @@ public class RecoveryActorLoopTests
 
         Assert.False(harness.Actor.Running());
         Assert.Equal("System.InvalidOperationException: a broken ticker", harness.Actor.EndedBy());
-        Assert.IsType<EventRecoveryReply.Refused>(await harness.Actor.RecoverEvent(Harness.Pre, Harness.Match, false).OrHang("the refused reply"));
+        var refused = Assert.IsType<EventRecoveryReply.Refused>(
+            await harness.Actor.RecoverEvent(Harness.Pre, Harness.Match, false).OrHang("the refused reply"));
+        Assert.Equal("the recovery actor is closed", refused.Reason);
         Assert.Contains(harness.Log.Lines, line => line == "ERROR The recovery actor stopped");
     }
 
@@ -942,7 +945,9 @@ public class RecoveryActorLoopTests
         await failing.Thrown.Task.OrHang("the loop to fail");
         await harness.Actor.Barrier().OrHang("the loop ended");
 
-        Assert.IsType<EventRecoveryReply.Refused>(await harness.Actor.RecoverEvent(Harness.Pre, Harness.Match, false).OrHang("the refused reply"));
+        var refused = Assert.IsType<EventRecoveryReply.Refused>(
+            await harness.Actor.RecoverEvent(Harness.Pre, Harness.Match, false).OrHang("the refused reply"));
+        Assert.Equal("the recovery actor is closed", refused.Reason);
         session.Processed(Harness.Pre, now, stamp, 0);
         harness.Actor.Up();
         harness.Actor.Alive(Harness.Pre, now, stamp, true);
@@ -999,8 +1004,11 @@ public class RecoveryActorLoopTests
 
         await harness.Actor.Close().OrHang("the close");
 
-        Assert.IsType<EventRecoveryReply.Refused>(await waiting.OrHang("the waiting reply"));
-        Assert.IsType<EventRecoveryReply.Refused>(await harness.Actor.RecoverEvent(Harness.Pre, Harness.Match, false).OrHang("the refused reply"));
+        var waitingReply = Assert.IsType<EventRecoveryReply.Refused>(await waiting.OrHang("the waiting reply"));
+        Assert.Equal("the recovery actor is closed", waitingReply.Reason);
+        var refused = Assert.IsType<EventRecoveryReply.Refused>(
+            await harness.Actor.RecoverEvent(Harness.Pre, Harness.Match, false).OrHang("the refused reply"));
+        Assert.Equal("the recovery actor is closed", refused.Reason);
         Assert.False(harness.Actor.Running());
         Assert.False(harness.Actor.ThreadStarted());
         int pending = harness.Actor.Pending();
@@ -1025,7 +1033,9 @@ public class RecoveryActorLoopTests
         await harness.Actor.Close().OrHang("the close");
 
         Assert.False(harness.Actor.Running());
-        Assert.IsType<EventRecoveryReply.Refused>(await harness.Actor.RecoverEvent(Harness.Pre, Harness.Match, false).OrHang("the refused reply"));
+        var refused = Assert.IsType<EventRecoveryReply.Refused>(
+            await harness.Actor.RecoverEvent(Harness.Pre, Harness.Match, false).OrHang("the refused reply"));
+        Assert.Equal("the recovery actor is closed", refused.Reason);
     }
 
     [Fact]
@@ -1121,7 +1131,8 @@ public class RecoveryActorLoopTests
         release.Set();
         await close.OrHang("the close");
 
-        Assert.IsType<EventRecoveryReply.Refused>(await reply!.OrHang("the held reply"));
+        var refused = Assert.IsType<EventRecoveryReply.Refused>(await reply!.OrHang("the held reply"));
+        Assert.Equal("the recovery actor is closed", refused.Reason);
     }
 
     /// <summary>The close comes between the look at the queue and the take, so the queue it answers has the request no more.</summary>
@@ -1150,7 +1161,8 @@ public class RecoveryActorLoopTests
 
         Assert.Equal(1, waited);
         Assert.True(reply!.IsCompleted, "answered by the time the close completes");
-        Assert.IsType<EventRecoveryReply.Refused>(await reply);
+        var refused = Assert.IsType<EventRecoveryReply.Refused>(await reply);
+        Assert.Equal("the recovery actor is closed", refused.Reason);
     }
 
     /// <summary>The close comes between the look at the queue and the take: the sample taken is not handled any more.</summary>
@@ -1285,8 +1297,11 @@ public class RecoveryActorLoopTests
         Assert.Throws<InvalidOperationException>(harness.Actor.Start);
 
         await harness.Actor.Close().OrHang("the close");
-        Assert.IsType<EventRecoveryReply.Refused>(await waiting.OrHang("the waiting reply"));
-        Assert.IsType<EventRecoveryReply.Refused>(await harness.Actor.RecoverEvent(Harness.Pre, Harness.Match, false).OrHang("the refused reply"));
+        var waitingReply = Assert.IsType<EventRecoveryReply.Refused>(await waiting.OrHang("the waiting reply"));
+        Assert.Equal("the recovery actor is closed", waitingReply.Reason);
+        var refused = Assert.IsType<EventRecoveryReply.Refused>(
+            await harness.Actor.RecoverEvent(Harness.Pre, Harness.Match, false).OrHang("the refused reply"));
+        Assert.Equal("the recovery actor is closed", refused.Reason);
         Assert.False(harness.Actor.ThreadStarted());
     }
 

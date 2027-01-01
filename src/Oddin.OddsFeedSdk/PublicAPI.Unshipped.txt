@@ -1715,3 +1715,47 @@ Oddin.OddsFeedSdk.Exceptions.ItemNotFoundException.ItemNotFoundException(string?
 Oddin.OddsFeedSdk.Exceptions.ItemNotFoundException.ItemNotFoundException(string? id, string! message, System.Exception! innerException) -> void
 Oddin.OddsFeedSdk.Exceptions.MappingException
 Oddin.OddsFeedSdk.Exceptions.MappingException.MappingException(string! message, System.Exception! innerException) -> void
+Oddin.OddsFeedSdk.API.Entities.EventRecoveryOutcome
+Oddin.OddsFeedSdk.API.Entities.EventRecoveryOutcome.Accepted = 0 -> Oddin.OddsFeedSdk.API.Entities.EventRecoveryOutcome
+Oddin.OddsFeedSdk.API.Entities.EventRecoveryOutcome.Failed = 2 -> Oddin.OddsFeedSdk.API.Entities.EventRecoveryOutcome
+Oddin.OddsFeedSdk.API.Entities.EventRecoveryOutcome.Refused = 1 -> Oddin.OddsFeedSdk.API.Entities.EventRecoveryOutcome
+Oddin.OddsFeedSdk.API.Entities.EventRecoveryOutcome.TimedOut = 3 -> Oddin.OddsFeedSdk.API.Entities.EventRecoveryOutcome
+Oddin.OddsFeedSdk.API.Entities.EventRecoveryResult
+Oddin.OddsFeedSdk.API.Entities.EventRecoveryResult.<Clone>$() -> Oddin.OddsFeedSdk.API.Entities.EventRecoveryResult!
+Oddin.OddsFeedSdk.API.Entities.EventRecoveryResult.Equals(Oddin.OddsFeedSdk.API.Entities.EventRecoveryResult? other) -> bool
+Oddin.OddsFeedSdk.API.Entities.EventRecoveryResult.HttpStatus.get -> System.Net.HttpStatusCode?
+Oddin.OddsFeedSdk.API.Entities.EventRecoveryResult.Outcome.get -> Oddin.OddsFeedSdk.API.Entities.EventRecoveryOutcome
+Oddin.OddsFeedSdk.API.Entities.EventRecoveryResult.Reason.get -> string?
+Oddin.OddsFeedSdk.API.Entities.EventRecoveryResult.RequestId.get -> long?
+Oddin.OddsFeedSdk.API.Entities.EventRecoveryState
+Oddin.OddsFeedSdk.API.Entities.EventRecoveryState.Completed = 1 -> Oddin.OddsFeedSdk.API.Entities.EventRecoveryState
+Oddin.OddsFeedSdk.API.Entities.EventRecoveryState.Failed = 2 -> Oddin.OddsFeedSdk.API.Entities.EventRecoveryState
+Oddin.OddsFeedSdk.API.Entities.EventRecoveryState.Pending = 0 -> Oddin.OddsFeedSdk.API.Entities.EventRecoveryState
+Oddin.OddsFeedSdk.API.Entities.EventRecoveryState.TimedOut = 3 -> Oddin.OddsFeedSdk.API.Entities.EventRecoveryState
+Oddin.OddsFeedSdk.API.Entities.EventRecoveryStatus
+Oddin.OddsFeedSdk.API.Entities.EventRecoveryStatus.<Clone>$() -> Oddin.OddsFeedSdk.API.Entities.EventRecoveryStatus!
+Oddin.OddsFeedSdk.API.Entities.EventRecoveryStatus.EndedAt.get -> System.DateTimeOffset?
+Oddin.OddsFeedSdk.API.Entities.EventRecoveryStatus.Equals(Oddin.OddsFeedSdk.API.Entities.EventRecoveryStatus? other) -> bool
+Oddin.OddsFeedSdk.API.Entities.EventRecoveryStatus.EventId.get -> Oddin.OddsFeedSdk.Common.URN!
+Oddin.OddsFeedSdk.API.Entities.EventRecoveryStatus.ProducerId.get -> int
+Oddin.OddsFeedSdk.API.Entities.EventRecoveryStatus.Reason.get -> string?
+Oddin.OddsFeedSdk.API.Entities.EventRecoveryStatus.RequestId.get -> long
+Oddin.OddsFeedSdk.API.Entities.EventRecoveryStatus.StartedAt.get -> System.DateTimeOffset
+Oddin.OddsFeedSdk.API.Entities.EventRecoveryStatus.State.get -> Oddin.OddsFeedSdk.API.Entities.EventRecoveryState
+Oddin.OddsFeedSdk.Managers.Abstractions.IEventRecoveryManager
+Oddin.OddsFeedSdk.Managers.Abstractions.IEventRecoveryManager.GetEventRecoveryStatus(long requestId) -> Oddin.OddsFeedSdk.API.Entities.EventRecoveryStatus?
+Oddin.OddsFeedSdk.Managers.Abstractions.IEventRecoveryManager.RecoverEventOddsMessagesAsync(Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer! producer, Oddin.OddsFeedSdk.Common.URN! eventId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Oddin.OddsFeedSdk.API.Entities.EventRecoveryResult!>!
+Oddin.OddsFeedSdk.Managers.Abstractions.IEventRecoveryManager.RecoverEventStatefulMessagesAsync(Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer! producer, Oddin.OddsFeedSdk.Common.URN! eventId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Oddin.OddsFeedSdk.API.Entities.EventRecoveryResult!>!
+Oddin.OddsFeedSdk.Managers.Abstractions.IRecoveryManager
+Oddin.OddsFeedSdk.Managers.Abstractions.IRecoveryManager.InitiateEventOddsMessagesRecovery(Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer! producer, Oddin.OddsFeedSdk.Common.URN! eventId) -> System.Net.HttpStatusCode
+Oddin.OddsFeedSdk.Managers.Abstractions.IRecoveryManager.InitiateEventStatefulMessagesRecovery(Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer! producer, Oddin.OddsFeedSdk.Common.URN! eventId) -> System.Net.HttpStatusCode
+override Oddin.OddsFeedSdk.API.Entities.EventRecoveryResult.Equals(object? obj) -> bool
+override Oddin.OddsFeedSdk.API.Entities.EventRecoveryResult.GetHashCode() -> int
+override Oddin.OddsFeedSdk.API.Entities.EventRecoveryResult.ToString() -> string!
+override Oddin.OddsFeedSdk.API.Entities.EventRecoveryStatus.Equals(object? obj) -> bool
+override Oddin.OddsFeedSdk.API.Entities.EventRecoveryStatus.GetHashCode() -> int
+override Oddin.OddsFeedSdk.API.Entities.EventRecoveryStatus.ToString() -> string!
+static Oddin.OddsFeedSdk.API.Entities.EventRecoveryResult.operator !=(Oddin.OddsFeedSdk.API.Entities.EventRecoveryResult? left, Oddin.OddsFeedSdk.API.Entities.EventRecoveryResult? right) -> bool
+static Oddin.OddsFeedSdk.API.Entities.EventRecoveryResult.operator ==(Oddin.OddsFeedSdk.API.Entities.EventRecoveryResult? left, Oddin.OddsFeedSdk.API.Entities.EventRecoveryResult? right) -> bool
+static Oddin.OddsFeedSdk.API.Entities.EventRecoveryStatus.operator !=(Oddin.OddsFeedSdk.API.Entities.EventRecoveryStatus? left, Oddin.OddsFeedSdk.API.Entities.EventRecoveryStatus? right) -> bool
+static Oddin.OddsFeedSdk.API.Entities.EventRecoveryStatus.operator ==(Oddin.OddsFeedSdk.API.Entities.EventRecoveryStatus? left, Oddin.OddsFeedSdk.API.Entities.EventRecoveryStatus? right) -> bool

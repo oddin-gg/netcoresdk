@@ -187,6 +187,8 @@ internal sealed partial class RecoveryActor
     private volatile Action<Fact> _beforeHandle = _ => { };
     private volatile Action _beforeSamplePoll = () => { };
     private volatile Action _beforeRequestPoll = () => { };
+    private volatile Action<Fact> _beforePostWrite = _ => { };
+    private volatile Action<Fact> _afterPostWrite = _ => { };
 
     /// <summary>A test's hook, run inside the handling of each fact, with the fact.</summary>
     internal Action<Fact> BeforeHandle
@@ -207,6 +209,20 @@ internal sealed partial class RecoveryActor
     {
         get => _beforeRequestPoll;
         set => _beforeRequestPoll = value;
+    }
+
+    /// <summary>A test's hook, run in a post after its look at the close, before it writes the fact.</summary>
+    internal Action<Fact> BeforePostWrite
+    {
+        get => _beforePostWrite;
+        set => _beforePostWrite = value;
+    }
+
+    /// <summary>A test's hook, run in a post after its write succeeded, before it returns.</summary>
+    internal Action<Fact> AfterPostWrite
+    {
+        get => _afterPostWrite;
+        set => _afterPostWrite = value;
     }
 
     /// <summary>
@@ -466,13 +482,22 @@ internal sealed partial class RecoveryActor
     internal Task<EventRecoveryReply> RecoverEvent(long producerId, URN eventId, bool stateful)
     {
         var reply = new TaskCompletionSource<EventRecoveryReply>(TaskCreationOptions.RunContinuationsAsynchronously);
+        RecoverEvent(producerId, eventId, stateful, reply);
+        return reply.Task;
+    }
+
+    /// <summary>
+    /// Asks for one event's messages again, answering <paramref name="reply"/>; the caller may cancel it to
+    /// leave, which the machine sees as the reply's task being completed.
+    /// </summary>
+    internal void RecoverEvent(
+        long producerId, URN eventId, bool stateful, TaskCompletionSource<EventRecoveryReply> reply)
+    {
         if (!Post(_control, new Fact.RecoverEvent(producerId, eventId, stateful, reply)))
         {
             reply.TrySetResult(new EventRecoveryReply.Refused(
                 _closed ? "the recovery actor is closed" : "the recovery actor's queue is full"));
         }
-
-        return reply.Task;
     }
 
     internal RecoveryCounters Counters() => _counters;
@@ -580,6 +605,8 @@ internal sealed partial class RecoveryActor
     {
         try
         {
+            // whoever calls this has called Stop first: a fact written at the last moment is in the queue by now,
+            // or its post fails and answers the caller itself
             // later (recovery-8): handle the essential facts and samples that still wait, and close the machine
             while (_control.Reader.TryRead(out Fact? waiting))
             {

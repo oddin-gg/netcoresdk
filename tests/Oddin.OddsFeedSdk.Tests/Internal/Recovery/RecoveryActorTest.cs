@@ -35,6 +35,7 @@ public class RecoveryActorTest
 
     private static readonly string[] CompleteThenMessage = { "complete", "message" };
     private static readonly string[] LaggedThenCaughtUp = { "session 1 lagging", "session 1 caught up" };
+    private static readonly string[] RequestLostReopenedSample = { "request", "lost", "reopened", "sample" };
 
     [Fact]
     public async Task AnAliveLeadsToARequestOnAWorkerAndItsSnapshotCompleteToTheProducerUp()
@@ -2869,8 +2870,9 @@ public class RecoveryActorTest
         Assert.False(harness.Actor.RecoverEvent(Harness.Pre, Harness.Match, false).IsCompleted);
         Assert.False(harness.Actor.RecoverEvent(Harness.Pre, Harness.Match, false).IsCompleted);
         // the third, with no room
-        Assert.IsType<EventRecoveryReply.Refused>(
+        var refused = Assert.IsType<EventRecoveryReply.Refused>(
             await harness.Actor.RecoverEvent(Harness.Pre, Harness.Match, false).OrHang("the refusal"));
+        Assert.Equal("the recovery actor's queue is full", refused.Reason);
         // the only word of a gap
         long now = harness.Now();
         harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), false);
@@ -2904,8 +2906,14 @@ public class RecoveryActorTest
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var release = new ManualResetEventSlim(false);
         var cancellation = TestContext.Current.CancellationToken;
+        var order = new List<Fact>();
         harness.Actor.BeforeHandle = fact =>
         {
+            lock (order)
+            {
+                order.Add(fact);
+            }
+
             if (fact is Fact.RecoverEvent)
             {
                 entered.TrySetResult();
@@ -2927,6 +2935,24 @@ public class RecoveryActorTest
         {
             recovery = await harness.Requests.NextAsync().OrHang("a request");
         }
+
+        await harness.Actor.Barrier().OrHang("the facts handled");
+        List<string> seen;
+        lock (order)
+        {
+            seen = order
+                .Where(fact => fact is Fact.RecoverEvent or Fact.ChannelLost or Fact.ChannelReopened or Fact.Processed)
+                .Select(fact => fact switch
+                {
+                    Fact.RecoverEvent => "request",
+                    Fact.ChannelLost => "lost",
+                    Fact.ChannelReopened => "reopened",
+                    _ => "sample"
+                })
+                .ToList();
+        }
+
+        Assert.Equal(RequestLostReopenedSample, seen);
 
         // the session took nothing since its first recoveries completed: what it took before their snapshot
         // completes may not have been handled yet, so the loss may start before them, at a full snapshot
@@ -2982,8 +3008,9 @@ public class RecoveryActorTest
         Assert.False(harness.Actor.RecoverEvent(Harness.Pre, Harness.Match, false).IsCompleted);
         Assert.False(harness.Actor.RecoverEvent(Harness.Pre, Harness.Match, false).IsCompleted);
         // an event recovery with no room
-        Assert.IsType<EventRecoveryReply.Refused>(
+        var refused = Assert.IsType<EventRecoveryReply.Refused>(
             await harness.Actor.RecoverEvent(Harness.Pre, Harness.Match, false).OrHang("the refusal"));
+        Assert.Equal("the recovery actor's queue is full", refused.Reason);
         Assert.Equal(2, harness.Actor.Counters().FactsDropped());
 
         // what would leave the state wrong for good is never dropped, and keeps its order
