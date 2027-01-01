@@ -1,1 +1,42 @@
-odds-feed:com.oddin.oddsfeedsdk.internal.session	part	feed-5
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#aBuildForgetsTheInterestAndTheEventsButKeepsTheListener	difference	1.1.39's builder builds one session and has no listener or events of its own
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#aFeedWithoutAnExtendedListenerGivesItsSessionsNone	difference	1.1.39's builder has no extended listener
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#aFeedWithoutSessionsStaysUnopenedSoASessionCanStillBeBuilt	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#aReplaySessionIsBothKindsOfSessionTakesAllAndForgetsNothing	part	replay-health
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#aSessionIsRegisteredWithWhatItWasBuiltWith	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#anInterestSetAfterTheEventsWinsAndTheEventsAreKeptAsIn0x	difference	events belong to MessageInterest.SpecificEventsOnly, not to a builder
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#buildingWithoutAListenerSaysSo	difference	1.1.39's builder has no listener; a null interest is refused at Build
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#buildingWithoutAnInterestSaysSoBeforeItLooksAtTheListener	difference	1.1.39's builder has no listener and refuses a null interest at Build with ArgumentNullException
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#nullArgumentsAreRefusedAndChangeNothing	difference	1.1.39's builder has no listener or specific-event setters and checks a null interest at Build
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#onceTheFeedIsOpenNoSessionCanBeBuilt	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#specificEventsAccumulateInTheirOrderAndMakeTheInterestSpecifiedMatches	difference	events accumulate in Java's builder; in 2.0 they are given to MessageInterest.SpecificEventsOnly
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#theArgumentsABuildChecksStillComeFirstOnceTheFeedIsOpen	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#theBuildersOfAFeedNumberItsSessionsInTheOrderTheyWereBuilt	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#theEventsASessionWasBuiltWithAreItsOwn	difference	events belong to MessageInterest.SpecificEventsOnly, not to a builder
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#theRegistryNamesASessionByItsIdOnceTheFeedIsOpen	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionBuilderTest#theSessionsAreTakenOnceAndAsTheyWere	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionReceiversTest#aSessionOfEventsNextToAPriorityPairTakesNoPartOfTheirReceivers	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionReceiversTest#aSpecifiedMatchesSessionWithoutEventsTakesNoCompletesAndReceivesNothing	difference	a specified-matches interest without events cannot be made in 2.0; takesSnapshotComplete is always true
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionReceiversTest#anInfoWithANullEventSetOrANullEventIsRefusedAtOnce	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionReceiversTest#receivesAgreesWithTheBindingForEveryFormOfTheEventThatIsSpelledAsTheSessionWasGiven	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionReceiversTest#receivesAgreesWithTheBindingWithANodeId	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionReceiversTest#receivesMatchesAsTheApiResolvesTheEventWhereTheBindingIsOnlyAsTheSessionWasGiven	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionReceiversTest#theEventsAFeedHandedOverAreCopiedSoALaterChangeOfTheirSetChangesNothing	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionReceiversTest#theEventsOfAnInfoCannotBeChangedThroughIt	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#aPlanNeedsSessions	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#aPlanOfSessionsThatDoNotCombineIsRefused	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#aPriorityInterestIsRefusedNextToALiveOrAPrematchOne	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#aReplaySessionAloneMakesAReplayFeed	part	replay-health
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#aSpecifiedMatchesSessionIsBoundToEachOfItsEvents	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#aSpecifiedMatchesSessionWithoutEventsIsBoundToTheAlivesOnly	difference	a specified-matches interest without events cannot be made in 2.0; takesSnapshotComplete is always true
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#allIsRefusedNextToAnyOtherSession	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#anotherInterestIgnoresTheEventsItWasGiven	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#eachSessionIsBoundWithItsInterestsKeysTheCompletionsOfItsNodeAndTheAlives	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#everyAllowedCombinationIsBoundAs0xBoundIt	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#everyCombinationOfDistinctInterestsFollowsTheRules	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#oneSessionMayHaveAnyInterest	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#theCombinationsClientsUseAreAllowed	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#theDisabledProducersAreInIdOrder	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#theLowPrioritySessionNextToAHighPriorityOneTakesItsOwnCopyOfTheCompletions	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#theProducersNoSessionAsksForAreDisabled	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#theSessionTheRecoveryActorKnowsCarriesItsEvents	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.session.SessionsTest#twoSessionsOfOneInterestAreRefusedBeforeAnythingElse	twin	=

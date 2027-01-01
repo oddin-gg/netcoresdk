@@ -31,17 +31,20 @@ public class MessageInterest
         new("system_alive", MessageInterestType.SystemAlive, "-.-.-.alive.#");
 
     private MessageInterest(string name, MessageInterestType messageInterestType, string routingKey)
+        : this(name, messageInterestType, new List<string> { routingKey }, Array.Empty<URN>())
     {
-        Name = name;
-        MessageInterestType = messageInterestType;
-        RoutingKeys = new List<string> { routingKey }.AsReadOnly();
     }
 
-    private MessageInterest(string name, MessageInterestType messageInterestType, IEnumerable<string> routingKeys)
+    private MessageInterest(
+        string name,
+        MessageInterestType messageInterestType,
+        IEnumerable<string> routingKeys,
+        IReadOnlyList<URN> events)
     {
         Name = name;
         MessageInterestType = messageInterestType;
         RoutingKeys = routingKeys.ToList().AsReadOnly();
+        Events = events;
     }
 
     /// <summary>The name of the interest.</summary>
@@ -51,6 +54,9 @@ public class MessageInterest
 
     /// <summary>The routing keys that select this interest's messages.</summary>
     public IReadOnlyCollection<string> RoutingKeys { get; }
+
+    /// <summary>The distinct events of a specified-matches interest, in the order given; empty for any other.</summary>
+    internal IReadOnlyList<URN> Events { get; }
 
     /// <summary>An interest that takes only messages of the given events.</summary>
     /// <exception cref="ArgumentNullException">When <paramref name="eventIds"/> is null.</exception>
@@ -65,7 +71,7 @@ public class MessageInterest
             throw new ArgumentException($"{nameof(eventIds)} argument cannot be empty!");
 
         return new MessageInterest("specific_events", MessageInterestType.SpecificEvents,
-            BuildRoutingKeysFromEvents(distinct));
+            BuildRoutingKeysFromEvents(distinct), distinct.AsReadOnly());
     }
 
     private static IEnumerable<string> BuildRoutingKeysFromEvents(IEnumerable<URN> eventIds)
