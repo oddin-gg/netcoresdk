@@ -319,6 +319,51 @@ public class SideLoadsTest
     }
 
     [Fact]
+    public async Task TheNextLoadDoesNotRunOnTheThreadThatEndsTheOneBefore()
+    {
+        var clock = FeedClock.Of(new HarnessClock(split: true));
+        var sideLoads = new SideLoads(10, 1, Budget, clock);
+        try
+        {
+            // many rounds: in some of them the load may not wait yet when its wait is completed
+            for (var round = 0; round < 100; round++)
+            {
+                var running = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var next = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+                // whoever completes it runs what waits for it
+                var wait = new TaskCompletionSource();
+                Assert.True(sideLoads.Offer(async (_, _) =>
+                {
+                    running.TrySetResult();
+                    await wait.Task;
+                }));
+                Assert.True(sideLoads.Offer((_, _) =>
+                {
+                    next.TrySetResult(Environment.CurrentManagedThreadId);
+                    return Task.CompletedTask;
+                }));
+                await running.Task.OrHang("the load runs");
+                var ending = 0;
+                // a thread of its own, which the pool never gives to a load
+                var thread = new Thread(() =>
+                {
+                    ending = Environment.CurrentManagedThreadId;
+                    wait.TrySetResult();
+                });
+                thread.Start();
+                var nextRanOn = await next.Task.OrHang("the next load");
+                thread.Join();
+                Assert.NotEqual(ending, nextRanOn);
+            }
+        }
+        finally
+        {
+            sideLoads.Close();
+            await sideLoads.Ended.OrHang("the close");
+        }
+    }
+
+    [Fact]
     public async Task ALoadThatSwallowsTheCloseDoesNotKeepItsWorker()
     {
         var clock = FeedClock.Of(new HarnessClock(split: true));

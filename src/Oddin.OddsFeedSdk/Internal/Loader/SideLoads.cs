@@ -219,6 +219,9 @@ internal sealed class SideLoads
             }
 
             await RunAsync(load).ConfigureAwait(false);
+            // A load can end on the thread that completed what it waited for, such as one that holds
+            // a lock: the next load does not run there.
+            await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
             idleDone = idle;
         }
     }

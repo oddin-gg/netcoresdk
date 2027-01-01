@@ -375,8 +375,10 @@ public class LoaderCallerTest
         Assert.Equal(0, loader.InFlight);
     }
 
-    [Fact]
-    public async Task AFetchThatEndsByItsTokenAtTheDeadlineGivesTheFirstText()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // the fetch waits on a token of its own, linked to the one it was given
+    public async Task AFetchThatEndsByItsTokenAtTheDeadlineGivesTheFirstText(bool linkedToken)
     {
         var time = new HarnessClock(split: true);
         var clock = FeedClock.Of(time);
@@ -385,8 +387,10 @@ public class LoaderCallerTest
             "match",
             async (key, scope) =>
             {
+                using var own = new CancellationTokenSource();
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(scope.Token, own.Token);
                 started.TrySetResult();
-                await new TaskCompletionSource().Task.WaitAsync(scope.Token);
+                await new TaskCompletionSource().Task.WaitAsync(linkedToken ? linked.Token : scope.Token);
                 return "never";
             },
             DeadlineBudget,
