@@ -15,6 +15,7 @@ public class ClockOffsetsTest
 {
     private const long TenMinutes = 600_000;
     private const long Minute = 60_000;
+    private static readonly long[] CopyFirstOrChannelFirst = [110_000L, 110_050L];
 
     /// <summary>Producers 1 and 2.</summary>
     private readonly ClockOffsets _offsets = new(id => id == 1 || id == 2);
@@ -325,7 +326,7 @@ public class ClockOffsetsTest
         Assert.Equal(3, log.Lines.Count);
     }
 
-    /// <summary>The channel's thread keeps the mark and then the offset; a session's thread never sees the one without the other.</summary>
+    /// <summary>Whichever thread is first, the copy's mark is one of the two receipt times and never the stamp ahead; once the channel marked first, it is the channel's.</summary>
     [Fact]
     public async Task ASessionsCopyOfTheFirstAliveStampedAheadIsNeverTakenAtItsStampWhateverThreadIsFirst()
     {
@@ -334,11 +335,14 @@ public class ClockOffsetsTest
         {
             var fresh = new ClockOffsets(id => true);
             var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var marked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            bool channelFirst = i % 2 == 0;
             Task channel = Task.Run(
                 async () =>
                 {
                     await start.Task.ConfigureAwait(false);
                     fresh.MarkAlive(1, ahead, Stamp.Of(110_000));
+                    marked.TrySetResult();
                     fresh.Alive(1, ahead, Stamp.Of(110_000));
                 },
                 TestContext.Current.CancellationToken);
@@ -346,12 +350,25 @@ public class ClockOffsetsTest
                 async () =>
                 {
                     await start.Task.ConfigureAwait(false);
-                    return fresh.MarkAliveCopy(1, ahead, Stamp.Of(110_000));
+                    if (channelFirst)
+                    {
+                        await marked.Task.ConfigureAwait(false);
+                    }
+
+                    return fresh.MarkAliveCopy(1, ahead, Stamp.Of(110_050));
                 },
                 TestContext.Current.CancellationToken);
             start.SetResult();
             await Task.WhenAll(channel, copy).OrHang("the channel and the copy");
-            Assert.Equal(110_000, await copy);
+            long result = await copy;
+            if (channelFirst)
+            {
+                Assert.Equal(110_000, result);
+            }
+            else
+            {
+                Assert.Contains(result, CopyFirstOrChannelFirst);
+            }
         }
     }
 

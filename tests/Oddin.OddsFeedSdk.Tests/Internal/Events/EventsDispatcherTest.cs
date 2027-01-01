@@ -136,15 +136,20 @@ public class EventsDispatcherTest : IAsyncLifetime
     public async Task ASessionsFailureReachesTheFailureCallback()
     {
         EventsDispatcher dispatcher = Started();
+        await WedgeAsync(dispatcher);
         var session = new OddsFeedSession(1, MessageInterest.AllMessages, new FakeFeed(), NullLogger.Instance);
         var thrown = new ArgumentException("no market");
+        DateTimeOffset atReport = _time.GetUtcNow();
         dispatcher.CallbackFailed("build", false, thrown, session);
+        _time.StepWall(TimeSpan.FromHours(1));
+        _listener.Release();
+        Assert.Equal("EventRecoveryCompleted od:match:1 0", await _listener.NextAsync());
         Assert.Equal("CallbackFailed build false no market", await _listener.NextAsync());
         CallbackFailureEventArgs failure = await _listener.NextFailureAsync();
         Assert.Same(session, failure.Session);
         Assert.Same(thrown, failure.Exception);
         Assert.False(failure.IsClientCode);
-        Assert.Equal(_time.GetUtcNow(), failure.At);
+        Assert.Equal(atReport, failure.At);
     }
 
     [Fact]
@@ -193,11 +198,13 @@ public class EventsDispatcherTest : IAsyncLifetime
     public async Task AnInterruptACallbackLeavesIsCleared()
     {
         EventsDispatcher dispatcher = Started();
+        _listener.InCompletion = () => dispatcher.ProducerStatus(
+            new ProducerStatusChange(Producer, false, false, StatusCause.RecoveryCompleted, 2));
         _listener.InterruptOn = "EventRecoveryCompleted";
         dispatcher.EventRecoveryCompleted(Producer, Match1, 1);
-        Assert.Equal("EventRecoveryCompleted od:match:2 1", await _listener.NextAsync());
-        dispatcher.ProducerStatus(new ProducerStatusChange(Producer, false, false, StatusCause.RecoveryCompleted, 2));
-        Assert.Equal("ProducerUp oddsfeed-events", await _listener.NextAsync());
+        Assert.Equal(
+            ["EventRecoveryCompleted od:match:2 1", "ProducerUp oddsfeed-events"],
+            await _listener.TakeAsync(2));
         Assert.False(_listener.InterruptedAfter);
     }
 

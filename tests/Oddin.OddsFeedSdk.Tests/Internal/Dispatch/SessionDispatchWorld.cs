@@ -38,17 +38,22 @@ internal sealed class SessionDispatchWorld : IAsyncDisposable
     internal const int MaxMessageSize = 1 << 20;
 
     private int _feedClosed;
+    private Exception? _sentinel;
 
-    internal SessionDispatchWorld()
+    internal SessionDispatchWorld(ILogger? offsetsLogger = null)
     {
         Split = new SplitClock(FixedTimestamp, 0);
         Clock = FeedClock.Of(Split);
         Producers = new ProducersType(ProducerList(), Split);
-        Offsets = new ClockOffsets(Producers);
+        Offsets = new ClockOffsets(Producers, offsetsLogger);
         FixtureChanges = new FixtureChanges(Clock);
         Mapper = new MessageMapper(new TestDependencies(), Split);
         Events = new EventsDispatcher(GlobalEvents, id => new FakeProducer((int)id), Clock);
-        GlobalEvents.CallbackFailed += (_, args) => Failures.Writer.TryWrite(args);
+        GlobalEvents.CallbackFailed += (_, args) =>
+        {
+            if (!ReferenceEquals(args.Exception, Volatile.Read(ref _sentinel)))
+                Failures.Writer.TryWrite(args);
+        };
         Events.Start();
     }
 
@@ -105,7 +110,8 @@ internal sealed class SessionDispatchWorld : IAsyncDisposable
         ILogger? logger = null,
         ISessionDeliveries? deliveries = null,
         ClockOffsets? offsets = null,
-        bool attach = true)
+        bool attach = true,
+        int maxMessageSize = MaxMessageSize)
     {
         var session = new OddsFeedSession(Sessions.Count + 1, interest, Feed, NullLogger.Instance);
         Sessions.Add(session);
@@ -119,7 +125,7 @@ internal sealed class SessionDispatchWorld : IAsyncDisposable
             offsets ?? Offsets,
             Events,
             Clock,
-            MaxMessageSize);
+            maxMessageSize);
         var dispatcher = new SessionDispatcher(
             session,
             deliveries ?? Deliveries,
@@ -132,11 +138,20 @@ internal sealed class SessionDispatchWorld : IAsyncDisposable
         return dispatcher;
     }
 
-    internal RawDelivery Delivery(byte[] body, string routingKey)
+    internal RawDelivery Delivery(byte[] body, string routingKey, string? contentEncoding = null)
     {
-        long wall = Clock.WallMillis();
+        Stamp received = Clock.Stamp();
+        long wall = received.Wall;
         LastReceived = wall;
-        return new RawDelivery(body, body.Length, routingKey, null, ++Tag, Epoch, new Stamp(wall, wall), wall - 500);
+        return new RawDelivery(
+            body,
+            body.Length,
+            routingKey,
+            contentEncoding,
+            ++Tag,
+            Epoch,
+            received,
+            wall - 500);
     }
 
     internal void Handle(SessionDispatcher dispatcher, string xml)
@@ -147,6 +162,45 @@ internal sealed class SessionDispatchWorld : IAsyncDisposable
 
     internal async Task<CallbackFailureEventArgs> NextFailureAsync()
         => await Failures.Reader.ReadAsync(TestContext.Current.CancellationToken).AsTask().OrHang("a failure reported");
+
+    /// <summary>
+    /// Waits until every failure reported before now has reached the events: the events thread reports
+    /// failures in order, so one raised after them is heard only once they all were.
+    /// </summary>
+    internal async Task FlushEventsAsync()
+    {
+        var sentinel = new InvalidOperationException("the events thread is here");
+        var heard = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnFailure(object? sender, CallbackFailureEventArgs args)
+        {
+            if (ReferenceEquals(args.Exception, sentinel))
+                heard.TrySetResult();
+        }
+
+        GlobalEvents.CallbackFailed += OnFailure;
+        try
+        {
+            Volatile.Write(ref _sentinel, sentinel);
+            Events.CallbackFailed("sentinel", false, sentinel, null);
+            await heard.Task.OrHang("the events thread flushed");
+        }
+        finally
+        {
+            GlobalEvents.CallbackFailed -= OnFailure;
+            Volatile.Write(ref _sentinel, null);
+        }
+    }
+
+    /// <summary>Clears what the test recorded so far, for a test that compares two runs in one world.</summary>
+    internal void Forget()
+    {
+        Facts.Clear();
+        Deliveries.ClearAcks();
+        Listener.Clear();
+        while (Failures.Reader.TryRead(out _))
+        {
+        }
+    }
 
     public async ValueTask DisposeAsync()
     {

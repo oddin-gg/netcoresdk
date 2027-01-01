@@ -124,28 +124,41 @@ public class MessageBodyTests
         Assert.All(refusals, refusal => Assert.Null(refusal.Body));
     }
 
-    [Fact]
-    public void ADecodeThatThrowsIsARefusalToo()
+    [Theory]
+    [InlineData(typeof(OutOfMemoryException))]
+    [InlineData(typeof(StackOverflowException))]
+    [InlineData(typeof(IndexOutOfRangeException))]
+    [InlineData(typeof(InvalidOperationException))]
+    public void AGzipBodyWhoseDecodeThrowsAnythingButARefusalIsRefusedSoItIsAcknowledged(Type failureType)
     {
         var body = Gzip(Encoding.UTF8.GetBytes("<alive product=\"1\"/>"));
+        Exception failure = (Exception)Activator.CreateInstance(failureType)!;
 
 #pragma warning disable CA2201
-        var outOfMemory = MessageBody.Read(
-            body, "gzip", 1 << 20, (_, _) => throw new OutOfMemoryException());
+        var refused = MessageBody.Read(body, "gzip", 1 << 20, (_, _) => throw failure);
 #pragma warning restore CA2201
-        Assert.Null(outOfMemory.Body);
-        Assert.Equal(body.Length, outOfMemory.Size);
+        Assert.Null(refused.Body);
+        Assert.Equal(body.Length, refused.Size);
         Assert.Equal(
-            Broken + "its decoding failed with System.OutOfMemoryException",
-            outOfMemory.Refusal);
+            Broken + "its decoding failed with " + failureType.FullName,
+            refused.Refusal);
+    }
 
-        var other = MessageBody.Read(
-            body, "gzip", 1 << 20, (_, _) => throw new InvalidOperationException());
-        Assert.Null(other.Body);
-        Assert.Equal(body.Length, other.Size);
-        Assert.Equal(
-            Broken + "its decoding failed with System.InvalidOperationException",
-            other.Refusal);
+    [Fact]
+    public void APlainBodyAndOneOverTheMaximumNeverReachTheGzipDecoder()
+    {
+        bool decoded = false;
+        byte[] Decode(byte[] body, int max)
+        {
+            decoded = true;
+            return body;
+        }
+
+        var plain = new byte[40];
+        Assert.Equal(40, MessageBody.Read(plain, null, 1 << 20, Decode).Body!.Length);
+        Assert.Null(MessageBody.Read(plain, "deflate", 1 << 20, Decode).Refusal);
+        Assert.Null(MessageBody.Read(new byte[(1 << 20) + 1], "gzip", 1 << 20, Decode).Refusal);
+        Assert.False(decoded);
     }
 
     [Fact]

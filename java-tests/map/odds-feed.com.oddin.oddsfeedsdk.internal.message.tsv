@@ -10,7 +10,7 @@ odds-feed:com.oddin.oddsfeedsdk.internal.message.MessageFactoryTest#americanOdds
 odds-feed:com.oddin.oddsfeedsdk.internal.message.MessageFactoryTest#anEventTheSdkCannotBuildFailsTheBuild	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.message.MessageFactoryTest#anOddsChangeMarketWithoutAStatusThrowsFromTheMarketsAsIn0x	difference	a missing market status maps to SUSPENDED, it does not throw
 odds-feed:com.oddin.oddsfeedsdk.internal.message.MessageFactoryTest#anOddsChangeWithAMarketStatusTheSdkDoesNotKnowThrowsOnlyFromItsMarkets	difference	an unknown market status throws MappingException while mapping
-odds-feed:com.oddin.oddsfeedsdk.internal.message.MessageFactoryTest#anUnparsableMessageIsForTheMatchItsRoutingKeyNames	part	feed-5
+odds-feed:com.oddin.oddsfeedsdk.internal.message.MessageFactoryTest#anUnparsableMessageIsForTheMatchItsRoutingKeyNames	difference	the unparsable event names the event by the id from the routing key and has no event object, an empty producer, and a routing key without an event gives an empty id instead of an exception
 odds-feed:com.oddin.oddsfeedsdk.internal.message.MessageFactoryTest#betStopGroupsAreSplitOnThePipe	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.message.MessageFactoryTest#everyChangeTypeOfTheFeedMapsAsIn0x	difference	unknown and missing change types map to null and FORMAT is FORMAT, not OTHER_CHANGE
 odds-feed:com.oddin.oddsfeedsdk.internal.message.MessageFactoryTest#everyCollectionAMessageGivesIsANewOneTheClientMayChange	difference	every collection is read-only and the same object on every read; adding to one or changing it throws

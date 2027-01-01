@@ -351,17 +351,21 @@ public sealed class BrokerSpace : IAsyncDisposable
             throw new InvalidOperationException(
                 $"rabbitmqctl list_queues failed with {result.ExitCode}: {result.Stdout} {result.Stderr}");
         long total = 0;
+        int queues = 0;
         foreach (string line in result.Stdout.Split('\n'))
         {
             string trimmed = line.Trim();
             if (!trimmed.StartsWith("amq.gen-", StringComparison.Ordinal))
                 continue;
+            queues++;
             int tab = trimmed.LastIndexOf('\t');
             if (tab < 0)
                 continue;
             total += long.Parse(trimmed[(tab + 1)..].Trim(), CultureInfo.InvariantCulture);
         }
 
+        if (queues == 0)
+            throw new InvalidOperationException("the broker lists no client queue (amq.gen-), so the unacknowledged deliveries cannot be counted");
         return total;
     }
 

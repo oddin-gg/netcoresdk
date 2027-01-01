@@ -83,6 +83,8 @@ public class SessionDispatcherTest : IAsyncLifetime
         Assert.Equal(new ulong[] { 1, 2, 3, 4, 5, 6, 7 }, _world.Deliveries.Acked);
         Assert.Equal(7, dispatcher.Handled);
         Assert.False(_world.HasFailure);
+        Assert.Equal(0, dispatcher.SdkFailures);
+        Assert.Equal(0, dispatcher.CallbackFailures);
 
         var oddsChange = (IOddsChange<ISportEvent>)_world.Listener.Messages[0].Message!;
         Assert.Equal(3, oddsChange.Markets!.Count());
@@ -258,6 +260,48 @@ public class SessionDispatcherTest : IAsyncLifetime
             ((IBetStop<ISportEvent>)_world.Listener.Messages[1].Message!).Timestamps.Created);
     }
 
+    [Fact]
+    public void TheMarkOfAnEventMessageStampedAheadIsBoundedByTheReceiptAndTakenIsTheLaterTime()
+    {
+        SessionDispatcher dispatcher = _world.Dispatcher(MessageInterest.AllMessages);
+        long received = _world.Clock.WallMillis();
+        long ahead = received + (long)TimeSpan.FromMinutes(10).TotalMilliseconds;
+        string xml = SessionDispatchWorld.Stamped(Fixtures.Read(SessionDispatchWorld.BetStop), ahead);
+        RawDelivery delivery = _world.Delivery(
+            Encoding.UTF8.GetBytes(xml),
+            FeedMessages.RoutingKey(xml));
+        _world.Split.Advance(TimeSpan.FromSeconds(30));
+        long laterWall = _world.Clock.WallMillis();
+        long laterMono = _world.Clock.MonoMillis();
+
+        dispatcher.Handle(delivery);
+
+        Assert.True(laterWall > received);
+        Assert.Equal(received, Assert.Single(_world.Facts.Marks));
+        Assert.Equal(new Stamp(laterWall, laterMono), Assert.Single(_world.Facts.Taken));
+    }
+
+    [Fact]
+    public void TheMarkOfAnAliveStampedAheadIsBoundedByTheReceiptAndTakenIsTheLaterTime()
+    {
+        SessionDispatcher dispatcher = _world.Dispatcher(MessageInterest.AllMessages);
+        long received = _world.Clock.WallMillis();
+        long ahead = received + (long)TimeSpan.FromMinutes(10).TotalMilliseconds;
+        string xml = SessionDispatchWorld.Stamped(SessionDispatchWorld.Alive(2, true), ahead);
+        RawDelivery delivery = _world.Delivery(
+            Encoding.UTF8.GetBytes(xml),
+            FeedMessages.RoutingKey(xml));
+        _world.Split.Advance(TimeSpan.FromSeconds(30));
+        long laterWall = _world.Clock.WallMillis();
+        long laterMono = _world.Clock.MonoMillis();
+
+        dispatcher.Handle(delivery);
+
+        Assert.True(laterWall > received);
+        Assert.Equal(received, Assert.Single(_world.Facts.Marks));
+        Assert.Equal(new Stamp(laterWall, laterMono), Assert.Single(_world.Facts.Taken));
+    }
+
     /// <summary>
     /// A stamp within a second of the producer's now is not clamped to it, but no mark is later than the
     /// SDK's clock when the delivery arrived: a producer's clock ahead of the SDK's counts as the SDK's.
@@ -328,9 +372,10 @@ public class SessionDispatcherTest : IAsyncLifetime
         SessionDispatcher dispatcher = _world.Dispatcher(MessageInterest.AllMessages);
         long now = _world.Clock.WallMillis();
         long ahead = now + (long)TimeSpan.FromMinutes(10).TotalMilliseconds;
+        Stamp reading = _world.Clock.Stamp();
         // as the alive dispatcher kept them: an alive of a clock 2.5 s behind, then this one's own offset
-        _world.Offsets.Alive(2, now - 2_500, Stamp.Of(now));
-        _world.Offsets.Alive(2, ahead, Stamp.Of(now));
+        _world.Offsets.Alive(2, now - 2_500, reading);
+        _world.Offsets.Alive(2, ahead, reading);
         _world.Handle(dispatcher, SessionDispatchWorld.Stamped(SessionDispatchWorld.Alive(2, true), ahead));
         Assert.Equal(new[] { _world.LastReceived - 2_500 }, _world.Facts.Marks);
     }
@@ -710,6 +755,20 @@ public class SessionDispatcherTest : IAsyncLifetime
         Assert.Empty(_world.Listener.Messages);
         Assert.Single(_world.Deliveries.Acked);
         Assert.Equal(1, dispatcher.Unparsable);
+
+        dispatcher.Handle(_world.Delivery(
+            Encoding.UTF8.GetBytes("<alive"),
+            "-.-.-.odds_change.-.od:match.198314.-"));
+        Assert.Equal(2, _world.Listener.Unparsable.Count);
+        UnparsableMessageEventArgs named = _world.Listener.Unparsable[1];
+        Assert.Equal(MessageType.ODDS_CHANGE, named.MessageType);
+        Assert.Equal(string.Empty, named.Producer);
+        Assert.Equal("198314", named.EventId);
+        Assert.Equal("<alive", named.GetRawMessage());
+        Assert.Null(typeof(UnparsableMessageEventArgs).GetProperty("Event"));
+        Assert.Empty(_world.Listener.Messages);
+        Assert.Equal(2, _world.Deliveries.Acked.Count);
+        Assert.Equal(2, dispatcher.Unparsable);
     }
 
     [Fact]
@@ -755,6 +814,18 @@ public class SessionDispatcherTest : IAsyncLifetime
             Fixtures.Read(SessionDispatchWorld.BetStop).Replace("od:match:198314", "od:tournament:1042"),
             "hi.-.live.bet_stop.5.od:tournament.1042.-");
         Assert.Equal(2, _world.Listener.Messages.Count);
+    }
+
+    [Fact]
+    public void AnOddsChangeOfATournamentWithAStatusWritesNoCache()
+    {
+        SessionDispatcher dispatcher = _world.Dispatcher(MessageInterest.AllMessages);
+        string xml = Fixtures.Read(SessionDispatchWorld.WithStatus).Replace("od:match:198314", "od:tournament:7");
+
+        _world.Handle(dispatcher, xml, "hi.-.live.odds_change.5.od:tournament.7.-");
+
+        Assert.Empty(_world.Caches.Calls);
+        Assert.Single(_world.Deliveries.Acked);
     }
 
     [Fact]
@@ -1115,8 +1186,11 @@ public class SessionDispatcherTest : IAsyncLifetime
                     Encoding.UTF8.GetBytes(xml),
                     FeedMessages.RoutingKey(xml))));
             Task facts = _world.Facts.WhenFactsAsync(1);
-            Assert.Same(facts, await Task.WhenAny(facts, dispatcher.Ended));
+            Assert.Same(facts, await Task.WhenAny(facts, dispatcher.Ended).OrHang("the delivery handled or the dispatcher ended"));
             await facts.OrHang("the delivery handled");
+            // the fact is posted before the acknowledgement and the count: wait for the delivery's end
+            dispatcher.Stop();
+            await dispatcher.Ended.OrHang("the dispatcher ended");
             Assert.Single(_world.Listener.Messages);
             Assert.Single(_world.Deliveries.Acked);
             Assert.Equal(1, dispatcher.Handled);
@@ -1159,7 +1233,7 @@ public class SessionDispatcherTest : IAsyncLifetime
 
         dispatcher.Handle(delivery);
 
-        Assert.Equal("OddsChange od:match:198314 2 5000 1000 5000 True 5", Assert.Single(_world.Caches.Calls));
+        Assert.Equal("OddsChange od:match:198314 2 5000 1000 1 True 5", Assert.Single(_world.Caches.Calls));
     }
 
     [Fact]

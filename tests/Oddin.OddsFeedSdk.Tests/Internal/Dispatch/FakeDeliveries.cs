@@ -23,6 +23,9 @@ internal sealed class FakeDeliveries : ISessionDeliveries
     /// <summary>Runs at the start of every acknowledgement, before it is recorded.</summary>
     internal Action? OnAck { get; set; }
 
+    /// <summary>Runs on the acknowledging thread once the ack is recorded, outside the lock, before its task is returned.</summary>
+    internal Action? OnAcked { get; set; }
+
     /// <summary>The channel's current epoch; the test sets it.</summary>
     internal long CurrentEpoch
     {
@@ -96,11 +99,15 @@ internal sealed class FakeDeliveries : ISessionDeliveries
     public Task AckAsync(RawDelivery delivery)
     {
         OnAck?.Invoke();
+        Task ack;
         lock (_gate)
         {
             _acked.Add(delivery.DeliveryTag);
             _firstAck.TrySetResult();
-            return _held?.Task ?? Task.CompletedTask;
+            ack = _held?.Task ?? Task.CompletedTask;
         }
+
+        OnAcked?.Invoke();
+        return ack;
     }
 }
