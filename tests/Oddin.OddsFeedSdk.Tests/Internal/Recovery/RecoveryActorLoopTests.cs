@@ -1580,19 +1580,6 @@ public class RecoveryActorLoopTests
         Assert.True(onPool, "the continuation ran on the thread pool");
     }
 
-    /// <summary>Runs a continuation on the thread that completes the task, as Java's CompletableFuture does.</summary>
-    private sealed class InlineScheduler : TaskScheduler
-    {
-        internal static readonly InlineScheduler Instance = new();
-
-        protected override void QueueTask(Task task) => TryExecuteTask(task);
-
-        protected override bool TryExecuteTaskInline(Task task, bool taskWasPreviouslyQueued)
-            => TryExecuteTask(task);
-
-        protected override IEnumerable<Task> GetScheduledTasks() => Array.Empty<Task>();
-    }
-
     private sealed class ThrowingEvents : IRecoveryEvents
     {
         public void ProducerStatus(ProducerStatusChange change) => throw new InvalidOperationException("listener");

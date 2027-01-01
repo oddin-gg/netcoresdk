@@ -25,6 +25,36 @@ public class MarkerAwaitTest
         _feed.Start();
     }
 
+    /// <summary>Producer 1 up after its first recovery, which both sessions saw.</summary>
+    private void ProducerUp()
+    {
+        Sessions();
+        _feed.Alive(Harness.Pre);
+        _feed.Complete(_feed.LastSnapshot(Harness.Pre), High, Low);
+        _feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        Assert.False(_feed.Producers.IsProducerDown(Harness.Pre));
+    }
+
+    /// <summary>An event recovery the API accepted, whose id is returned.</summary>
+    private long EventRecovery()
+    {
+        var reply = _feed.RecoverEvent(Harness.Pre);
+        IOutbox.Call call = _feed.Calls[^1];
+        _feed.Accept(call);
+        Assert.Equal(call.RequestId, Assert.IsType<EventRecoveryReply.Accepted>(Harness.Done(reply)).RequestId);
+        return call.RequestId;
+    }
+
+    private static string Completed(long requestId)
+        => $"event recovery {requestId} of {Harness.Match} completed";
+
+    private EventRecoveryStatus.State State(long requestId)
+    {
+        EventRecoveryStatus? status = _feed.RecoveryStatuses.Get(requestId);
+        Assert.NotNull(status);
+        return status.StateValue;
+    }
+
     [Fact]
     public void TheProducerStaysDownAfterTheHighPriorityMarkerUntilTheLowPriorityOnesIsTaken()
     {
@@ -283,5 +313,159 @@ public class MarkerAwaitTest
         _feed.RunWithAlives(TimeSpan.FromSeconds(11));
 
         Assert.Equal(1, _feed.Counters.TimedOut());
+    }
+
+    [Fact]
+    public void AnEventRecoveryIsNeitherCompletedNorToldAfterTheHighPriorityMarkerUntilTheLowPriorityOnesIsTaken()
+    {
+        ProducerUp();
+        long request = EventRecovery();
+
+        _feed.Machine.SnapshotComplete(High, Harness.Pre, request);
+
+        // the status does not read completed either
+        Assert.Equal(EventRecoveryStatus.State.Pending, State(request));
+        // no completion told
+        Assert.DoesNotContain(Completed(request), _feed.Events);
+
+        _feed.Machine.SnapshotComplete(Low, Harness.Pre, request);
+
+        Assert.Equal(EventRecoveryStatus.State.Completed, State(request));
+        Assert.Single(_feed.Events, e => e == Completed(request));
+    }
+
+    [Fact]
+    public void TheLowPriorityMarkerMayComeBeforeTheHighPriorityOne()
+    {
+        ProducerUp();
+        long request = EventRecovery();
+
+        _feed.Machine.SnapshotComplete(Low, Harness.Pre, request);
+        Assert.DoesNotContain(Completed(request), _feed.Events);
+        _feed.Machine.SnapshotComplete(High, Harness.Pre, request);
+
+        Assert.Single(_feed.Events, e => e == Completed(request));
+    }
+
+    [Fact]
+    public void ACopyThatNeverComesTimesTheEventRecoveryOutAndNothingIsTold()
+    {
+        ProducerUp();
+        long request = EventRecovery();
+        _feed.Machine.SnapshotComplete(High, Harness.Pre, request);
+
+        _feed.RunWithAlives(_feed.ConfiguredSettings.SnapshotCompleteTimeout + TimeSpan.FromMinutes(1));
+
+        Assert.Equal(EventRecoveryStatus.State.TimedOut, State(request));
+        Assert.DoesNotContain(Completed(request), _feed.Events);
+    }
+
+    [Fact]
+    public void ASessionThatClosesBeforeItsMarkerLeavesTheEventRecoveryToTheRest()
+    {
+        ProducerUp();
+        long request = EventRecovery();
+        _feed.Machine.SnapshotComplete(High, Harness.Pre, request);
+        Assert.DoesNotContain(Completed(request), _feed.Events);
+
+        _feed.Close(Low);
+
+        Assert.Equal(EventRecoveryStatus.State.Completed, State(request));
+        Assert.Single(_feed.Events, e => e == Completed(request));
+    }
+
+    [Fact]
+    public void ASessionWhoseQueueIsLostBeforeItsMarkerGivesTheRecoveriesUpAndTheNewQueueIsAskedAgain()
+    {
+        ProducerUp();
+        long request = EventRecovery();
+        _feed.Machine.SnapshotComplete(High, Harness.Pre, request);
+        _feed.Alive(Harness.Pre);
+        int snapshots = _feed.Snapshots(Harness.Pre).Count;
+
+        _feed.Machine.ChannelLost(Low, 1);
+
+        // its copy went with the queue
+        Assert.Equal(EventRecoveryStatus.State.Failed, State(request));
+        // nothing told
+        Assert.DoesNotContain(Completed(request), _feed.Events);
+
+        _feed.Machine.ChannelReopened(Low, 2);
+        // the gap is covered by a recovery
+        Assert.True(_feed.Snapshots(Harness.Pre).Count > snapshots);
+    }
+
+    [Fact]
+    public void AMarkerTakenTwiceBySessionsCountsOncePerSessionForAnEventRecovery()
+    {
+        ProducerUp();
+        long request = EventRecovery();
+
+        _feed.Machine.SnapshotComplete(High, Harness.Pre, request);
+        _feed.Machine.SnapshotComplete(High, Harness.Pre, request);
+        Assert.DoesNotContain(Completed(request), _feed.Events);
+        _feed.Machine.SnapshotComplete(Low, Harness.Pre, request);
+        _feed.Machine.SnapshotComplete(Low, Harness.Pre, request);
+
+        Assert.Single(_feed.Events, e => e == Completed(request));
+    }
+
+    [Fact]
+    public void AnEventRecoveryWaitingForTheLowPrioritySessionIsToldWhenThatSessionTakesItsMarkerWhileTheProducerIsDisabled()
+    {
+        ProducerUp();
+        long request = EventRecovery();
+        _feed.Machine.SnapshotComplete(High, Harness.Pre, request);
+        // the client disables the producer: what the low priority session takes of the replay from now on is dropped,
+        // and its dispatcher says so with the first of it, after the callback it was running returned; the marker
+        // is taken in its place in the queue, dropped as well, and told as a marker
+        _feed.Producers.SetProducerState(Harness.Pre, false);
+        // the session may still be running a callback
+        Assert.DoesNotContain(Completed(request), _feed.Events);
+
+        _feed.Machine.RecoveryDiscarded(Low, Harness.Pre, request, true);
+
+        // the discard takes the session out of nothing: its marker is still to come
+        Assert.DoesNotContain(Completed(request), _feed.Events);
+
+        _feed.Machine.SnapshotComplete(Low, Harness.Pre, request);
+
+        // what it had queued is run or dropped
+        Assert.Single(_feed.Events, e => e == Completed(request));
+    }
+
+    [Fact]
+    public void ASessionOpenedAfterTheRequestIsNotAwaitedForIt()
+    {
+        _feed.Open(High, MessageInterest.HighPriorityMessages);
+        _feed.Start();
+        _feed.Alive(Harness.Pre);
+        _feed.Complete(_feed.LastSnapshot(Harness.Pre), High);
+        _feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        long request = EventRecovery();
+        _feed.Open(Low, MessageInterest.LowPriorityMessages);
+
+        _feed.Machine.SnapshotComplete(High, Harness.Pre, request);
+
+        // the session opened later holds no replay of it
+        Assert.Single(_feed.Events, e => e == Completed(request));
+    }
+
+    [Fact]
+    public void AnEventRecoveryDoesNotAwaitASessionBoundToTheAlivesAlone()
+    {
+        _feed.Open(High, MessageInterest.HighPriorityMessages);
+        _feed.Open(Low, MessageInterest.LowPriorityMessages);
+        _feed.Open(new SessionInfo(3, MessageInterest.SpecificEventsOnly(new[] { new URN("od:match:1") }), false));
+        _feed.Start();
+        _feed.Alive(Harness.Pre);
+        _feed.Complete(_feed.LastSnapshot(Harness.Pre), High, Low);
+        _feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        long request = EventRecovery();
+
+        _feed.Machine.SnapshotComplete(High, Harness.Pre, request);
+        _feed.Machine.SnapshotComplete(Low, Harness.Pre, request);
+
+        Assert.Single(_feed.Events, e => e == Completed(request));
     }
 }
