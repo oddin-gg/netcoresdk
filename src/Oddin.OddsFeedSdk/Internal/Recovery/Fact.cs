@@ -64,14 +64,20 @@ internal abstract record Fact
     internal sealed record Answered(long ProducerId, long RequestId, RequestOutcome Outcome, long At) : Fact;
 
     /// <summary>
+    /// The answer to an event recovery's request. Its silence deadline counts from when the actor handles it, so
+    /// it carries no time.
+    /// </summary>
+    internal sealed record EventAnswered(long RequestId, RequestOutcome Outcome) : Fact;
+
+    /// <summary>
     /// A reset done; <see cref="Replaced"/> false when the workers would not take it. <see cref="Ended"/>
     /// is the epoch of the queue the reset closed and <see cref="QueueEpoch"/> that of the queue read now:
     /// the same when nothing was replaced.
     /// </summary>
     internal sealed record ResetDone(int Session, long Number, bool Replaced, long Ended, long QueueEpoch) : Fact;
 
-    internal sealed record RecoverEvent(long ProducerId, URN EventId, bool Stateful, TaskCompletionSource<long?> Reply)
-        : Fact;
+    internal sealed record RecoverEvent(
+        long ProducerId, URN EventId, bool Stateful, TaskCompletionSource<EventRecoveryReply> Reply) : Fact;
 
     /// <summary>
     /// The client enabled the producer, or disabled it, raising its enable epoch to <see cref="EnableEpoch"/>,

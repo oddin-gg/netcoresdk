@@ -1,5 +1,6 @@
 using System.Text;
 using Microsoft.Extensions.Logging;
+using Oddin.OddsFeedSdk.Common;
 
 namespace Oddin.OddsFeedSdk.Internal.Recovery;
 
@@ -161,6 +162,57 @@ internal sealed partial class RecoveryLog
 
     [LoggerMessage(EventId = 32, Level = LogLevel.Warning, Message = "The safety net did not reset session {Session}: recovery {RequestId} of producer {ProducerId} failed, {Reason}")]
     internal partial void SafetyNetResetNotMadeFailure(int session, long requestId, long producerId, string reason);
+
+    [LoggerMessage(EventId = 33, Level = LogLevel.Warning, Message = "More than {EndedKept} event recoveries ended within {Retention}: the oldest status is forgotten early, {Dropped} so far")]
+    internal partial void EventStatusesDropped(int endedKept, string retention, long dropped);
+
+    [LoggerMessage(EventId = 34, Level = LogLevel.Debug, Message = "Event recovery of {EventId} not asked for: its caller stopped waiting")]
+    internal partial void EventCallerGone(URN eventId);
+
+    [LoggerMessage(EventId = 35, Level = LogLevel.Debug, Message = "Event recovery of {EventId} not accepted: the connection is not up")]
+    internal partial void EventNotConnected(URN eventId);
+
+    [LoggerMessage(EventId = 36, Level = LogLevel.Warning, Message = "Event recovery of {EventId} not asked for: no session can receive it: none receives producer {ProducerId} or every one that does is of specified matches only, without that event, {Refusals} refused so far")]
+    internal partial void EventNoReceiverWarn(URN eventId, long producerId, long refusals);
+
+    [LoggerMessage(EventId = 37, Level = LogLevel.Debug, Message = "Event recovery of {EventId} not asked for: no session receives it")]
+    internal partial void EventNoReceiverDebug(URN eventId);
+
+    [LoggerMessage(EventId = 38, Level = LogLevel.Debug, Message = "Event recovery of {EventId} not accepted: {InFlight} in flight for producer {ProducerId}")]
+    internal partial void EventTooManyInFlight(URN eventId, long inFlight, long producerId);
+
+    [LoggerMessage(EventId = 39, Level = LogLevel.Warning, Message = "Event recovery of {EventId} not accepted: {Pending} completions are waiting to be told, {Refusals} refused so far")]
+    internal partial void EventCompletionsWarn(URN eventId, long pending, long refusals);
+
+    [LoggerMessage(EventId = 40, Level = LogLevel.Debug, Message = "Event recovery of {EventId} not accepted: {Pending} completions are waiting to be told")]
+    internal partial void EventCompletionsDebug(URN eventId, long pending);
+
+    [LoggerMessage(EventId = 41, Level = LogLevel.Debug, Message = "Event recovery of {EventId} waits for a session's channel")]
+    internal partial void EventWaitsForChannel(URN eventId);
+
+    [LoggerMessage(EventId = 42, Level = LogLevel.Warning, Message = "Event recovery request {RequestId} not accepted: {Message}, {Refusals} so far")]
+    internal partial void EventNotAcceptedWarn(long requestId, string message, long refusals);
+
+    [LoggerMessage(EventId = 43, Level = LogLevel.Debug, Message = "Event recovery request {RequestId} not accepted: {Message}")]
+    internal partial void EventNotAcceptedDebug(long requestId, string message);
+
+    [LoggerMessage(EventId = 44, Level = LogLevel.Information, Message = "Event recovery {RequestId} of {EventId} completed")]
+    internal partial void EventCompleted(long requestId, URN eventId);
+
+    [LoggerMessage(EventId = 45, Level = LogLevel.Information, Message = "Event recovery {RequestId} of {EventId} ended, not completed: {Reason}")]
+    internal partial void EventEndedNotCompleted(long requestId, URN eventId, string reason);
+
+    [LoggerMessage(EventId = 46, Level = LogLevel.Debug, Message = "Event recovery {RequestId} of {EventId} given up: its snapshot went with a lost queue")]
+    internal partial void EventGivenUp(long requestId, URN eventId);
+
+    [LoggerMessage(EventId = 47, Level = LogLevel.Debug, Message = "Event recovery {RequestId} of {EventId}: {Why}")]
+    internal partial void EventTimedOut(long requestId, URN eventId, string why);
+
+    [LoggerMessage(EventId = 48, Level = LogLevel.Warning, Message = "Event recovery of {EventId} waited for a reset longer than {Limit}, {Expired} so far")]
+    internal partial void EventDeferredExpiredWarn(URN eventId, string limit, long expired);
+
+    [LoggerMessage(EventId = 49, Level = LogLevel.Debug, Message = "Event recovery of {EventId} waited for a reset longer than {Limit}")]
+    internal partial void EventDeferredExpiredDebug(URN eventId, string limit);
 
     /// <summary>The causes as Java's <c>EnumSet.toString</c> writes them.</summary>
     private static string CausesText(SortedSet<StatusCause> causes)

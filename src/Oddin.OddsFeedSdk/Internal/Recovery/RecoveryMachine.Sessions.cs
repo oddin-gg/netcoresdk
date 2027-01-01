@@ -240,7 +240,53 @@ internal sealed partial class RecoveryMachine
             return;
         }
 
-        // later (recovery-7): an event recovery's snapshot complete
+        EventRecovery? recovery = _eventRecoveries.GetValueOrDefault(requestId);
+        if (recovery != null && recovery.ProducerId == producerId)
+        {
+            if (recovery.Awaited.Contains(id))
+            {
+                // a session's second snapshot complete is no sign of life for the sessions still awaited
+                bool first = recovery.Seen.Add(id);
+                // later (recovery-7): a session that discarded part of the replay has not delivered it all: its
+                // marker ends its wait, and says nothing of the payload
+                recovery.SawComplete = true;
+                if (recovery.Seen.IsSupersetOf(recovery.Awaited))
+                {
+                    // its status ends before a caller still waiting hears the API took it
+                    AwaitsNoMore(recovery);
+                }
+                else
+                {
+                    if (first)
+                    {
+                        recovery.HeardAt = Mono();
+                    }
+
+                    TaskCompletionSource<EventRecoveryReply>? reply = recovery.Reply;
+                    if (reply != null)
+                    {
+                        // a snapshot complete says the API took the request: the caller hears so now
+                        recovery.Reply = null;
+                        _outbox.Reply(reply, new EventRecoveryReply.Accepted(requestId, null));
+                    }
+                }
+            }
+            else if (session != null && recovery.Receivers.Contains(id))
+            {
+                // a session taken out of it, or one it never waited for, changes nothing for itself, but its marker
+                // still says the API took the request. A session that cannot receive the event says nothing of
+                // it: its marker is ignored
+                TaskCompletionSource<EventRecoveryReply>? reply = recovery.Reply;
+                if (reply != null)
+                {
+                    recovery.Reply = null;
+                    EventAccepted(requestId, recovery, reply, null, Mono());
+                }
+            }
+
+            return;
+        }
+
         _counters.IncrementUnknownCompletions();
         _log.UnknownSnapshotComplete(producerId, requestId);
     }

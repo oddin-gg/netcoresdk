@@ -132,6 +132,8 @@ public class LoggerMessageMaskTest : IDisposable
             return TimeSpan.FromSeconds(1);
         if (type == typeof(Guid))
             return Guid.Empty;
+        if (type == typeof(Oddin.OddsFeedSdk.Common.URN))
+            return new Oddin.OddsFeedSdk.Common.URN("od:match:1");
         throw new InvalidOperationException(
             $"The test cannot fill parameter '{parameter.Name}' of type {type} of {parameter.Member}.");
     }

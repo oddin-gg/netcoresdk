@@ -24,7 +24,7 @@ internal sealed class RecoveryTrace : IOutbox, IRecoveryEvents
     {
         _feedClock = ClockType.Following(_clock);
         var producers = new ProducersType(Harness.List(4320), _clock);
-        var statuses = new EventRecoveryStatuses(_feedClock, _counters);
+        var statuses = new EventRecoveryStatuses(_feedClock, _counters, new RecoveryLog(_log));
         _recorder = new TraceRecorder(_clock);
         _machine = new RecoveryMachine(
             producers,
@@ -67,9 +67,8 @@ internal sealed class RecoveryTrace : IOutbox, IRecoveryEvents
 
     public void Reset(int session, long number) => _recorder.Reset(session, number);
 
-    public void Reply(TaskCompletionSource<long?> reply, long? requestId) => _recorder.Reply(requestId);
-
-    public void Fail(TaskCompletionSource<long?> reply, Exception failure) => _recorder.Fail();
+    public void Reply(TaskCompletionSource<EventRecoveryReply> reply, EventRecoveryReply answer)
+        => _recorder.Reply(answer is EventRecoveryReply.Accepted accepted ? accepted.RequestId : null);
 
     public void ProducerStatus(ProducerStatusChange change) => _recorder.ProducerStatus(change);
 

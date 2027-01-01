@@ -1189,9 +1189,8 @@ public class RecoveryRefusedCredentialsTests
 
         public void Reset(int session, long number) => _inner.Reset(session, number);
 
-        public void Reply(TaskCompletionSource<long?> reply, long? requestId) => _inner.Reply(reply, requestId);
-
-        public void Fail(TaskCompletionSource<long?> reply, Exception failure) => _inner.Fail(reply, failure);
+        public void Reply(TaskCompletionSource<EventRecoveryReply> reply, EventRecoveryReply answer)
+            => _inner.Reply(reply, answer);
     }
 
     // ---- through the actor

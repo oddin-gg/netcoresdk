@@ -32,10 +32,7 @@ internal interface IOutbox
     void Reset(int session, long number);
 
     /// <summary>Completes a caller's reply elsewhere, so its continuations do not run on the actor's thread.</summary>
-    void Reply(TaskCompletionSource<long?> reply, long? requestId);
-
-    /// <summary>Fails a caller's reply elsewhere, as <see cref="Reply"/> completes it.</summary>
-    void Fail(TaskCompletionSource<long?> reply, Exception failure);
+    void Reply(TaskCompletionSource<EventRecoveryReply> reply, EventRecoveryReply answer);
 
     /// <summary>One recovery request.</summary>
     internal abstract record Call

@@ -366,6 +366,92 @@ public partial class RecoveryClockTest
         Assert.True(feed.Snapshots(Harness.Pre).Count == 5, "re-armed by the cool-down");
     }
 
+    // ---- event recoveries
+
+    [Theory]
+    [InlineData(600L)]
+    [InlineData(-600L)]
+    public void TheSilenceDeadlineOfAnEventRecoveryCountsOnTheMonotonicClock(long step)
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        Assert.False(feed.RecoverEvent(Harness.Live).Task.IsCompleted);
+        feed.Accept(feed.Calls[^1]);
+
+        feed.StepWall(TimeSpan.FromSeconds(step));
+        Assert.Equal(0, feed.Counters.EventExpired());
+        feed.AdvanceMono(feed.ConfiguredSettings.SnapshotCompleteTimeout);
+        Assert.Equal(0, feed.Counters.EventExpired());
+        feed.AdvanceMono(TimeSpan.FromSeconds(1));
+        Assert.Equal(1, feed.Counters.EventExpired());
+    }
+
+    [Theory]
+    [InlineData(7_200L)]
+    [InlineData(-7_200L)]
+    public void TheMaximumRecoveryTimeOfAnEventRecoveryCountsOnTheMonotonicClock(long step)
+    {
+        var feed = new Harness(Harness.Settings(TimeSpan.FromMinutes(10), TimeSpan.FromHours(1)), true);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        var reply = feed.RecoverEvent(Harness.Live);
+
+        feed.StepWall(TimeSpan.FromSeconds(step));
+        Assert.False(reply.Task.IsCompleted);
+        feed.AdvanceMono(TimeSpan.FromMinutes(10));
+        Assert.False(reply.Task.IsCompleted);
+        feed.AdvanceMono(TimeSpan.FromSeconds(1));
+        Assert.True(reply.Task.IsCompleted);
+        Assert.Equal(1, feed.Counters.EventExpired());
+    }
+
+    [Theory]
+    [InlineData(7_200L)]
+    [InlineData(-7_200L)]
+    public void ADeferredEventRecoveryExpiresOnTheMonotonicClock(long step)
+    {
+        var feed = new Harness(Harness.Settings(TimeSpan.FromMinutes(10), TimeSpan.FromHours(1)), true);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Machine.ChannelLost(1);
+        var reply = feed.RecoverEvent(Harness.Live);
+        Assert.False(reply.Task.IsCompleted);
+
+        feed.StepWall(TimeSpan.FromSeconds(step));
+        Assert.False(reply.Task.IsCompleted);
+        feed.AdvanceMono(TimeSpan.FromMinutes(10));
+        Assert.False(reply.Task.IsCompleted);
+        feed.AdvanceMono(TimeSpan.FromSeconds(1));
+        Assert.True(reply.Task.IsCompleted);
+        Assert.IsType<EventRecoveryReply.Refused>(Harness.Done(reply));
+        Assert.Equal(1, feed.Counters.EventExpired());
+    }
+
+    [Theory]
+    [InlineData(30L)]
+    [InlineData(-30L)]
+    public void ARecoveryAskedForAfterAStepOfTheWallClockMovesTheCheckpointToTheProducersNowAtTheRequest(long step)
+    {
+        feed.Open(1, MessageInterest.PrematchMessagesOnly);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        var first = feed.LastSnapshot(Harness.Pre);
+        feed.Refuse(first);
+        feed.StepWall(TimeSpan.FromSeconds(step));
+        feed.Advance(TimeSpan.FromSeconds(5));
+        var again = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(first.RequestId, again.RequestId);
+        feed.Accept(again);
+        long requestedAt = feed.Now() - (long)TimeSpan.FromSeconds(step).TotalMilliseconds;
+        // the point a request is placed at is no later than the SDK's clock as it goes out either
+        long pointAt = Math.Min(requestedAt, feed.Now());
+        Assert.True(feed.Machine.Checkpoint(1, Harness.Pre) < pointAt, "before");
+
+        feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+
+        Assert.Equal(pointAt, feed.Machine.Checkpoint(1, Harness.Pre));
+    }
+
     // ---- the order of a message and of the facts about a recovery
 
     [Theory]

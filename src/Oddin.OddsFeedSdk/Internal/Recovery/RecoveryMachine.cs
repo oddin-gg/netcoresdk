@@ -114,6 +114,27 @@ internal sealed partial class RecoveryMachine
 
     private readonly OrderedDictionary<int, SessionState> _sessions = new();
 
+    /// <summary>In the order they were sent, so what ends in one step ends in that order.</summary>
+    private readonly OrderedDictionary<long, EventRecovery> _eventRecoveries = new();
+
+    /// <summary>Event recoveries asked for while a session that would receive them was being reset.</summary>
+    private readonly List<DeferredEvent> _deferred = new();
+
+    /// <summary>A test's hook: <see cref="MaxPendingCompletions"/>, which a test lowers rather than make a thousand requests.</summary>
+    private int _completionCapacity = MaxPendingCompletions;
+
+    /// <summary>The API's refusals of event recoveries.</summary>
+    private readonly Throttle _refusedByApi = new();
+
+    /// <summary>The event recoveries refused for want of room for their completions.</summary>
+    private readonly Throttle _refusedForCompletions = new();
+
+    /// <summary>The deferred event recoveries that expired while a reset they waited for never ended.</summary>
+    private readonly Throttle _expiredDeferred = new();
+
+    /// <summary>The event recoveries refused because no session can receive the event.</summary>
+    private readonly Throttle _refusedForNoReceiver = new();
+
     private bool _started;
 
     private long _startedAt;
@@ -169,8 +190,8 @@ internal sealed partial class RecoveryMachine
 
     internal int CompletionCapacity
     {
-        get => throw new NotImplementedException();
-        set => throw new NotImplementedException();
+        get => _completionCapacity;
+        set => _completionCapacity = value;
     }
 
     internal Func<long, bool> EnabledView
@@ -260,7 +281,27 @@ internal sealed partial class RecoveryMachine
             }
         }
 
-        // later (recovery-7): release deferred event recoveries and the event recoveries that awaited it
+        ReleaseDeferred();
+        foreach (EventRecovery recovery in new List<EventRecovery>(_eventRecoveries.Values))
+        {
+            bool receiver = recovery.Receivers.Remove(id);
+            if (receiver && recovery.Receivers.Count == 0 && !recovery.SawComplete)
+            {
+                // no session is left that can receive the event, and none took its snapshot complete: nothing will
+                // say it arrived. One a session of it took ends as it does when the sessions awaited have left
+                ReceiversGone(recovery);
+            }
+            else if (recovery.Awaited.Remove(id))
+            {
+                bool seenAny = recovery.Seen.Count > 0;
+                recovery.Seen.Remove(id);
+                bool answered = recovery.Reply == null;
+                if (recovery.Seen.IsSupersetOf(recovery.Awaited) && (answered || seenAny))
+                {
+                    AwaitsNoMore(recovery);
+                }
+            }
+        }
     }
 
     /// <summary>
@@ -372,7 +413,7 @@ internal sealed partial class RecoveryMachine
             }
         }
 
-        // later (recovery-7): GiveUpEvents(null)
+        GiveUpEvents(null);
         foreach (Track track in _tracks.Values)
         {
             if (Receivers(track) > 0)
@@ -479,7 +520,7 @@ internal sealed partial class RecoveryMachine
             MaybeRequest(TrackOf(producerId), mono);
         }
 
-        // later (recovery-7): ReleaseDeferred()
+        ReleaseDeferred();
     }
 
     /// <summary>A bind told without the epoch of the queue bound: it changes no epoch.</summary>
@@ -548,7 +589,7 @@ internal sealed partial class RecoveryMachine
             NotSeen(session, mono, 0);
         }
 
-        // later (recovery-7): releaseDeferred()
+        ReleaseDeferred();
     }
 
     /// <summary>A reset done, told without epochs: it changes none.</summary>
@@ -656,8 +697,43 @@ internal sealed partial class RecoveryMachine
         }
 
         CheckCredentials(mono);
-        // later (recovery-7): event recoveries expire
-        // later (recovery-7): deferred event recoveries expire
+        foreach (EventRecovery recovery in new List<EventRecovery>(_eventRecoveries.Values))
+        {
+            string? why = null;
+            if (PastMaximum(recovery.AskedMono, mono))
+            {
+                why = "no snapshot complete within " + JavaDuration(_settings.MaxRecoveryTime);
+            }
+            else if (recovery.Reply == null
+                     && mono - recovery.HeardAt > Millis(_settings.SnapshotCompleteTimeout))
+            {
+                // accepted, and nothing of it heard since: the snapshot complete is lost. One the API has
+                // not answered yet waits for its REST worker's deadlines
+                why = "no snapshot complete, nor anything of it heard, within "
+                      + JavaDuration(_settings.SnapshotCompleteTimeout);
+            }
+
+            if (why != null)
+            {
+                End(
+                    recovery,
+                    EventRecoveryStatus.State.TimedOut,
+                    why,
+                    new EventRecoveryReply.Failed(why, null),
+                    EventEnd.Expired);
+                _log.EventTimedOut(recovery.RequestId, recovery.EventId, why);
+            }
+        }
+
+        foreach (DeferredEvent waiting in new List<DeferredEvent>(_deferred))
+        {
+            if (PastMaximum(waiting.DeferredAt, mono))
+            {
+                _deferred.Remove(waiting);
+                Expired(waiting);
+            }
+        }
+
         _statuses.Expire(mono);
     }
 
@@ -700,6 +776,11 @@ internal sealed partial class RecoveryMachine
 
     internal bool InFlight(long requestId)
     {
+        if (_eventRecoveries.ContainsKey(requestId))
+        {
+            return true;
+        }
+
         foreach (Track track in _tracks.Values)
         {
             Active? active = track.ActiveRecovery;

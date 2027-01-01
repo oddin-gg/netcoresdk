@@ -54,11 +54,13 @@ public class RecoveryMachineEntryPointsTests
         ("ProducerDisabled", new[] { typeof(long) }),
         ("ProducerEnabled", new[] { typeof(long) }),
         ("Answered", new[] { typeof(long), typeof(long), typeof(RequestOutcome), typeof(long) }),
-        ("RecoverEvent", new[] { typeof(long), typeof(URN), typeof(bool), typeof(TaskCompletionSource<long?>) }),
+        ("EventAnswered", new[] { typeof(long), typeof(RequestOutcome) }),
+        ("RecoverEvent", new[] { typeof(long), typeof(URN), typeof(bool), typeof(TaskCompletionSource<EventRecoveryReply>) }),
         ("PendingCompletions", Type.EmptyTypes),
         ("Tick", new[] { typeof(long) }),
         ("Tick", Type.EmptyTypes),
         ("Edge", new[] { typeof(long) }),
+        ("JavaDuration", new[] { typeof(TimeSpan) }),
         ("PublishResumePoints", Type.EmptyTypes),
         ("InFlight", new[] { typeof(long) }),
         ("Lagging", new[] { typeof(int) }),
@@ -91,9 +93,7 @@ public class RecoveryMachineEntryPointsTests
         ("ConnectionLostAtClose", new[] { typeof(IDictionary<long, long>) }),
         ("UnhandledAtClose", new[] { typeof(IDictionary<long, long>) }),
         ("Close", Type.EmptyTypes),
-        ("DiscardedAtClose", new[] { typeof(long), typeof(long) }),
-        ("RecoverEvent", new[] { typeof(long), typeof(URN), typeof(bool), typeof(TaskCompletionSource<long?>) }),
-        ("PendingCompletions", Type.EmptyTypes)
+        ("DiscardedAtClose", new[] { typeof(long), typeof(long) })
     };
 
     [Fact]
@@ -135,12 +135,13 @@ public class RecoveryMachineEntryPointsTests
     }
 
     [Fact]
-    public void PropertiesNotWrittenYetThrowNotImplemented()
+    public void CompletionCapacityIsTheDefaultBoundUntilATestSetsIt()
     {
         var machine = new Harness().Machine;
 
-        Assert.Throws<NotImplementedException>(() => _ = machine.CompletionCapacity);
-        Assert.Throws<NotImplementedException>(() => machine.CompletionCapacity = 1);
+        Assert.Equal(RecoveryMachine.MaxPendingCompletions, machine.CompletionCapacity);
+        machine.CompletionCapacity = 1;
+        Assert.Equal(1, machine.CompletionCapacity);
     }
 
     [Fact]

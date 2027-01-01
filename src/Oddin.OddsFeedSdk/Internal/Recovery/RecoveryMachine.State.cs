@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using Oddin.OddsFeedSdk.API.Entities;
+using Oddin.OddsFeedSdk.Common;
 using Oddin.OddsFeedSdk.Internal.Clock;
 using Oddin.OddsFeedSdk.Internal.Producers;
 
@@ -516,6 +517,69 @@ internal sealed partial class RecoveryMachine
             HeardAt = issuedMono;
         }
     }
+
+    /// <summary>An event recovery in flight.</summary>
+    private sealed class EventRecovery
+    {
+        internal readonly long RequestId;
+        /// <summary>Its place in the order requests were sent in, <see cref="_sentSeq"/>.</summary>
+        internal readonly long Seq;
+        internal readonly long ProducerId;
+        internal readonly URN EventId;
+        /// <summary>When it was sent, by the SDK's wall clock: what its status publishes.</summary>
+        internal readonly long IssuedWall;
+        /// <summary>
+        /// When the client asked for it, on the monotonic clock: what the maximum recovery time counts
+        /// from. It is when the request was sent, but for one that waited for a session's channel, when
+        /// it began to wait.
+        /// </summary>
+        internal readonly long AskedMono;
+        /// <summary>When it was sent, by the producer's clock.</summary>
+        internal readonly long RequestedAt;
+        /// <summary>The sessions that could receive the event when it was asked for, less those that have closed since.</summary>
+        internal readonly HashSet<int> Receivers;
+        internal readonly HashSet<int> Awaited;
+        internal readonly HashSet<int> Seen = new();
+        /// <summary>Whether a session it awaited has seen its snapshot complete without a discard, one that closed since included.</summary>
+        internal bool SawComplete;
+        /// <summary>
+        /// When the API accepted it, or a session that awaits it last took a message of it, or one
+        /// queued ahead of it.
+        /// </summary>
+        internal long HeardAt;
+        /// <summary>The caller's reply, or null once it has been answered.</summary>
+        internal TaskCompletionSource<EventRecoveryReply>? Reply;
+
+        internal EventRecovery(
+            long requestId,
+            long seq,
+            long producerId,
+            URN eventId,
+            long issuedWall,
+            long askedMono,
+            long issuedMono,
+            long requestedAt,
+            HashSet<int> receivers,
+            HashSet<int> awaited,
+            TaskCompletionSource<EventRecoveryReply> reply)
+        {
+            RequestId = requestId;
+            Seq = seq;
+            ProducerId = producerId;
+            EventId = eventId;
+            IssuedWall = issuedWall;
+            AskedMono = askedMono;
+            RequestedAt = requestedAt;
+            Receivers = receivers;
+            Awaited = awaited;
+            HeardAt = issuedMono;
+            Reply = reply;
+        }
+    }
+
+    /// <summary>An event recovery waiting for a session's reset to be done.</summary>
+    private sealed record DeferredEvent(
+        long ProducerId, URN EventId, bool Stateful, TaskCompletionSource<EventRecoveryReply> Reply, long DeferredAt);
 
     /// <summary>A recovery that ended without completing: its id, and its place in the order sent.</summary>
     private sealed record Ended(long RequestId, long Seq);

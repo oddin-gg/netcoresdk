@@ -20,6 +20,17 @@ public class RecoveryCancellationTest
     }
 
     [Fact]
+    public void ARequestStillTrackedIsNotCancelled()
+    {
+        OpenedAndStarted();
+        _feed.Alive(Harness.Pre);
+        _feed.Accept(_feed.LastSnapshot(Harness.Pre));
+        Assert.False(_feed.RecoverEvent(Harness.Live).Task.IsCompleted);
+
+        Assert.Empty(_feed.Cancelled);
+    }
+
+    [Fact]
     public void ARecoveryGivenUpWithTheConnectionIsCancelled()
     {
         OpenedAndStarted();
@@ -86,5 +97,68 @@ public class RecoveryCancellationTest
         _feed.Refuse(recovery);
 
         Assert.Equal(new[] { recovery.RequestId }, _feed.Cancelled);
+    }
+
+    [Fact]
+    public void AnEventRecoveryGivenUpWithALostChannelIsCancelled()
+    {
+        OpenedAndStarted();
+        Assert.False(_feed.RecoverEvent(Harness.Live).Task.IsCompleted);
+        long requestId = _feed.Calls[^1].RequestId;
+
+        _feed.Machine.ChannelLost(1);
+
+        Assert.Equal(new[] { requestId }, _feed.Cancelled);
+    }
+
+    [Fact]
+    public void AnEventRecoveryGivenUpWithTheConnectionIsCancelled()
+    {
+        OpenedAndStarted();
+        Assert.False(_feed.RecoverEvent(Harness.Live).Task.IsCompleted);
+        long requestId = _feed.Calls[^1].RequestId;
+
+        _feed.Machine.ConnectionDown();
+
+        Assert.Equal(new[] { requestId }, _feed.Cancelled);
+    }
+
+    [Fact]
+    public void AnEventRecoveryThatTimedOutIsCancelled()
+    {
+        OpenedAndStarted();
+        Assert.False(_feed.RecoverEvent(Harness.Live).Task.IsCompleted);
+        var call = _feed.Calls[^1];
+        long requestId = call.RequestId;
+        _feed.Accept(call);
+        Assert.Empty(_feed.Cancelled);
+
+        _feed.Advance(TimeSpan.FromMinutes(6) + TimeSpan.FromSeconds(1));
+
+        Assert.Contains(requestId, _feed.Cancelled);
+    }
+
+    [Fact]
+    public void AnEventRecoveryThatCompletedIsCancelled()
+    {
+        OpenedAndStarted();
+        Assert.False(_feed.RecoverEvent(Harness.Live).Task.IsCompleted);
+        var call = _feed.Calls[^1];
+
+        _feed.Complete(call, 1);
+
+        Assert.Equal(new[] { call.RequestId }, _feed.Cancelled);
+    }
+
+    [Fact]
+    public void AnEventRecoveryTheApiRefusedIsCancelled()
+    {
+        OpenedAndStarted();
+        Assert.False(_feed.RecoverEvent(Harness.Live).Task.IsCompleted);
+        var call = _feed.Calls[^1];
+
+        _feed.Refuse(call);
+
+        Assert.Equal(new[] { call.RequestId }, _feed.Cancelled);
     }
 }

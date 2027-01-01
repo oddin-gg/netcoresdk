@@ -1162,7 +1162,7 @@ internal sealed partial class RecoveryMachine
     private void NotSeen(SessionState session, long mono, long askedUpTo)
     {
         int id = session.Info.Id();
-        // later (recovery-7): GiveUpEvents(id)
+        GiveUpEvents(id);
         foreach (long producerId in session.Lanes.Keys)
         {
             Track track = TrackOf(producerId);
