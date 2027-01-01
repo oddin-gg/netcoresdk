@@ -1,4 +1,7 @@
+using Oddin.OddsFeedSdk.Configuration.Abstractions;
 using Oddin.OddsFeedSdk.Internal.Cache;
+using Oddin.OddsFeedSdk.Internal.Configuration;
+using Oddin.OddsFeedSdk.Tests.Configuration;
 using Oddin.OddsFeedSdk.Tests.Internal.Dispatch;
 using Xunit;
 using FeedClock = Oddin.OddsFeedSdk.Internal.Clock.FeedClock;
@@ -110,6 +113,52 @@ public class LiveStateLimitsTest
         Assert.True(live.FeedWriteIfNewer(
             "m1", Live, Base + 2, Fresh, _clock.MonoMillis(), LiveWrite.Of().Clear(Status).Put(Status, "again")));
         Assert.Equal("again", live.Get("m1")?.Get(Status));
+    }
+
+    /// <summary>So no write starts from a record another write is about to replace.</summary>
+    [Fact]
+    public void EveryWriteChangesTheRecordUnderTheGate()
+    {
+        var live = new LiveState<string>(10, _clock);
+        Feed(live, "m1", Base, "live");
+        var held = new List<bool>();
+        LiveWrite Watched() => LiveWrite.Of().Amend(Status, status =>
+        {
+            held.Add(live.Gate.IsHeldByCurrentThread);
+            return status;
+        });
+
+        Assert.True(live.FeedWriteIfNewer("m1", Live, Base + 1, Fresh, _clock.MonoMillis(), Watched()));
+        live.FeedWriteReplayed("m1", Live, Base, _clock.MonoMillis(), Watched());
+        Assert.False(live.RestFill("m1", Write("ended"), () =>
+        {
+            held.Add(live.Gate.IsHeldByCurrentThread);
+            return false;
+        }));
+        _time.AdvanceMono(StatusAge + Millisecond);
+        Assert.True(live.RestWriteIfQuiet("m1", Watched()));
+
+        Assert.Equal([true, true, true, true], held);
+        Assert.False(live.Gate.IsHeldByCurrentThread);
+    }
+
+    /// <summary>The clock counts milliseconds, so an age below one of them is none.</summary>
+    [Fact]
+    public void ATimelyAgeTheOptionsAllowIsTakenHoweverShort()
+    {
+        var takeover = Takeover.From(FeedSettings.From(new TestFeedOptionsConfiguration
+        {
+            Options = new FeedOptions { TimelyMessageAge = TimeSpan.FromTicks(1) }
+        }));
+
+        Assert.Equal(0, takeover.TimelyAgeMillis);
+        Assert.True(takeover.AtProducersNow(0));
+        Assert.False(takeover.AtProducersNow(1));
+        Assert.True(takeover.Ahead(-1));
+
+        var least = new Takeover(TimeSpan.FromTicks(2), TimeSpan.FromTicks(1));
+        Assert.Equal(0, least.MarginMillis);
+        Assert.Throws<ArgumentException>(() => new Takeover(TimeSpan.FromTicks(3), TimeSpan.FromTicks(2)));
     }
 
     private void Feed(LiveState<string> live, string key, long timestamp, string status) =>

@@ -24,7 +24,7 @@ public class LiveStateOrderTest
     {
         var usual = Takeover.Defaults;
         long widest = TimeSpan.MaxValue.Ticks / TimeSpan.TicksPerMillisecond;
-        var wide = new Takeover(widest, 10_000);
+        var wide = new Takeover(TimeSpan.MaxValue, TimeSpan.FromSeconds(10));
         const long wholeClock = ClockMost - ClockLeast;
 
         Assert.False(usual.Jumped(0, ClockLeast, wholeClock + 30_000, ClockMost));

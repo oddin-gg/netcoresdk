@@ -992,14 +992,15 @@ public class LiveStateTest
     [Fact]
     public void ATakeoverNeedsAPositiveMarginAndATimelyAgeOfAtMostHalfIt()
     {
-        const long second = 1_000;
-        Assert.Throws<ArgumentException>(() => new Takeover(0, 0));
-        Assert.Throws<ArgumentException>(() => new Takeover(second, 0));
+        var second = TimeSpan.FromSeconds(1);
+        var millisecond = TimeSpan.FromMilliseconds(1);
+        Assert.Throws<ArgumentException>(() => new Takeover(TimeSpan.Zero, TimeSpan.Zero));
+        Assert.Throws<ArgumentException>(() => new Takeover(second, TimeSpan.Zero));
         Assert.Throws<ArgumentException>(() => new Takeover(-second, -second));
         Assert.Throws<ArgumentException>(() => new Takeover(second, second));
-        const long margin = 2_000;
-        Assert.Throws<ArgumentException>(() => new Takeover(margin, second + 1)); // a millisecond over half the margin
-        Assert.Equal(second, new Takeover(margin, second).TimelyAgeMillis); // half the margin
+        var margin = TimeSpan.FromSeconds(2);
+        Assert.Throws<ArgumentException>(() => new Takeover(margin, second + millisecond)); // a millisecond over half the margin
+        Assert.Equal(1_000, new Takeover(margin, second).TimelyAgeMillis); // half the margin
     }
 
     /// <summary>
