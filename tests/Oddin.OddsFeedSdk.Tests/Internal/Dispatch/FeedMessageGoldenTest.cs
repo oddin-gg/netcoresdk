@@ -18,6 +18,8 @@ namespace Oddin.OddsFeedSdk.Tests.Internal.Dispatch;
 /// Every vendored feed fixture of a message the client gets, taken through a session the way the feed
 /// delivers it, and every field of what the client then reads: the message, its markets and outcomes.
 /// The fixtures carry a fixed timestamp; each is stamped now, so the live state takes it as current.
+/// The Java tests of an odds change also read the match's status, periods and scoreboard from the live
+/// state. That half comes with the sports data, so the map leaves those tests to that part.
 /// </summary>
 public class FeedMessageGoldenTest : IAsyncLifetime
 {
