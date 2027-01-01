@@ -7924,7 +7924,7 @@ public class RecoveryMachineTest
     /// <summary>
     /// A live-only feed: the prematch producer is disabled, as the open disables it when no session
     /// asks for it, and no session receives it. An event recovery of it is refused before the API is
-    /// asked: no session can receive its messages, so the caller hears null, and nothing is sent or tracked.
+    /// asked: no session can receive its messages, so the caller hears that, and nothing is sent or tracked.
     /// </summary>
     [Fact]
     public void AnEventRecoveryNoSessionReceivesIsRefusedAndNeverSent()
