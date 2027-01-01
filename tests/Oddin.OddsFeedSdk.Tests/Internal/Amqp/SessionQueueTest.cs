@@ -184,6 +184,18 @@ public class SessionQueueTest
     }
 
     [Fact]
+    public void AnAliveQueueClosedAsAnAliveComesDropsWhatItHeldAndTakesNoMore()
+    {
+        var queue = new SessionQueue(1000, maxBytes: 1L << 20, breaks: false);
+        Assert.Equal(Offer.Queued, queue.Offer(Delivery(0, size: 3)));
+        queue.Close();
+        Assert.Equal(0, queue.Size);
+        Assert.Equal(Offer.Closed, queue.Offer(Delivery(0, size: 3)));
+        Assert.Equal(0, queue.Size);
+        Assert.Equal(0, queue.Overflowed);
+    }
+
+    [Fact]
     public async Task TakeWaitsForADeliveryAndReturnsNullOnClose()
     {
         var queue = new SessionQueue(10);

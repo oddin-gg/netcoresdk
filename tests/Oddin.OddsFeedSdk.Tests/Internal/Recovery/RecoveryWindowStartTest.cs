@@ -1,7 +1,12 @@
+using System.Globalization;
+using System.Text;
+using Oddin.OddsFeedSdk.Internal.Amqp;
 using Oddin.OddsFeedSdk.Internal.Clock;
+using Oddin.OddsFeedSdk.Internal.Dispatch;
 using Oddin.OddsFeedSdk.Internal.Recovery;
 using Oddin.OddsFeedSdk.Sessions;
 using Oddin.OddsFeedSdk.TestFakes;
+using Oddin.OddsFeedSdk.Tests.Internal.Dispatch;
 using Xunit;
 using ProducersType = Oddin.OddsFeedSdk.Internal.Producers.Producers;
 
@@ -18,16 +23,90 @@ public class RecoveryWindowStartTest
     /// <summary>How far past the window's start a recovery clamped to it asks from.</summary>
     private const long Edge = 60_000;
 
+    private const int AliveCapacity = 1000;
+    private const long AliveMaxBytes = 1L << 20;
+    private const int MaxMessageSize = 1 << 20;
+
     private readonly Harness delayed = new(Harness.WithInitialSnapshotInterval(TimeSpan.FromMinutes(90)), false, 60);
-    private readonly AliveChannel delayedChannel;
+    private readonly SessionQueue _delayedQueue = new(AliveCapacity, AliveMaxBytes, breaks: false);
+    private readonly AliveDispatcher _delayedAlives;
 
     private readonly Harness feed = new(Harness.Settings(), false, 60);
-    private readonly AliveChannel channel;
+    private readonly SessionQueue _feedQueue = new(AliveCapacity, AliveMaxBytes, breaks: false);
+    private readonly AliveDispatcher _feedAlives;
 
     public RecoveryWindowStartTest()
     {
-        delayedChannel = new AliveChannel(delayed);
-        channel = new AliveChannel(feed);
+        _delayedAlives = Dispatcher(
+            _delayedQueue,
+            delayed.FeedClock,
+            delayed.Producers,
+            (producer, generatedAt, markAt, received, subscribed, changes) =>
+                delayed.Machine.Alive(producer, generatedAt, markAt, received, subscribed));
+        _feedAlives = Dispatcher(
+            _feedQueue,
+            feed.FeedClock,
+            feed.Producers,
+            (producer, generatedAt, markAt, received, subscribed, changes) =>
+                feed.Machine.Alive(producer, generatedAt, markAt, received, subscribed));
+    }
+
+    private static AliveDispatcher Dispatcher(
+        SessionQueue queue,
+        FeedClock clock,
+        ProducersType producers,
+        Action<long, long, long, Stamp, bool, long> receive)
+        => new(
+            queue,
+            MaxMessageSize,
+            new ClockOffsets(producers.IsKnown),
+            new DelegateAliveFacts(receive),
+            clock);
+
+    private static void Deliver(
+        FeedClock clock,
+        Func<long> stateChanges,
+        SessionQueue queue,
+        AliveDispatcher dispatcher,
+        long stamp)
+    {
+        Enqueue(clock, stateChanges, queue, stamp);
+        Assert.True(queue.TryTake(out RawDelivery taken));
+        dispatcher.Handle(taken);
+    }
+
+    private static void Enqueue(FeedClock clock, Func<long> stateChanges, SessionQueue queue, long stamp)
+    {
+        Stamp received = clock.Stamp();
+        byte[] body = Encoding.UTF8.GetBytes(string.Create(
+            CultureInfo.InvariantCulture,
+            $"<alive product=\"1\" timestamp=\"{stamp}\" subscribed=\"1\"/>"));
+        var delivery = new RawDelivery(
+            body,
+            body.Length,
+            "-.-.-.alive.-.-.-.-",
+            null,
+            0,
+            0,
+            received,
+            null,
+            stateChanges());
+        Assert.Equal(Offer.Queued, queue.Offer(delivery));
+    }
+
+    private static void Deliver(Harness feed, SessionQueue queue, AliveDispatcher dispatcher, long stamp)
+        => Deliver(feed.FeedClock, feed.Producers.StateChanges, queue, dispatcher, stamp);
+
+    private static (SessionQueue Queue, AliveDispatcher Dispatcher) NewAlive(Harness feed)
+    {
+        var queue = new SessionQueue(AliveCapacity, AliveMaxBytes, breaks: false);
+        AliveDispatcher dispatcher = Dispatcher(
+            queue,
+            feed.FeedClock,
+            feed.Producers,
+            (producer, generatedAt, markAt, received, subscribed, changes) =>
+                feed.Machine.Alive(producer, generatedAt, markAt, received, subscribed));
+        return (queue, dispatcher);
     }
 
     /// <summary>
@@ -42,9 +121,9 @@ public class RecoveryWindowStartTest
         long late = 30_000;
         delayed.Open(1, MessageInterest.AllMessages);
         delayed.Machine.Start();
-        delayedChannel.Alive(delayed.Now() - late);
+        Deliver(delayed, _delayedQueue, _delayedAlives, delayed.Now() - late);
         delayed.Advance(TimeSpan.FromSeconds(10));
-        delayedChannel.Alive(delayed.Now());
+        Deliver(delayed, _delayedQueue, _delayedAlives, delayed.Now());
         delayed.Machine.ConnectionUp();
 
         var after = delayed.LastSnapshot(Harness.Pre).After!.Value;
@@ -144,12 +223,12 @@ public class RecoveryWindowStartTest
     {
         feed.Open(1, MessageInterest.AllMessages);
         feed.Start();
-        channel.Alive(feed.Now());
+        Deliver(feed, _feedQueue, _feedAlives, feed.Now());
         feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
         for (int i = 0; i < 3; i++)
         {
             feed.Advance(TimeSpan.FromSeconds(10));
-            channel.Alive(feed.Now());
+            Deliver(feed, _feedQueue, _feedAlives, feed.Now());
             feed.Machine.Processed(1, Harness.Pre, feed.Now(), feed.FeedClock.Stamp(), 0);
         }
 
@@ -159,7 +238,7 @@ public class RecoveryWindowStartTest
         int before = feed.Snapshots(Harness.Pre).Count;
         feed.Machine.ChannelLost(1);
         feed.Advance(TimeSpan.FromSeconds(10));
-        channel.Alive(feed.Now() + 2 * 3_600_000);
+        Deliver(feed, _feedQueue, _feedAlives, feed.Now() + 2 * 3_600_000);
         Assert.Equal(before, feed.Snapshots(Harness.Pre).Count);
         feed.Machine.ChannelReopened(1);
 
@@ -181,10 +260,10 @@ public class RecoveryWindowStartTest
         long behind = 2 * 3_600_000;
         feed.Open(1, MessageInterest.AllMessages);
         feed.Start();
-        channel.Alive(feed.Now() - behind);
+        Deliver(feed, _feedQueue, _feedAlives, feed.Now() - behind);
         feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
         feed.Advance(TimeSpan.FromSeconds(10));
-        channel.Alive(feed.Now() - behind);
+        Deliver(feed, _feedQueue, _feedAlives, feed.Now() - behind);
         feed.Machine.Processed(1, Harness.Pre, feed.Now() - behind, feed.FeedClock.Stamp(), 0);
         long checkpoint = feed.Machine.Checkpoint(1, Harness.Pre);
         Assert.Equal(feed.Now() - behind, checkpoint);
@@ -192,7 +271,7 @@ public class RecoveryWindowStartTest
         int before = feed.Snapshots(Harness.Pre).Count;
         feed.Machine.ChannelLost(1);
         feed.Advance(TimeSpan.FromSeconds(10));
-        channel.Alive(feed.Now());
+        Deliver(feed, _feedQueue, _feedAlives, feed.Now());
         Assert.Equal(before, feed.Snapshots(Harness.Pre).Count);
         feed.Machine.ChannelReopened(1);
 
@@ -218,13 +297,13 @@ public class RecoveryWindowStartTest
     {
         var feed = new Harness(
             Harness.WithInitialSnapshotInterval(TimeSpan.FromMinutes(59).Add(TimeSpan.FromSeconds(35))), false, 60);
-        var alives = new AliveChannel(feed);
+        var (queue, alives) = NewAlive(feed);
         long late = 40_000;
         feed.Open(1, MessageInterest.AllMessages);
         feed.Machine.Start();
-        alives.Alive(feed.Now() - late);
+        Deliver(feed, queue, alives, feed.Now() - late);
         feed.Advance(TimeSpan.FromSeconds(10));
-        alives.Alive(feed.Now());
+        Deliver(feed, queue, alives, feed.Now());
         feed.Machine.ConnectionUp();
 
         var first = feed.LastSnapshot(Harness.Pre);
@@ -235,7 +314,7 @@ public class RecoveryWindowStartTest
 
         feed.Refuse(first);
         feed.Advance(TimeSpan.FromSeconds(5));
-        alives.Alive(feed.Now());
+        Deliver(feed, queue, alives, feed.Now());
         var again = feed.LastSnapshot(Harness.Pre);
         Assert.NotEqual(first.RequestId, again.RequestId);
         long windowStart = feed.Now() - 3_600_000;
@@ -252,7 +331,7 @@ public class RecoveryWindowStartTest
         int before = feed.Snapshots(Harness.Pre).Count;
         feed.Machine.ChannelLost(1);
         feed.Advance(TimeSpan.FromSeconds(10));
-        alives.Alive(feed.Now() + 2 * 3_600_000);
+        Deliver(feed, queue, alives, feed.Now() + 2 * 3_600_000);
         feed.Machine.ChannelReopened(1);
         Assert.Equal(before + 1, feed.Snapshots(Harness.Pre).Count);
         Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(checkpoint), feed.LastSnapshot(Harness.Pre).After);
@@ -270,13 +349,13 @@ public class RecoveryWindowStartTest
     {
         var feed = new Harness(
             Harness.WithInitialSnapshotInterval(TimeSpan.FromMinutes(59).Add(TimeSpan.FromSeconds(35))), false, 60);
-        var alives = new AliveChannel(feed);
+        var (queue, alives) = NewAlive(feed);
         long ahead = 40_000;
         feed.Open(1, MessageInterest.AllMessages);
         feed.Machine.Start();
-        alives.Alive(feed.Now());
+        Deliver(feed, queue, alives, feed.Now());
         feed.Advance(TimeSpan.FromSeconds(10));
-        alives.Alive(feed.Now() + ahead);
+        Deliver(feed, queue, alives, feed.Now() + ahead);
         feed.Machine.ConnectionUp();
 
         var first = feed.LastSnapshot(Harness.Pre);
@@ -286,7 +365,7 @@ public class RecoveryWindowStartTest
 
         feed.Refuse(first);
         feed.Advance(TimeSpan.FromSeconds(5));
-        alives.Alive(feed.Now());
+        Deliver(feed, queue, alives, feed.Now());
         var again = feed.LastSnapshot(Harness.Pre);
         Assert.NotEqual(first.RequestId, again.RequestId);
         Assert.Equal(
@@ -305,12 +384,12 @@ public class RecoveryWindowStartTest
     public void AReissueAfterARefusalWithAnAliveStampedTwoHoursAheadAsksFromNoLaterThanTheEarliestClocksEdge()
     {
         var feed = new Harness(Harness.WithInitialSnapshotInterval(TimeSpan.FromMinutes(90)), false, 60);
-        var alives = new AliveChannel(feed);
+        var (queue, alives) = NewAlive(feed);
         feed.Open(1, MessageInterest.AllMessages);
         feed.Machine.Start();
-        alives.Alive(feed.Now());
+        Deliver(feed, queue, alives, feed.Now());
         feed.Advance(TimeSpan.FromSeconds(10));
-        alives.Alive(feed.Now() + 2 * 3_600_000);
+        Deliver(feed, queue, alives, feed.Now() + 2 * 3_600_000);
         feed.Machine.ConnectionUp();
 
         var first = feed.LastSnapshot(Harness.Pre);
@@ -318,7 +397,7 @@ public class RecoveryWindowStartTest
 
         feed.Refuse(first);
         feed.Advance(TimeSpan.FromSeconds(5));
-        alives.Alive(feed.Now());
+        Deliver(feed, queue, alives, feed.Now());
         var again = feed.LastSnapshot(Harness.Pre);
         Assert.NotEqual(first.RequestId, again.RequestId);
         Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(feed.Now() - 3_600_000 + 2 * Edge), again.After);
@@ -362,15 +441,15 @@ public class RecoveryWindowStartTest
     {
         delayed.Open(1, MessageInterest.AllMessages);
         delayed.Machine.Start();
-        delayedChannel.Alive(delayed.Now());
+        Deliver(delayed, _delayedQueue, _delayedAlives, delayed.Now());
         delayed.Machine.ConnectionUp();
         var first = delayed.LastSnapshot(Harness.Pre);
 
         delayed.Refuse(first);
         delayed.Advance(TimeSpan.FromSeconds(3));
-        delayedChannel.Alive(delayed.Now());
+        Deliver(delayed, _delayedQueue, _delayedAlives, delayed.Now());
         delayed.Advance(TimeSpan.FromSeconds(1));
-        delayedChannel.Alive(delayed.Now() - 30_000);
+        Deliver(delayed, _delayedQueue, _delayedAlives, delayed.Now() - 30_000);
         Assert.Single(delayed.Snapshots(Harness.Pre));
 
         delayed.Advance(TimeSpan.FromSeconds(1));
@@ -389,15 +468,15 @@ public class RecoveryWindowStartTest
     {
         delayed.Open(1, MessageInterest.AllMessages);
         delayed.Machine.Start();
-        delayedChannel.Alive(delayed.Now());
+        Deliver(delayed, _delayedQueue, _delayedAlives, delayed.Now());
         delayed.Machine.ConnectionUp();
         var first = delayed.LastSnapshot(Harness.Pre);
         delayed.Accept(first);
 
         for (int i = 0; i < 40 && delayed.Snapshots(Harness.Pre).Count == 1; i++)
         {
-            delayedChannel.Alive(delayed.Now() + 2 * 3_600_000);
-            delayedChannel.Alive(delayed.Now());
+            Deliver(delayed, _delayedQueue, _delayedAlives, delayed.Now() + 2 * 3_600_000);
+            Deliver(delayed, _delayedQueue, _delayedAlives, delayed.Now());
             delayed.Advance(TimeSpan.FromSeconds(10));
         }
 
@@ -417,12 +496,12 @@ public class RecoveryWindowStartTest
     public void AReissueAfterARefusalInAWindowOfAMinuteCountsBackFromNoLaterThanItsOwnEdge()
     {
         var shortWindow = new Harness(Harness.WithInitialSnapshotInterval(TimeSpan.FromMinutes(90)), false, 1);
-        var alives = new AliveChannel(shortWindow);
+        var (queue, alives) = NewAlive(shortWindow);
         shortWindow.Open(1, MessageInterest.AllMessages);
         shortWindow.Machine.Start();
-        alives.Alive(shortWindow.Now());
+        Deliver(shortWindow, queue, alives, shortWindow.Now());
         shortWindow.Advance(TimeSpan.FromSeconds(10));
-        alives.Alive(shortWindow.Now() + 2 * 3_600_000);
+        Deliver(shortWindow, queue, alives, shortWindow.Now() + 2 * 3_600_000);
         shortWindow.Machine.ConnectionUp();
         var first = shortWindow.LastSnapshot(Harness.Pre);
         Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(shortWindow.Now() - 45_000), first.After);
@@ -533,14 +612,14 @@ public class RecoveryWindowStartTest
     public void AProducerAheadByLittleMoreThanItsWindowIsAskedFromTheEdgesMarginPastTheSdksClock()
     {
         var feed = new Harness(Harness.WithInitialSnapshotInterval(TimeSpan.FromMinutes(10)), false, 60);
-        var alives = new AliveChannel(feed);
+        var (queue, alives) = NewAlive(feed);
         long ahead = 3_600_000 + 10_000;
         long late = 30_000;
         feed.Open(1, MessageInterest.AllMessages);
         feed.Machine.Start();
-        alives.Alive(feed.Now() + ahead - late);
+        Deliver(feed, queue, alives, feed.Now() + ahead - late);
         feed.Advance(TimeSpan.FromSeconds(10));
-        alives.Alive(feed.Now() + ahead);
+        Deliver(feed, queue, alives, feed.Now() + ahead);
         feed.Machine.ConnectionUp();
 
         var after = feed.LastSnapshot(Harness.Pre).After!.Value;
@@ -2067,14 +2146,14 @@ public class RecoveryWindowStartTest
         long ahead = (long)TimeSpan.FromHours(2).TotalMilliseconds;
         feed.Open(1, MessageInterest.AllMessages);
         feed.Start();
-        channel.Alive(feed.Now());
+        Deliver(feed, _feedQueue, _feedAlives, feed.Now());
         feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
         feed.Advance(TimeSpan.FromSeconds(10));
-        channel.Alive(feed.Now());
+        Deliver(feed, _feedQueue, _feedAlives, feed.Now());
         for (int i = 0; i < 9; i++)
         {
             feed.Advance(TimeSpan.FromSeconds(10));
-            channel.Alive(feed.Now() + ahead);
+            Deliver(feed, _feedQueue, _feedAlives, feed.Now() + ahead);
         }
 
         int before = feed.Snapshots(Harness.Pre).Count;
@@ -2103,13 +2182,13 @@ public class RecoveryWindowStartTest
         long ahead = (long)TimeSpan.FromHours(2).TotalMilliseconds;
         feed.Open(1, MessageInterest.AllMessages);
         feed.Start();
-        channel.Alive(feed.Now());
+        Deliver(feed, _feedQueue, _feedAlives, feed.Now());
         feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
         long checkpoint = feed.Machine.Checkpoint(1, Harness.Pre);
         for (int i = 1; i <= 70; i++)
         {
             feed.Advance(TimeSpan.FromMilliseconds(500));
-            channel.Alive(i == 20 ? feed.Now() : feed.Now() + ahead);
+            Deliver(feed, _feedQueue, _feedAlives, i == 20 ? feed.Now() : feed.Now() + ahead);
         }
 
         Assert.True(feed.Machine.OffsetsKept(Harness.Pre) == 64, "the offsets kept");
@@ -2129,8 +2208,8 @@ public class RecoveryWindowStartTest
     /// The client's start half an hour back, and the producer's first two alives joined in one slot while the actor
     /// is busy with the slot's fact: the first on time, the second stamped two hours ahead. The actor hands the
     /// machine the latest only, but the machine counts the window back from the first's clock as well: the first
-    /// recovery starts at the client's start, not an hour past the producer's clock. Through the
-    /// actor; the marks are the helper's (<see cref="AliveChannel"/>).
+    /// recovery starts at the client's start, not an hour past the producer's clock. Through the actor and the real
+    /// alive dispatcher.
     /// </summary>
     [Fact]
     public async Task AnAliveStampedAheadJoinedWithOneOnTimeMovesTheFirstRecoveryPastNothing()
@@ -2140,9 +2219,22 @@ public class RecoveryWindowStartTest
         long start = clock.GetUtcNow().ToUnixTimeMilliseconds() - (long)TimeSpan.FromMinutes(30).TotalMilliseconds;
         producers.SetProducerRecoveryFromTimestamp(Harness.Pre, start);
         await using var harness = new ActorHarness(Harness.Settings(), clock: clock, producers: producers);
-        var alives = new AliveChannel(
-            harness.FeedClock,
-            (stamp, mark, received) => harness.Actor.Alive(Harness.Pre, stamp, mark, received, true));
+        var queue = new SessionQueue(AliveCapacity, AliveMaxBytes, breaks: false);
+        int joinedCount = 0;
+        var joined = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var dispatcher = new AliveDispatcher(
+            queue,
+            MaxMessageSize,
+            new ClockOffsets(producers.IsKnown),
+            new DelegateAliveFacts((producer, generatedAt, markAt, received, subscribed, changes) =>
+            {
+                harness.Actor.Alive(producer, generatedAt, markAt, received, subscribed, changes);
+                if (Interlocked.Increment(ref joinedCount) == 2)
+                {
+                    joined.TrySetResult();
+                }
+            }),
+            harness.FeedClock);
         var taken = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var release = new ManualResetEventSlim(false);
         var cancellation = TestContext.Current.CancellationToken;
@@ -2157,18 +2249,26 @@ public class RecoveryWindowStartTest
         };
         harness.Open(1, MessageInterest.AllMessages, true);
         harness.StartUp();
+        dispatcher.Start();
         long onTime = harness.Now();
         try
         {
-            alives.Alive(onTime);
+            Enqueue(harness.FeedClock, producers.StateChanges, queue, onTime);
             // the actor has taken the slot's fact and holds it, the slot still open to join
             await taken.Task.OrHang("the slot's fact taken");
             clock.Advance(TimeSpan.FromSeconds(10));
-            alives.Alive(clock.GetUtcNow().ToUnixTimeMilliseconds() + (long)TimeSpan.FromHours(2).TotalMilliseconds);
+            Enqueue(
+                harness.FeedClock,
+                producers.StateChanges,
+                queue,
+                clock.GetUtcNow().ToUnixTimeMilliseconds() + (long)TimeSpan.FromHours(2).TotalMilliseconds);
+            await joined.Task.OrHang("both alives in the slot");
         }
         finally
         {
             release.Set();
+            dispatcher.Stop();
+            await dispatcher.Ended.OrHang("the alive dispatcher ended");
         }
 
         RecordedRequest after = await harness.Requests.NextForAsync(Harness.Pre).OrHang("the first recovery");
@@ -2182,7 +2282,7 @@ public class RecoveryWindowStartTest
     /// is stamped two hours ahead. The offset of the alive of the disabled producer is kept, as it is of the
     /// producer's clock, which runs while the client has it disabled: the first recovery starts at the client's start,
     /// not an hour past the producer's clock, where the latest alive's offset alone would put the window's start.
-    /// Through the actor; the marks are the helper's (<see cref="AliveChannel"/>).
+    /// Through the actor and the real alive dispatcher.
     /// </summary>
     [Fact]
     public async Task TheOffsetOfAnAliveOfADisabledProducerHoldsTheWindowsStartOnceItIsEnabled()
@@ -2194,26 +2294,43 @@ public class RecoveryWindowStartTest
         producers.SetProducerState(Harness.Pre, false);
         await using var harness = new ActorHarness(Harness.Settings(), clock: clock, producers: producers);
         var handed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var alives = new AliveChannel(
-            harness.FeedClock,
-            (stamp, mark, received) =>
+        var queue = new SessionQueue(AliveCapacity, AliveMaxBytes, breaks: false);
+        var dispatcher = new AliveDispatcher(
+            queue,
+            MaxMessageSize,
+            new ClockOffsets(producers.IsKnown),
+            new DelegateAliveFacts((producer, generatedAt, markAt, received, subscribed, changes) =>
             {
-                harness.Actor.Alive(Harness.Pre, stamp, mark, received, true);
+                harness.Actor.Alive(producer, generatedAt, markAt, received, subscribed, changes);
                 handed.TrySetResult();
-            });
+            }),
+            harness.FeedClock);
         harness.Open(1, MessageInterest.AllMessages, true);
         harness.StartUp();
+        dispatcher.Start();
         long onTime = harness.Now();
-        alives.Alive(onTime);
-        // in the actor's queue before the enable's fact
-        await handed.Task.OrHang("the alive of the disabled producer handed to the actor");
-        producers.SetProducerState(Harness.Pre, true);
-        clock.Advance(TimeSpan.FromSeconds(10));
-        alives.Alive(clock.GetUtcNow().ToUnixTimeMilliseconds() + (long)TimeSpan.FromHours(2).TotalMilliseconds);
+        try
+        {
+            Enqueue(harness.FeedClock, producers.StateChanges, queue, onTime);
+            // in the actor's queue before the enable's fact
+            await handed.Task.OrHang("the alive of the disabled producer handed to the actor");
+            producers.SetProducerState(Harness.Pre, true);
+            clock.Advance(TimeSpan.FromSeconds(10));
+            Enqueue(
+                harness.FeedClock,
+                producers.StateChanges,
+                queue,
+                clock.GetUtcNow().ToUnixTimeMilliseconds() + (long)TimeSpan.FromHours(2).TotalMilliseconds);
 
-        RecordedRequest after = await harness.Requests.NextForAsync(Harness.Pre).OrHang("the first recovery");
-        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(start), after.After);
-        Assert.True(start <= onTime);
+            RecordedRequest after = await harness.Requests.NextForAsync(Harness.Pre).OrHang("the first recovery");
+            Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(start), after.After);
+            Assert.True(start <= onTime);
+        }
+        finally
+        {
+            dispatcher.Stop();
+            await dispatcher.Ended.OrHang("the alive dispatcher ended");
+        }
     }
 
     /// <summary>
@@ -2227,14 +2344,14 @@ public class RecoveryWindowStartTest
     public void TheAlivesOfADisabledProducerHoldTheWindowsStartOnceItIsEnabled()
     {
         var feed = new Harness(Harness.WithInitialSnapshotInterval(TimeSpan.FromMinutes(30)), false, 60);
-        var alives = new AliveChannel(feed);
+        var (queue, alives) = NewAlive(feed);
         feed.Producers.SetProducerState(Harness.Pre, false);
         feed.Open(1, MessageInterest.AllMessages);
         long gapStart = feed.Now() - (long)TimeSpan.FromMinutes(30).TotalMilliseconds;
         feed.Start();
         for (int i = 0; i < 3; i++)
         {
-            alives.Alive(feed.Now());
+            Deliver(feed, queue, alives, feed.Now());
             feed.Advance(TimeSpan.FromSeconds(10));
         }
 
@@ -2242,7 +2359,7 @@ public class RecoveryWindowStartTest
         Assert.Empty(feed.Snapshots(Harness.Pre));
 
         feed.Producers.SetProducerState(Harness.Pre, true);
-        alives.Alive(feed.Now() + (long)TimeSpan.FromMinutes(45).TotalMilliseconds);
+        Deliver(feed, queue, alives, feed.Now() + (long)TimeSpan.FromMinutes(45).TotalMilliseconds);
 
         // the first recovery
         Assert.Single(feed.Snapshots(Harness.Pre));
@@ -2298,86 +2415,4 @@ public class RecoveryWindowStartTest
         Assert.True(point.Value > clamped.After);
     }
 
-    /// <summary>
-    /// The alive channel: each alive is marked as the alive dispatcher marks it, keeping its offset, and is handed to
-    /// the machine on the test's thread, as the actor hands it over. The marks are the helper's until the alive
-    /// dispatcher exists.
-    /// </summary>
-    private sealed class AliveChannel
-    {
-        private const long Ahead = 1_000;
-        private const long Window = 60_000;
-        private const int Kept = 64;
-
-        private readonly FeedClock _clock;
-        private readonly Action<long, long, Stamp> _receive;
-        private readonly List<Measured> _offsets = new();
-
-        internal AliveChannel(Harness feed)
-            : this(
-                feed.FeedClock,
-                (stamp, mark, received) => feed.Machine.Alive(Harness.Pre, stamp, mark, received, true))
-        {
-        }
-
-        internal AliveChannel(FeedClock clock, Action<long, long, Stamp> receive)
-        {
-            _clock = clock;
-            _receive = receive;
-        }
-
-        /// <summary>A subscribed alive of the prematch producer stamped <paramref name="stamp"/>, received now.</summary>
-        internal void Alive(long stamp)
-        {
-            Stamp received = _clock.Stamp();
-            long mark = Mark(stamp, received);
-            Keep(ClockOffset.Measured(stamp, received), received.Mono);
-            _receive(stamp, mark, received);
-        }
-
-        /// <summary>The stamp, or the producer's now when the stamp is more than a second ahead of it.</summary>
-        private long Mark(long generatedAt, Stamp received)
-        {
-            long now = received.Wall - Cautious(received);
-            long ahead = generatedAt - now;
-            long mark = ahead <= Ahead ? generatedAt : now;
-            return Math.Min(mark, received.Wall);
-        }
-
-        /// <summary>The largest offset kept, as of a reading; none before the first alive.</summary>
-        private long Cautious(Stamp reading)
-        {
-            if (_offsets.Count == 0)
-            {
-                return 0;
-            }
-
-            long largest = long.MinValue;
-            foreach (Measured measured in _offsets)
-            {
-                largest = Math.Max(largest, measured.Offset.At(reading));
-            }
-
-            return largest;
-        }
-
-        /// <summary>Keeps the offset among those of the last minute, the newest older than the minute staying.</summary>
-        private void Keep(ClockOffset offset, long mono)
-        {
-            _offsets.Add(new Measured(offset, mono));
-            int first = 0;
-            while (first + 1 < _offsets.Count && _offsets[first + 1].Mono < mono - Window)
-            {
-                first++;
-            }
-
-            first = Math.Max(first, _offsets.Count - Kept);
-            if (first > 0)
-            {
-                _offsets.RemoveRange(0, first);
-            }
-        }
-
-        private sealed record Measured(ClockOffset Offset, long Mono);
-    }
 }
