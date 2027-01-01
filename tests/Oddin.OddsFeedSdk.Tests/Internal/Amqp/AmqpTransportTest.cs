@@ -350,7 +350,7 @@ public class AmqpTransportTest
             },
             TestContext.Current.CancellationToken);
         await Wait.UntilAsync(() => held.IsSet, "the held alive queue");
-        Task<TransportCloseReport> closing = Task.Run(transport.CloseAsync, TestContext.Current.CancellationToken);
+        Task<TransportCloseReport> closing = Task.Run(() => transport.CloseAsync(), TestContext.Current.CancellationToken);
         await Wait.UntilAsync(() => transport.IsClosed, "the close to begin");
         session.Reset();
 

@@ -80,7 +80,7 @@ public class BrokerTransportSessionTest
             },
             TestContext.Current.CancellationToken);
         await held.Task.OrHang("the held alive queue");
-        Task<TransportCloseReport> closing = Task.Run(transport.CloseAsync, TestContext.Current.CancellationToken);
+        Task<TransportCloseReport> closing = Task.Run(() => transport.CloseAsync(), TestContext.Current.CancellationToken);
         await Wait.UntilAsync(() => transport.IsClosed, "the close to begin");
 
         await session.AckAsync(delivery).OrHang("the skipped ack");

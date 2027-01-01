@@ -39,7 +39,10 @@ internal sealed partial class BrokerTransport
     /// <summary>How often a failed reopen is logged at warning: the first, then at most once in this long.</summary>
     private static readonly TimeSpan ReopenFailureInterval = TimeSpan.FromMinutes(1);
 
-    /// <summary>One limit for the whole close: the port's teardown limits and the step limit are not added up.</summary>
+    /// <summary>
+    /// One limit for the whole close: the port's teardown limits and the step limit are not added up.
+    /// It is the longest the close waits for the loop; a caller's smaller limit ends the wait sooner.
+    /// </summary>
     private static readonly TimeSpan CloseDeadline = TimeSpan.FromSeconds(15);
 
     private readonly AmqpSettings _settings;
@@ -270,12 +273,14 @@ internal sealed partial class BrokerTransport
 
     /// <summary>
     /// Sets the transport closed, closes the queues, cancels the loop's token and waits for the loop; at
-    /// its deadline it cuts the connection and returns the report of what did not end. A second call
-    /// returns the same task. Called from inside an event listener, on the loop that is running it, it
-    /// does not wait for that loop: it returns at once with the close under way.
+    /// its deadline it cuts the connection and returns the report of what did not end. The wait is
+    /// <see cref="CloseDeadline"/>, or <paramref name="limit"/> when that is smaller. The first call
+    /// sets the limit; a second call returns the same task. Called from inside an event listener, on the
+    /// loop that is running it, it does not wait for that loop: it returns at once with the close under way.
     /// </summary>
-    internal Task<TransportCloseReport> CloseAsync()
+    internal Task<TransportCloseReport> CloseAsync(TimeSpan? limit = null)
     {
+        TimeSpan wait = limit is { } given && given < CloseDeadline ? given : CloseDeadline;
         bool inListener = Volatile.Read(ref _listenerThreadId) == Environment.CurrentManagedThreadId;
         TaskCompletionSource<TransportCloseReport>? start = null;
         Task<TransportCloseReport> task;
@@ -297,7 +302,7 @@ internal sealed partial class BrokerTransport
         }
 
         if (start is not null)
-            _ = CompleteCloseAsync(start);
+            _ = CompleteCloseAsync(start, wait);
         return inListener ? Task.FromResult(TransportCloseReport.UnderWay) : task;
     }
 
@@ -409,7 +414,7 @@ internal sealed partial class BrokerTransport
 
     private static void CancelCts(CancellationTokenSource? cts) => ConnectionState.Cancel(cts);
 
-    private async Task CompleteCloseAsync(TaskCompletionSource<TransportCloseReport> completion)
+    private async Task CompleteCloseAsync(TaskCompletionSource<TransportCloseReport> completion, TimeSpan wait)
     {
         try
         {
@@ -430,7 +435,7 @@ internal sealed partial class BrokerTransport
             {
                 try
                 {
-                    report = await loop.WaitAsync(CloseDeadline, _clock.Wall()).ConfigureAwait(false);
+                    report = await loop.WaitAsync(wait, _clock.Wall()).ConfigureAwait(false);
                 }
                 catch (TimeoutException)
                 {

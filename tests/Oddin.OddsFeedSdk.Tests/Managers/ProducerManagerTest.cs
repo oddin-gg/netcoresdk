@@ -789,6 +789,20 @@ public class ProducerManagerTest
     }
 
     [Fact]
+    public void AnInactiveProducerIsUnavailableAndDisabled()
+    {
+        var world = Make(new[]
+        {
+            new ProducerDescription(Pre, "pre", "Prematch feed", "https://api.example.invalid/v1/pre", false, "prematch", 60)
+        });
+        var producer = world.Manager.Get(1);
+        Assert.False(producer.IsAvailable);
+        Assert.True(producer.IsDisabled);
+        Assert.False(world.Manager.Get(1L).IsAvailable);
+        Assert.True(world.Manager.Get(1L).IsDisabled);
+    }
+
+    [Fact]
     public void LockOpensTheProducersWhenOneIsAvailableAndEnabledAndThrowsOtherwise()
     {
         var world = Make();
@@ -917,6 +931,55 @@ public class ProducerManagerTest
         Assert.Throws<InvalidOperationException>(() => world.Manager.DisableProducer(2));
         Assert.Throws<InvalidOperationException>(
             () => world.Manager.AddTimestampBeforeDisconnect(2, Now.AddHours(-1).UtcDateTime));
+
+        // the racing disable removes the last enabled producer: the open waits, then throws
+        var last = Make();
+        last.Manager.DisableProducer(1);
+        var lastInWrite = new ManualResetEventSlim(false);
+        var lastRelease = new ManualResetEventSlim(false);
+        last.Producers.AfterStateWritten = () =>
+        {
+            lastInWrite.Set();
+            lastRelease.Wait(cancellation);
+        };
+        Exception? lastOpenFailure = null;
+        var lastDisable = new Thread(() => last.Manager.DisableProducer(2)) { IsBackground = true };
+        var lastOpen = new Thread(() =>
+        {
+            try
+            {
+                ((IProducerManager)last.Manager).Lock();
+            }
+            catch (Exception exception)
+            {
+                lastOpenFailure = exception;
+            }
+        })
+        { IsBackground = true };
+        try
+        {
+            lastDisable.Start();
+            lastInWrite.Wait(cancellation);
+            lastOpen.Start();
+            SpinWait.SpinUntil(() => (lastOpen.ThreadState & (ThreadState.WaitSleepJoin | ThreadState.Stopped)) != 0);
+            Assert.True(
+                (lastOpen.ThreadState & ThreadState.WaitSleepJoin) != 0,
+                "the open waits for the disable under way");
+        }
+        finally
+        {
+            lastRelease.Set();
+        }
+
+        lastDisable.Join();
+        lastOpen.Join();
+        var refused = Assert.IsType<InvalidOperationException>(lastOpenFailure);
+        Assert.Equal("No producer available or all are disabled.", refused.Message);
+        Assert.False(last.Producers.IsProducerEnabled(1));
+        Assert.False(last.Producers.IsProducerEnabled(2));
+        // a refused open leaves the producers changeable
+        last.Manager.AddTimestampBeforeDisconnect(1, Now.AddHours(-1).UtcDateTime);
+        Assert.Equal(Now.AddHours(-1).ToUnixTimeMilliseconds(), last.Manager.Get(1).TimestampForRecovery);
     }
 
     private static World Make(

@@ -32,6 +32,12 @@ internal sealed class OpenFeed
     private const string RecoveryCategory = "Oddin.OddsFeedSdk.Recovery";
     private const string SessionCategory = "Oddin.OddsFeedSdk.Session";
 
+    /// <summary>
+    /// The least time the connection gets to close, even when the feed's deadline is used up: Java
+    /// gives the broker 200 ms.
+    /// </summary>
+    private static readonly TimeSpan BrokerCloseFloor = TimeSpan.FromMilliseconds(200);
+
     private enum State
     {
         New,
@@ -426,14 +432,14 @@ internal sealed class OpenFeed
     /// The second half: waits for the alives, then each session's dispatcher and right after it that
     /// session's closure to the recovery actor, then closes the actor, all within
     /// <paramref name="deadline"/>. The connection closes last, also when a step before it failed,
-    /// within the transport's own close limit rather than <paramref name="deadline"/>. A dispatcher
+    /// within what is left of <paramref name="deadline"/>, but never less than 200 ms. A dispatcher
     /// called from a session's own callback is not waited for. A session is closed to the actor only
     /// after its dispatcher has stopped, so the sample of a delivery whose callback was still running
     /// when the close began reaches the actor ahead of the closure, which reads it before the
     /// session's lanes go. When a dispatcher does not stop in time, or is the caller's own, the
     /// session is closed all the same. A step that fails is logged, and the next still runs.
     /// </summary>
-    /// <returns>Whether every thread ended in time.</returns>
+    /// <returns>Whether every thread ended in time and the transport's loop ended.</returns>
     internal async Task<bool> AwaitStopAsync(Deadline deadline, Thread caller)
     {
         ArgumentNullException.ThrowIfNull(caller);
@@ -495,7 +501,14 @@ internal sealed class OpenFeed
 
         try
         {
-            await _transport.CloseAsync().ConfigureAwait(false);
+            TimeSpan remaining = TimeSpan.FromTicks((deadline.Nanos - _clock.MonoNanos()) / 100);
+            if (remaining < BrokerCloseFloor)
+            {
+                remaining = BrokerCloseFloor;
+            }
+
+            TransportCloseReport report = await _transport.CloseAsync(remaining).ConfigureAwait(false);
+            stopped &= report.LoopEnded;
         }
         catch (Exception exception)
         {
