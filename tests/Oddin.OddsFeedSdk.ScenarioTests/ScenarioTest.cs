@@ -1,12 +1,12 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Oddin.OddsFeedSdk.Sessions;
 using Oddin.OddsFeedSdk.TestFakes;
 using Xunit;
 
 namespace Oddin.OddsFeedSdk.ScenarioTests;
 
 /// <summary>What one scenario has for itself: a clock, a REST server and a part of the broker.</summary>
-// No SDK instance here: a later part adds it.
 public abstract class ScenarioTest : IAsyncLifetime
 {
     private readonly FakeBroker _broker;
@@ -84,6 +84,26 @@ public abstract class ScenarioTest : IAsyncLifetime
         }
         if (errors.Count > 0)
             throw new AggregateException("disposing the scenario failed", errors);
+    }
+
+    /// <summary>
+    /// Starts the feed's open over this scenario's broker, REST server and clock, with recovery and the
+    /// given sessions; none means one all-messages session.
+    /// </summary>
+    private protected Task<RecoveryScenario> StartFeedAsync(params MessageInterest[] interests) =>
+        StartFeedAsync(recovery: true, interests);
+
+    /// <summary>As above, with or without recovery.</summary>
+    private protected async Task<RecoveryScenario> StartFeedAsync(bool recovery, params MessageInterest[] interests)
+    {
+        var scenario = new RecoveryScenario(
+            Broker,
+            Rest,
+            Clock,
+            recovery,
+            interests.Length == 0 ? [MessageInterest.AllMessages] : interests);
+        await scenario.StartAsync();
+        return scenario;
     }
 
     /// <summary>Waits for a condition the broker's real-time answer brings, with the scenario's clock.</summary>
