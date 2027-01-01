@@ -1746,6 +1746,15 @@ Oddin.OddsFeedSdk.Managers.Abstractions.IEventRecoveryManager
 Oddin.OddsFeedSdk.Managers.Abstractions.IEventRecoveryManager.GetEventRecoveryStatus(long requestId) -> Oddin.OddsFeedSdk.API.Entities.EventRecoveryStatus?
 Oddin.OddsFeedSdk.Managers.Abstractions.IEventRecoveryManager.RecoverEventOddsMessagesAsync(Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer! producer, Oddin.OddsFeedSdk.Common.URN! eventId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Oddin.OddsFeedSdk.API.Entities.EventRecoveryResult!>!
 Oddin.OddsFeedSdk.Managers.Abstractions.IEventRecoveryManager.RecoverEventStatefulMessagesAsync(Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer! producer, Oddin.OddsFeedSdk.Common.URN! eventId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Oddin.OddsFeedSdk.API.Entities.EventRecoveryResult!>!
+Oddin.OddsFeedSdk.Managers.Abstractions.IProducerManager
+Oddin.OddsFeedSdk.Managers.Abstractions.IProducerManager.AddTimestampBeforeDisconnect(int id, System.DateTime timestamp) -> void
+Oddin.OddsFeedSdk.Managers.Abstractions.IProducerManager.DisableProducer(int id) -> void
+Oddin.OddsFeedSdk.Managers.Abstractions.IProducerManager.Exists(int id) -> bool
+Oddin.OddsFeedSdk.Managers.Abstractions.IProducerManager.Exists(string? name) -> bool
+Oddin.OddsFeedSdk.Managers.Abstractions.IProducerManager.Get(int id) -> Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer!
+Oddin.OddsFeedSdk.Managers.Abstractions.IProducerManager.Get(string? name) -> Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer!
+Oddin.OddsFeedSdk.Managers.Abstractions.IProducerManager.Producers.get -> System.Collections.Generic.IReadOnlyCollection<Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer!>!
+Oddin.OddsFeedSdk.Managers.Abstractions.IProducerManager.RemoveTimestampBeforeDisconnect(int id) -> void
 Oddin.OddsFeedSdk.Managers.Abstractions.IRecoveryManager
 Oddin.OddsFeedSdk.Managers.Abstractions.IRecoveryManager.InitiateEventOddsMessagesRecovery(Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer! producer, Oddin.OddsFeedSdk.Common.URN! eventId) -> System.Net.HttpStatusCode
 Oddin.OddsFeedSdk.Managers.Abstractions.IRecoveryManager.InitiateEventStatefulMessagesRecovery(Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer! producer, Oddin.OddsFeedSdk.Common.URN! eventId) -> System.Net.HttpStatusCode
@@ -1828,6 +1837,13 @@ Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusCause.SafetyNetReset = 10 -> O
 Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusCause.SessionOpened = 9 -> Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusCause
 Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusCause.Starting = 0 -> Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusCause
 Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusCause.Unsubscribed = 4 -> Oddin.OddsFeedSdk.Managers.Recovery.ProducerStatusCause
+Oddin.OddsFeedSdk.Managers.Recovery.RecoveryInfo
+Oddin.OddsFeedSdk.Managers.Recovery.RecoveryInfo.After.get -> long
+Oddin.OddsFeedSdk.Managers.Recovery.RecoveryInfo.NodeId.get -> int?
+Oddin.OddsFeedSdk.Managers.Recovery.RecoveryInfo.RecoveryInfo(long after, long timestamp, long requestId, int? nodeId, bool successful) -> void
+Oddin.OddsFeedSdk.Managers.Recovery.RecoveryInfo.RequestId.get -> long
+Oddin.OddsFeedSdk.Managers.Recovery.RecoveryInfo.Successful.get -> bool
+Oddin.OddsFeedSdk.Managers.Recovery.RecoveryInfo.Timestamp.get -> long
 Oddin.OddsFeedSdk.Sessions.Abstractions.IOddsFeedSession
 Oddin.OddsFeedSdk.Sessions.Abstractions.IOddsFeedSession.Feed.get -> Oddin.OddsFeedSdk.Abstractions.IOddsFeed!
 Oddin.OddsFeedSdk.Sessions.Abstractions.IOddsFeedSession.Name.get -> string!

@@ -806,7 +806,7 @@ public class CompatibilityTests
         }
     }
 
-    private sealed class BaselineAssembly
+    internal sealed class BaselineAssembly
     {
         private static readonly Lazy<BaselineAssembly> Instance = new(() => new BaselineAssembly(
             Path.Combine(AppContext.BaseDirectory, "baseline", "Oddin.OddsFeedSdk.dll")));
@@ -872,6 +872,11 @@ public class CompatibilityTests
         }
 
         internal static BaselineAssembly Load() => Instance.Value;
+
+        internal Assembly Assembly => _assembly;
+
+        internal object CreateDispatchProxy(Type contract, Func<MethodInfo, object?[], object?> handler)
+            => CreateProxy(contract, handler, dispatch: true);
 
         /// <summary>What the last mapped message asked the event builder for.</summary>
         internal string? AskedFor { get; private set; }

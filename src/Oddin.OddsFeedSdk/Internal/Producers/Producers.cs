@@ -87,22 +87,27 @@ internal sealed class Producers
 
     /// <summary>The scopes in the list's <c>prematch|live</c>.</summary>
     internal static ImmutableHashSet<ProducerScope> Scopes(string? listed)
+        => OrderedScopes(listed).ToImmutableHashSet();
+
+    /// <summary>
+    /// The scopes in the list's <c>prematch|live</c>, in the order listed and without duplicates.
+    /// </summary>
+    internal static ImmutableArray<ProducerScope> OrderedScopes(string? listed)
     {
-        var scopes = ImmutableHashSet.CreateBuilder<ProducerScope>();
+        var scopes = ImmutableArray.CreateBuilder<ProducerScope>();
         if (listed is not null)
         {
             foreach (var scope in listed.Split('|'))
             {
-                switch (scope.Trim().ToLowerInvariant())
+                var parsed = scope.Trim().ToLowerInvariant() switch
                 {
-                    case "prematch":
-                        scopes.Add(ProducerScope.Prematch);
-                        break;
-                    case "live":
-                        scopes.Add(ProducerScope.Live);
-                        break;
-                    default:
-                        break;
+                    "prematch" => (ProducerScope?)ProducerScope.Prematch,
+                    "live" => ProducerScope.Live,
+                    _ => null
+                };
+                if (parsed is { } value && scopes.IndexOf(value) < 0)
+                {
+                    scopes.Add(value);
                 }
             }
         }
@@ -189,6 +194,10 @@ internal sealed class Producers
         => _byId.TryGetValue(id, out var entry)
             ? new ProducerView(entry.State, _clock)
             : null;
+
+    /// <summary>The state of the producer, or null when the list does not have it.</summary>
+    internal ProducerStateHolder? GetState(long id)
+        => _byId.TryGetValue(id, out var entry) ? entry.State : null;
 
     /// <summary>
     /// Enables or disables the producer. A change is told to the listener as it is about to be made,
@@ -357,6 +366,38 @@ internal sealed class Producers
     /// </summary>
     internal void SetProducerRecoveryFromTimestamp(long producerId, long timestamp)
     {
+        SetRecoveryStart(
+            producerId,
+            timestamp,
+            unknownWindow: null,
+            zeroIsFullSnapshot: true,
+            (window, _) => TooOldStart(producerId, timestamp, window));
+    }
+
+    /// <summary>The exception of a recovery start refused as too old, as in 1.1.</summary>
+    private static ArgumentException TooOldStart(long producerId, long timestamp, int window)
+        => new(string.Create(
+            CultureInfo.InvariantCulture,
+            $"Last received message timestamp can not be more than '{window}' minutes ago, producerId:{producerId} timestamp:{timestamp} (max recovery = '{window}' minutes ago)"));
+
+    /// <summary>
+    /// Checks the recovery start of the producer and writes it as one step: throws when the feed has
+    /// begun to open, or when the start is too old for the producer's stateful recovery window, and
+    /// records that the producer's first recovery must be a full snapshot when a start of a producer
+    /// with a window is refused as too old. A start at or before 1970 is refused whatever the window
+    /// is, because 0 means no start and the difference of a negative one could overflow. A producer the list
+    /// does not have is checked against <paramref name="unknownWindow"/> and its start is not written;
+    /// with <paramref name="unknownWindow"/> null it is left out. <paramref name="tooOld"/> makes the
+    /// exception for a start that is too old, given the window and the clock's now, both read under the
+    /// lock.
+    /// </summary>
+    internal void SetRecoveryStart(
+        long producerId,
+        long timestamp,
+        int? unknownWindow,
+        bool zeroIsFullSnapshot,
+        Func<int, DateTimeOffset, Exception> tooOld)
+    {
         lock (_recoveryStarts)
         {
             if (_opened)
@@ -364,37 +405,94 @@ internal sealed class Producers
                 throw new InvalidOperationException("Producers cannot be changed after the feed was opened!");
             }
 
-            if (!_byId.TryGetValue(producerId, out var entry))
+            var known = _byId.TryGetValue(producerId, out var entry);
+            if (!known && unknownWindow is null)
             {
                 return;
             }
 
-            if (timestamp != 0)
+            var window = known
+                ? entry!.State.Read().Description.StatefulRecoveryWindowInMinutes
+                : unknownWindow!.Value;
+            if (timestamp != 0 || !zeroIsFullSnapshot)
             {
-                var window = entry.State.Read().Description.StatefulRecoveryWindowInMinutes;
-                // a negative one is further back than any window; for the rest both are at least 0, so
-                // the difference cannot overflow, as it would for one near long.MinValue
-                if (timestamp < 0
-                    || _clock.GetUtcNow().ToUnixTimeMilliseconds() - timestamp > (long)window * 60_000)
+                var now = _clock.GetUtcNow();
+                // a start at or before 1970 is refused whatever the window is, because 0 means no start
+                // and the difference of a negative one could overflow; for the rest both are at least 0,
+                // so the difference cannot overflow, as it would for one near long.MinValue
+                if (timestamp <= 0
+                    || now.ToUnixTimeMilliseconds() - timestamp > (long)window * 60_000)
                 {
-                    if (timestamp > 0 && window > 0)
+                    if (known && timestamp > 0 && window > 0)
                     {
                         // refused as too old for a producer with a window: its first recovery must be a full
                         // snapshot, whether the client then passes 0 or nothing
-                        entry.State.Update(s => s with { FullSnapshotAtStart = true });
+                        entry!.State.Update(s => s with { FullSnapshotAtStart = true });
                     }
 
-                    throw new ArgumentException(string.Create(
-                        CultureInfo.InvariantCulture,
-                        $"Last received message timestamp can not be more than '{window}' minutes ago, producerId:{producerId} timestamp:{timestamp} (max recovery = '{window}' minutes ago)"));
+                    throw tooOld(window, now);
                 }
             }
 
-            entry.State.Update(s => s with
+            if (known)
             {
-                RecoveryFrom = timestamp,
-                FullSnapshotAtStart = timestamp == 0 && s.FullSnapshotAtStart
-            });
+                entry!.State.Update(s => s with
+                {
+                    RecoveryFrom = timestamp,
+                    FullSnapshotAtStart = timestamp == 0 && s.FullSnapshotAtStart
+                });
+            }
+        }
+    }
+
+    /// <summary>Throws when the feed has begun to open, and so reads, or has read, the recovery starts.</summary>
+    internal void ThrowIfOpened()
+    {
+        lock (_recoveryStarts)
+        {
+            if (_opened)
+            {
+                throw new InvalidOperationException("Producers cannot be changed after the feed was opened!");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Disables the producer as one step with the check that the feed has not begun to open: a disable
+    /// either lands before the open or throws. A producer the list does not have is left out.
+    /// </summary>
+    internal void DisableProducer(long producerId)
+    {
+        lock (_recoveryStarts)
+        {
+            if (_opened)
+            {
+                throw new InvalidOperationException("Producers cannot be changed after the feed was opened!");
+            }
+
+            SetProducerState(producerId, false);
+        }
+    }
+
+    /// <summary>
+    /// Opens the producers when at least one is both available and enabled: from now on no recovery
+    /// start or disable lands. The check and the opening are one step. Calling it again is fine.
+    /// </summary>
+    internal void Open()
+    {
+        lock (_recoveryStarts)
+        {
+            foreach (var entry in _producers)
+            {
+                var now = entry.State.Read();
+                if (now.Description.Active && now.Enabled)
+                {
+                    _opened = true;
+                    return;
+                }
+            }
+
+            throw new InvalidOperationException("No producer available or all are disabled.");
         }
     }
 

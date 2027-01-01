@@ -179,15 +179,6 @@ Oddin.OddsFeedSdk.Managers.Abstractions.IMarketDescriptionManager method abstrac
 Oddin.OddsFeedSdk.Managers.Abstractions.IMarketDescriptionManager method abstract System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketDescription> GetMarketDescriptions(System.Globalization.CultureInfo culture = null)
 Oddin.OddsFeedSdk.Managers.Abstractions.IMarketDescriptionManager method abstract System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketVoidReason> GetMarketVoidReasons()
 Oddin.OddsFeedSdk.Managers.Abstractions.IMarketDescriptionManager method abstract System.Void DeleteVariantMarketDescriptionFromCache(System.Int32 marketId, System.String variantValue)
-Oddin.OddsFeedSdk.Managers.Abstractions.IProducerManager method abstract Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer Get(System.Int32 id)
-Oddin.OddsFeedSdk.Managers.Abstractions.IProducerManager method abstract Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer Get(System.String name)
-Oddin.OddsFeedSdk.Managers.Abstractions.IProducerManager method abstract System.Boolean Exists(System.Int32 id)
-Oddin.OddsFeedSdk.Managers.Abstractions.IProducerManager method abstract System.Boolean Exists(System.String name)
-Oddin.OddsFeedSdk.Managers.Abstractions.IProducerManager method abstract System.Void AddTimestampBeforeDisconnect(System.Int32 id, System.DateTime timestamp)
-Oddin.OddsFeedSdk.Managers.Abstractions.IProducerManager method abstract System.Void DisableProducer(System.Int32 id)
-Oddin.OddsFeedSdk.Managers.Abstractions.IProducerManager method abstract System.Void RemoveTimestampBeforeDisconnect(System.Int32 id)
-Oddin.OddsFeedSdk.Managers.Abstractions.IProducerManager method internal abstract System.Void Lock()
-Oddin.OddsFeedSdk.Managers.Abstractions.IProducerManager property abstract System.Collections.Generic.IReadOnlyCollection<Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer> Producers get
 Oddin.OddsFeedSdk.Managers.Abstractions.IReplayManager method abstract System.Threading.Tasks.Task<System.Boolean> AddMessagesToReplayQueue(Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent sportEvent)
 Oddin.OddsFeedSdk.Managers.Abstractions.IReplayManager method abstract System.Threading.Tasks.Task<System.Boolean> AddMessagesToReplayQueue(Oddin.OddsFeedSdk.Common.URN eventId)
 Oddin.OddsFeedSdk.Managers.Abstractions.IReplayManager method abstract System.Threading.Tasks.Task<System.Boolean> RemoveEventFromReplayQueue(Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent sportEvent)
@@ -220,13 +211,6 @@ Oddin.OddsFeedSdk.Managers.Recovery.ProducerDownReason enum-member ProcessingQue
 Oddin.OddsFeedSdk.Managers.Recovery.ProducerUpReason enum-member FirstRecoveryCompleted = 0
 Oddin.OddsFeedSdk.Managers.Recovery.ProducerUpReason enum-member ProcessingQueueDelayStabilized = 1
 Oddin.OddsFeedSdk.Managers.Recovery.ProducerUpReason enum-member ReturnedFromInactivity = 2
-Oddin.OddsFeedSdk.Managers.Recovery.RecoveryInfo : Oddin.OddsFeedSdk.API.Entities.Abstractions.IRecoveryInfo
-Oddin.OddsFeedSdk.Managers.Recovery.RecoveryInfo ctor (System.Int64 after, System.Int64 timestamp, System.Int64 requestId, System.Nullable<System.Int32> nodeId, System.Boolean successful)
-Oddin.OddsFeedSdk.Managers.Recovery.RecoveryInfo property System.Boolean Successful get
-Oddin.OddsFeedSdk.Managers.Recovery.RecoveryInfo property System.Int64 After get
-Oddin.OddsFeedSdk.Managers.Recovery.RecoveryInfo property System.Int64 RequestId get
-Oddin.OddsFeedSdk.Managers.Recovery.RecoveryInfo property System.Int64 Timestamp get
-Oddin.OddsFeedSdk.Managers.Recovery.RecoveryInfo property System.Nullable<System.Int32> NodeId get
 Oddin.OddsFeedSdk.ReplayFeed : Oddin.OddsFeedSdk.Abstractions.IOddsFeed
 Oddin.OddsFeedSdk.ReplayFeed : Oddin.OddsFeedSdk.Abstractions.IReplayOddsFeed
 Oddin.OddsFeedSdk.ReplayFeed : Oddin.OddsFeedSdk.Dispatch.DispatcherBase
@@ -235,7 +219,6 @@ Oddin.OddsFeedSdk.ReplayFeed : System.IDisposable
 Oddin.OddsFeedSdk.ReplayFeed ctor (Oddin.OddsFeedSdk.Configuration.Abstractions.IFeedConfiguration config, Microsoft.Extensions.Logging.ILoggerFactory loggerFactory = null)
 Oddin.OddsFeedSdk.ReplayFeed property Oddin.OddsFeedSdk.Managers.Abstractions.IReplayManager ReplayManager get
 type class Oddin.OddsFeedSdk.API.Entities.SportFormat
-type class Oddin.OddsFeedSdk.Managers.Recovery.RecoveryInfo
 type class Oddin.OddsFeedSdk.ReplayFeed
 type class static Oddin.OddsFeedSdk.Common.MarketDescriptionGroups
 type enum Oddin.OddsFeedSdk.Managers.Recovery.ProducerDownReason : System.Int32
@@ -262,6 +245,5 @@ type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.ITvChannel
 type interface Oddin.OddsFeedSdk.Abstractions.IReplayOddsFeed
 type interface Oddin.OddsFeedSdk.Managers.Abstractions.IHeroManager
 type interface Oddin.OddsFeedSdk.Managers.Abstractions.IMarketDescriptionManager
-type interface Oddin.OddsFeedSdk.Managers.Abstractions.IProducerManager
 type interface Oddin.OddsFeedSdk.Managers.Abstractions.IReplayManager
 type interface Oddin.OddsFeedSdk.Managers.Abstractions.ISportDataProvider
