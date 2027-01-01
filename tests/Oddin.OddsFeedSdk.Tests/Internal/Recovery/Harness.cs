@@ -42,6 +42,9 @@ internal sealed class Harness
     /// <summary>When the API last answered a call with success, monotonic millis; 0 for never.</summary>
     internal long LastSuccessAt { get; set; }
 
+    /// <summary>Whether the outbox takes no request any more, as the actor's once it closes.</summary>
+    internal bool OutboxClosed { get; set; }
+
     /// <summary>How many times the machine asked the outbox to check the credentials.</summary>
     internal int Checks { get; private set; }
 
@@ -531,10 +534,16 @@ internal sealed class Harness
             _harness.CheckTimes.Add(_harness.FeedClock.MonoMillis());
         }
 
-        public void Request(IOutbox.Call call)
+        public bool Request(IOutbox.Call call)
         {
+            if (_harness.OutboxClosed)
+            {
+                return false;
+            }
+
             _harness.Calls.Add(call);
             _harness.OnRequest(call);
+            return true;
         }
 
         public void Cancel(long requestId) => _harness.Cancelled.Add(requestId);

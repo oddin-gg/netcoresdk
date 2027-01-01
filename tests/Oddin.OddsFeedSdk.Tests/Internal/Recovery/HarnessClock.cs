@@ -64,8 +64,8 @@ internal sealed class HarnessClock : TimeProvider
         var timer = new HarnessTimer(this, callback, state);
         lock (_lock)
         {
-            _timers.Add(timer);
             ArmLocked(timer, dueTime);
+            _timers.Add(timer);
         }
 
         return timer;
@@ -142,6 +142,8 @@ internal sealed class HarnessClock : TimeProvider
 
     private void ArmLocked(HarnessTimer timer, TimeSpan dueTime)
     {
+        // as the system's timers
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(dueTime, TimeSpan.FromMilliseconds(uint.MaxValue - 1));
         if (timer.Armed)
         {
             timer.Armed = false;

@@ -61,7 +61,11 @@ internal sealed class RecoveryTrace : IOutbox, IRecoveryEvents
     {
     }
 
-    public void Request(IOutbox.Call call) => _recorder.Request(call);
+    public bool Request(IOutbox.Call call)
+    {
+        _recorder.Request(call);
+        return true;
+    }
 
     public void Cancel(long requestId) => _recorder.Cancel(requestId);
 

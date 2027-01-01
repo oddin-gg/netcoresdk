@@ -1181,7 +1181,7 @@ public class RecoveryRefusedCredentialsTests
             }
         }
 
-        public void Request(IOutbox.Call call) => _inner.Request(call);
+        public bool Request(IOutbox.Call call) => _inner.Request(call);
 
         public void CheckCredentials() => _inner.CheckCredentials();
 
