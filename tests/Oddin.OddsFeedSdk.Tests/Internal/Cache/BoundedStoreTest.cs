@@ -243,4 +243,10 @@ public class BoundedStoreTest
     }
 
     private sealed record Item(string Key, string Value, long SetAt);
+
+    [Fact]
+    public void AnAgeThatHasNoCountOfNanosecondsIsRefused()
+    {
+        Assert.Throws<OverflowException>(() => new BoundedStore<string, string>(1, TimeSpan.MaxValue));
+    }
 }

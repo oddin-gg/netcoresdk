@@ -17,7 +17,8 @@ public class CacheDependencyTest
     public void TheCachesDependOnNoLoaderRestClientOrBroker()
     {
         var cacheTypes = typeof(EntityCache<>).Assembly.GetTypes()
-            .Where(type => type.Namespace == CacheNamespace)
+            .Where(type => type.Namespace == CacheNamespace
+                || type.Namespace?.StartsWith(CacheNamespace + ".", StringComparison.Ordinal) == true)
             .ToList();
         var result = CacheDependencyReader.Read(cacheTypes);
 

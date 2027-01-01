@@ -33,7 +33,7 @@ internal sealed class BoundedStore<TKey, TValue>
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumSize);
         ArgumentOutOfRangeException.ThrowIfLessThan(age, TimeSpan.Zero);
         _maximumSize = maximumSize;
-        _ageNanos = age.Ticks * 100L;
+        _ageNanos = checked(age.Ticks * 100L);
         _dropped = dropped;
     }
 
