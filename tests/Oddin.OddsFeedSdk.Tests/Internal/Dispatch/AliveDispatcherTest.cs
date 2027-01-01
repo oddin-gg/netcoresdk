@@ -770,18 +770,28 @@ public class AliveDispatcherTest : IAsyncLifetime
         Track(dispatcher);
         Start(dispatcher);
         Enqueue(queue, Alive(AliveXml(2, true, FixedTimestamp), 1));
-        Assert.Equal(FixedTimestamp, await entered.Reader.ReadAsync(TestContext.Current.CancellationToken));
-        for (int i = 0; i < 5; i++)
+        try
         {
-            Enqueue(queue, Alive(AliveXml(2, true, FixedTimestamp), 2 + i));
+            Assert.Equal(
+                FixedTimestamp,
+                await entered.Reader.ReadAsync(TestContext.Current.CancellationToken).AsTask().OrHang("the first alive entered"));
+            for (int i = 0; i < 5; i++)
+            {
+                Enqueue(queue, Alive(AliveXml(2, true, FixedTimestamp), 2 + i));
+            }
+
+            Assert.Equal(5, dispatcher.Queued);
+            await Task.Run(dispatcher.Stop, TestContext.Current.CancellationToken)
+                .OrHang("the stop returned while the actor held the first alive");
+            Assert.Equal(0, dispatcher.Queued);
+            Assert.False(dispatcher.Ended.IsCompleted);
+        }
+        finally
+        {
+            // one for each of the six alives, so a failed assertion leaves none of them blocked
+            gate.Release(6);
         }
 
-        Assert.Equal(5, dispatcher.Queued);
-        await Task.Run(dispatcher.Stop, TestContext.Current.CancellationToken)
-            .OrHang("the stop returned while the actor held the first alive");
-        Assert.Equal(0, dispatcher.Queued);
-        Assert.False(dispatcher.Ended.IsCompleted);
-        gate.Release();
         await dispatcher.Ended.OrHang("the dispatcher ended");
         Assert.Equal(1, dispatcher.Handled);
         Assert.StartsWith("2 ", await Next());
@@ -814,7 +824,9 @@ public class AliveDispatcherTest : IAsyncLifetime
         Start(dispatcher);
         try
         {
-            Assert.Equal(1, await entered.Reader.ReadAsync(TestContext.Current.CancellationToken));
+            Assert.Equal(
+                1,
+                await entered.Reader.ReadAsync(TestContext.Current.CancellationToken).AsTask().OrHang("the first alive entered"));
             Assert.Single(log.Lines);
 
             Enqueue(queue, Alive(AliveXml(2, true, FixedTimestamp), 2));
@@ -824,7 +836,9 @@ public class AliveDispatcherTest : IAsyncLifetime
             }
 
             gate.Release();
-            Assert.Equal(2, await entered.Reader.ReadAsync(TestContext.Current.CancellationToken));
+            Assert.Equal(
+                2,
+                await entered.Reader.ReadAsync(TestContext.Current.CancellationToken).AsTask().OrHang("the second alive entered"));
             Assert.Equal(2, log.Lines.Count);
             Assert.Contains("1000 so far", log.Lines[1], StringComparison.Ordinal);
 
@@ -835,7 +849,9 @@ public class AliveDispatcherTest : IAsyncLifetime
             }
 
             gate.Release();
-            Assert.Equal(3, await entered.Reader.ReadAsync(TestContext.Current.CancellationToken));
+            Assert.Equal(
+                3,
+                await entered.Reader.ReadAsync(TestContext.Current.CancellationToken).AsTask().OrHang("the third alive entered"));
             Assert.Equal(2, log.Lines.Count);
 
             Enqueue(queue, Alive(AliveXml(2, true, FixedTimestamp), 6));
@@ -845,7 +861,9 @@ public class AliveDispatcherTest : IAsyncLifetime
             }
 
             gate.Release();
-            Assert.Equal(4, await entered.Reader.ReadAsync(TestContext.Current.CancellationToken));
+            Assert.Equal(
+                4,
+                await entered.Reader.ReadAsync(TestContext.Current.CancellationToken).AsTask().OrHang("the fourth alive entered"));
             Assert.Equal(3, log.Lines.Count);
             Assert.Contains("2500 so far", log.Lines[2], StringComparison.Ordinal);
 
@@ -854,7 +872,8 @@ public class AliveDispatcherTest : IAsyncLifetime
         }
         finally
         {
-            gate.Release();
+            // one for each of the four alives, so a failed assertion leaves none of them blocked
+            gate.Release(4);
         }
     }
 

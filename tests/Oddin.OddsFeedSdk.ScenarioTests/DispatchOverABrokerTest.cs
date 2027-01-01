@@ -47,9 +47,33 @@ public class DispatchOverABrokerTest : ScenarioTest
     public async Task WhatTheFeedPublishesReachesTheSessionsCallbacksInOrderAndIsAcknowledged()
     {
         await using Run run = await StartAsync();
-        foreach (string fixture in new[] { OddsChange, BetStop, BetSettlement, BetCancel, FixtureChange })
+        long epoch = run.Session.Epoch();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim(false);
+        int calls = 0;
+        run.OnOdds = _ =>
         {
-            await Broker.PublishAsync(Fixtures.Read(fixture)).OrHang(fixture);
+            if (Interlocked.Increment(ref calls) == 1)
+            {
+                entered.TrySetResult();
+                release.Wait(TestContext.Current.CancellationToken);
+            }
+        };
+        try
+        {
+            foreach (string fixture in new[] { OddsChange, BetStop, BetSettlement, BetCancel, FixtureChange })
+            {
+                await Broker.PublishAsync(Fixtures.Read(fixture)).OrHang(fixture);
+            }
+
+            await entered.Task.OrHang("the first handler entered");
+            await WaitUntilAsync(
+                async () => await Broker.UnacknowledgedAsync().OrHang("the unacknowledged count") >= 1,
+                "the first message unacknowledged on the broker");
+        }
+        finally
+        {
+            release.Set();
         }
 
         var heard = new List<string>();
@@ -70,6 +94,9 @@ public class DispatchOverABrokerTest : ScenarioTest
         await WaitUntilAsync(
             async () => await Broker.UnacknowledgedAsync().OrHang("the unacknowledged count") == 0,
             "the messages acknowledged on the broker");
+        Assert.Equal(epoch, run.Session.Epoch());
+        Assert.True(run.Session.IsOpen());
+        Assert.Equal(0, run.Session.SkippedAcks);
         Assert.True(run.Dispatcher.Handled >= 5);
     }
 
@@ -87,6 +114,7 @@ public class DispatchOverABrokerTest : ScenarioTest
     public async Task ACallbackThatClosesTheSessionDoesNotWaitForItself()
     {
         await using Run run = await StartAsync();
+        long epoch = run.Session.Epoch();
         var closed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         run.OnBetStop = () =>
         {
@@ -102,6 +130,9 @@ public class DispatchOverABrokerTest : ScenarioTest
         await WaitUntilAsync(
             async () => await Broker.UnacknowledgedAsync().OrHang("the unacknowledged count") == 0,
             "the bet stop acknowledged on the broker");
+        Assert.Equal(epoch, run.Session.Epoch());
+        Assert.True(run.Session.IsOpen());
+        Assert.Equal(0, run.Session.SkippedAcks);
     }
 
     [Fact]
@@ -119,32 +150,40 @@ public class DispatchOverABrokerTest : ScenarioTest
                 release.Wait(TestContext.Current.CancellationToken);
             }
         };
+        try
+        {
+            string first = BrokerClient.EventMessage("od:match:1");
+            await Broker.PublishAsync(first).OrHang("publishing the first message");
+            await entered.Task.OrHang("the first handler entered");
+            string oldChannel = BrokerClient.EventMessage("od:match:2");
+            await Broker.PublishAsync(oldChannel).OrHang("publishing the old channel's next message");
+            await WaitUntilAsync(() => run.Session.Queue.Size >= 1, "the old channel's message queued");
+            long epochBefore = run.Session.Epoch();
+            await Broker.CutConnectionsAsync().OrHang("the connection cut");
+            await run.ConnectionEvents.WhenCountAsync("up", 2).OrHang("the second up");
+            await WaitUntilAsync(
+                () => run.Session.IsOpen() && run.Session.Epoch() > epochBefore,
+                "the session's new channel");
 
-        string first = BrokerClient.EventMessage("od:match:1");
-        await Broker.PublishAsync(first).OrHang("publishing the first message");
-        await entered.Task.OrHang("the first handler entered");
-        string oldChannel = BrokerClient.EventMessage("od:match:2");
-        await Broker.PublishAsync(oldChannel).OrHang("publishing the old channel's next message");
-        await WaitUntilAsync(() => run.Session.Queue.Size >= 1, "the old channel's message queued");
-        long epochBefore = run.Session.Epoch();
-        await Broker.CutConnectionsAsync().OrHang("the connection cut");
-        await run.ConnectionEvents.WhenCountAsync("up", 2).OrHang("the second up");
-        await WaitUntilAsync(
-            () => run.Session.IsOpen() && run.Session.Epoch() > epochBefore,
-            "the session's new channel");
-
-        string nextChannel = BrokerClient.EventMessage("od:match:3");
-        await Broker.PublishAsync(nextChannel).OrHang("publishing the first message of the new channel");
-        release.Set();
-        Assert.Equal("OnOddsChange oddsfeed-session-1", await run.NextHeardAsync());
-        Assert.Equal("OnOddsChange oddsfeed-session-1", await run.NextHeardAsync());
-        string sentinel = BrokerClient.EventMessage("od:match:4");
-        await Broker.PublishAsync(sentinel).OrHang("publishing the sentinel");
-        Assert.Equal("OnOddsChange oddsfeed-session-1", await run.NextHeardAsync());
-        await WaitUntilAsync(
-            () => run.Dispatcher.Handled >= 3 && run.Session.Queue.Size == 0,
-            "the three messages handled");
-        Assert.Equal(["od:match:1", "od:match:3", "od:match:4"], run.EventIds);
+            string nextChannel = BrokerClient.EventMessage("od:match:3");
+            await Broker.PublishAsync(nextChannel).OrHang("publishing the first message of the new channel");
+            await WaitUntilAsync(() => run.Session.Queue.Size >= 1, "the new channel's message queued");
+            release.Set();
+            Assert.Equal("OnOddsChange oddsfeed-session-1", await run.NextHeardAsync());
+            Assert.Equal("OnOddsChange oddsfeed-session-1", await run.NextHeardAsync());
+            string sentinel = BrokerClient.EventMessage("od:match:4");
+            await Broker.PublishAsync(sentinel).OrHang("publishing the sentinel");
+            Assert.Equal("OnOddsChange oddsfeed-session-1", await run.NextHeardAsync());
+            await WaitUntilAsync(
+                () => run.Dispatcher.Handled >= 3 && run.Session.Queue.Size == 0,
+                "the three messages handled");
+            Assert.Equal(["od:match:1", "od:match:3", "od:match:4"], run.EventIds);
+            Assert.Equal(1, run.MaxConcurrentCallbacks);
+        }
+        finally
+        {
+            release.Set();
+        }
     }
 
     private async Task<Run> StartAsync()
@@ -181,6 +220,8 @@ public class DispatchOverABrokerTest : ScenarioTest
         private readonly ClockOffsets _offsets;
         private readonly BrokerTransport _transport;
         private readonly RunFacts _facts;
+        private int _runningCallbacks;
+        private int _maxConcurrentCallbacks;
 
         internal Run(DispatchOverABrokerTest test)
         {
@@ -228,27 +269,27 @@ public class DispatchOverABrokerTest : ScenarioTest
             _facts = new RunFacts(_heard);
             _session = new OddsFeedSession(1, MessageInterest.AllMessages, new NoFeed(), NullLogger.Instance);
             Dispatcher = new SessionDispatcher(_session, Session, _facts, false, () => false, pipeline);
-            _session.OnOddsChange += (_, args) =>
+            _session.OnOddsChange += (_, args) => Callback(() =>
             {
                 IOddsChange<ISportEvent> message = args.GetOddsChange();
                 Heard("OnOddsChange", message.Event.Id.ToString());
                 OnOdds?.Invoke(message);
-            };
-            _session.OnBetStop += (_, args) =>
+            });
+            _session.OnBetStop += (_, args) => Callback(() =>
             {
                 Heard("OnBetStop", args.GetBetStop().Event.Id.ToString());
                 OnBetStop?.Invoke();
-            };
-            _session.OnBetSettlement += (_, args) =>
-                Heard("OnBetSettlement", args.GetBetSettlement().Event.Id.ToString());
-            _session.OnRollbackBetSettlement += (_, args) =>
-                Heard("OnRollbackBetSettlement", args.GetRollbackBetSettlement().Event.Id.ToString());
-            _session.OnRollbackBetCancel += (_, args) =>
-                Heard("OnRollbackBetCancel", args.GetRollbackBetCancel().Event.Id.ToString());
-            _session.OnBetCancel += (_, args) =>
-                Heard("OnBetCancel", args.GetBetCancel().Event.Id.ToString());
-            _session.OnFixtureChange += (_, args) =>
-                Heard("OnFixtureChange", args.GetFixtureChange().Event.Id.ToString());
+            });
+            _session.OnBetSettlement += (_, args) => Callback(() =>
+                Heard("OnBetSettlement", args.GetBetSettlement().Event.Id.ToString()));
+            _session.OnRollbackBetSettlement += (_, args) => Callback(() =>
+                Heard("OnRollbackBetSettlement", args.GetRollbackBetSettlement().Event.Id.ToString()));
+            _session.OnRollbackBetCancel += (_, args) => Callback(() =>
+                Heard("OnRollbackBetCancel", args.GetRollbackBetCancel().Event.Id.ToString()));
+            _session.OnBetCancel += (_, args) => Callback(() =>
+                Heard("OnBetCancel", args.GetBetCancel().Event.Id.ToString()));
+            _session.OnFixtureChange += (_, args) => Callback(() =>
+                Heard("OnFixtureChange", args.GetFixtureChange().Event.Id.ToString()));
         }
 
         internal FeedClock FeedClock { get; }
@@ -264,6 +305,8 @@ public class DispatchOverABrokerTest : ScenarioTest
         internal Action<IOddsChange<ISportEvent>>? OnOdds { get; set; }
 
         internal Action? OnBetStop { get; set; }
+
+        internal int MaxConcurrentCallbacks => Volatile.Read(ref _maxConcurrentCallbacks);
 
         internal async Task StartAsync()
         {
@@ -291,6 +334,28 @@ public class DispatchOverABrokerTest : ScenarioTest
             await _alive.Ended.OrHang("the alive dispatcher ended");
             await _eventsDispatcher.AwaitStop(FeedClock.MonoMillis() + 10_000, Thread.CurrentThread)
                 .OrHang("the events dispatcher stopped");
+        }
+
+        private void Callback(Action body)
+        {
+            int running = Interlocked.Increment(ref _runningCallbacks);
+            int seen = Volatile.Read(ref _maxConcurrentCallbacks);
+            while (running > seen)
+            {
+                int previous = Interlocked.CompareExchange(ref _maxConcurrentCallbacks, running, seen);
+                if (previous == seen)
+                    break;
+                seen = previous;
+            }
+
+            try
+            {
+                body();
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _runningCallbacks);
+            }
         }
 
         private void Heard(string callback, string eventId)

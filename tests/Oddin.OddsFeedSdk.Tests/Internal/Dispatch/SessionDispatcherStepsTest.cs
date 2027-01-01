@@ -1,6 +1,7 @@
 using System.Text;
 using Microsoft.Extensions.Logging.Abstractions;
 using Oddin.OddsFeedSdk.Common;
+using Oddin.OddsFeedSdk.Dispatch.EventArguments;
 using Oddin.OddsFeedSdk.Internal.Amqp;
 using Oddin.OddsFeedSdk.Internal.Clock;
 using Oddin.OddsFeedSdk.Internal.Dispatch;
@@ -466,23 +467,34 @@ public class SessionDispatcherStepsTest : IAsyncLifetime
         deliveries.Offer(Delivery(Fixtures.Read(SessionDispatchWorld.OddsChange)));
         deliveries.Offer(Delivery(Fixtures.Read(SessionDispatchWorld.BetStop)));
         dispatcher.Start();
-
-        Thread thread = await asked.Task.WaitAsync(Ct);
-        if (kind.StartsWith("interrupted", StringComparison.Ordinal))
+        try
         {
-            await Wait.UntilAsync(
-                () => (thread.ThreadState & ThreadState.WaitSleepJoin) != 0,
-                "the dispatcher waiting in the acknowledgement");
-            thread.Interrupt();
-            if (kind == "interruptedThenFaulted")
-                pending.SetException(new InvalidOperationException("later"));
-            else
-                pending.SetCanceled(Ct);
+            Thread thread = await asked.Task.OrHang("the acknowledgement asked");
+            if (kind.StartsWith("interrupted", StringComparison.Ordinal))
+            {
+                await Wait.UntilAsync(
+                    () => (thread.ThreadState & ThreadState.WaitSleepJoin) != 0,
+                    "the dispatcher waiting in the acknowledgement");
+                thread.Interrupt();
+                if (kind == "interruptedThenFaulted")
+                    pending.SetException(new InvalidOperationException("later"));
+                else
+                    pending.SetCanceled(Ct);
+            }
+
+            await secondAsked.Task.OrHang("the second delivery acked");
+        }
+        finally
+        {
+            pending.TrySetResult();
+            dispatcher.Stop();
+            await dispatcher.Ended.OrHang("the end");
         }
 
-        await secondAsked.Task.OrHang("the second delivery acked");
-        dispatcher.Stop();
-        await dispatcher.Ended.OrHang("the end");
+        Assert.Equal(1, dispatcher.SdkFailures);
+        CallbackFailureEventArgs failure = await _world.NextFailureAsync();
+        Assert.Equal("ack", failure.Callback);
+        Assert.False(failure.IsClientCode);
         Assert.Equal(2, _world.Listener.Messages.Count);
         Assert.Equal(2, dispatcher.Handled);
     }
