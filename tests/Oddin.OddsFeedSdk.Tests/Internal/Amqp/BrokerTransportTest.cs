@@ -361,6 +361,32 @@ public class BrokerTransportTest
         await CloseAsync(transport);
     }
 
+    /// <summary>The recovery side reads the count once, right after the reset; the loop is held meanwhile.</summary>
+    [Fact]
+    public async Task AResetHasCountedWhatItDroppedWhenItReturns()
+    {
+        BrokerTransport transport = Transport();
+        BrokerSession session = transport.AddSession(["#"], new RecordingSessionEvents());
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+        FakeBrokerChannel old = _broker.Channels[1];
+        for (ulong tag = 1; tag <= 3; tag++)
+            old.Deliver(tag, "key", [1]);
+        _broker.Script(FakeBroker.CloseChannelStep, StepScript.Hold());
+        long epoch = session.Epoch();
+        Assert.Equal(0, session.Dropped());
+
+        session.Reset();
+
+        Assert.Equal((3, epoch + 1), (session.Dropped(), session.Epoch()));
+        old.Deliver(4, "late", [1]);
+        session.Reset();
+        Assert.Equal((3, epoch + 2), (session.Dropped(), session.Epoch()));
+
+        await _broker.WhenStepCountAsync(FakeBroker.CloseChannelStep, 1).OrHang("the held close");
+        _broker.Release(FakeBroker.CloseChannelStep);
+        await CloseAsync(transport);
+    }
+
     [Theory]
     [MemberData(nameof(OpenStepCases))]
     public async Task AnOpenFailsAtEachChannelStepWithEachOutcome(
@@ -1290,30 +1316,31 @@ public class BrokerTransportTest
     }
 
     [Fact]
-    public async Task ACloseAtItsDeadlineCancelsAcksOfALinkTheLoopIsClosing()
+    public async Task ACloseAtItsDeadlineCancelsTheAcksOfAReplacedLink()
     {
-        _broker.Script(FakeBroker.AckStep, StepScript.Hold());
-        _broker.Script(FakeBroker.ConsumeStep, StepScript.Pass, StepScript.Pass, StepScript.Hold());
         BrokerTransport transport = Transport(stepLimit: TimeSpan.FromSeconds(60));
-        var session = transport.AddSession(["#"], new RecordingSessionEvents());
+        var session = transport.AddSession(["a"], new RecordingSessionEvents());
+        var other = transport.AddSession(["b"], new RecordingSessionEvents());
         await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
-        session.Reset();
-        await _broker.WhenStepCountAsync(FakeBroker.ConsumeStep, 3).OrHang("the held consume");
-        FakeBrokerChannel channel = _broker.Channels[^1];
-        channel.Deliver(1, "key", [1]);
-        RawDelivery delivery = Take(session.Queue);
-        Task ackTask = session.AckAsync(delivery);
+        // the loop stands in the other session's declare, which no cancellation ends
+        _broker.Script(FakeBroker.DeclareStep, StepScript.Never());
+        other.Reset();
+        await _broker.WhenStepCountAsync(FakeBroker.DeclareStep, 4).OrHang("the held declare");
+        _broker.Script(FakeBroker.AckStep, StepScript.Hold());
+        _broker.Channels[1].Deliver(1, "key", [1]);
+        Task ackTask = session.AckAsync(Take(session.Queue));
         await _broker.WhenStepCountAsync(FakeBroker.AckStep, 1).OrHang("the held ack");
         session.Reset();
-        _broker.Release(FakeBroker.ConsumeStep);
-        await _broker.WhenCompletedCountAsync(FakeBroker.ConsumeStep, 3).OrHang("the consume answered");
 
         Task<TransportCloseReport> closing = transport.CloseAsync();
+        Assert.False(ackTask.IsCompleted);
         _time.Advance(TimeSpan.FromSeconds(15));
         TransportCloseReport report = await closing.OrHang("the close at its deadline");
 
         Assert.False(report.LoopEnded);
         await ackTask.OrHang("the cancelled ack");
+        _broker.Release(FakeBroker.DeclareStep);
+        await transport.LoopTask!.OrHang("the loop");
     }
 
     [Fact]

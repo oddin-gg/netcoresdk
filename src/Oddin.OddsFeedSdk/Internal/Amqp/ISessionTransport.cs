@@ -23,7 +23,8 @@ internal interface ISessionTransport
 
     /// <summary>
     /// How many deliveries the replaced channels' queues held when they were dropped, all together; it
-    /// only grows.
+    /// only grows. When <see cref="Reset"/> returns or throws, it already counts what that reset dropped: the
+    /// recovery side reads it once.
     /// </summary>
     long Dropped();
 }
