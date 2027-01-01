@@ -1,8 +1,16 @@
+using System.Globalization;
+using System.IO.Compression;
+using System.Text;
+using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
 using Oddin.OddsFeedSdk.Internal.Amqp;
 using Oddin.OddsFeedSdk.Internal.Clock;
+using Oddin.OddsFeedSdk.Internal.Dispatch;
+using Oddin.OddsFeedSdk.Internal.Producers;
 using Oddin.OddsFeedSdk.TestFakes;
+using Oddin.OddsFeedSdk.Tests.Internal.Dispatch;
 using Xunit;
+using ProducersType = Oddin.OddsFeedSdk.Internal.Producers.Producers;
 
 namespace Oddin.OddsFeedSdk.Tests.Internal.Amqp;
 
@@ -354,6 +362,119 @@ public class AmqpTransportTest
     }
 
     [Fact]
+    public async Task AnAliveCountsInTheEnableEpochItWasReceivedInWhenItsProducerIsEnabledBeforeItsBodyIsRead()
+    {
+        var producers = new ProducersType(
+            [
+                new ProducerDescription(
+                    1,
+                    "pre",
+                    "pre feed",
+                    "https://api.example.invalid/v1/pre",
+                    true,
+                    "prematch",
+                    60),
+            ],
+            _time);
+        producers.SetProducerState(1, false);
+        long disabled = producers.StateChanges();
+        var calls = Channel.CreateUnbounded<AliveCall>();
+        int enabled = 0;
+        BrokerTransport transport = Transport(aliveAtReceipt: () =>
+        {
+            long changes = producers.StateChanges();
+            if (Interlocked.CompareExchange(ref enabled, 1, 0) == 0)
+            {
+                producers.SetProducerState(1, true);
+            }
+
+            return changes;
+        });
+        transport.AddSession(["#"], new RecordingSessionEvents());
+        var dispatcher = new AliveDispatcher(
+            transport.AliveQueue,
+            1 << 20,
+            new ClockOffsets(producers.IsKnown),
+            new DelegateAliveFacts((producerId, generatedAt, markAt, received, subscribed, changes) =>
+                calls.Writer.TryWrite(new AliveCall(
+                    producerId, generatedAt, markAt, received, subscribed, changes))),
+            FeedClock.Of(_time));
+        dispatcher.Start();
+        try
+        {
+            await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+            long now = _time.GetUtcNow().ToUnixTimeMilliseconds();
+            string xml = string.Create(
+                CultureInfo.InvariantCulture,
+                $"<alive product=\"1\" timestamp=\"{now}\" subscribed=\"1\"/>");
+            AliveChannel().Deliver(1, "-.-.-.alive.-.-.-.-", Encoding.UTF8.GetBytes(xml));
+
+            AliveCall call = await calls.Reader
+                .ReadAsync(TestContext.Current.CancellationToken)
+                .AsTask()
+                .OrHang("the alive told");
+            Assert.Equal(1, Volatile.Read(ref enabled));
+            Assert.Equal(disabled, call.StateChanges);
+            Assert.True(producers.EnableEpochAt(1, call.StateChanges) < producers.EnableEpoch(1));
+        }
+        finally
+        {
+            dispatcher.Stop();
+            await dispatcher.Ended.OrHang("the alive dispatcher ended");
+            await CloseAsync(transport);
+        }
+    }
+
+    [Fact]
+    public async Task TheSdksAliveConsumerGetsAGzipBodyDecoded()
+    {
+        string aliveXml = Fixtures.Read("feed/alive/alive.xml");
+        byte[] plain = Encoding.UTF8.GetBytes(aliveXml);
+        byte[] gzipped = Gzip(plain);
+        // a body this small is longer gzipped: the limit has room for both
+        int maxMessageSize = gzipped.Length + plain.Length;
+        var calls = Channel.CreateUnbounded<AliveCall>();
+        BrokerTransport transport = Transport(maxMessageSize: maxMessageSize);
+        transport.AddSession(["nothing.for.this.session"], new RecordingSessionEvents());
+        var dispatcher = new AliveDispatcher(
+            transport.AliveQueue,
+            maxMessageSize,
+            new ClockOffsets(id => id == 1),
+            new DelegateAliveFacts((producerId, generatedAt, markAt, received, subscribed, changes) =>
+                calls.Writer.TryWrite(new AliveCall(
+                    producerId, generatedAt, markAt, received, subscribed, changes))),
+            FeedClock.Of(_time));
+        dispatcher.Start();
+        try
+        {
+            await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+            AliveChannel().Deliver(1, "-.-.-.alive.-.-.-.-", gzipped, contentEncoding: "gzip");
+            AliveCall first = await calls.Reader
+                .ReadAsync(TestContext.Current.CancellationToken)
+                .AsTask()
+                .OrHang("the first alive");
+            Assert.Equal(1, first.ProducerId);
+            Assert.Equal(1777832981632, first.GeneratedAt);
+            Assert.True(first.Subscribed);
+
+            AliveChannel().Deliver(2, "-.-.-.alive.-.-.-.-", gzipped, contentEncoding: "gzip");
+            AliveCall second = await calls.Reader
+                .ReadAsync(TestContext.Current.CancellationToken)
+                .AsTask()
+                .OrHang("the second alive");
+            Assert.Equal(1, second.ProducerId);
+            Assert.Equal(1777832981632, second.GeneratedAt);
+            Assert.True(second.Subscribed);
+        }
+        finally
+        {
+            dispatcher.Stop();
+            await dispatcher.Ended.OrHang("the alive dispatcher ended");
+            await CloseAsync(transport);
+        }
+    }
+
+    [Fact]
     public async Task AnIdleCloseLeavesNoDriverThreadsAndLogsNothing()
     {
         BrokerTransport transport = Transport(logger: _logger);
@@ -414,6 +535,17 @@ public class AmqpTransportTest
 
     private static RawDelivery Delivery(long epoch) =>
         new([], 0, "key", null, 1, epoch, new Stamp(0, 1), null);
+
+    private static byte[] Gzip(byte[] plain)
+    {
+        using var output = new MemoryStream();
+        using (var gzip = new GZipStream(output, CompressionLevel.Optimal, leaveOpen: true))
+            gzip.Write(plain, 0, plain.Length);
+        return output.ToArray();
+    }
+
+    private sealed record AliveCall(
+        long ProducerId, long GeneratedAt, long MarkAt, Stamp Received, bool Subscribed, long StateChanges);
 
     private static async Task<TransportCloseReport> CloseAsync(BrokerTransport transport)
     {

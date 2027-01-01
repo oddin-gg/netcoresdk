@@ -1,10 +1,15 @@
 using System.Collections.Concurrent;
+using System.Globalization;
+using System.Text;
 using System.Threading.Channels;
+using Oddin.OddsFeedSdk.Internal.Amqp;
 using Oddin.OddsFeedSdk.Internal.Clock;
+using Oddin.OddsFeedSdk.Internal.Dispatch;
 using Oddin.OddsFeedSdk.Internal.Producers;
 using Oddin.OddsFeedSdk.Internal.Recovery;
 using Oddin.OddsFeedSdk.Sessions;
 using Oddin.OddsFeedSdk.TestFakes;
+using Oddin.OddsFeedSdk.Tests.Internal.Dispatch;
 using Xunit;
 using AliveSlot = Oddin.OddsFeedSdk.Internal.Recovery.RecoveryActor.AliveSlot;
 using ProducersType = Oddin.OddsFeedSdk.Internal.Producers.Producers;
@@ -1597,44 +1602,78 @@ public class RecoveryActorTest
         await completeHandled.Task.OrHang("the snapshot complete handled");
         long afterFirst = harness.Producers.GetProducer(Harness.Pre)!.GetLastMessageTimestamp();
 
-        // delivered while the producer is disabled and decoded later: the alive channel, not built yet, reads the
-        // count of changes at the delivery and hands it over with the alive
-        long delivered = harness.Producers.StateChanges();
-        now = harness.Now();
-        Stamp received = Stamp.Of(now);
-        harness.Producers.SetProducerState(Harness.Pre, true);
-        Volatile.Write(ref counting, 1);
-        harness.Actor.Alive(Harness.Pre, now, now, received, true, delivered);
-        Volatile.Write(ref handedOver, 1);
-        await harness.Actor.Barrier().OrHang("the alive handed to the actor");
-        for (int i = 0; i < 3; i++)
+        // delivered while the producer is disabled and decoded later: the alive dispatcher reads the count of
+        // changes at the delivery and hands it over with the alive
+        var queue = new SessionQueue(1000, 1L << 20, breaks: false);
+        var handed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var dispatcher = new AliveDispatcher(
+            queue,
+            1 << 20,
+            new ClockOffsets(harness.Producers.IsKnown),
+            new DelegateAliveFacts((producerId, generatedAt, markAt, received, subscribed, changes) =>
+            {
+                Volatile.Write(ref counting, 1);
+                harness.Actor.Alive(producerId, generatedAt, markAt, received, subscribed, changes);
+                Volatile.Write(ref handedOver, 1);
+                handed.TrySetResult();
+            }),
+            harness.FeedClock);
+        try
         {
-            await TickAsync(harness, clock);
+            now = harness.Now();
+            Stamp received = Stamp.Of(now);
+            byte[] body = Encoding.UTF8.GetBytes(string.Create(
+                CultureInfo.InvariantCulture,
+                $"<alive product=\"1\" timestamp=\"{now}\" subscribed=\"1\"/>"));
+            var delivery = new RawDelivery(
+                body,
+                body.Length,
+                "-.-.-.alive.-.-.-.-",
+                null,
+                0,
+                0,
+                received,
+                null,
+                harness.Producers.StateChanges());
+            Assert.Equal(Offer.Queued, queue.Offer(delivery));
+            harness.Producers.SetProducerState(Harness.Pre, true);
+            dispatcher.Start();
+            await handed.Task.OrHang("the alive handed to the actor");
+            await harness.Actor.Barrier().OrHang("the alive handed to the actor");
+            for (int i = 0; i < 3; i++)
+            {
+                await TickAsync(harness, clock);
+            }
+
+            await ticksAfter.Task.OrHang("ticks after the alive was handed over");
+            Assert.Equal(1, Volatile.Read(ref alivesHandled));
+            Assert.Equal(0, harness.Actor.Counters().FactsFailed());
+            Assert.DoesNotContain(
+                harness.Told.Causes,
+                change => change.ProducerId == Harness.Pre && !change.Down);
+            Assert.True(harness.Producers.IsProducerDown(Harness.Pre));
+
+            harness.Told.ForgetCauses();
+            RecordedRequest second = await harness.Requests.NextForAsync(Harness.Pre).OrHang("the recovery of the disabled time");
+            Assert.NotEqual(first.RequestId, second.RequestId);
+            session.SnapshotComplete(Harness.Pre, second.RequestId);
+            ProducerStatusChange up = await harness.Told.NextCauseAsync().OrHang("a status change");
+            Assert.False(up.Down);
+            Assert.Equal(StatusCause.FirstRecoveryCompleted, up.Cause);
+
+            // the late alive is no alive of the producer as it is now: what the machine notes of a current alive is
+            // unchanged by it, and a current alive then moves it
+            Assert.Equal(afterFirst, harness.Producers.GetProducer(Harness.Pre)!.GetLastMessageTimestamp());
+            long current = harness.Now();
+            harness.Actor.Alive(Harness.Pre, current, Stamp.Of(current), true);
+            await harness.Actor.Barrier().OrHang("the current alive handled");
+            Assert.Equal(current, harness.Producers.GetProducer(Harness.Pre)!.GetLastMessageTimestamp());
         }
-
-        await ticksAfter.Task.OrHang("ticks after the alive was handed over");
-        Assert.Equal(1, Volatile.Read(ref alivesHandled));
-        Assert.Equal(0, harness.Actor.Counters().FactsFailed());
-        Assert.DoesNotContain(
-            harness.Told.Causes,
-            change => change.ProducerId == Harness.Pre && !change.Down);
-        Assert.True(harness.Producers.IsProducerDown(Harness.Pre));
-
-        harness.Told.ForgetCauses();
-        RecordedRequest second = await harness.Requests.NextForAsync(Harness.Pre).OrHang("the recovery of the disabled time");
-        Assert.NotEqual(first.RequestId, second.RequestId);
-        session.SnapshotComplete(Harness.Pre, second.RequestId);
-        ProducerStatusChange up = await harness.Told.NextCauseAsync().OrHang("a status change");
-        Assert.False(up.Down);
-        Assert.Equal(StatusCause.FirstRecoveryCompleted, up.Cause);
-
-        // the late alive is no alive of the producer as it is now: what the machine notes of a current alive is
-        // unchanged by it, and a current alive then moves it
-        Assert.Equal(afterFirst, harness.Producers.GetProducer(Harness.Pre)!.GetLastMessageTimestamp());
-        long current = harness.Now();
-        harness.Actor.Alive(Harness.Pre, current, Stamp.Of(current), true);
-        await harness.Actor.Barrier().OrHang("the current alive handled");
-        Assert.Equal(current, harness.Producers.GetProducer(Harness.Pre)!.GetLastMessageTimestamp());
+        finally
+        {
+            dispatcher.Stop();
+            await dispatcher.Ended.OrHang("the alive dispatcher ended");
+        }
     }
 
     /// <summary>

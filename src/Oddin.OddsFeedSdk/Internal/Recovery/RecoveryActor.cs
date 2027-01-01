@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using Oddin.OddsFeedSdk.Common;
 using Oddin.OddsFeedSdk.Internal.Amqp;
 using Oddin.OddsFeedSdk.Internal.Clock;
+using Oddin.OddsFeedSdk.Internal.Dispatch;
 using ProducersType = Oddin.OddsFeedSdk.Internal.Producers.Producers;
 
 namespace Oddin.OddsFeedSdk.Internal.Recovery;
@@ -51,7 +52,7 @@ namespace Oddin.OddsFeedSdk.Internal.Recovery;
     "Design",
     "CA1001:Types that own disposable fields should be disposable",
     Justification = "The signal's wait handle is never asked for, so there is nothing to release, and a disposed signal would throw in a loop still running or a late post.")]
-internal sealed partial class RecoveryActor
+internal sealed partial class RecoveryActor : IAliveFacts
 {
     /// <summary>The capacity of the control queue.</summary>
     internal const int ControlCapacity = 10_000;
@@ -385,7 +386,7 @@ internal sealed partial class RecoveryActor
         => Alive(producerId, generatedAt, markAt, received, subscribed, _producers.StateChanges());
 
     /// <summary>As above, for an alive delivered when the producers' state changes were <paramref name="stateChanges"/>.</summary>
-    internal void Alive(
+    public void Alive(
         long producerId, long generatedAt, long markAt, Stamp received, bool subscribed, long stateChanges)
     {
         // later (recovery-8): count the essential post under way, so the closing actor waits for it
