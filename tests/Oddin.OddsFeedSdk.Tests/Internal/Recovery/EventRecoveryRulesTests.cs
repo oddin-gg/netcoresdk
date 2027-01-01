@@ -22,7 +22,7 @@ public class EventRecoveryRulesTests
         feed.Open(1, MessageInterest.AllMessages);
         feed.Start();
         feed.BothUp(1);
-        var eventReply = feed.RecoverEvent(Harness.Pre);
+        feed.RecoverEvent(Harness.Pre);
         var eventCall = feed.Calls[^1];
         if (ended)
         {
@@ -416,6 +416,7 @@ public class EventRecoveryRulesTests
         Assert.Equal(at.AddSeconds(1), endedBefore.EndedAt);
 
         // an end after the abandon changes nothing a reader sees
+        clock.Advance(TimeSpan.FromSeconds(1));
         statuses.Ended(1, EventRecoveryStatus.State.Completed, clock.GetUtcNow(), null, feedClock.MonoMillis());
         EventRecoveryStatus afterEnd = statuses.Get(1)!;
         Assert.Equal(EventRecoveryStatus.State.Failed, afterEnd.StateValue);

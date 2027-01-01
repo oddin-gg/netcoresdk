@@ -6551,6 +6551,7 @@ public class RecoveryMachineTest
     public void AnEventRecoveryOfAnUnknownProducerFails()
     {
         var reply = feed.RecoverEvent(9);
+        // Java's future fails with an IllegalArgumentException; here every ask the SDK turns away is a typed refusal
         var answer = Assert.IsType<EventRecoveryReply.Refused>(Harness.Done(reply));
         Assert.Equal("unknown producer 9", answer.Reason);
         Assert.Empty(feed.Calls);
