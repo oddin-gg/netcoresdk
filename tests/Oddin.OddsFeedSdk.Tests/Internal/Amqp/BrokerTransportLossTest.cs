@@ -1,3 +1,4 @@
+using Oddin.OddsFeedSdk.Exceptions;
 using Oddin.OddsFeedSdk.Internal.Amqp;
 using Oddin.OddsFeedSdk.Internal.Clock;
 using Oddin.OddsFeedSdk.TestFakes;
@@ -141,7 +142,7 @@ public class BrokerTransportLossTest
                 Now(() => sessions[2].Reset()),
             };
             foreach (FakeBrokerChannel channel in channels)
-                actions.Add(Now(channel.LoseFromConnection));
+                actions.Add(Now(() => channel.LoseFromConnection()));
             Func<Task>[] shuffled = [.. actions.OrderBy(_ => random.Next())];
             await Task.WhenAll(shuffled.Select(a => Task.Run(a, TestContext.Current.CancellationToken)))
                 .OrHang("the reporters");
@@ -172,21 +173,30 @@ public class BrokerTransportLossTest
             FakeBroker.QosStep, FakeBroker.ConsumeStep,
         })
         {
-            yield return [step, false];
-            yield return [step, true];
+            yield return [step, false, false];
+            yield return [step, true, false];
+            yield return [step, false, true];
+            yield return [step, true, true];
         }
     }
 
     /// <summary>A told loss, then the connection goes while the reopen holds a step: no Reopened, no second Lost.</summary>
     [Theory]
     [MemberData(nameof(ReopenSteps))]
-    public async Task ALossDuringAReopenIsTheConnectionsLoss(string step, bool channelShutdownOnly)
+    public async Task ALossDuringAReopenIsTheConnectionsLoss(string step, bool channelShutdownOnly, bool toldLoss)
     {
         var events = new RecordingSessionEvents();
         BrokerTransport transport = Transport();
         var session = transport.AddSession(["#"], events);
         await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
         events.Clear();
+        if (toldLoss)
+        {
+            _broker.Channels[1].LoseChannel();
+            await events.WhenAsync(e => e.StartsWith("lost:", StringComparison.Ordinal)).OrHang("the told loss");
+            events.Clear();
+        }
+
         if (step == FakeBroker.DeleteQueueStep)
         {
             // a refused bind leaves an orphan for the next channel to delete
@@ -225,22 +235,19 @@ public class BrokerTransportLossTest
         Assert.True(session.Queue.TryTake(out RawDelivery? delivery));
         _broker.Script(
             FakeBroker.AckStep,
-            new StepScript
-            {
-                Outcome = StepOutcome.Hold,
-                HonorCancellation = false,
-            });
+            StepScript.HoldThenFail(FakeBroker.BrokerError("the socket was closed", connectionLost: true)));
         Task ack = session.AckAsync(delivery!);
         await _broker.WhenStepCountAsync(FakeBroker.AckStep, 1).OrHang("the held ack");
         session.Reset();
-        _broker.Connections[0].LoseConnection();
         _broker.Release(FakeBroker.AckStep);
         await ack.OrHang("the ack");
         await _connectionEvents.WhenAsync(e => e.StartsWith("down:", StringComparison.Ordinal)).OrHang("the down");
         await transport.CloseAsync().OrHang("the close");
 
         Assert.Empty(events.Events);
-        Assert.Equal(3, _connectionEvents.Events.Count);
+        Assert.Equal(["connecting", "up", "down:the socket was closed"], _connectionEvents.Events);
+        Assert.Equal(1, _connectionEvents.Events.Count(e => e.StartsWith("down:", StringComparison.Ordinal)));
+        Assert.Equal(1, session.SkippedAcks);
     }
 
     /// <summary>A channel lost alone and, before the loop looked, the connection: Down covers it.</summary>
@@ -387,7 +394,19 @@ public class BrokerTransportLossTest
             channel.LoseFromConnection();
         _broker.Connections[0].LoseConnection();
         _broker.Release(step);
-        await Assert.ThrowsAnyAsync<Exception>(() => open.OrHang("the open"));
+        if (how == "closed")
+        {
+            CommunicationException error = await Assert.ThrowsAsync<CommunicationException>(
+                () => open.OrHang("the open"));
+            Assert.StartsWith("Failed to open the feed", error.Message, StringComparison.Ordinal);
+        }
+        else
+        {
+            OperationCanceledException error = await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                () => open.OrHang("the open"));
+            Assert.Equal(cancel.Token, error.CancellationToken);
+        }
+
         await (closing ?? transport.CloseAsync()).OrHang("the close");
 
         Assert.DoesNotContain(events.Events, e => e.StartsWith("lost", StringComparison.Ordinal));

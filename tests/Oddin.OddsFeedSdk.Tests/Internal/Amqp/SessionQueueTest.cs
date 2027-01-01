@@ -42,6 +42,23 @@ public class SessionQueueTest
     }
 
     [Fact]
+    public void TurnAwayCountsOnlyAnEpochOlderThanTheOldestTheQueueKeeps()
+    {
+        var queue = new SessionQueue(10);
+        queue.TurnAway(0);
+        Assert.Equal(0, queue.Stale);
+        queue.RemoveEpochsBefore(1);
+        queue.TurnAway(1);
+        Assert.Equal(0, queue.Stale);
+        queue.TurnAway(0);
+        Assert.Equal(1, queue.Stale);
+        Assert.Equal(1, queue.EpochDiscards);
+        queue.Close();
+        queue.TurnAway(0);
+        Assert.Equal(1, queue.Stale);
+    }
+
+    [Fact]
     public void AClosedQueueDropsWhatItHeldAndTurnsAwayWhatComesLate()
     {
         var queue = new SessionQueue(10);
