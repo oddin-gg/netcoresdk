@@ -112,8 +112,8 @@ internal sealed class BrokerTransport
     /// <summary>Whether the alive channel is open and consumed.</summary>
     internal bool AliveOpen => IsOpen(_alive);
 
-    /// <summary>Whether the connection is open.</summary>
-    internal bool IsConnected => Volatile.Read(ref _connected);
+    /// <summary>Whether the connection is open and no close has begun.</summary>
+    internal bool IsConnected => Volatile.Read(ref _connected) && !_closed;
 
     /// <summary>Whether the close has begun, or the open failed.</summary>
     internal bool IsClosed => _closed;
@@ -376,11 +376,7 @@ internal sealed class BrokerTransport
                     CancelAllAcks();
                     IBrokerConnection? connection;
                     lock (_gate)
-                    {
                         connection = _connection;
-                        Volatile.Write(ref _connected, false);
-                    }
-
                     connection?.Cut();
                     report = TransportCloseReport.UnderWay;
                 }
@@ -535,10 +531,10 @@ internal sealed class BrokerTransport
             if (IsClosed)
                 throw ClosedAsOpened();
             token.ThrowIfCancellationRequested();
-            if (ConnectionLost)
-                throw ConnectionLossException();
             if (IsClosedForGood(entry))
                 return;
+            if (ConnectionLost)
+                throw ConnectionLossException();
             long epoch = BeginOpen(entry);
             OpenOutcome outcome = await OpenChannelAsync(entry, epoch, initialOpen: true, token, callerToken)
                 .ConfigureAwait(false);
@@ -1268,7 +1264,7 @@ internal sealed class BrokerTransport
         lock (_gate)
         {
             _connection = connection;
-            Volatile.Write(ref _connected, !_closed && !_connectionLost);
+            Volatile.Write(ref _connected, !_connectionLost);
         }
     }
 
