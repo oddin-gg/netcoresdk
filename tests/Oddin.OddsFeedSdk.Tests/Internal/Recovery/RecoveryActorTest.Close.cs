@@ -782,7 +782,10 @@ public partial class RecoveryActorTest
         long now = harness.Now();
         long generated = now - 25_000;
         long epoch = delivery == "of the queue lost" ? 1 : 2;
-        long requestId = delivery.EndsWith("by a recovery", StringComparison.Ordinal) ? r1.RequestId : 0;
+        // the two requests come in either order
+        long requestId = delivery.EndsWith("by a recovery", StringComparison.Ordinal)
+            ? Assert.Single(recoveries, recovery => recovery.ProducerId == Harness.Pre).RequestId
+            : 0;
         one.Processed(Harness.Pre, generated, generated, Stamp.Of(now), epoch, requestId, now);
         bool deliveryHandled = false;
         harness.Actor.BeforeHandle = fact => deliveryHandled |= fact is Fact.Processed;
