@@ -425,8 +425,8 @@ internal sealed partial class RecoveryMachine
     /// queue is a start of its lane, judged as <see cref="Processed(int, long, long, long, Stamp, long, long, long)"/> and
     /// <see cref="SessionAlive(int, long, long, long, Stamp, long, bool)"/> judge it, so the point
     /// published does not pass what the queue may have dropped before it. It moves no checkpoint; where the lane held
-    /// from when it was taken accounts for a completion handled ahead of it. A replayed message says nothing of the
-    /// queue's delay.
+    /// from when it was taken accounts for a completion handled ahead of it. A replayed message is heard as <see
+    /// cref="Processed(int, long, long, long, Stamp, long, long, long)"/> hears it, and no delay is judged for it.
     ///
     /// <para>
     /// With the producer's clock offset lapsed the sample has no age, and an alive still queued, which the actor
@@ -441,12 +441,18 @@ internal sealed partial class RecoveryMachine
         SessionState? session = _sessions.GetValueOrDefault(id);
         Track? track = Known(producerId);
         Lane? lane = session == null || track == null ? null : session.Lanes.GetValueOrDefault(producerId);
-        if (session != null
-            && track != null
-            && lane != null
-            && requestId == 0
-            && generatedAt > 0
-            && Current(session, queueEpoch))
+        if (session == null || track == null || lane == null)
+        {
+            return;
+        }
+
+        if (requestId != 0)
+        {
+            StillArriving(track, id, requestId);
+            return;
+        }
+
+        if (generatedAt > 0 && Current(session, queueEpoch))
         {
             long from = StartAt(lane, taken.Mono);
             long repeat = RepeatAt(lane, taken.Mono);
