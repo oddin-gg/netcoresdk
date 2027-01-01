@@ -1,4 +1,5 @@
 using Oddin.OddsFeedSdk.Internal.Amqp;
+using Oddin.OddsFeedSdk.Internal.Logging;
 using Oddin.OddsFeedSdk.TestFakes;
 using Xunit;
 
@@ -57,6 +58,14 @@ public class BrokerTransportCloseAtEveryStepTest : LossTests
                     return false;
                 },
                 "the close by its limit");
+            Assert.Equal(0, _broker.OpenConnections);
+            if (step != FakeBroker.ConnectStep)
+            {
+                Assert.Equal(1, _broker.StepCount(FakeBroker.CutStep));
+                Assert.Equal(
+                    _broker.Connections[^1].Id,
+                    _broker.Steps.Last(s => s.Name == FakeBroker.CutStep).Connection);
+            }
         }
 
         TransportCloseReport report = await close.OrHang("the close");
@@ -193,5 +202,39 @@ public class BrokerTransportCloseAtEveryStepTest : LossTests
         Assert.Equal(0, _time.PendingTimers);
         Assert.DoesNotContain(_connectionEvents.Told, text => text.Contains("secret-token", StringComparison.Ordinal));
         Assert.DoesNotContain(_logger.Lines, line => line.Contains("secret-token", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AFatalCauseMasksTheReasonAndTheInnerException()
+    {
+        BrokerTransport transport = Transport(refusalWindow: TimeSpan.FromSeconds(1));
+        transport.AddSession(["s0"], new RecordingSessionEvents());
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+        BrokerException refused = FakeBroker.BrokerError(
+            "ACCESS_REFUSED - login of 'secret-token' refused",
+            Failure.Refused,
+            403,
+            inner: new IOException("the inner failure for secret-token"));
+        _broker.Script(
+            FakeBroker.ConnectStep, StepScript.Fail(refused), StepScript.Fail(refused), StepScript.Fail(refused));
+
+        _broker.Connections[0].LoseConnection();
+        await RecoverAndAdvanceAsync(1, 1000);
+        await RecoverAndAdvanceAsync(2, 2000);
+        await RecoverAndAdvanceAsync(3, 4000);
+        await _connectionEvents.WhenAsync(e => e.StartsWith("fatal:", StringComparison.Ordinal)).OrHang("the fatal");
+
+        Exception? cause = Assert.Single(_connectionEvents.FatalCauses);
+        Assert.NotNull(cause);
+        Assert.Contains("ACCESS_REFUSED", cause.Message, StringComparison.Ordinal);
+        Assert.Contains(TokenMask.Token, cause.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret-token", cause.ToString(), StringComparison.Ordinal);
+        for (Exception? each = cause; each is not null; each = each.InnerException)
+        {
+            Assert.DoesNotContain("secret-token", each.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("secret-token", each.ToString(), StringComparison.Ordinal);
+        }
+
+        await CloseAsync(transport);
     }
 }

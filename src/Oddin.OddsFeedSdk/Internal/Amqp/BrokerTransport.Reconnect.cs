@@ -56,6 +56,8 @@ internal sealed partial class BrokerTransport
             if (IsClosed || token.IsCancellationRequested)
                 return false;
 
+            // A refusal of a channel step (403 on a declare or bind) counts as well, and the count ends
+            // only once a connection is up with all its channels, as in the Java SDK.
             if (failure == Failure.Refused && _refusals.RefusedTooOften())
             {
                 string observed = _refusals.Count.ToString(CultureInfo.InvariantCulture)
@@ -64,9 +66,16 @@ internal sealed partial class BrokerTransport
                     + " s";
                 string refusedReason = cause?.Reason ?? "the login was refused";
                 string fatalReason = _mask.Text("the broker refused the login " + observed + ": " + refusedReason);
-                Exception? fatalCause = cause is null
+                BrokerFailure? maskedCause = cause is null
                     ? null
-                    : new BrokerException(cause, timedOut: false, connectionLost: false);
+                    : cause with
+                    {
+                        Reason = _mask.Text(cause.Reason),
+                        Exception = _mask.Exception(cause.Exception),
+                    };
+                Exception? fatalCause = maskedCause is null
+                    ? null
+                    : new BrokerException(maskedCause, timedOut: false, connectionLost: false);
                 TellEvent("fatal", () =>
                 {
                     // Before the listener: it may ask.
@@ -156,7 +165,7 @@ internal sealed partial class BrokerTransport
                 string again = _mask.Text(state.Loss?.Reason ?? "the connection was lost again as it came up");
                 TellDown(again);
                 await TeardownAsync(state).ConfigureAwait(false);
-                failure = Failure.Network;
+                failure = state.Loss?.Kind ?? Failure.Network;
                 cause = state.Loss
                     ?? new BrokerFailure(Failure.Network, 0, "the connection was lost again as it came up", null);
                 attempt = 1;

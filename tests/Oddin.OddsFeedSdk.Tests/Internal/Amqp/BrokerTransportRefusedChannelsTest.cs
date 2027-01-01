@@ -352,4 +352,80 @@ public class BrokerTransportRefusedChannelsTest : LossTests
         Assert.Equal(TimeSpan.FromSeconds(20), second.Lasted);
         await CloseAsync(transport);
     }
+
+    [Fact]
+    public async Task AFailedReopenLogsTheMaskedTextAtWarningAndThenDebug()
+    {
+        var events = new RecordingSessionEvents();
+        BrokerTransport transport = Transport(logger: _logger);
+        var session = transport.AddSession(["#"], events);
+        BrokerException refused = FakeBroker.BrokerError(
+            "the declare was refused for secret-token",
+            Failure.Refused,
+            code: 403);
+        _broker.Script(
+            FakeBroker.DeclareStep,
+            StepScript.Pass,
+            StepScript.Pass,
+            StepScript.Fail(refused),
+            StepScript.Fail(refused),
+            StepScript.Pass);
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+        events.Clear();
+
+        CurrentSessionChannel().LoseChannel();
+        await events.WhenAsync(e => e.StartsWith("lost:", StringComparison.Ordinal)).OrHang("the lost");
+        await _time.WhenTimersAsync(1).OrHang("the first pause");
+        _time.Advance(TimeSpan.FromMilliseconds(1000));
+        await Wait.UntilAsync(() => _logger.Lines.Count == 1, "the first log line");
+        await _time.WhenTimersAsync(2).OrHang("the second pause");
+        _time.Advance(TimeSpan.FromMilliseconds(2000));
+        await Wait.UntilAsync(() => _logger.Lines.Count == 2, "the second log line");
+
+        Assert.Equal([LogLevel.Warning, LogLevel.Debug], _logger.Levels);
+        Assert.All(_logger.Lines, line =>
+        {
+            Assert.Contains(TokenMask.Token, line, StringComparison.Ordinal);
+            Assert.Contains("the declare was refused for", line, StringComparison.Ordinal);
+            Assert.DoesNotContain("secret-token", line, StringComparison.Ordinal);
+        });
+        await CloseAsync(transport);
+    }
+
+    [Fact]
+    public async Task AResetWhileAFailedReopensCloseIsHeldOpensTheChannelAtOnceAndCountsTheFailureOnce()
+    {
+        var events = new RecordingSessionEvents();
+        BrokerTransport transport = Transport();
+        var session = transport.AddSession(["#"], events);
+        BrokerException refused = FakeBroker.BrokerError("the declare was refused");
+        _broker.Script(
+            FakeBroker.DeclareStep,
+            StepScript.Pass,
+            StepScript.Pass,
+            StepScript.Fail(refused),
+            StepScript.Pass);
+        _broker.Script(FakeBroker.CloseChannelStep, StepScript.Pass, StepScript.Hold());
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+        events.Clear();
+
+        CurrentSessionChannel().LoseChannel();
+        await events.WhenAsync(e => e.StartsWith("lost:", StringComparison.Ordinal)).OrHang("the lost");
+        await _time.WhenTimersAsync(1).OrHang("the pause");
+        _time.Advance(TimeSpan.FromMilliseconds(1000));
+        await _broker.WhenStepCountAsync(FakeBroker.CloseChannelStep, 2).OrHang("the held close");
+
+        session.Reset();
+        long resetEpoch = session.Epoch();
+        _broker.Release(FakeBroker.CloseChannelStep);
+        await Wait.UntilAsync(() => session.IsOpen() || _time.PendingTimers > 0, "the channel open or a pause");
+
+        Assert.True(session.IsOpen());
+        Assert.Equal(0, _time.PendingTimers);
+        Assert.Equal(resetEpoch, session.Epoch());
+        Assert.Equal(1, transport.ChannelRefusals().Total);
+        Assert.Empty(transport.ChannelRefusals().Streaks);
+        Assert.Equal(["lost:1", "reopened:" + resetEpoch], events.Events);
+        await CloseAsync(transport);
+    }
 }

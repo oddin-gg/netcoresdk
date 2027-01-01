@@ -1,6 +1,7 @@
 using Oddin.OddsFeedSdk.Exceptions;
 using Oddin.OddsFeedSdk.Internal.Amqp;
 using Oddin.OddsFeedSdk.Internal.Clock;
+using Oddin.OddsFeedSdk.Internal.Logging;
 using Oddin.OddsFeedSdk.TestFakes;
 using Xunit;
 
@@ -119,11 +120,14 @@ public class BrokerTransportCloseTest
         await transport.LoopTask!.OrHang("the loop after the release");
     }
 
-    [Fact]
-    public async Task AConnectThatAnswersAfterTheCloseDeadlineDoesNotMakeItConnected()
+    /// <summary>Also with a token that is a word of what the failure says: no message holds it.</summary>
+    [Theory]
+    [InlineData("secret-token")]
+    [InlineData("closed")]
+    public async Task AConnectThatAnswersAfterTheCloseDeadlineDoesNotMakeItConnected(string token)
     {
         _broker.Script(FakeBroker.ConnectStep, StepScript.Never());
-        BrokerTransport transport = Transport();
+        BrokerTransport transport = Transport(token);
         transport.AddSession(["#"], new RecordingSessionEvents());
         Task openTask = transport.OpenAsync("/vhost", TestContext.Current.CancellationToken);
         await _broker.WhenStepCountAsync(FakeBroker.ConnectStep, 1).OrHang("the held connect");
@@ -137,7 +141,11 @@ public class BrokerTransportCloseTest
         _broker.Release(FakeBroker.ConnectStep);
         CommunicationException error = await Assert.ThrowsAsync<CommunicationException>(
             () => openTask.OrHang("the open"));
-        Assert.StartsWith("Failed to open the feed", error.Message, StringComparison.Ordinal);
+        Assert.Equal(
+            "Failed to open the feed: the feed was closed as it opened".Replace(token, TokenMask.Token, StringComparison.Ordinal),
+            error.Message);
+        for (Exception? cause = error; cause is not null; cause = cause.InnerException)
+            Assert.DoesNotContain(token, cause.Message, StringComparison.Ordinal);
         await transport.LoopTask!.OrHang("the loop");
 
         Assert.False(transport.IsConnected);
@@ -199,12 +207,12 @@ public class BrokerTransportCloseTest
         await CloseAsync(transport);
     }
 
-    private BrokerTransport Transport()
+    private BrokerTransport Transport(string token = "secret-token")
     {
         var settings = new AmqpSettings(
             "mq.example.invalid",
             5671,
-            "secret-token",
+            token,
             "of-sdk-test",
             null,
             TimeSpan.FromSeconds(10),
