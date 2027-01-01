@@ -41,6 +41,7 @@ internal sealed class Loader<TKey, TValue>
     private readonly Lock _gate = new();
     private readonly Dictionary<TKey, Flight> _flights = new();
     private volatile Action<TKey>? _joined;
+    private volatile Action<TKey>? _left;
 
     /// <param name="name">for messages, such as <c>match</c></param>
     /// <param name="fetch">fetches one key, within the deadline it is given, and writes what it gets into the caches</param>
@@ -146,8 +147,9 @@ internal sealed class Loader<TKey, TValue>
         long until = flight.ExpiresAt;
         if (within is not null)
         {
-            long left = within.Remaining.Ticks * 100L;
-            until = Earlier(until, _clock.MonoNanos() + left);
+            // this clock first: what passes between the two readings shortens the wait, never extends it
+            long now = _clock.MonoNanos();
+            until = Earlier(until, now + (within.Remaining.Ticks * 100L));
         }
 
         // the flight's own deadline, not a fresh one per caller; the timer is armed before the fetch
@@ -184,7 +186,10 @@ internal sealed class Loader<TKey, TValue>
         // method can be complete before its awaiter looks, and then nothing leaves the thread.
         await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
         if (outcome.EndedByDeadline)
-            throw new CommunicationException(_name + " " + key + " not loaded within " + _startingLimit, null, outcome.Failure);
+            throw new CommunicationException(
+                _name + " " + key + " not loaded within " + _startingLimit,
+                null,
+                new TimeoutException("the load did not finish in time", outcome.Failure));
         if (outcome.Failure is { } failure)
         {
             ExceptionDispatchInfo.Capture(failure).Throw();
@@ -248,6 +253,13 @@ internal sealed class Loader<TKey, TValue>
     {
         get => _joined;
         set => _joined = value;
+    }
+
+    /// <summary>A test's hook: told the key once its fetch has ended and is no longer in the map.</summary>
+    internal Action<TKey>? Left
+    {
+        get => _left;
+        set => _left = value;
     }
 
     /// <summary>The one lock that guards the map of flights; for a test.</summary>
@@ -316,6 +328,7 @@ internal sealed class Loader<TKey, TValue>
                 _flights.Remove(key);
         }
 
+        _left?.Invoke(key);
         flight.Result.TrySetResult(outcome);
     }
 

@@ -224,6 +224,94 @@ public class LoaderDeadlineTest
     }
 
     [Fact]
+    public async Task ACallersDeadlineThatIsPartlyUsedUpGivesOnlyWhatIsLeftOfIt()
+    {
+        var time = new HarnessClock(split: true);
+        var clock = FeedClock.Of(time);
+        var release = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var loader = new Loader<string, string>("match", (_, _) => release.Task, DeadlineBudget, Margin, clock);
+        var joins = CountJoins(loader);
+        var elsewhereTime = new HarnessClock(split: true);
+        var elsewhere = FeedClock.Of(elsewhereTime);
+        var within = Deadline.In(TimeSpan.FromMilliseconds(400), elsewhere.MonoNanos);
+        elsewhereTime.AdvanceMono(TimeSpan.FromMilliseconds(300));
+        var first = loader.LoadAsync("m1", cancellation: TestContext.Current.CancellationToken);
+        var bounded = loader.LoadAsync("m1", within, cancellation: TestContext.Current.CancellationToken);
+        await joins.WaitAsync(2).OrHang("both joins");
+
+        time.AdvanceMono(TimeSpan.FromMilliseconds(100));
+        var failure = await Assert.ThrowsAsync<CommunicationException>(() => bounded.OrHang("the bounded caller"));
+        Assert.Equal("match m1 not loaded within its caller's deadline", failure.Message);
+
+        release.SetResult("value");
+        Assert.Equal("value", await first.OrHang("the first caller"));
+    }
+
+    [Fact]
+    public async Task TimeThatPassesWhileACallersDeadlineIsReadDoesNotExtendItsWait()
+    {
+        var time = new HarnessClock(split: true);
+        var clock = FeedClock.Of(time);
+        var release = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var loader = new Loader<string, string>("match", (_, _) => release.Task, DeadlineBudget, Margin, clock);
+        var joins = CountJoins(loader);
+        var first = loader.LoadAsync("m1", cancellation: TestContext.Current.CancellationToken);
+        await joins.WaitAsync(1).OrHang("the first join");
+        var slow = false;
+        var elsewhere = FeedClock.Of(new HarnessClock(split: true));
+        var within = Deadline.In(TimeSpan.FromMilliseconds(100), () =>
+        {
+            var reading = elsewhere.MonoNanos();
+            if (slow)
+                time.AdvanceMono(TimeSpan.FromMilliseconds(80)); // the thread pauses right after the reading
+            return reading;
+        });
+        slow = true;
+        var bounded = loader.LoadAsync("m1", within, cancellation: TestContext.Current.CancellationToken);
+        slow = false;
+        await joins.WaitAsync(2).OrHang("the bounded join");
+
+        time.AdvanceMono(TimeSpan.FromMilliseconds(20));
+        var failure = await Assert.ThrowsAsync<CommunicationException>(() => bounded.OrHang("the bounded caller"));
+        Assert.Equal("match m1 not loaded within its caller's deadline", failure.Message);
+
+        release.SetResult("value");
+        Assert.Equal("value", await first.OrHang("the first caller"));
+    }
+
+    [Fact]
+    public async Task AFetchThatEndsWithinTheMarginStillGivesItsCallersTheValue()
+    {
+        var time = new HarnessClock(split: true);
+        var clock = FeedClock.Of(time);
+        var release = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        LoadScope? given = null;
+        var loader = new Loader<string, string>(
+            "match",
+            (_, scope) =>
+            {
+                given = scope;
+                return release.Task; // the token is ignored
+            },
+            DeadlineBudget,
+            Margin,
+            clock);
+        var joins = CountJoins(loader);
+        var first = loader.LoadAsync("m1", cancellation: TestContext.Current.CancellationToken);
+        await joins.WaitAsync(1).OrHang("the first join");
+
+        time.AdvanceMono(DeadlineBudget + (Margin / 2));
+        Assert.True(given!.Token.IsCancellationRequested);
+        Assert.False(given.Abandoned());
+        var late = loader.LoadAsync("m1", cancellation: TestContext.Current.CancellationToken);
+        await joins.WaitAsync(2).OrHang("the late join");
+
+        release.SetResult("value");
+        Assert.Equal("value", await first.OrHang("the first caller"));
+        Assert.Equal("value", await late.OrHang("the late caller"));
+    }
+
+    [Fact]
     public void ADeadlineOrAMarginTooLongToCountIsRefusedWhenTheLoaderIsMade()
     {
         var clock = FeedClock.Of(new HarnessClock(split: true));

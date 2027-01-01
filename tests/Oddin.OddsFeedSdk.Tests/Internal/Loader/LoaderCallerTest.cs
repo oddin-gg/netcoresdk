@@ -97,9 +97,7 @@ public class LoaderCallerTest
     {
         var clock = FeedClock.Of(new HarnessClock(split: true));
         var fetches = new Counter();
-        // completed without RunContinuationsAsynchronously: releasing it runs the fetch and its
-        // cleanup on this thread before TrySetResult returns
-        var release = new TaskCompletionSource();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var fetchCompleted = false;
         CancellationToken fetchToken = default;
@@ -129,7 +127,9 @@ public class LoaderCallerTest
         Assert.Equal(1, loader.InFlight);
         Assert.Equal("m1", Assert.Single(loader.Keys()));
 
+        var left = CountLeft(loader);
         release.TrySetResult();
+        await left.WaitAsync(1).OrHang("the fetch left the map");
         Assert.True(fetchCompleted);
         Assert.Equal(0, loader.InFlight);
         Assert.Empty(loader.Keys());
@@ -399,7 +399,80 @@ public class LoaderCallerTest
         time.AdvanceMono(DeadlineBudget);
         var failure = await Assert.ThrowsAsync<CommunicationException>(() => caller.OrHang("the caller"));
         Assert.Equal("match m1 not loaded within 700 ms of its fetch starting", failure.Message);
+        // the same cause as every other load that ran out of time
+        var cause = Assert.IsType<TimeoutException>(failure.InnerException);
+        Assert.IsAssignableFrom<OperationCanceledException>(cause.InnerException);
         Assert.Equal(0, loader.InFlight);
+    }
+
+    [Fact]
+    public async Task ACallerCancelledWhileItWaitsForTheLockStartsNoFetch()
+    {
+        var time = new HarnessClock(split: true);
+        var fetches = new Counter();
+        var loader = new Loader<string, string>(
+            "match",
+            (_, _) =>
+            {
+                fetches.Increment();
+                return Task.FromResult("value");
+            },
+            DeadlineBudget,
+            Margin,
+            FeedClock.Of(time));
+        using var cancellation = new CancellationTokenSource();
+        var context = new BlockedNotice();
+        var asked = false;
+        Task<string>? caller = null;
+        var thread = new Thread(() =>
+        {
+            SynchronizationContext.SetSynchronizationContext(context);
+            caller = loader.LoadAsync("m1", null, ([MaybeNullWhen(false)] out string value) =>
+            {
+                asked = true;
+                value = null;
+                return false;
+            }, cancellation.Token);
+        });
+        CancelOnceBlocked(loader.Gate, thread, context, cancellation);
+        thread.Join();
+        var failure = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => caller!.OrHang("the caller"));
+        Assert.Equal(cancellation.Token, failure.CancellationToken);
+        Assert.False(asked);
+        Assert.Equal(0, fetches.Value);
+        Assert.Equal(0, loader.InFlight);
+        Assert.Equal(0, time.ArmedTimers());
+    }
+
+    [Fact]
+    public async Task ALoadLeavesNoTimerBehindHoweverItEnds()
+    {
+        var time = new HarnessClock(split: true);
+        var release = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var loader = new Loader<string, string>(
+            "match", (_, _) => release.Task, DeadlineBudget, Margin, FeedClock.Of(time));
+        var joins = CountJoins(loader);
+        using var cancellation = new CancellationTokenSource();
+        var first = loader.LoadAsync("m1", cancellation: TestContext.Current.CancellationToken);
+        var second = loader.LoadAsync("m1", cancellation: TestContext.Current.CancellationToken);
+        var cancelled = loader.LoadAsync("m1", cancellation: cancellation.Token);
+        await joins.WaitAsync(3).OrHang("the three joins");
+        Assert.Equal(4, time.ArmedTimers()); // one of the fetch, one of each caller
+
+        await cancellation.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled.OrHang("the cancelled caller"));
+        Assert.Equal(3, time.ArmedTimers());
+
+        release.SetResult("value");
+        Assert.Equal("value", await first.OrHang("the first caller"));
+        Assert.Equal("value", await second.OrHang("the second caller"));
+        Assert.Equal(0, time.ArmedTimers());
+
+        release = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        release.SetException(new InvalidOperationException("the API said no"));
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => loader.LoadAsync("m1", cancellation: TestContext.Current.CancellationToken).OrHang("the failed load"));
+        Assert.Equal(0, time.ArmedTimers());
     }
 
     [Fact]
@@ -531,6 +604,34 @@ public class LoaderCallerTest
         internal HeldFailure(string message)
             : base(message)
         {
+        }
+    }
+
+    /// <summary>Starts the thread while the gate is held, and cancels once the thread waits for the gate.</summary>
+    private static void CancelOnceBlocked(
+        Lock gate, Thread thread, BlockedNotice notice, CancellationTokenSource cancellation)
+    {
+        lock (gate)
+        {
+            thread.Start();
+#pragma warning disable VSTHRD002 // An await cannot hold the lock.
+            notice.Blocked.Task.OrHang("the caller to block on the lock").GetAwaiter().GetResult();
+#pragma warning restore VSTHRD002
+            cancellation.Cancel();
+        }
+    }
+
+    /// <summary>Tells when the thread that has it blocks on a lock.</summary>
+    private sealed class BlockedNotice : SynchronizationContext
+    {
+        internal BlockedNotice() => SetWaitNotificationRequired();
+
+        internal TaskCompletionSource Blocked { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override int Wait(IntPtr[] waitHandles, bool waitAll, int millisecondsTimeout)
+        {
+            Blocked.TrySetResult();
+            return WaitHelper(waitHandles, waitAll, millisecondsTimeout);
         }
     }
 }

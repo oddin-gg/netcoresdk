@@ -70,4 +70,13 @@ internal static class LoaderTestSupport
         loader.Joined = _ => joins.Increment();
         return joins;
     }
+
+    /// <summary>Counts the fetches that have ended and left the map.</summary>
+    internal static Counter CountLeft<TKey, TValue>(Loader<TKey, TValue> loader)
+        where TKey : notnull
+    {
+        var left = new Counter();
+        loader.Left = _ => left.Increment();
+        return left;
+    }
 }

@@ -42,7 +42,8 @@ public class LoadsAndChangesTest
                 if (fetch == 1)
                 {
                     firstStarted.TrySetResult();
-                    await firstRelease.Task;
+                    await firstRelease.Task.WaitAsync(scope.Token); // a REST call would end if the change cancelled it
+                    Assert.False(scope.Token.IsCancellationRequested);
                     writes[1] = cache.WriteAuthoritative(key, SummaryWrite("old"), stamp);
                     return "old";
                 }
@@ -162,12 +163,12 @@ public class LoadsAndChangesTest
                     if (key == "m1")
                     {
                         m1Started.TrySetResult();
-                        await m1Release.Task;
+                        await m1Release.Task.WaitAsync(scope.Token);
                         writes[fetch] = cache.WriteAuthoritative(key, SummaryWrite("old m1"), stamp);
                         return "old m1";
                     }
                     m2Started.TrySetResult();
-                    await m2Release.Task;
+                    await m2Release.Task.WaitAsync(scope.Token);
                     writes[fetch] = cache.WriteAuthoritative(key, SummaryWrite("old m2"), stamp);
                     return "old m2";
                 }

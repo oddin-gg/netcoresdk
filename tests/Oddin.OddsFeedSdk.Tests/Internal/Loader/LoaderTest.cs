@@ -583,10 +583,7 @@ public class LoaderTest
         var time = new HarnessClock(split: true);
         var clock = FeedClock.Of(time);
         var fetches = new Counter();
-        var lateEnded = false;
-        // completed without RunContinuationsAsynchronously: releasing it runs the late fetch and its
-        // cleanup on this thread before TrySetResult returns
-        var firstGoes = new TaskCompletionSource();
+        var firstGoes = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var secondStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var secondGoes = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -598,7 +595,6 @@ public class LoaderTest
                 {
                     firstStarted.TrySetResult();
                     await firstGoes.Task;
-                    lateEnded = true;
                     return "late";
                 }
                 secondStarted.TrySetResult();
@@ -619,8 +615,9 @@ public class LoaderTest
         await secondStarted.Task.OrHang("the second fetch started");
         Assert.Equal(2, fetches.Value);
 
+        var left = CountLeft(loader);
         firstGoes.TrySetResult();
-        Assert.True(lateEnded); // on this thread, and its cleanup with it
+        await left.WaitAsync(1).OrHang("the late fetch ended");
         Assert.Equal(1, loader.InFlight); // the late fetch left the newer one in place
         var joining = Task.Run(() => loader.LoadAsync("m1", cancellation: TestContext.Current.CancellationToken));
         await joins.WaitAsync(3).OrHang("the third join");
