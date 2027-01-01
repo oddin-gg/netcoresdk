@@ -155,6 +155,21 @@ public class SessionQueueTest
     }
 
     [Fact]
+    public void ADeliveryWithoutItsBodyTakesNothingOfTheByteLimit()
+    {
+        var queue = new SessionQueue(10, maxBytes: 5);
+        var without = new RawDelivery(null, 100, "hi.-.live.alive.-.-.-.-", null, 1, 0, new Stamp(0, 1), null);
+        Assert.Equal(Offer.Queued, queue.Offer(without));
+        Assert.Equal(Offer.Queued, queue.Offer(Delivery(0, size: 5)));
+        Assert.True(queue.TryTake(out RawDelivery first));
+        Assert.Equal(100, first.Size);
+        Assert.Equal(Offer.Queued, queue.Offer(without));
+        queue.RemoveEpochsBefore(0);
+        Assert.Equal(Offer.Full, queue.Offer(Delivery(0, size: 1)));
+        Assert.Equal(2, queue.Size);
+    }
+
+    [Fact]
     public void DroppedCountsOnlyWhatAReplacementTookOutAndNotWhatCameLate()
     {
         var queue = new SessionQueue(10);
