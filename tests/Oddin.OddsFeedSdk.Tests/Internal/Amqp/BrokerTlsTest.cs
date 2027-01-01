@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Security;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -177,6 +178,56 @@ public class BrokerTlsTest
         Assert.Contains("certificate", chainFailure, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Theory]
+    [InlineData("127.0.0.1")]
+    [InlineData("::1")]
+    public void AnIpAddressOnlyInTheCommonNameIsRefused(string address)
+    {
+        using var root = new Signer("CN=root");
+        using var leaf = root.IssueLeaf(address, [], ServerAuth, ValidFrom, ValidTo);
+        Assert.False(BrokerTls.Check(
+            address,
+            [root.Certificate],
+            leaf,
+            null,
+            SslPolicyErrors.None,
+            out string? failure));
+        Assert.NotNull(failure);
+        Assert.Contains("does not name", failure);
+    }
+
+    [Theory]
+    [InlineData("127.0.0.1")]
+    [InlineData("::1")]
+    public void AnIpAddressInTheSanIsAccepted(string address)
+    {
+        using var root = new Signer("CN=root");
+        using var leaf = root.IssueLeaf("localhost", [], ServerAuth, ValidFrom, ValidTo, ipAddresses: [address]);
+        Assert.True(BrokerTls.Check(
+            address,
+            [root.Certificate],
+            leaf,
+            null,
+            SslPolicyErrors.None,
+            out string? failure));
+        Assert.Null(failure);
+    }
+
+    [Fact]
+    public void ADnsNameOnlyInTheCommonNameIsAccepted()
+    {
+        using var root = new Signer("CN=root");
+        using var leaf = root.IssueLeaf("localhost", [], ServerAuth, ValidFrom, ValidTo);
+        Assert.True(BrokerTls.Check(
+            "localhost",
+            [root.Certificate],
+            leaf,
+            null,
+            SslPolicyErrors.None,
+            out string? failure));
+        Assert.Null(failure);
+    }
+
     [Fact]
     public void TheCallbackNeverThrows()
     {
@@ -256,14 +307,25 @@ public class BrokerTlsTest
             string[] dnsNames,
             string eku,
             DateTimeOffset notBefore,
-            DateTimeOffset notAfter)
+            DateTimeOffset notAfter,
+            string[]? ipAddresses = null)
         {
             using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             var request = new CertificateRequest("CN=" + commonName, key, HashAlgorithmName.SHA256);
-            var names = new SubjectAlternativeNameBuilder();
-            foreach (string name in dnsNames)
-                names.AddDnsName(name);
-            request.CertificateExtensions.Add(names.Build());
+            if (dnsNames.Length > 0 || ipAddresses is { Length: > 0 })
+            {
+                var names = new SubjectAlternativeNameBuilder();
+                foreach (string name in dnsNames)
+                    names.AddDnsName(name);
+                if (ipAddresses is not null)
+                {
+                    foreach (string address in ipAddresses)
+                        names.AddIpAddress(IPAddress.Parse(address));
+                }
+
+                request.CertificateExtensions.Add(names.Build());
+            }
+
             request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
             request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
             request.CertificateExtensions.Add(

@@ -182,7 +182,6 @@ internal sealed partial class BrokerTransport
         long total = 0;
         var streaks = new List<ChannelRefusalReport.Streak>();
         ConnectionState? live = IsConnected ? CurrentState : null;
-        long now = _clock.MonoMillis();
         foreach (ChannelEntry entry in AllEntries())
         {
             lock (entry.Gate)
@@ -191,6 +190,7 @@ internal sealed partial class BrokerTransport
                 if (live is not null && !entry.ClosedForGood && entry.StreakCount > 0
                     && ReferenceEquals(entry.StreakOn, live))
                 {
+                    long now = _clock.MonoMillis();
                     streaks.Add(new ChannelRefusalReport.Streak(
                         entry.IsSession ? "a session's channel" : "the alive channel",
                         (int)entry.StreakCount,
@@ -544,7 +544,7 @@ internal sealed partial class BrokerTransport
             _openTcs?.TrySetResult(null);
             opened = true;
             await SteadyLoopAsync(state, virtualHost, token).ConfigureAwait(false);
-            await TeardownAsync(CurrentState).ConfigureAwait(false);
+            await TeardownAsync(CurrentState, reconnecting: false).ConfigureAwait(false);
             return _closeReport;
         }
         catch (Exception exception) when (!opened)
@@ -574,7 +574,7 @@ internal sealed partial class BrokerTransport
         ConnectionState? state = CurrentState;
         ConnectionState.Cancel(state?.InterruptCts);
         CloseQueuesAndSessions();
-        await TeardownAsync(state).ConfigureAwait(false);
+        await TeardownAsync(state, reconnecting: false).ConfigureAwait(false);
         if (openFailure is not null)
             _openTcs?.TrySetResult(openFailure);
     }

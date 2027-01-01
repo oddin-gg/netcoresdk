@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Security;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -97,7 +98,7 @@ internal sealed class BrokerTls
         }
 
         using X509Certificate2 leaf = X509CertificateLoader.LoadCertificate(certificate.GetRawCertData());
-        if (!leaf.MatchesHostname(host))
+        if (!leaf.MatchesHostname(host, allowWildcards: true, allowCommonName: !IPAddress.TryParse(host, out _)))
         {
             failure = $"the certificate does not name {host}";
             return false;

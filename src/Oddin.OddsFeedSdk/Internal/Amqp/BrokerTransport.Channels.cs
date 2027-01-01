@@ -575,9 +575,9 @@ internal sealed partial class BrokerTransport
 
     /// <summary>
     /// Ends a connection and everything on it, and notes how its close ended. Once it is torn down, a second
-    /// call changes nothing.
+    /// call changes nothing. While reconnecting, a close or a dispose that did not end is logged at warning.
     /// </summary>
-    private async Task TeardownAsync(ConnectionState? state)
+    private async Task TeardownAsync(ConnectionState? state, bool reconnecting)
     {
         var links = new List<BrokerLink>();
         RetireLinks(_alive, links);
@@ -605,10 +605,13 @@ internal sealed partial class BrokerTransport
         {
             CloseReport report = await connection.CloseAsync().ConfigureAwait(false);
             state?.ClearConnection(connection);
-            _closeReport = new TransportCloseReport(
+            var closeReport = new TransportCloseReport(
                 LoopEnded: true,
                 CloseEnded: report.CloseEnded,
                 DisposeEnded: report.DisposeEnded);
+            _closeReport = closeReport;
+            if (reconnecting && closeReport.NotEnded is { } notEnded)
+                _log.ConnectionDidNotEndWhileReconnecting(notEnded);
         }
 
         ForgetWhatTheConnectionHeld();

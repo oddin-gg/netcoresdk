@@ -1,11 +1,14 @@
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using Microsoft.Extensions.Logging.Abstractions;
 using Oddin.OddsFeedSdk.Configuration.Abstractions;
+using Oddin.OddsFeedSdk.Internal;
 using Oddin.OddsFeedSdk.Internal.Amqp;
 using Oddin.OddsFeedSdk.Internal.Configuration;
 using Oddin.OddsFeedSdk.Internal.Logging;
 using Oddin.OddsFeedSdk.Internal.Rest;
 using Oddin.OddsFeedSdk.Tests.Configuration;
+using RabbitMQ.Client;
 using Xunit;
 
 namespace Oddin.OddsFeedSdk.Tests.Internal.Amqp;
@@ -25,6 +28,36 @@ public class AmqpSettingsTest
     public void TheInboundLimitIsClampedAtBothEnds(int maxMessageSize, long expected)
     {
         Assert.Equal((uint)expected, RabbitBrokerConnector.InboundMessageBodySize(maxMessageSize));
+    }
+
+    [Fact]
+    public void TheLibraryFactoryTurnsOffRecoveryAndCarriesTheSettings()
+    {
+        var settings = new AmqpSettings(
+            "mq.example.invalid",
+            5671,
+            "secret-token",
+            "of-sdk-53-1",
+            null,
+            TimeSpan.FromSeconds(10),
+            TimeSpan.FromSeconds(45),
+            100 << 20,
+            57,
+            TimeSpan.FromSeconds(1),
+            TimeSpan.FromSeconds(8));
+        var connector = new RabbitBrokerConnector(settings, NullLogger.Instance, new ManualTimeProvider(Start));
+        ConnectionFactory factory = connector.CreateFactory(
+            "/vhost",
+            new SocketTracker(),
+            new BrokerTls(settings.Host, null));
+
+        Assert.False(factory.AutomaticRecoveryEnabled);
+        Assert.False(factory.TopologyRecoveryEnabled);
+        Assert.Equal((ushort)1, factory.ConsumerDispatchConcurrency);
+        Assert.Equal((uint)(101L << 20), factory.MaxInboundMessageBodySize);
+        Assert.Equal("of-sdk-53-1", factory.ClientProvidedName);
+        Assert.Equal("net", factory.ClientProperties["SDK"]);
+        Assert.Equal(SdkVersion.Version, factory.ClientProperties["SDK_version"]);
     }
 
     [Fact]

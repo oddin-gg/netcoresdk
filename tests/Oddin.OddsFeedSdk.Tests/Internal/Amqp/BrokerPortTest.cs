@@ -1,9 +1,11 @@
 using System.Net.Sockets;
 using System.Reflection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Oddin.OddsFeedSdk.Internal.Amqp;
 using Oddin.OddsFeedSdk.Internal.Logging;
 using Oddin.OddsFeedSdk.TestFakes;
+using Oddin.OddsFeedSdk.Tests.Internal.Logging;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
 using RabbitMQ.Client.Exceptions;
@@ -834,15 +836,42 @@ public class BrokerPortTest
     [Fact]
     public async Task AnOpenChannelTheLibraryEndsByTimeoutIsTimedOut()
     {
+        const string token = TokenForms.Prefix + "!$&'()*+,;=:@/?#[]";
+        string encoded = Uri.EscapeDataString(token);
         var time = new ManualTimeProvider(Start);
         var fakeConnection = new FakeConnection { IsOpen = true };
-        fakeConnection.CreateChannel = _ => Task.FromException<IChannel>(new TaskCanceledException("the library timed out"));
-        var connection = Connection(fakeConnection, time);
+        var library = new TaskCanceledException(
+            "the library timed out for " + token + " and " + encoded,
+            new IOException("the inner failure for " + token + " and " + encoded));
+        fakeConnection.CreateChannel = _ => Task.FromException<IChannel>(library);
+        var connection = Connection(fakeConnection, time, settings: Settings(token), token: token);
+        Assert.Contains(token, library.Message, StringComparison.Ordinal);
+        Assert.Contains(encoded, library.Message, StringComparison.Ordinal);
+        Assert.Contains(token, library.InnerException!.Message, StringComparison.Ordinal);
+        Assert.Contains(encoded, library.InnerException!.Message, StringComparison.Ordinal);
 
         BrokerException error = await Assert.ThrowsAsync<BrokerException>(
             () => connection.OpenChannelAsync(new RecordingChannelListener(), TestContext.Current.CancellationToken));
         Assert.True(error.TimedOut);
         Assert.False(error.ConnectionLost);
+        Assert.NotNull(error.InnerException);
+        Assert.Contains(TokenMask.Token, error.InnerException!.Message, StringComparison.Ordinal);
+
+        var texts = new List<string> { error.Message, error.ToString(), error.Failure.Reason };
+        for (Exception? each = error.Failure.Exception; each is not null; each = each.InnerException)
+        {
+            texts.Add(each.Message);
+            texts.Add(each.ToString());
+        }
+
+        for (Exception? each = error.InnerException; each is not null; each = each.InnerException)
+        {
+            texts.Add(each.Message);
+            texts.Add(each.ToString());
+        }
+
+        foreach (string text in texts)
+            Assert.Empty(TokenForms.In(text, token));
     }
 
     [Theory]
@@ -1050,6 +1079,132 @@ public class BrokerPortTest
         Assert.Equal(acks, fakeChannel.AckCalls);
     }
 
+    [Theory]
+    [InlineData("closed")]
+    [InlineData("grace")]
+    [InlineData("cut")]
+    public async Task AfterAChannelEndsNoDeliveryReachesTheListenerAndNoStepReachesTheLibrary(string how)
+    {
+        var time = new ManualTimeProvider(Start);
+        var fakeConnection = new FakeConnection { IsOpen = true };
+        var fakeChannel = new FakeChannel { IsOpen = true };
+        fakeConnection.CreateChannel = _ => Task.FromResult(fakeChannel.Instance);
+        var normal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var normalCalled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fakeConnection.CloseAsync = (_, _, _, isAbort, _) =>
+        {
+            if (isAbort)
+                return Task.CompletedTask;
+            normalCalled.TrySetResult();
+            return normal.Task;
+        };
+        var connection = Connection(
+            fakeConnection,
+            time,
+            settings: Settings(closeGrace: TimeSpan.FromSeconds(1), closeLimit: TimeSpan.FromSeconds(8)));
+        var listener = new RecordingChannelListener();
+        IBrokerChannel channel = await connection.OpenChannelAsync(listener, TestContext.Current.CancellationToken);
+        await channel.ConsumeAsync("queue", autoAck: false, TestContext.Current.CancellationToken)
+            .OrHang("the consume");
+        IAsyncBasicConsumer consumer = fakeChannel.Consumer!;
+        Task<CloseReport>? closing = null;
+        switch (how)
+        {
+            case "closed":
+                await channel.CloseAsync().OrHang("the channel close");
+                break;
+            case "grace":
+                closing = connection.CloseAsync();
+                await normalCalled.Task.OrHang("the library's close to start");
+                break;
+            default:
+                connection.Cut();
+                break;
+        }
+
+        await consumer.HandleBasicDeliverAsync(
+            "tag",
+            1,
+            false,
+            string.Empty,
+            "key",
+            new BasicProperties(),
+            new byte[] { 1 },
+            TestContext.Current.CancellationToken);
+        Assert.Equal(0, listener.DeliveredCount);
+
+        int declares = fakeChannel.DeclareCalls;
+        int binds = fakeChannel.BindCalls;
+        int qoss = fakeChannel.QosCalls;
+        int consumes = fakeChannel.ConsumeCalls;
+        int acks = fakeChannel.AckCalls;
+        int deletes = fakeChannel.DeleteCalls;
+        BrokerException declaring = await Assert.ThrowsAsync<BrokerException>(
+            () => channel.DeclareQueueAsync(TestContext.Current.CancellationToken));
+        BrokerException binding = await Assert.ThrowsAsync<BrokerException>(
+            () => channel.BindQueueAsync("queue", "exchange", "key", TestContext.Current.CancellationToken));
+        BrokerException qos = await Assert.ThrowsAsync<BrokerException>(
+            () => channel.QosAsync(1, TestContext.Current.CancellationToken));
+        BrokerException consuming = await Assert.ThrowsAsync<BrokerException>(
+            () => channel.ConsumeAsync("queue", autoAck: false, TestContext.Current.CancellationToken));
+        BrokerException acking = await Assert.ThrowsAsync<BrokerException>(
+            () => channel.AckAsync(1, TestContext.Current.CancellationToken));
+        BrokerException deleting = await Assert.ThrowsAsync<BrokerException>(
+            () => channel.DeleteQueueAsync("queue", TestContext.Current.CancellationToken));
+        foreach (BrokerException error in new[] { declaring, binding, qos, consuming, acking, deleting })
+            Assert.Contains("the channel was closed", error.Message, StringComparison.Ordinal);
+        Assert.Equal(declares, fakeChannel.DeclareCalls);
+        Assert.Equal(binds, fakeChannel.BindCalls);
+        Assert.Equal(qoss, fakeChannel.QosCalls);
+        Assert.Equal(consumes, fakeChannel.ConsumeCalls);
+        Assert.Equal(acks, fakeChannel.AckCalls);
+        Assert.Equal(deletes, fakeChannel.DeleteCalls);
+
+        if (closing is not null)
+        {
+            normal.SetResult();
+            CloseReport report = await closing.OrHang("the close");
+            Assert.True(report.AllEnded);
+        }
+    }
+
+    [Theory]
+    [InlineData("connection")]
+    [InlineData("channel")]
+    public async Task ACallbackFailureIsLoggedMaskedForTheConnectionAndForTheChannel(string which)
+    {
+        string token = TokenForms.Prefix + "!$&'()*+,;=:@/?#[]";
+        var time = new ManualTimeProvider(Start);
+        var logger = new RecordingLogger();
+        var fakeConnection = new FakeConnection { IsOpen = true };
+        var fakeChannel = new FakeChannel { IsOpen = true };
+        fakeConnection.CreateChannel = _ => Task.FromResult(fakeChannel.Instance);
+        var connection = Connection(fakeConnection, time, logger: logger, token: token);
+        if (which == "channel")
+        {
+            await connection.OpenChannelAsync(new RecordingChannelListener(), TestContext.Current.CancellationToken)
+                .OrHang("the channel");
+        }
+
+        string context = "AMQChannel(amqp://" + token + "@mq.example.invalid:5671//vhost/1)";
+        var failure = new InvalidOperationException(
+            "the callback failed for " + token + " and " + Uri.EscapeDataString(token));
+        if (which == "connection")
+            await fakeConnection.RaiseCallbackExceptionAsync(failure, context);
+        else
+            await fakeChannel.RaiseCallbackExceptionAsync(failure, context);
+
+        string line = Assert.Single(logger.Lines);
+        Assert.Contains(TokenMask.Token, line, StringComparison.Ordinal);
+        Assert.Empty(TokenForms.In(line, token));
+        Exception logged = Assert.Single(logger.Exceptions);
+        foreach (Exception reachable in TokenForms.Reachable(logged))
+        {
+            Assert.Empty(TokenForms.In(reachable.Message, token));
+            Assert.Empty(TokenForms.In(reachable.ToString(), token));
+        }
+    }
+
     [Fact]
     public void ACutBeforeASocketClosesTheNextSocketAtOnce()
     {
@@ -1073,6 +1228,97 @@ public class BrokerPortTest
         tracker.Cut();
         Assert.True(IsClosed(first));
         Assert.True(IsClosed(second));
+    }
+
+    [Fact]
+    public async Task ASecondCutWaitsForTheResetsOfTheFirstAndSeesThemDone()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        int resets = 0;
+        var tracker = new SocketTracker(socket =>
+        {
+            entered.TrySetResult();
+            release.Wait();
+            socket.Dispose();
+            Interlocked.Increment(ref resets);
+        });
+        tracker.CreateSocket(AddressFamily.InterNetwork);
+        var first = new Thread(() => tracker.Cut());
+        first.Start();
+        int secondEnded = 0;
+        int resetsWhenSecondReturned = 0;
+        var second = new Thread(() =>
+        {
+            tracker.Cut();
+            resetsWhenSecondReturned = Volatile.Read(ref resets);
+            Volatile.Write(ref secondEnded, 1);
+        });
+        bool secondStarted = false;
+        try
+        {
+            await entered.Task.OrHang("the first reset");
+            second.Start();
+            secondStarted = true;
+            await Wait.UntilAsync(
+                () => Volatile.Read(ref secondEnded) == 1 || (second.ThreadState & ThreadState.WaitSleepJoin) != 0,
+                "the second cut to wait or to end");
+            Assert.Equal(0, Volatile.Read(ref secondEnded));
+        }
+        finally
+        {
+            release.Set();
+            first.Join();
+            if (secondStarted)
+                second.Join();
+        }
+
+        Assert.Equal(1, Volatile.Read(ref secondEnded));
+        Assert.Equal(1, resetsWhenSecondReturned);
+        Assert.Equal(1, Volatile.Read(ref resets));
+    }
+
+    [Fact]
+    public async Task ASocketCreatedDuringACutDoesNotWaitForTheResets()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        int resets = 0;
+        var tracker = new SocketTracker(socket =>
+        {
+            if (Interlocked.Increment(ref resets) == 1)
+            {
+                entered.TrySetResult();
+                release.Wait();
+            }
+
+            socket.Dispose();
+        });
+        tracker.CreateSocket(AddressFamily.InterNetwork);
+        var first = new Thread(() => tracker.Cut());
+        first.Start();
+        ITcpClient? created = null;
+        var third = new Thread(() => Volatile.Write(
+            ref created,
+            tracker.CreateSocket(AddressFamily.InterNetwork)));
+        bool thirdStarted = false;
+        try
+        {
+            await entered.Task.OrHang("the first reset");
+            third.Start();
+            thirdStarted = true;
+            await Wait.UntilAsync(() => Volatile.Read(ref created) is not null, "the socket made during the cut");
+            Assert.True(IsClosed(Volatile.Read(ref created)!));
+        }
+        finally
+        {
+            release.Set();
+            first.Join();
+            if (thirdStarted)
+                third.Join();
+        }
+
+        Assert.Equal(2, Volatile.Read(ref resets));
     }
 
     [Fact]
@@ -1100,13 +1346,14 @@ public class BrokerPortTest
     }
 
     private static AmqpSettings Settings(
+        string token = Token,
         TimeSpan? stepLimit = null,
         TimeSpan? closeGrace = null,
         TimeSpan? closeLimit = null) =>
         new(
             "mq.example.invalid",
             5671,
-            Token,
+            token,
             "broker-port-test",
             null,
             TimeSpan.FromSeconds(10),
@@ -1121,17 +1368,19 @@ public class BrokerPortTest
         TimeProvider time,
         SocketTracker? tracker = null,
         AmqpSettings? settings = null,
-        IConnectionListener? listener = null)
+        IConnectionListener? listener = null,
+        ILogger? logger = null,
+        string token = Token)
     {
-        var mask = new TokenMask(Token);
+        var mask = new TokenMask(token);
         return new RabbitBrokerConnection(
             fake.Instance,
             tracker ?? new SocketTracker(),
-            settings ?? Settings(),
+            settings ?? Settings(token),
             mask,
             time,
             listener ?? new NoConnectionListener(),
-            new BrokerCallbackHandler(NullLogger.Instance, mask));
+            new BrokerCallbackHandler(logger ?? NullLogger.Instance, mask));
     }
 
     private static int ChannelCount(RabbitBrokerConnection connection)

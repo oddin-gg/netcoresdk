@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using Oddin.OddsFeedSdk.Exceptions;
 using Oddin.OddsFeedSdk.Internal.Amqp;
 using Oddin.OddsFeedSdk.Internal.Logging;
@@ -14,6 +16,11 @@ namespace Oddin.OddsFeedSdk.ScenarioTests;
 public class AmqpRefusalTest : ScenarioTest
 {
     private static readonly TimeSpan Window = TimeSpan.FromSeconds(2);
+
+    // The transport's own minimum of refusals over the window.
+    private const int MinAttempts = 3;
+
+    private static readonly TimeSpan MaxBackoff = TimeSpan.FromSeconds(1);
 
     public AmqpRefusalTest(FakeBroker broker)
         : base(broker)
@@ -48,8 +55,8 @@ public class AmqpRefusalTest : ScenarioTest
             await events.WhenAsync(e => e.StartsWith("fatal:", StringComparison.Ordinal)).OrHang("the fatal event");
             long recoverings = RecoveringSinceTheLastUp(events);
             Assert.True(
-                recoverings >= 4,
-                $"tries since the connection was up, until their refusals went on for the window: {recoverings}");
+                recoverings >= MinAttempts,
+                $"tries since the connection was up, until their refusals went on for the window: {recoverings}, fewer than {MinAttempts}");
             Assert.True(transport.HasFailed);
         }
         finally
@@ -74,13 +81,24 @@ public class AmqpRefusalTest : ScenarioTest
             await events.WhenAsync(e => e.StartsWith("fatal:", StringComparison.Ordinal)).OrHang("the fatal event");
             long recoverings = RecoveringSinceTheLastUp(events);
             Assert.True(
-                recoverings >= 4,
-                $"not at the third refusal, within a second: once they went on for the window: {recoverings}");
+                recoverings >= MinAttempts,
+                $"tries from the loss, until their refusals went on for the window: {recoverings}, fewer than {MinAttempts}");
             Assert.True(transport.HasFailed);
             string fatal = Assert.Single(events.Events, e => e.StartsWith("fatal:", StringComparison.Ordinal));
-            Assert.Matches(@"fatal: the broker refused the login \d+ times over [2-9] s: .*", fatal);
+            Match observed = Regex.Match(fatal, @"^fatal: the broker refused the login (\d+) times over (\d+) s: .*$");
+            Assert.True(observed.Success, $"the fatal text: {fatal}");
+            long attempts = long.Parse(observed.Groups[1].Value, CultureInfo.InvariantCulture);
+            long seconds = long.Parse(observed.Groups[2].Value, CultureInfo.InvariantCulture);
+            Assert.True(
+                attempts >= MinAttempts,
+                $"the fatal text says {attempts} tries, fewer than {MinAttempts}: {fatal}");
+            Assert.True(
+                seconds >= (long)Window.TotalSeconds,
+                $"the fatal text says {seconds} s, less than the window's {(long)Window.TotalSeconds} s: {fatal}");
             Assert.Contains("closed by the fake broker", events.Reasons[0], StringComparison.Ordinal);
-            Assert.True(events.Reasons.Count >= 4, $"reasons: {events.Reasons.Count}");
+            Assert.True(
+                events.Reasons.Count >= MinAttempts,
+                $"reasons: {events.Reasons.Count}, fewer than {MinAttempts}");
             foreach (string reason in events.Reasons.Skip(1))
             {
                 Assert.Contains("NOT_ALLOWED", reason, StringComparison.Ordinal);
@@ -98,7 +116,8 @@ public class AmqpRefusalTest : ScenarioTest
             Assert.DoesNotContain(Broker.Token, causeText, StringComparison.Ordinal);
             Assert.Contains(TokenMask.Token, causeText, StringComparison.Ordinal);
             int refused = Broker.RefusedLogins(Broker.Token);
-            await Task.Delay(TimeSpan.FromSeconds(1), Clock, TestContext.Current.CancellationToken);
+            // five times the longest pause between two tries: a try still to come would be counted
+            await Task.Delay(TimeSpan.FromTicks(MaxBackoff.Ticks * 5), Clock, TestContext.Current.CancellationToken);
             Assert.Equal(refused, Broker.RefusedLogins(Broker.Token));
         }
         finally
@@ -134,8 +153,8 @@ public class AmqpRefusalTest : ScenarioTest
 
     /// <summary>
     /// The tries since the connection was last up: the one after the loss, then one after each
-    /// refusal that did not end it. With backoffs from 100 ms, three refusals come within a second,
-    /// and a window of two seconds takes four at least.
+    /// refusal that did not end it. The code ends the reconnecting only after at least three
+    /// refusals that went on for the window.
     /// </summary>
     private static long RecoveringSinceTheLastUp(RecordedConnectionEvents events)
     {
@@ -167,7 +186,7 @@ public class AmqpRefusalTest : ScenarioTest
             events,
             random: () => 0.5,
             firstBackoff: TimeSpan.FromMilliseconds(100),
-            maxBackoff: TimeSpan.FromSeconds(1),
+            maxBackoff: MaxBackoff,
             resourceBackoff: TimeSpan.FromSeconds(1),
             refusalWindow: Window);
     }

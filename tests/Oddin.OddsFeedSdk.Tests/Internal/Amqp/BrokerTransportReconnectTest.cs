@@ -457,6 +457,84 @@ public class BrokerTransportReconnectTest : LossTests
     }
 
     [Fact]
+    public async Task AChannelClosedWith403OnEveryReconnectEndsWithFatalOnceTheWindowHasPassed()
+    {
+        BrokerTransport transport = Transport(refusalWindow: TimeSpan.FromSeconds(10));
+        transport.AddSession(["#"], new RecordingSessionEvents());
+        StepScript refused = StepScript.Pass.Then(Loss.Channel, Failure.Refused, 403);
+        _broker.Script(
+            FakeBroker.DeclareStep,
+            StepScript.Pass,
+            StepScript.Pass,
+            refused,
+            refused,
+            refused,
+            refused,
+            refused,
+            refused,
+            StepScript.Pass,
+            StepScript.Pass);
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+
+        _broker.Connections[0].LoseConnection();
+        await RecoverAndAdvanceAsync(1, 1000);
+        await RecoverAndAdvanceAsync(2, 2000);
+        await RecoverAndAdvanceAsync(3, 4000);
+        await Wait.UntilAsync(
+            () => _connectionEvents.Events.Count(e => e == "recovering") == 4, "the fourth recovering");
+        Assert.Equal(8000, _connectionEvents.Waits[3]);
+        Assert.False(transport.HasFailed);
+        Assert.DoesNotContain(_connectionEvents.Events, e => e.StartsWith("fatal:", StringComparison.Ordinal));
+
+        await _time.WhenTimersAsync(4).OrHang("the fourth pause");
+        _time.Advance(TimeSpan.FromMilliseconds(8000));
+        await _connectionEvents.WhenAsync(e => e.StartsWith("fatal:", StringComparison.Ordinal)).OrHang("the fatal");
+
+        string fatal = _connectionEvents.Events.Single(e => e.StartsWith("fatal:", StringComparison.Ordinal));
+        Assert.Equal(
+            "fatal: the broker refused the login 4 times over 14 s: the channel was closed by the broker",
+            fatal);
+        Assert.True(transport.HasFailed);
+        Assert.False(transport.IsConnected);
+        var cause = Assert.IsType<BrokerException>(Assert.Single(_connectionEvents.FatalCauses));
+        Assert.Equal(Failure.Refused, cause.Failure.Kind);
+        Assert.Equal(403, cause.Failure.ReplyCode);
+        int connects = _broker.StepCount(FakeBroker.ConnectStep);
+        _time.Advance(TimeSpan.FromMinutes(5));
+        Assert.Equal(connects, _broker.StepCount(FakeBroker.ConnectStep));
+        Assert.Single(_connectionEvents.Events, e => e.StartsWith("fatal:", StringComparison.Ordinal));
+        await CloseAsync(transport);
+    }
+
+    [Fact]
+    public async Task AChannelClosedForLackOfResourcesDuringAReconnectGetsTheResourcePause()
+    {
+        BrokerTransport transport = Transport();
+        transport.AddSession(["#"], new RecordingSessionEvents());
+        _broker.Script(
+            FakeBroker.DeclareStep,
+            StepScript.Pass,
+            StepScript.Pass,
+            StepScript.Pass.Then(Loss.Channel, Failure.Resources),
+            StepScript.Pass,
+            StepScript.Pass);
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+
+        _broker.Connections[0].LoseConnection();
+        await RecoverAndAdvanceAsync(1, 1000);
+        await Wait.UntilAsync(
+            () => _connectionEvents.Events.Count(e => e == "recovering") == 2, "the second recovering");
+
+        Assert.Equal(60000, _connectionEvents.Waits[1]);
+        await _time.WhenTimersAsync(2).OrHang("the resource pause");
+        _time.Advance(TimeSpan.FromMilliseconds(60000));
+        await Wait.UntilAsync(() => _connectionEvents.Events.Count(e => e == "up") == 2, "the second up");
+
+        Assert.Equal(1, transport.Reconnects);
+        await CloseAsync(transport);
+    }
+
+    [Fact]
     public async Task ChannelRefusalsThatEndBeforeTheWindowAreForgottenOnceTheConnectionIsUp()
     {
         BrokerTransport transport = Transport(refusalWindow: TimeSpan.FromSeconds(10));
@@ -856,6 +934,15 @@ public class BrokerTransportReconnectTest : LossTests
     {
         var eventsA = new RecordingSessionEvents();
         var eventsB = new RecordingSessionEvents();
+        var common = new List<string>();
+        void Record(string text)
+        {
+            lock (common)
+                common.Add(text);
+        }
+
+        _connectionEvents.OnEvent = Record;
+        eventsA.OnEvent = Record;
         BrokerTransport transport = Transport();
         var sessionA = transport.AddSession(["a"], eventsA);
         var sessionB = transport.AddSession(["b"], eventsB);
@@ -880,13 +967,29 @@ public class BrokerTransportReconnectTest : LossTests
         await eventsA.WhenAsync(e => e.StartsWith("lost:", StringComparison.Ordinal)).OrHang("A's lost");
         await Wait.UntilAsync(() => _time.PendingTimers >= 1, "A's reopen pause");
         _time.Advance(TimeSpan.FromMilliseconds(1000));
-        await eventsA.WhenAsync(e => e == "reopened:3").OrHang("A's reopened");
+        // the common list gets an event after the waiters of eventsA
+        await Wait.UntilAsync(
+            () =>
+            {
+                lock (common)
+                    return common.Contains("reopened:3");
+            },
+            "A's reopened in the common list");
 
         Assert.True(sessionA.IsOpen());
         Assert.True(sessionB.IsOpen());
         Assert.Equal(1, transport.Reconnects);
         Assert.Equal(["reopened:2", "lost:2", "reopened:3"], eventsA.Events);
         Assert.Equal(["reopened:2"], eventsB.Events);
+        string[] all;
+        lock (common)
+            all = [.. common];
+        int[] ups = [.. all.Select((text, index) => (text, index)).Where(pair => pair.text == "up").Select(pair => pair.index)];
+        Assert.True(ups.Length >= 2, string.Join(", ", all));
+        int lost = Array.IndexOf(all, "lost:2");
+        int reopened = Array.IndexOf(all, "reopened:3");
+        Assert.True(lost > ups[1], string.Join(", ", all));
+        Assert.True(reopened > lost, string.Join(", ", all));
         await CloseAsync(transport);
     }
 

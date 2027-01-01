@@ -20,4 +20,7 @@ internal sealed partial class BrokerTransportLog
 
     [LoggerMessage(EventId = 4, Level = LogLevel.Debug, Message = "{Which} could not be opened again on the live connection, and is tried again: {Why}")]
     internal partial void ReopenFailedDebug(string which, string why);
+
+    [LoggerMessage(EventId = 5, Level = LogLevel.Warning, Message = "While reconnecting, a connection did not end within its limit: {NotEnded}")]
+    internal partial void ConnectionDidNotEndWhileReconnecting(string notEnded);
 }

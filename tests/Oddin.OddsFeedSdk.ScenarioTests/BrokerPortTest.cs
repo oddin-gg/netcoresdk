@@ -65,6 +65,59 @@ public class BrokerPortTest : ScenarioTest
     }
 
     [Fact]
+    public async Task AckAsyncAcknowledgesExactlyOneDelivery()
+    {
+        var time = new FakeTimeProvider(Start);
+        var connection = await ConnectAsync(Settings(), new ConnectionListener(), time, ct: TestContext.Current.CancellationToken);
+        var firstListener = new ChannelListener();
+        var first = await connection.OpenChannelAsync(firstListener, TestContext.Current.CancellationToken)
+            .OrHang("the first channel");
+        string queue = await first.DeclareQueueAsync(TestContext.Current.CancellationToken).OrHang("the declare");
+        await first.BindQueueAsync(queue, "oddinfeed", "#", TestContext.Current.CancellationToken)
+            .OrHang("the bind");
+        await first.QosAsync(2, TestContext.Current.CancellationToken).OrHang("the qos");
+        await first.ConsumeAsync(queue, autoAck: false, TestContext.Current.CancellationToken)
+            .OrHang("the consume");
+
+        string one = BrokerClient.EventMessage("od:match:601");
+        string two = BrokerClient.EventMessage("od:match:602");
+        string three = BrokerClient.EventMessage("od:match:603");
+        await Broker.PublishAsync(one).OrHang("the first publish");
+        await Broker.PublishAsync(two).OrHang("the second publish");
+        ReceivedDelivery firstDelivery = await firstListener.NextAsync("the first delivery");
+        ReceivedDelivery secondDelivery = await firstListener.NextAsync("the second delivery");
+        Assert.Equal(FeedMessages.RoutingKey(one), firstDelivery.RoutingKey);
+        Assert.Equal(FeedMessages.RoutingKey(two), secondDelivery.RoutingKey);
+
+        await first.AckAsync(secondDelivery.DeliveryTag, TestContext.Current.CancellationToken)
+            .OrHang("the second ack");
+
+        var secondListener = new ChannelListener();
+        var second = await connection.OpenChannelAsync(secondListener, TestContext.Current.CancellationToken)
+            .OrHang("the second channel");
+        await second.QosAsync(2, TestContext.Current.CancellationToken).OrHang("the second qos");
+        await second.ConsumeAsync(queue, autoAck: false, TestContext.Current.CancellationToken)
+            .OrHang("the second consume");
+        await first.CloseAsync().OrHang("the first channel close");
+        await Broker.PublishAsync(three).OrHang("the third publish");
+
+        ReceivedDelivery redelivered = await secondListener.NextAsync("the redelivered first message");
+        ReceivedDelivery third = await secondListener.NextAsync("the third message");
+        string[] keys = [redelivered.RoutingKey, third.RoutingKey];
+        Assert.Contains(FeedMessages.RoutingKey(one), keys);
+        Assert.Contains(FeedMessages.RoutingKey(three), keys);
+        Assert.DoesNotContain(FeedMessages.RoutingKey(two), keys);
+        await second.AckAsync(redelivered.DeliveryTag, TestContext.Current.CancellationToken)
+            .OrHang("the redelivered ack");
+        await second.AckAsync(third.DeliveryTag, TestContext.Current.CancellationToken)
+            .OrHang("the third ack");
+        await second.CloseAsync().OrHang("the second channel close");
+        CloseReport report = await connection.CloseAsync().OrHang("the close");
+        Assert.True(report.AllEnded);
+        await Broker.WhenRelayIdleAsync().OrHang("the relay to be idle");
+    }
+
+    [Fact]
     public async Task ARefusedLoginAndAForeignVirtualHostAreRefusalsWithoutTheToken()
     {
         string wrongToken = "wrong-" + Guid.NewGuid().ToString("N");
@@ -108,8 +161,9 @@ public class BrokerPortTest : ScenarioTest
                 ConnectAsync(settings, new ConnectionListener(), new FakeTimeProvider(Start), ct: TestContext.Current.CancellationToken));
             Assert.False(error.TimedOut);
             Assert.Contains("certificate", error.Failure.Reason, StringComparison.OrdinalIgnoreCase);
-            Assert.Equal(0, listener.ApplicationBytes);
+            await listener.Accepted.OrHang("the listener to accept the connection");
             await listener.WhenNoConnectionsAsync().OrHang("the listener to have no connection");
+            Assert.Equal(0, listener.ApplicationBytes);
         }
 
         // the same settings with the authority trusted connect to the real broker
@@ -132,8 +186,48 @@ public class BrokerPortTest : ScenarioTest
             ConnectAsync(settings, new ConnectionListener(), new FakeTimeProvider(Start), ct: TestContext.Current.CancellationToken));
         Assert.False(error.TimedOut);
         Assert.Contains("does not name 127.0.0.1", error.Failure.Reason, StringComparison.Ordinal);
-        Assert.Equal(0, listener.ApplicationBytes);
+        await listener.Accepted.OrHang("the listener to accept the connection");
         await listener.WhenNoConnectionsAsync().OrHang("the listener to have no connection");
+        Assert.Equal(0, listener.ApplicationBytes);
+    }
+
+    [Fact]
+    public async Task ATrustedListenerSeesTheProtocolHeader()
+    {
+        await using var listener = new TlsListener(TestCertificates.ServerCertificate);
+        var settings = Settings(
+            host: "127.0.0.1",
+            port: listener.Port,
+            trusted: [TestCertificates.AuthorityCertificate()],
+            stepLimit: TimeSpan.FromSeconds(30));
+        using var cancellation = new CancellationTokenSource();
+        Task<IBrokerConnection> connecting = ConnectAsync(
+            settings,
+            new ConnectionListener(),
+            new FakeTimeProvider(Start),
+            ct: cancellation.Token);
+        await listener.ApplicationBytesSeen.OrHang("the protocol header");
+        await cancellation.CancelAsync();
+        OperationCanceledException error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => connecting);
+        Assert.Equal(cancellation.Token, error.CancellationToken);
+        Assert.True(listener.ApplicationBytes >= 8, $"application bytes: {listener.ApplicationBytes}");
+        await listener.WhenNoConnectionsAsync().OrHang("the listener to have no connection");
+    }
+
+    [Fact]
+    public async Task AConnectionDroppedAfterTheProtocolHeaderIsNotATimeout()
+    {
+        await using var listener = new TlsListener(TestCertificates.ServerCertificate, closeAtFirstBytes: true);
+        var settings = Settings(
+            host: "127.0.0.1",
+            port: listener.Port,
+            trusted: [TestCertificates.AuthorityCertificate()],
+            stepLimit: TimeSpan.FromSeconds(30));
+        BrokerException error = await Assert.ThrowsAsync<BrokerException>(() =>
+            ConnectAsync(settings, new ConnectionListener(), new FakeTimeProvider(Start), ct: TestContext.Current.CancellationToken)
+                .OrHang("the connect"));
+        Assert.True(listener.ApplicationBytesSeen.IsCompleted);
+        Assert.False(error.TimedOut);
     }
 
     [Fact]
@@ -274,6 +368,26 @@ public class BrokerPortTest : ScenarioTest
                 "missing-" + Guid.NewGuid().ToString("N"),
                 TestContext.Current.CancellationToken)
             .OrHang("the delete of a missing queue");
+        CloseReport report = await connection.CloseAsync().OrHang("the close");
+        Assert.True(report.AllEnded);
+        await Broker.WhenRelayIdleAsync().OrHang("the relay to be idle");
+    }
+
+    [Fact]
+    public async Task DeletingAQueueThatHoldsAMessageDeletesIt()
+    {
+        var time = new FakeTimeProvider(Start);
+        var connection = await ConnectAsync(Settings(), new ConnectionListener(), time, ct: TestContext.Current.CancellationToken);
+        var channel = await connection.OpenChannelAsync(new ChannelListener(), TestContext.Current.CancellationToken)
+            .OrHang("the channel");
+        string queue = await channel.DeclareQueueAsync(TestContext.Current.CancellationToken).OrHang("the declare");
+        await channel.BindQueueAsync(queue, "oddinfeed", "#", TestContext.Current.CancellationToken)
+            .OrHang("the bind");
+        string message = BrokerClient.EventMessage("od:match:701");
+        await Broker.PublishAsync(message).OrHang("the publish into the queue");
+        await channel.DeleteQueueAsync(queue, TestContext.Current.CancellationToken)
+            .OrHang("the delete of the queue with a message");
+        await Broker.PublishUnroutedAsync(message).OrHang("the publish after the delete");
         CloseReport report = await connection.CloseAsync().OrHang("the close");
         Assert.True(report.AllEnded);
         await Broker.WhenRelayIdleAsync().OrHang("the relay to be idle");
@@ -789,8 +903,9 @@ public class BrokerPortTest : ScenarioTest
                 ct: TestContext.Current.CancellationToken));
         Assert.False(error.TimedOut);
         Assert.Contains("certificate", error.Failure.Reason, StringComparison.OrdinalIgnoreCase);
-        Assert.Equal(0, listener.ApplicationBytes);
+        await listener.Accepted.OrHang("the listener to accept the connection");
         await listener.WhenNoConnectionsAsync().OrHang("the listener to have no connection");
+        Assert.Equal(0, listener.ApplicationBytes);
     }
 
     [Fact]

@@ -85,7 +85,7 @@ internal sealed class RabbitBrokerConnector : IBrokerConnector
         }
     }
 
-    private ConnectionFactory CreateFactory(string virtualHost, SocketTracker tracker, BrokerTls tls)
+    internal ConnectionFactory CreateFactory(string virtualHost, SocketTracker tracker, BrokerTls tls)
     {
         var factory = new ConnectionFactory
         {

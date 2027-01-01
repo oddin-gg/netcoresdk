@@ -158,6 +158,7 @@ public class AmqpTokenLeakTest : ScenarioTest
                 + Broker.VirtualHost + "/1)";
             handler.Log(channelName + " threw an exception", failure);
             seen.Logged(logger);
+            Assert.NotEmpty(logger.Lines);
         }
         finally
         {
@@ -196,6 +197,10 @@ public class AmqpTokenLeakTest : ScenarioTest
 
             Assert.DoesNotContain(Mixed, thrown.Message, StringComparison.OrdinalIgnoreCase);
             Assert.StartsWith("Failed to open the feed", thrown.Message, StringComparison.Ordinal);
+            Assert.Contains(
+                "virtual host " + Broker.VirtualHost + "-" + TokenMask.Token,
+                thrown.Message,
+                StringComparison.Ordinal);
         }
         finally
         {

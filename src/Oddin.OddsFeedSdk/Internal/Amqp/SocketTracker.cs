@@ -5,13 +5,18 @@ namespace Oddin.OddsFeedSdk.Internal.Amqp;
 
 /// <summary>
 /// Makes every socket the library opens for one connection attempt and remembers it, so that a cut resets
-/// them all at once, from any thread and as often as wanted, without waiting.
+/// them all at once, from any thread and as often as wanted. A cut does not wait for the network, and when
+/// it returns the sockets it took are reset, also when another call was resetting them.
 /// </summary>
 internal sealed class SocketTracker
 {
     private readonly object _gate = new();
+    private readonly object _cutting = new();
+    private readonly Action<Socket> _reset;
     private readonly List<Socket> _sockets = [];
     private bool _cut;
+
+    internal SocketTracker(Action<Socket>? reset = null) => _reset = reset ?? Reset;
 
     internal ITcpClient CreateSocket(AddressFamily family)
     {
@@ -27,22 +32,25 @@ internal sealed class SocketTracker
         }
 
         if (cut)
-            Reset(socket);
+            _reset(socket);
         return new TcpClientAdapter(socket);
     }
 
     internal void Cut()
     {
-        Socket[] sockets;
-        lock (_gate)
+        lock (_cutting)
         {
-            _cut = true;
-            sockets = [.. _sockets];
-            _sockets.Clear();
-        }
+            Socket[] sockets;
+            lock (_gate)
+            {
+                _cut = true;
+                sockets = [.. _sockets];
+                _sockets.Clear();
+            }
 
-        foreach (Socket socket in sockets)
-            Reset(socket);
+            foreach (Socket socket in sockets)
+                _reset(socket);
+        }
     }
 
     private static void Reset(Socket socket)
