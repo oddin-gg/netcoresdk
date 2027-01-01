@@ -401,4 +401,23 @@ public class MarkerAwaitBreakerTest
         Assert.Equal(1, ToldCompleted(request));
         Assert.Single(_feed.Events, e => e.Contains("completed", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void AMarkerTakenAfterTheFeedBeganToCloseCompletesNothingAndNothingIsToldAtClose()
+    {
+        ProducerUp();
+        long request = EventRecovery();
+        _feed.Machine.SnapshotComplete(High, Harness.Pre, request);
+
+        _feed.Machine.Closing();
+        _feed.Close(Low);
+        _feed.Machine.SnapshotComplete(Low, Harness.Pre, request);
+        _feed.Machine.Close();
+
+        // no completion once the feed closes
+        Assert.Equal(0, ToldCompleted(request));
+        var status = _feed.RecoveryStatuses.Get(request);
+        Assert.NotNull(status);
+        Assert.NotEqual(EventRecoveryStatus.State.Completed, status.StateValue);
+    }
 }

@@ -796,4 +796,34 @@ public class RejectedLadderMutantTest
         Assert.NotEqual(preflight.RequestId, again.RequestId);
         Assert.Null(again.After);
     }
+
+    /// <summary>
+    /// Mutant "a full snapshot is counted from 0 by what is outstanding": the full snapshot of the steps completed, then
+    /// the feed closes, and its session's discard is told: the resume point goes back to what is outstanding, not to 0,
+    /// which a restart with an initial snapshot interval reads as a cold start.
+    /// </summary>
+    [Fact]
+    public void AFullSnapshotOfTheStepsDiscardedAtCloseTakesTheResumePointBackToWhatIsOutstanding()
+    {
+        feed = new Harness(Harness.WithInitialSnapshotInterval(TimeSpan.FromMinutes(5)), false, 0);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.Advance(TimeSpan.FromDays(10));
+        feed.Alive(Harness.Pre);
+        var first = feed.LastSnapshot(Harness.Pre);
+        var full = FullSnapshotAfter(first);
+        feed.Complete(full, 1);
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        var moved = feed.TimestampForRecovery(Harness.Pre);
+        // the point has moved on with the completion
+        Assert.NotNull(moved);
+        Assert.True(moved > first.After);
+
+        feed.Machine.Closing();
+        feed.Machine.RecoveryDiscarded(1, Harness.Pre, full.RequestId);
+        // back to what the full snapshot was to recover
+        Assert.Equal(first.After, feed.TimestampForRecovery(Harness.Pre));
+    }
 }

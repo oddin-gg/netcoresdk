@@ -2775,4 +2775,303 @@ public class DelayGapTest
         Assert.Equal(-1, feed.Machine.GapFrom(1, Harness.Pre));
         Assert.False(Down());
     }
+
+    /// <summary>The feed closing opens no gap: the start is kept, as the resume point shows.</summary>
+    [Fact]
+    public void AClosingFeedOpensNoGapAndKeepsTheStart()
+    {
+        long from = LateLane();
+        feed.Machine.Closing();
+        int before = feed.Calls.Count;
+        feed.Advance(TimeSpan.FromSeconds(1));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        Assert.Equal(-1, feed.Machine.GapFrom(1, Harness.Pre));
+        Assert.Equal(before, feed.Calls.Count);
+        Assert.Equal(from, LateFrom(1));
+    }
+
+    /// <summary>
+    /// A lane that has turned quiet since the last look at the clock keeps where it was late from once the feed
+    /// begins to close, as that look would have kept it. While the feed runs, only the tick looks.
+    /// </summary>
+    [Fact]
+    public void ALaneQuietAsTheFeedBeginsToCloseKeepsWhereItWasLateFrom()
+    {
+        feed = Harness.UpWith(MessageInterest.AllMessages);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        WaitUnticked(LateBy);
+        feed.Machine.QuietLanesAtClose();
+        // while the feed runs
+        Assert.False(KeepsLateStart(1));
+
+        feed.Machine.Closing();
+        // where it held from at its last take
+        Assert.Equal(feed.Machine.Checkpoint(1, Harness.Pre), LateFrom(1));
+    }
+
+    /// <summary>
+    /// A sample read at the close, not handled: a late live delivery of the session's current queue keeps where its
+    /// lane was late from; a replayed message, a message with no time and one of a queue that is gone keep nothing.
+    /// </summary>
+    [Fact]
+    public void ASampleReadAtTheCloseKeepsALateStartOnlyForALateLiveDeliveryOfTheCurrentQueue()
+    {
+        feed = Harness.UpWith(MessageInterest.AllMessages);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        feed.Machine.Closing();
+        Stamp taken = feed.FeedClock.Stamp();
+        long old = feed.Now() - (long)LateBy.TotalMilliseconds;
+
+        feed.Machine.SampleAtClose(1, Harness.Pre, old, taken, RecoveryMachine.NewestQueue, 7);
+        // a replayed message
+        Assert.False(KeepsLateStart(1));
+        feed.Machine.SampleAtClose(1, Harness.Pre, 0, taken, RecoveryMachine.NewestQueue, 0);
+        // a message with no time
+        Assert.False(KeepsLateStart(1));
+        feed.Machine.ChannelLost(1, 3);
+        feed.Machine.SampleAtClose(1, Harness.Pre, old, taken, 3, 0);
+        // a message of the queue lost
+        Assert.False(KeepsLateStart(1));
+        feed.Machine.SampleAtClose(1, Harness.Pre, old, taken, 4, 0);
+        // a late live message of the queue after it
+        Assert.True(KeepsLateStart(1));
+    }
+
+    /// <summary>
+    /// A sample read at the close with the producer's clock offset lapsed has no age, and an alive still queued, handled
+    /// after it, would give it one: its lane keeps where it was late from all the same.
+    /// </summary>
+    [Fact]
+    public void ASampleReadAtTheCloseWithTheOffsetLapsedKeepsItsStart()
+    {
+        feed = Harness.UpWith(MessageInterest.AllMessages);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        feed.Machine.Closing();
+        // no alive: the offset has lapsed
+        feed.Clock.Advance(TimeSpan.FromSeconds(25));
+        Stamp taken = feed.FeedClock.Stamp();
+
+        feed.Machine.SampleAtClose(
+            1, Harness.Pre, feed.Now() - (long)LateBy.TotalMilliseconds, taken, RecoveryMachine.NewestQueue, 0);
+
+        // where the lane held from
+        Assert.Equal(feed.Machine.Checkpoint(1, Harness.Pre), LateFrom(1));
+    }
+
+    /// <summary>
+    /// An alive left unhandled at the close takes the point back to where a lane it would make quiet was late from:
+    /// the checkpoint the lane had at its last take. An alive too old to make a lane quiet takes nothing back.
+    /// </summary>
+    [Fact]
+    public void AnAliveLeftAtTheCloseTakesThePointBackToWhereALaneItMakesQuietWasLateFrom()
+    {
+        feed = Harness.UpWith(MessageInterest.AllMessages);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        // no tick, no alive
+        feed.Clock.Advance(LateBy);
+        var backTo = new Dictionary<long, long>();
+
+        feed.Machine.QuietStartsWithAlive(
+            Harness.Pre, Mono() - (long)MaxInactivity.TotalMilliseconds - 1, backTo);
+        // an alive too old
+        Assert.Empty(backTo);
+        feed.Machine.QuietStartsWithAlive(Harness.Pre, Mono(), backTo);
+        Assert.Single(backTo);
+        Assert.Equal(feed.Machine.Checkpoint(1, Harness.Pre), backTo[Harness.Pre]);
+    }
+
+    /// <summary>
+    /// A lane's silence counts from the producer's enable when that is later than its last take: it is not quiet, nor
+    /// late, for what its session dropped while the client had the producer disabled, neither at the tick nor as the
+    /// feed begins to close.
+    /// </summary>
+    [Fact]
+    public void ALaneIsQuietOnlyOnceTheLimitHasPassedSinceTheEnable()
+    {
+        feed = Harness.UpWith(MessageInterest.AllMessages);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        feed.Producers.SetProducerState(Harness.Pre, false);
+        QuietFor(LateBy);
+        feed.Producers.SetProducerState(Harness.Pre, true);
+        feed.Alive(Harness.Pre);
+        feed.Complete(Last(), 1);
+        QuietFor(TimeSpan.FromSeconds(10));
+        // silent for ten seconds since the enable
+        Assert.False(feed.Machine.Delayed(Harness.Pre));
+        Assert.False(KeepsLateStart(1));
+        feed.Machine.Closing();
+        // as the feed begins to close
+        Assert.False(KeepsLateStart(1));
+    }
+
+    /// <summary>
+    /// An alive left unhandled at the close takes nothing back for a lane silent for less than the limit since the
+    /// producer's enable, however long since its last take; once the limit has passed since the enable, it does.
+    /// </summary>
+    [Fact]
+    public void AnAliveLeftAtTheCloseCountsALanesSilenceFromTheEnable()
+    {
+        feed = Harness.UpWith(MessageInterest.AllMessages);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        feed.Producers.SetProducerState(Harness.Pre, false);
+        feed.Clock.Advance(LateBy);
+        feed.Producers.SetProducerState(Harness.Pre, true);
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        var backTo = new Dictionary<long, long>();
+
+        feed.Machine.QuietStartsWithAlive(Harness.Pre, Mono(), backTo);
+        // silent for a second since the enable
+        Assert.Empty(backTo);
+        feed.Clock.Advance(MaxInactivity);
+        feed.Machine.QuietStartsWithAlive(Harness.Pre, Mono(), backTo);
+        Assert.Equal(new[] { Harness.Pre }, backTo.Keys);
+    }
+
+    /// <summary>The facts around the close of a feed with a late sample in a session's queue.</summary>
+    private enum CloseFact
+    {
+        Closing,
+        SampleAtClose,
+        Alive,
+        CloseSession1,
+        CloseSession2,
+        Publish,
+        Tick
+    }
+
+    private static void Permutations(List<CloseFact> rest, List<CloseFact> chosen, List<List<CloseFact>> output)
+    {
+        if (rest.Count == 0)
+        {
+            output.Add(new List<CloseFact>(chosen));
+            return;
+        }
+
+        foreach (CloseFact fact in rest)
+        {
+            var others = new List<CloseFact>(rest);
+            others.Remove(fact);
+            chosen.Add(fact);
+            Permutations(others, chosen, output);
+            chosen.RemoveAt(chosen.Count - 1);
+        }
+    }
+
+    /// <summary>
+    /// Two sessions on prematch. Session 1 took a message a minute ago, session 2 one ten seconds ago; session 1 then
+    /// holds a message thirty seconds old in its queue, not handled yet (late: its checkpoint stays where it was). The
+    /// facts around the close - the feed closing, the actor reading the held sample, a fresh alive, the two sessions'
+    /// closures, a publication, a tick - come in every order the actor can have them in: the closing before the
+    /// closures, and a session's sample read before its closure. The resume point published at the end is no later than
+    /// session 1's checkpoint before the late message, whether the producer was silent for none, thirty or three
+    /// hundred seconds.
+    /// </summary>
+    [Fact]
+    public void TheResumePointAtTheCloseIsNeverLaterThanTheCheckpointBeforeALateSampleInEveryOrder()
+    {
+        var orders = new List<List<CloseFact>>();
+        Permutations(Enum.GetValues<CloseFact>().ToList(), new List<CloseFact>(), orders);
+        var failures = new List<string>();
+        int played = 0;
+        foreach (int silentSeconds in new[] { 0, 30, 300 })
+        {
+            foreach (var order in orders)
+            {
+                int closing = order.IndexOf(CloseFact.Closing);
+                // a sample read only after the closure it belongs to is no fact of the actor, and a closure comes
+                // once the feed is closing
+                if (order.IndexOf(CloseFact.SampleAtClose) > order.IndexOf(CloseFact.CloseSession1)
+                    || closing > order.IndexOf(CloseFact.CloseSession1)
+                    || closing > order.IndexOf(CloseFact.CloseSession2))
+                {
+                    continue;
+                }
+
+                played++;
+                string? why = ResumePointAfterTheClose(order, silentSeconds);
+                if (why != null)
+                {
+                    failures.Add("silent for " + silentSeconds + " s [" + string.Join(", ", order) + "]: " + why);
+                }
+            }
+        }
+
+        // orders played
+        Assert.True(played > 0);
+        // orders that publish a point past the checkpoint
+        Assert.Empty(failures);
+    }
+
+    /// <summary>Plays the facts of <paramref name="order"/> at the close; the reason the published point is too late, or null.</summary>
+    private static string? ResumePointAfterTheClose(List<CloseFact> order, int silentSeconds)
+    {
+        var closing = new Harness(Harness.Settings(), false, 60);
+        closing.Open(1, MessageInterest.AllMessages);
+        closing.Open(2, MessageInterest.AllMessages);
+        closing.Start();
+        closing.BothUp(1, 2);
+        closing.Advance(TimeSpan.FromSeconds(10));
+        closing.Alive(Harness.Pre);
+        closing.Alive(Harness.Live);
+        closing.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        long checkpoint = closing.Machine.Checkpoint(1, Harness.Pre);
+        if (silentSeconds > 0)
+        {
+            // no alive for a while: the clock offset may be stale
+            closing.Advance(TimeSpan.FromSeconds(silentSeconds));
+        }
+        else
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                closing.Advance(TimeSpan.FromSeconds(10));
+                closing.Alive(Harness.Pre);
+                closing.Alive(Harness.Live);
+                closing.LiveMessage(2, Harness.Pre, TimeSpan.Zero);
+            }
+        }
+
+        long taken = closing.Now();
+        var stamp = closing.FeedClock.Stamp();
+        foreach (CloseFact fact in order)
+        {
+            switch (fact)
+            {
+                case CloseFact.Closing:
+                    closing.Machine.Closing();
+                    break;
+                case CloseFact.SampleAtClose:
+                    closing.Machine.SampleAtClose(1, Harness.Pre, taken - 30_000, stamp, 0, 0);
+                    break;
+                case CloseFact.Alive:
+                    closing.Alive(Harness.Pre);
+                    break;
+                case CloseFact.CloseSession1:
+                    closing.Close(1);
+                    break;
+                case CloseFact.CloseSession2:
+                    closing.Close(2);
+                    break;
+                case CloseFact.Publish:
+                    closing.Machine.PublishResumePoints();
+                    break;
+                case CloseFact.Tick:
+                    closing.Machine.Tick();
+                    break;
+            }
+
+            // the actor publishes after every fact
+            closing.Machine.PublishResumePoints();
+        }
+
+        var point = closing.TimestampForRecovery(Harness.Pre);
+        if (point != null && point.Value.ToUnixTimeMilliseconds() > checkpoint)
+        {
+            return "published " + (point.Value.ToUnixTimeMilliseconds() - checkpoint)
+                   + " ms after the checkpoint before the late message";
+        }
+
+        return null;
+    }
 }

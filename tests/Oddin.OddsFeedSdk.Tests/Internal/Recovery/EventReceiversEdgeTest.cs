@@ -54,6 +54,29 @@ public class EventReceiversEdgeTest
         _feed.BothUp(AllSession, OtherSession);
     }
 
+    [Fact]
+    public void TheFeedClosingFailsItOnceAndNoSessionClosingAfterwardsChangesIt()
+    {
+        AllAndOther();
+        var reply = _feed.RecoverEvent(Harness.Pre, Harness.Match);
+        var call = LastEvent();
+        _feed.Machine.Closing();
+
+        _feed.Close(AllSession);
+        _feed.Close(OtherSession);
+        // no failure by the receivers at shutdown
+        Assert.Equal(EventRecoveryStatus.State.Pending, Status(call).StateValue);
+        _feed.Machine.Close();
+
+        Assert.Equal(EventRecoveryStatus.State.Failed, Status(call).StateValue);
+        Assert.Equal(EventRecoveryStatuses.FeedClosed, Status(call).Reason);
+        var answer = Assert.IsType<EventRecoveryReply.Failed>(Harness.Done(reply));
+        Assert.Equal(EventRecoveryStatuses.FeedClosed, answer.Reason);
+        Assert.Null(answer.HttpStatus);
+        Assert.Equal(1, Replies(reply));
+        Assert.Empty(_feed.Events);
+    }
+
     private void AssertNothingTracked()
     {
         // nothing tracked

@@ -424,13 +424,13 @@ internal sealed partial class RecoveryMachine
     /// </summary>
     private bool OnTimeAgain(Track track, Lane lane, long mono)
     {
-        // later (recovery-8): && !closing
         return lane.LateSet
                && lane.Age != UnknownAge
                && lane.Age <= Millis(_settings.MaxInactivity)
                && !Quiet(track, lane, mono)
                && lane.SampledAt >= lane.LateAt
-               && OffsetFresh(track, mono);
+               && OffsetFresh(track, mono)
+               && !_closing;
     }
 
     /// <summary>

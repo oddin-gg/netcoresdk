@@ -212,4 +212,308 @@ public class PublishedFullSnapshotOwedTest
         Assert.True(point.Value > coldStart);
         Assert.Equal(timed, point);
     }
+
+    [Fact]
+    public void AProducerNoSessionReceivesKeepsItsPointWhileAFullSnapshotIsOwed()
+    {
+        long seed = Harness.StartAt.ToUnixTimeMilliseconds() - (long)TimeSpan.FromHours(1).TotalMilliseconds;
+        feed = new Harness(Harness.Settings(), false);
+        feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, seed);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        var first = feed.LastSnapshot(Harness.Pre);
+        // the client's start
+        Assert.NotNull(first.After);
+        feed.Refuse(first, 404);
+        var second = ReissuedAfter(first);
+        feed.Refuse(second, 404);
+        var full = ReissuedAfter(second);
+        // a full snapshot is owed
+        Assert.Null(full.After);
+        feed.Close(1);
+        // no session receives it: the client's start stands
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(seed), feed.TimestampForRecovery(Harness.Pre));
+
+        feed.Unsubscribed(Harness.Pre);
+        feed.Machine.Closing();
+        feed.Machine.UnhandledAtClose(new Dictionary<long, long>());
+        // never published, with a producer gap and facts unhandled at the close: the client's start stands
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(seed), feed.TimestampForRecovery(Harness.Pre));
+    }
+
+    [Fact]
+    public void ClosingWhileAFullSnapshotIsOwedPublishesAFullSnapshot()
+    {
+        feed = new Harness(Harness.Settings(), false, 0);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        // published before the obligation, without publishing while it is owed
+        Assert.NotNull(feed.TimestampForRecovery(Harness.Pre));
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        feed.Machine.ChannelLost(1);
+        feed.Machine.ChannelReopened(1);
+        var first = feed.LastSnapshot(Harness.Pre);
+        // a timed start
+        Assert.NotNull(first.After);
+        feed.Refuse(first, 404);
+        var second = ReissuedAfter(first);
+        feed.Refuse(second, 404);
+        var full = ReissuedAfter(second);
+        // a full snapshot is owed
+        Assert.Null(full.After);
+        feed.Close(1);
+
+        feed.Machine.Closing();
+        feed.Machine.UnhandledAtClose(new Dictionary<long, long>());
+        // the producer owes a full snapshot at the close
+        Assert.Null(feed.TimestampForRecovery(Harness.Pre));
+    }
+
+    [Fact]
+    public void DiscardingAFullSnapshotAtClosePublishesAFullSnapshot()
+    {
+        var full = LadderToFullSnapshot(new Harness(Harness.Settings(), false, 0), false);
+        feed.Complete(full, 1);
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        // the point moved on with the completion
+        Assert.NotNull(feed.TimestampForRecovery(Harness.Pre));
+
+        feed.Machine.Closing();
+        feed.Machine.RecoveryDiscarded(1, Harness.Pre, full.RequestId);
+        // the discarded full snapshot leaves a full snapshot owed
+        Assert.Null(feed.TimestampForRecovery(Harness.Pre));
+    }
+
+    [Fact]
+    public void DiscardingAnInFlightFullSnapshotAtClosePublishesAFullSnapshot()
+    {
+        feed = new Harness(Harness.Settings(), false, 0);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        // published before the obligation, without publishing while it is owed
+        Assert.NotNull(feed.TimestampForRecovery(Harness.Pre));
+        feed.RunWithAlives(TimeSpan.FromSeconds(60));
+        feed.Open(new SessionInfo(2, MessageInterest.AllMessages, false));
+        int asked = feed.Snapshots(Harness.Pre).Count;
+        feed.Alive(Harness.Pre);
+        feed.Advance(TimeSpan.FromSeconds(1));
+        for (int i = 0; i < 20 && feed.Snapshots(Harness.Pre).Count == asked; i++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(1));
+            feed.Alive(Harness.Pre);
+        }
+
+        if (feed.Snapshots(Harness.Pre).Count > asked)
+        {
+            feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+        }
+
+        feed.Advance(TimeSpan.FromDays(10));
+        feed.Alive(Harness.Pre);
+        var first = feed.LastSnapshot(Harness.Pre);
+        feed.Refuse(first, 404);
+        var second = ReissuedAfter(first);
+        feed.Refuse(second, 404);
+        var full = ReissuedAfter(second);
+        // a full snapshot is owed
+        Assert.Null(full.After);
+        feed.Accept(full);
+        feed.Machine.RecoveryDiscarded(2, Harness.Pre, full.RequestId);
+        feed.Machine.SnapshotComplete(1, Harness.Pre, full.RequestId);
+        var next = feed.LastSnapshot(Harness.Pre);
+        for (int i = 0; i < 24 && next.RequestId == full.RequestId; i++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(5));
+            feed.Alive(Harness.Pre);
+            next = feed.LastSnapshot(Harness.Pre);
+        }
+
+        // asked for again
+        Assert.NotEqual(full.RequestId, next.RequestId);
+        // a full snapshot again from session 2's lane gap
+        Assert.Null(next.After);
+
+        feed.Machine.Closing();
+        feed.Close(1);
+        feed.Close(2);
+        feed.Machine.RecoveryDiscarded(1, Harness.Pre, next.RequestId);
+        // the discarded in-flight full snapshot leaves a full snapshot owed
+        Assert.Null(feed.TimestampForRecovery(Harness.Pre));
+    }
+
+    [Fact]
+    public void AProducerGapAtCloseWhileAFullSnapshotIsOwedPublishesAFullSnapshot()
+    {
+        feed = new Harness(Harness.Settings(), false, 0);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        Assert.NotNull(feed.TimestampForRecovery(Harness.Pre));
+        feed.Advance(TimeSpan.FromDays(10));
+        feed.Alive(Harness.Pre);
+        var first = feed.LastSnapshot(Harness.Pre);
+        feed.Refuse(first, 404);
+        var second = ReissuedAfter(first);
+        feed.Refuse(second, 404);
+        var full = ReissuedAfter(second);
+        // a full snapshot is owed
+        Assert.Null(full.After);
+        feed.Unsubscribed(Harness.Pre);
+
+        feed.Machine.Closing();
+        feed.Close(1);
+        // the producer's own gap at the close while a full snapshot is owed
+        Assert.Null(feed.TimestampForRecovery(Harness.Pre));
+    }
+
+    [Fact]
+    public void DiscardingATimedRecoveryAtClosePublishesItsStartAsBefore()
+    {
+        feed = new Harness(Harness.Settings(), false, 0);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.Advance(TimeSpan.FromDays(10));
+        feed.Alive(Harness.Pre);
+        var first = feed.LastSnapshot(Harness.Pre);
+        // a timed start
+        Assert.NotNull(first.After);
+        feed.Complete(first, 1);
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        // the point moved on with the completion
+        Assert.NotNull(feed.TimestampForRecovery(Harness.Pre));
+
+        feed.Machine.Closing();
+        feed.Machine.RecoveryDiscarded(1, Harness.Pre, first.RequestId);
+        // a timed request keeps its timed start
+        Assert.Equal(first.After, feed.TimestampForRecovery(Harness.Pre));
+    }
+
+    /// <summary>
+    /// Facts left unhandled at the close while a lane still holds a completed full snapshot: the point goes back to a
+    /// full snapshot, as it does while the producer's own request rule owes one.
+    /// </summary>
+    [Fact]
+    public void UnhandledAtCloseWhileALaneHoldsACompletedFullSnapshotPublishesAFullSnapshot()
+    {
+        feed = new Harness(Harness.Settings(), false, 0);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        Assert.NotNull(feed.TimestampForRecovery(Harness.Pre));
+        feed.RunWithAlives(TimeSpan.FromSeconds(60));
+        feed.Open(new SessionInfo(2, MessageInterest.AllMessages, false));
+        int asked = feed.Snapshots(Harness.Pre).Count;
+        feed.Alive(Harness.Pre);
+        feed.Advance(TimeSpan.FromSeconds(1));
+        for (int i = 0; i < 20 && feed.Snapshots(Harness.Pre).Count == asked; i++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(1));
+            feed.Alive(Harness.Pre);
+        }
+
+        if (feed.Snapshots(Harness.Pre).Count > asked)
+        {
+            feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+        }
+
+        feed.Advance(TimeSpan.FromDays(10));
+        feed.Alive(Harness.Pre);
+        var first = feed.LastSnapshot(Harness.Pre);
+        // a start, ten days back
+        Assert.NotNull(first.After);
+        feed.Refuse(first, 404);
+        var full = ReissuedAfter(first);
+        // the first rejection: a full snapshot
+        Assert.Null(full.After);
+        feed.Accept(full);
+        feed.Machine.SnapshotComplete(1, Harness.Pre, full.RequestId);
+
+        feed.Machine.Closing();
+        feed.Machine.UnhandledAtClose(new Dictionary<long, long>());
+        // session 2's lane still holds the completed full snapshot
+        Assert.Null(feed.Producers.GetProducer(Harness.Pre)!.GetTimestampForRecovery());
+    }
+
+    /// <summary>
+    /// With an initial snapshot interval, 0 is a cold start and not a full snapshot: the close keeps the timed point
+    /// while a full snapshot is owed.
+    /// </summary>
+    [Fact]
+    public void WithAnInitialSnapshotIntervalUnhandledAtCloseWhileAFullSnapshotIsOwedKeepsTheTimedPoint()
+    {
+        feed = new Harness(Harness.WithInitialSnapshotInterval(Interval), false);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        Assert.NotNull(feed.TimestampForRecovery(Harness.Pre));
+        feed.Clock.Advance(TimeSpan.FromDays(10));
+        feed.Alive(Harness.Pre);
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        feed.Machine.ChannelLost(1);
+        feed.Machine.ChannelReopened(1);
+        var first = feed.LastSnapshot(Harness.Pre);
+        // a timed start inside the window
+        Assert.NotNull(first.After);
+        feed.Refuse(first, 404);
+        var second = ReissuedAfter(first);
+        // the API's range
+        Assert.NotNull(second.After);
+        feed.Refuse(second, 404);
+        var full = ReissuedAfter(second);
+        // a full snapshot is owed
+        Assert.Null(full.After);
+        feed.Close(1);
+
+        feed.Machine.Closing();
+        feed.Machine.UnhandledAtClose(new Dictionary<long, long>());
+        var point = feed.Producers.GetProducer(Harness.Pre)!.GetTimestampForRecovery();
+        // with an initial snapshot interval the close keeps the timed point, not 0
+        Assert.NotNull(point);
+        Assert.NotEqual(0, point.Value.ToUnixTimeMilliseconds());
+    }
+
+    /// <summary>
+    /// With an initial snapshot interval, the closing fallback of a producer's own gap keeps the timed point while a
+    /// full snapshot is owed.
+    /// </summary>
+    [Fact]
+    public void WithAnInitialSnapshotIntervalAProducerGapAtCloseWhileAFullSnapshotIsOwedKeepsTheTimedPoint()
+    {
+        feed = new Harness(Harness.WithInitialSnapshotInterval(Interval), false);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        Assert.NotNull(feed.TimestampForRecovery(Harness.Pre));
+        feed.Clock.Advance(TimeSpan.FromDays(10));
+        feed.Alive(Harness.Pre);
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        feed.Machine.ChannelLost(1);
+        feed.Machine.ChannelReopened(1);
+        var first = feed.LastSnapshot(Harness.Pre);
+        // a timed start inside the window
+        Assert.NotNull(first.After);
+        feed.Refuse(first, 404);
+        var second = ReissuedAfter(first);
+        // the API's range
+        Assert.NotNull(second.After);
+        feed.Refuse(second, 404);
+        var full = ReissuedAfter(second);
+        // a full snapshot is owed
+        Assert.Null(full.After);
+        feed.Unsubscribed(Harness.Pre);
+
+        feed.Machine.Closing();
+        feed.Close(1);
+        var point = feed.TimestampForRecovery(Harness.Pre);
+        // with an initial snapshot interval the closing fallback keeps the timed point, not 0
+        Assert.NotNull(point);
+        Assert.NotEqual(0, point.Value.ToUnixTimeMilliseconds());
+    }
 }

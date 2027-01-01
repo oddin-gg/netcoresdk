@@ -1576,4 +1576,94 @@ public partial class SafetyNetTest
         feed.ResetDone();
         Assert.Single(feed.Calls.OfType<IOutbox.Call.Event>());
     }
+
+    [Fact]
+    public void ClosingAnswersADeferredEventRecoveryNull()
+    {
+        Harness feed = ResetUnderWay();
+        var reply = feed.RecoverEvent(Harness.Live);
+        feed.Machine.Close();
+        var answer = Assert.IsType<EventRecoveryReply.Refused>(Harness.Done(reply));
+        Assert.Equal("the recovery actor is closed", answer.Reason);
+    }
+
+    /// <summary>
+    /// A reset that replaced the session's queue, left unhandled at the close, needs nothing taken back for itself:
+    /// the gaps of its lanes were opened from where the loss starts as the reset was made, and a session whose reset
+    /// is under way takes no completion that could move its checkpoint on meanwhile. The point is no later than
+    /// handling the reset makes it.
+    /// </summary>
+    [Fact]
+    public void AReplacedResetLeftUnhandledAtTheCloseLeavesThePointNoLaterThanHandlingIt()
+    {
+        Harness handled = ResetUnderWay();
+        handled.Machine.Closing();
+        handled.ResetDone();
+        Harness left = ResetUnderWay();
+        left.Machine.Closing();
+        left.Machine.UnhandledAtClose(new Dictionary<long, long>());
+
+        foreach (long producer in new[] { Harness.Pre, Harness.Live })
+        {
+            var leftPoint = left.TimestampForRecovery(producer);
+            var handledPoint = handled.TimestampForRecovery(producer);
+            Assert.NotNull(leftPoint);
+            Assert.NotNull(handledPoint);
+            Assert.True(leftPoint.Value <= handledPoint.Value);
+        }
+    }
+
+    [Fact]
+    public void AnAcceptanceHandledAfterTheFeedBeganToCloseMakesNoReset()
+    {
+        Harness feed = Harness.UpWith(MessageInterest.AllMessages);
+        int before = feed.Calls.Count;
+        Stale(feed, 1, Old, TimeSpan.FromMinutes(5), () => feed.Calls.Count > before);
+        var pre = feed.LastSnapshot(Harness.Pre);
+        var live = feed.LastSnapshot(Harness.Live);
+        feed.Accept(pre);
+
+        feed.Machine.Closing();
+        feed.Accept(live);
+        // a reset at shutdown drops what the shutdown settles
+        Assert.Empty(feed.Resets);
+        // the net waits, as after a refusal
+        Assert.Equal(
+            (long)feed.ConfiguredSettings.FirstResetBackoff.TotalMilliseconds,
+            feed.Machine.ResetBackoffLeft(1));
+        // no failed request to report
+        Assert.Empty(feed.Events);
+        Assert.Equal(0, feed.Counters.ResetRequestsFailed());
+    }
+
+    [Fact]
+    public void AStaleSampleHandledAfterTheFeedBeganToCloseAsksForNothing()
+    {
+        Harness feed = Harness.UpWith(MessageInterest.AllMessages);
+        int before = feed.Calls.Count;
+        Stale(feed, 1, Old, TimeSpan.FromSeconds(55), () => false);
+        // the window is not over yet
+        Assert.Equal(before, feed.Calls.Count);
+
+        feed.Machine.Closing();
+        // seconds to a request: none comes
+        Assert.Equal(-1, Stale(feed, 1, Old, TimeSpan.FromMinutes(3), () => feed.Calls.Count > before));
+        // a reset at shutdown drops what the shutdown settles
+        Assert.Equal(before, feed.Calls.Count);
+        Assert.Empty(feed.Resets);
+        Assert.Empty(feed.Events);
+        Assert.False(feed.Machine.Lagging(1));
+    }
+
+    [Fact]
+    public void AProducerDownForAResetWithNothingLeftIsNotBroughtUpWhileTheFeedIsClosing()
+    {
+        Harness feed = LiveDownForAResetWithNothingLeftToWaitFor();
+        feed.Machine.Closing();
+        feed.Producers.SetProducerState(Harness.Live, true);
+        // its first alive since it was enabled, which alone would let the tick bring it up
+        feed.Alive(Harness.Live);
+        feed.Advance(TimeSpan.FromSeconds(1));
+        Assert.True(feed.Producers.IsProducerDown(Harness.Live));
+    }
 }

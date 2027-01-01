@@ -2865,4 +2865,162 @@ public class LateAfterLostQueueTest
         Assert.True(feed.Snapshots(Harness.Pre).Count > beforeNext, "a recovery was asked for");
         Assert.Equal(At(own), feed.LastSnapshot(Harness.Pre).After);
     }
+
+    [Fact]
+    public void ASampleTakenBeforeTheCompletionAndUnhandledAtTheCloseKeepsTheLostQueuesStart()
+    {
+        LostQueue();
+        Stamp taken = feed.FeedClock.Stamp();
+        feed.Complete(LostRecovery(), 1);
+        feed.Machine.Closing();
+
+        feed.Machine.SampleAtClose(
+            1, Harness.Pre, taken.Wall - (long)LateBy.TotalMilliseconds, taken, RecoveryMachine.NewestQueue, 0);
+
+        // late from the lost queue's start, not only from the checkpoint before the completion
+        Assert.Equal<long?>(lostAt, feed.Machine.LateRepeat(1, Harness.Pre));
+        // the published resume point goes back to the lost queue's start
+        Assert.Equal(At(lostAt), feed.TimestampForRecovery(Harness.Pre));
+    }
+
+    [Fact]
+    public void AnAliveLeftAtTheCloseTakesThePointBackToTheLostQueuesStartForALaneSilentSinceBeforeTheCompletion()
+    {
+        LostQueue();
+        feed.Complete(LostRecovery(), 1);
+        feed.Clock.Advance(LateBy);
+        feed.Alive(Harness.Pre);
+        var backTo = new Dictionary<long, long>();
+
+        feed.Machine.QuietStartsWithAlive(Harness.Pre, feed.FeedClock.MonoMillis(), backTo);
+
+        // the lane silent since before the completion starts at the lost queue's start
+        Assert.Single(backTo);
+        Assert.Equal(lostAt, backTo[Harness.Pre]);
+    }
+
+    [Fact]
+    public void ASampleTakenAfterTheCompletionAndUnhandledAtTheCloseStartsAtTheSessionsOwnPosition()
+    {
+        LostQueue();
+        feed.Complete(LostRecovery(), 1);
+        long own = feed.Machine.Checkpoint(1, Harness.Pre);
+        feed.Advance(TimeSpan.FromMilliseconds(1));
+        Stamp taken = feed.FeedClock.Stamp();
+        feed.Machine.Closing();
+
+        feed.Machine.SampleAtClose(
+            1, Harness.Pre, taken.Wall - (long)LateBy.TotalMilliseconds, taken, RecoveryMachine.NewestQueue, 0);
+
+        Assert.Equal(own, EarliestLateStart(1));
+    }
+
+    [Fact]
+    public void ACloseWithAStaleClockOffsetKeepsTheRepeat()
+    {
+        LostQueue();
+        Stamp taken = feed.FeedClock.Stamp();
+        feed.Complete(LostRecovery(), 1);
+        // no alive for longer than two intervals: the producer's clock offset is stale
+        feed.Clock.Advance(TimeSpan.FromSeconds(25));
+        feed.Machine.Closing();
+
+        feed.Machine.SampleAtClose(
+            1, Harness.Pre, taken.Wall - (long)LateBy.TotalMilliseconds, taken, RecoveryMachine.NewestQueue, 0);
+
+        // the close sample keeps the repeat the completion left
+        Assert.Equal<long?>(lostAt, feed.Machine.LateRepeat(1, Harness.Pre));
+        // the published resume point goes back to the lost queue's start
+        Assert.Equal(At(lostAt), feed.TimestampForRecovery(Harness.Pre));
+    }
+
+    [Fact]
+    public void DroppingANonGenuineLateStartClearsItsRepeat()
+    {
+        feed = new Harness();
+        feed.Open(1, MessageInterest.PrematchMessagesOnly);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        feed.Clock.Advance(TimeSpan.FromSeconds(45));
+        Stamp taken = feed.FeedClock.Stamp();
+        long generated = taken.Wall - (long)LateBy.TotalMilliseconds;
+        // with the producer's clock offset stale, the sample makes the lane late but not genuinely
+        feed.Machine.SampleAtClose(1, Harness.Pre, generated, taken, RecoveryMachine.NewestQueue, 0);
+        Assert.NotNull(feed.Machine.LateFrom(1, Harness.Pre));
+
+        // a recovery completes while the lane is late: its gap's start becomes the lane's repeat
+        feed.Unsubscribed(Harness.Pre);
+        var recovery = feed.LastSnapshot(Harness.Pre);
+        Assert.Equal(At(Harness.StartAt.ToUnixTimeMilliseconds() + 30_000), recovery.After);
+        feed.Accept(recovery);
+        feed.Complete(recovery, 1);
+
+        // on time again: the late start is not genuine, so it is dropped, and its repeat with it
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        feed.Machine.Tick();
+        Assert.Null(feed.Machine.LateFrom(1, Harness.Pre));
+        feed.Advance(TimeSpan.FromSeconds(1));
+        feed.Alive(Harness.Pre);
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        long own = feed.Machine.Checkpoint(1, Harness.Pre);
+        feed.Machine.ChannelLost(1);
+        feed.Machine.ChannelReopened(1);
+        feed.Alive(Harness.Pre);
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        // the repeat was dropped with the late start
+        Assert.Equal(At(own), feed.LastSnapshot(Harness.Pre).After);
+    }
+
+    /// <summary>
+    /// A session that takes no snapshot complete has a late start that is not genuine, with a start to repeat: on time
+    /// again the late start is dropped, and the repeat with it, so the resume point moves on and a later loss asks
+    /// from the lane's own checkpoint.
+    /// </summary>
+    [Fact]
+    public void DroppingANonGenuineLateStartClearsItsRepeatForASessionWithoutSnapshotCompletes()
+    {
+        feed = new Harness();
+        feed.Open(new SessionInfo(2, MessageInterest.AllMessages, false));
+        feed.Start();
+        feed.BothUp(2);
+        PassWhatIsOwed(2);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        long checkpoint = feed.Machine.Checkpoint(2, Harness.Pre);
+        feed.Clock.Advance(TimeSpan.FromSeconds(45));
+        Stamp taken = feed.FeedClock.Stamp();
+        long generated = taken.Wall - (long)LateBy.TotalMilliseconds;
+        // with the producer's clock offset stale, the sample makes the lane late but not genuinely
+        feed.Machine.SampleAtClose(2, Harness.Pre, generated, taken, RecoveryMachine.NewestQueue, 0);
+        Assert.NotNull(feed.Machine.LateFrom(2, Harness.Pre));
+
+        // a recovery completes while the lane is late: its gap's start becomes the lane's repeat
+        feed.Unsubscribed(Harness.Pre);
+        var recovery = feed.LastSnapshot(Harness.Pre);
+        Assert.Equal(At(checkpoint), recovery.After);
+        feed.Complete(recovery, 2);
+
+        // on time again: the late start is not genuine, so it is dropped, and its repeat with it
+        feed.Alive(Harness.Pre);
+        feed.LiveMessage(2, Harness.Pre, TimeSpan.Zero);
+        feed.Machine.Tick();
+        Assert.Null(feed.Machine.LateFrom(2, Harness.Pre));
+        PassWhatIsOwed(2);
+        var moved = feed.TimestampForRecovery(Harness.Pre);
+        // the resume point moves on once the late start and its repeat are dropped
+        Assert.NotNull(moved);
+        Assert.True(moved > At(checkpoint));
+        feed.Advance(TimeSpan.FromSeconds(1));
+        feed.Alive(Harness.Pre);
+        feed.LiveMessage(2, Harness.Pre, TimeSpan.Zero);
+        long own = feed.Machine.Checkpoint(2, Harness.Pre);
+        Assert.True(own > checkpoint);
+        feed.Machine.ChannelLost(2);
+        feed.Machine.ChannelReopened(2);
+        feed.Alive(Harness.Pre);
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        // the repeat was dropped with the late start
+        Assert.Equal(At(own), feed.LastSnapshot(Harness.Pre).After);
+    }
 }

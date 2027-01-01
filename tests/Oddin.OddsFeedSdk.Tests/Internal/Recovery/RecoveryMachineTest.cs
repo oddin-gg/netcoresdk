@@ -8199,4 +8199,457 @@ public class RecoveryMachineTest
 
         return text.ToString();
     }
+
+    [Fact]
+    public void WhileTheFeedClosesItsSessionsInEitherOrderTheResumePointOnlyGoesBack()
+    {
+        foreach (var order in new[] { new[] { 1, 2 }, new[] { 2, 1 } })
+        {
+            var feed = new Harness();
+            feed.Open(1, MessageInterest.AllMessages);
+            feed.Open(2, MessageInterest.AllMessages);
+            feed.Start();
+            feed.BothUp(1, 2);
+            long lastSubscribed = feed.Now();
+            feed.Clock.Advance(TimeSpan.FromMinutes(1));
+            feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+            feed.LiveMessage(2, Harness.Pre, TimeSpan.FromSeconds(30));
+            var behind = DateTimeOffset.FromUnixTimeMilliseconds(feed.Now() - 30_000);
+            Assert.Equal(behind, feed.TimestampForRecovery(Harness.Pre));
+
+            feed.Machine.Closing();
+            feed.Close(order[0]);
+            // session ... closed first
+            Assert.Equal(behind, feed.TimestampForRecovery(Harness.Pre));
+            // a gap opened meanwhile still takes it back
+            feed.Unsubscribed(Harness.Pre);
+            // closing ...
+            Assert.Equal(
+                DateTimeOffset.FromUnixTimeMilliseconds(lastSubscribed), feed.TimestampForRecovery(Harness.Pre));
+            feed.Close(order[1]);
+            // every session closed, ...
+            Assert.Equal(
+                DateTimeOffset.FromUnixTimeMilliseconds(lastSubscribed), feed.TimestampForRecovery(Harness.Pre));
+        }
+    }
+
+    [Fact]
+    public void AProducerGapAfterTheLastSessionClosedAtShutdownStillTakesThePointBack()
+    {
+        long from = Harness.StartAt.ToUnixTimeMilliseconds() - (long)TimeSpan.FromHours(1).TotalMilliseconds;
+        feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Live, from);
+        feed.Open(1, MessageInterest.PrematchMessagesOnly);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+        long lastSubscribed = feed.Now();
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        var processed = DateTimeOffset.FromUnixTimeMilliseconds(feed.Now());
+        Assert.Equal(processed, feed.TimestampForRecovery(Harness.Pre));
+
+        // the documented order: closing, every session closed, then what is still queued
+        feed.Machine.Closing();
+        feed.Close(1);
+        // the session closed
+        Assert.Equal(processed, feed.TimestampForRecovery(Harness.Pre));
+        feed.Unsubscribed(Harness.Pre);
+        // the producer's gap, opened after its last session closed
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(lastSubscribed), feed.TimestampForRecovery(Harness.Pre));
+        feed.Unsubscribed(Harness.Live);
+        // a producer no session ever received keeps the client's start
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(from), feed.TimestampForRecovery(Harness.Live));
+    }
+
+    [Fact]
+    public void AProducersFirstPointIsPublishedEvenOnceTheFeedIsClosing()
+    {
+        var feed = new Harness(Harness.WithInitialSnapshotInterval(TimeSpan.FromMinutes(30)));
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Machine.Start();
+        // closing before anything was published: the first point still goes out
+        feed.Machine.Closing();
+        // the initial interval's start, not the client's none
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(
+                feed.Now() - (long)TimeSpan.FromMinutes(30).TotalMilliseconds),
+            feed.TimestampForRecovery(Harness.Pre));
+    }
+
+    [Fact]
+    public void FactsLeftUnhandledAtTheCloseTakeThePointBackToTheLastSubscribedAliveOrAFullSnapshot()
+    {
+        long from = feed.Now() - (long)TimeSpan.FromHours(1).TotalMilliseconds;
+        feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Live, from);
+        feed.Open(1, MessageInterest.PrematchMessagesOnly);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+        long lastSubscribed = feed.Now();
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(feed.Now()), feed.TimestampForRecovery(Harness.Pre));
+
+        feed.Machine.Closing();
+        feed.Machine.UnhandledAtClose(new Dictionary<long, long>());
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(lastSubscribed), feed.TimestampForRecovery(Harness.Pre));
+        // no session receives it: the client's start
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(from), feed.TimestampForRecovery(Harness.Live));
+
+        // no subscribed alive yet: nothing says where a gap would start
+        var cold = new Harness();
+        long seed = cold.Now() - (long)TimeSpan.FromHours(1).TotalMilliseconds;
+        cold.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, seed);
+        cold.Open(1, MessageInterest.AllMessages);
+        cold.Start();
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(seed), cold.TimestampForRecovery(Harness.Pre));
+        cold.Machine.Closing();
+        cold.Machine.UnhandledAtClose(new Dictionary<long, long>());
+        // a full snapshot
+        Assert.Null(cold.TimestampForRecovery(Harness.Pre));
+
+        var notStarted = new Harness();
+        notStarted.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, seed);
+        notStarted.Open(1, MessageInterest.AllMessages);
+        notStarted.Machine.UnhandledAtClose(new Dictionary<long, long>());
+        // never started: the client's start
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(seed), notStarted.TimestampForRecovery(Harness.Pre));
+    }
+
+    [Fact]
+    public void FactsLeftUnhandledAtTheCloseWithNoSubscribedAliveKeepAPointAColdRestartCanUse()
+    {
+        var feed = new Harness(Harness.WithInitialSnapshotInterval(TimeSpan.FromMinutes(5)));
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        long coldStart = feed.Now() - (long)TimeSpan.FromMinutes(5).TotalMilliseconds;
+        feed.Advance(TimeSpan.FromMinutes(2));
+        // processed, but no subscribed alive of the producer yet: nothing completed a recovery
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        var published = feed.TimestampForRecovery(Harness.Pre);
+        Assert.NotNull(published);
+
+        feed.Machine.Closing();
+        feed.Machine.UnhandledAtClose(new Dictionary<long, long>());
+        var persisted = feed.TimestampForRecovery(Harness.Pre);
+        // 0 is a cold start to a restart: its own now minus the interval, later than what was never recovered
+        // not a full snapshot, which a restart reads as a cold start
+        Assert.NotNull(persisted);
+        // no later than the published point and the cold start
+        Assert.True(
+            persisted.Value.ToUnixTimeMilliseconds()
+            <= Math.Min(published.Value.ToUnixTimeMilliseconds(), coldStart));
+    }
+
+    [Fact]
+    public void FactsLeftUnhandledAtTheCloseWithNoSubscribedAliveKeepTheClientsOlderStartWithAnInterval()
+    {
+        var feed = new Harness(Harness.WithInitialSnapshotInterval(TimeSpan.FromMinutes(5)));
+        long seed = feed.Now() - (long)TimeSpan.FromHours(1).TotalMilliseconds;
+        feed.Producers.SetProducerRecoveryFromTimestamp(Harness.Pre, seed);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(seed), feed.TimestampForRecovery(Harness.Pre));
+
+        feed.Machine.Closing();
+        feed.Machine.UnhandledAtClose(new Dictionary<long, long>());
+        // the client's start, older than a cold start's
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(seed), feed.TimestampForRecovery(Harness.Pre));
+    }
+
+    [Fact]
+    public void FactsLeftUnhandledAtTheCloseWithNoSubscribedAliveAndNoIntervalPersistAFullSnapshot()
+    {
+        var feed = new Harness();
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Advance(TimeSpan.FromMinutes(2));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+
+        feed.Machine.Closing();
+        feed.Machine.UnhandledAtClose(new Dictionary<long, long>());
+        // no interval: 0 is a full snapshot to a restart as well
+        Assert.Null(feed.TimestampForRecovery(Harness.Pre));
+    }
+
+    [Fact]
+    public void FactsLeftUnhandledAtTheCloseKeepAPointAlreadyBehindTheLastSubscribedAlive()
+    {
+        var feed = Harness.UpWith(MessageInterest.AllMessages);
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        var processed = DateTimeOffset.FromUnixTimeMilliseconds(feed.Now());
+        Assert.Equal(processed, feed.TimestampForRecovery(Harness.Pre));
+        // a subscribed alive on the alive channel, ahead of what the session processed
+        feed.Clock.Advance(TimeSpan.FromSeconds(10));
+        feed.Alive(Harness.Pre);
+        Assert.Equal(processed, feed.TimestampForRecovery(Harness.Pre));
+
+        feed.Machine.Closing();
+        feed.Machine.UnhandledAtClose(new Dictionary<long, long>());
+        // read as the actor leaves it: nothing publishes after the fallback
+        // the published point, older than the last subscribed alive
+        Assert.Equal(processed, feed.Producers.GetProducer(Harness.Pre)!.GetTimestampForRecovery());
+    }
+
+    [Fact]
+    public void SessionsClosingAtShutdownCompleteNoRecoveryAndBringNoProducerUp()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Open(2, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        var recovery = feed.LastSnapshot(Harness.Pre);
+        feed.Accept(recovery);
+        // one session has its snapshot complete, the other's is still coming as the feed closes
+        feed.Machine.SnapshotComplete(1, Harness.Pre, recovery.RequestId);
+        int told = feed.Statuses.Count;
+
+        feed.Machine.Closing();
+        feed.Close(2);
+        feed.Close(1);
+        // never recovered
+        Assert.True(feed.Producers.IsProducerDown(Harness.Pre));
+        // completions
+        Assert.Equal(0, feed.Counters.Completed());
+        // status changes
+        Assert.Equal(told, feed.Statuses.Count);
+    }
+
+    [Fact]
+    public void AProducerDownOnlyForASessionsGapStaysDownAsTheFeedCloses()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.Clock.Advance(TimeSpan.FromMinutes(1));
+        feed.Open(2, MessageInterest.PrematchMessagesOnly);
+        feed.Alive(Harness.Pre);
+        feed.Refuse(feed.LastSnapshot(Harness.Pre));
+        Assert.True(feed.Producers.IsProducerDown(Harness.Pre));
+        int told = feed.Statuses.Count;
+
+        feed.Machine.Closing();
+        feed.Close(2);
+        Assert.True(feed.Producers.IsProducerDown(Harness.Pre));
+        // status changes
+        Assert.Equal(told, feed.Statuses.Count);
+    }
+
+    [Fact]
+    public void AnEventRecoveryASessionClosingAtShutdownWasAllThatWaitedForDoesNotComplete()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        var reply = feed.RecoverEvent(Harness.Live);
+        var call = feed.Calls[^1];
+        feed.Accept(call);
+        Assert.Equal(call.RequestId, Assert.IsType<EventRecoveryReply.Accepted>(Harness.Done(reply)).RequestId);
+        // accepted, its snapshot complete still coming
+        Assert.Empty(feed.Events);
+
+        feed.Machine.Closing();
+        feed.Close(1);
+        // events told
+        Assert.Empty(feed.Events);
+    }
+
+    [Fact]
+    public void AtShutdownTheResumePointKeepsWhereTheRecoveryBeganAndADiscardOfAnEarlierOneTakesItFurtherBack()
+    {
+        Harness split = SplitFeedRecoveringLivesOwnGap();
+        var first = split.Snapshots(Harness.Live)[0];
+        // the first recovery, a full snapshot
+        Assert.Null(first.After);
+        var recovery = split.LastSnapshot(Harness.Live);
+        split.Machine.SnapshotComplete(1, Harness.Live, recovery.RequestId);
+        Assert.Equal(recovery.After, split.TimestampForRecovery(Harness.Live));
+
+        split.Machine.Closing();
+        split.Close(1);
+        split.Close(2);
+        // the sessions closing take it no further
+        Assert.Equal(recovery.After, split.TimestampForRecovery(Harness.Live));
+
+        // a discard of the recovery itself, told as the feed closes, moves it nowhere: it is there already
+        split.Machine.RecoveryDiscarded(2, Harness.Live, recovery.RequestId);
+        Assert.Equal(recovery.After, split.TimestampForRecovery(Harness.Live));
+        // one of the earlier, full one takes it back to a full snapshot: the earliest wins
+        split.Machine.RecoveryDiscarded(2, Harness.Live, first.RequestId);
+        Assert.Null(split.TimestampForRecovery(Harness.Live));
+    }
+
+    [Fact]
+    public void ADiscardOfALowPrioritySessionThatClosedAtShutdownStillTakesThePointBackToWhereTheRecoveryBegan()
+    {
+        var split = SplitFeed();
+        split.BothUp(1);
+        var recovered = split.LastSnapshot(Harness.Live);
+        // session 2 takes alives sent after the recovery completed: it has taken what it sent
+        split.RunWithAlives(TimeSpan.FromSeconds(40));
+        split.Clock.Advance(TimeSpan.FromSeconds(5));
+        // both sessions have taken live messages since: the point is past where the recovery began
+        split.LiveMessage(1, Harness.Live, TimeSpan.Zero);
+        split.LiveMessage(2, Harness.Live, TimeSpan.Zero);
+        var processed = DateTimeOffset.FromUnixTimeMilliseconds(split.Now());
+        Assert.Equal(processed, split.TimestampForRecovery(Harness.Live));
+        Assert.True(recovered.After < processed);
+
+        // the feed closes its sessions before it waits for their dispatchers: session 2's discard, admitted
+        // before the close, comes after its session closed
+        split.Producers.SetProducerState(Harness.Live, false);
+        split.Machine.Closing();
+        split.Close(2);
+        split.Machine.RecoveryDiscarded(2, Harness.Live, recovered.RequestId);
+
+        // what session 2 did not get is asked for at the next start
+        Assert.Equal(recovered.After, split.TimestampForRecovery(Harness.Live));
+    }
+
+    [Fact]
+    public void ASnapshotCompleteAfterTheDiscardOfASessionThatClosedAtShutdownDoesNotCompleteAnEventRecovery()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        Assert.False(feed.RecoverEvent(Harness.Live).Task.IsCompleted);
+        var call = feed.Calls[^1];
+        feed.Accept(call);
+
+        // the dispatcher admitted the discard and the marker before the close and posts both after it
+        feed.Producers.SetProducerState(Harness.Live, false);
+        feed.Machine.Closing();
+        feed.Close(1);
+        feed.Machine.RecoveryDiscarded(1, Harness.Live, call.RequestId);
+        feed.Machine.SnapshotComplete(1, Harness.Live, call.RequestId);
+
+        EventRecoveryStatus status = StatusOf(call);
+        Assert.Equal(EventRecoveryStatus.State.Failed, status.StateValue);
+        Assert.Equal("its snapshot was discarded while the producer was disabled", status.Reason);
+        // no completion reported
+        Assert.Empty(feed.Events);
+        Assert.Equal(1, feed.Counters.EventAbandoned());
+    }
+
+    [Fact]
+    public void TheDiscardOfASessionThatClosedAtShutdownLeavesTheEventRecoveryToTheCloseWhenAnotherSessionHadItsMarker()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Open(2, MessageInterest.AllMessages);
+        feed.Start();
+        Assert.False(feed.RecoverEvent(Harness.Live).Task.IsCompleted);
+        var call = feed.Calls[^1];
+        feed.Accept(call);
+        feed.Machine.SnapshotComplete(1, Harness.Live, call.RequestId);
+
+        // session 2's discard, admitted before the close, comes after its session closed
+        feed.Producers.SetProducerState(Harness.Live, false);
+        feed.Machine.Closing();
+        feed.Close(2);
+        feed.Machine.RecoveryDiscarded(2, Harness.Live, call.RequestId, true);
+
+        // nothing is told once the feed is closing
+        Assert.Equal(EventRecoveryStatus.State.Pending, StatusOf(call).StateValue);
+        Assert.Empty(feed.Events);
+        feed.Machine.Close();
+        Assert.Equal(EventRecoveryStatuses.FeedClosed, StatusOf(call).Reason);
+    }
+
+    [Fact]
+    public void ASnapshotCompleteAfterTheDiscardOfASessionThatClosedAtShutdownCompletesNoRecoveryAndBringsNoProducerUp()
+    {
+        var recovery = LiveFirstRecoveryInFlight(1);
+        int told = feed.Statuses.Count;
+
+        feed.Producers.SetProducerState(Harness.Live, false);
+        feed.Machine.Closing();
+        feed.Close(1);
+        feed.Machine.RecoveryDiscarded(1, Harness.Live, recovery.RequestId);
+        feed.Machine.SnapshotComplete(1, Harness.Live, recovery.RequestId);
+
+        // completions
+        Assert.Equal(0, feed.Counters.Completed());
+        // never recovered
+        Assert.True(feed.Producers.IsProducerDown(Harness.Live));
+        // status changes
+        Assert.Equal(told, feed.Statuses.Count);
+    }
+
+    [Fact]
+    public void TheApisAcceptanceAfterTheDiscardOfASessionThatClosedAtShutdownCountsTheRecoveryAsNotDelivered()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.Alive(Harness.Live);
+        var recovery = feed.LastSnapshot(Harness.Live);
+
+        feed.Producers.SetProducerState(Harness.Live, false);
+        feed.Machine.Closing();
+        feed.Close(1);
+        feed.Machine.RecoveryDiscarded(1, Harness.Live, recovery.RequestId);
+        // the API's answer comes after the discard: no session is left to wait for
+        feed.Accept(recovery);
+
+        // completions
+        Assert.Equal(0, feed.Counters.Completed());
+        Assert.Equal(1, feed.Counters.Abandoned());
+    }
+
+    [Fact]
+    public void ADiscardAtShutdownOfARequestNeitherInFlightNorAmongTheCompletedOnesLeavesThePointAsItIs()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        var before = feed.TimestampForRecovery(Harness.Live);
+        Assert.NotNull(before);
+
+        feed.Machine.Closing();
+        feed.Machine.RecoveryDiscarded(1, Harness.Live, feed.LastSnapshot(Harness.Live).RequestId + 1_000);
+
+        Assert.Equal(before, feed.TimestampForRecovery(Harness.Live));
+    }
+
+    [Fact]
+    public void TheMachineEndsEventRecoveriesStillInFlightWhenTheFeedClosesInTheOrderSent()
+    {
+        TheMachineEndsThemInTheOrderSent(feed.Machine.Close);
+    }
+
+    [Fact]
+    public void AMarkerOfASessionThatClosedAtShutdownCompletesNoEventRecoveryItEndsFailedWhenTheMachineCloses()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        var reply = feed.RecoverEvent(Harness.Live);
+        var eventCall = feed.Calls[^1];
+        feed.Accept(eventCall);
+        Assert.Equal(eventCall.RequestId, Assert.IsType<EventRecoveryReply.Accepted>(Harness.Done(reply)).RequestId);
+
+        feed.Machine.Closing();
+        feed.Close(1);
+        // before the marker
+        Assert.Equal(EventRecoveryStatus.State.Pending, StatusOf(eventCall).StateValue);
+        feed.Machine.SnapshotComplete(1, Harness.Live, eventCall.RequestId);
+        // after the marker
+        Assert.Equal(EventRecoveryStatus.State.Pending, StatusOf(eventCall).StateValue);
+        Assert.Empty(feed.Events);
+        feed.Machine.Close();
+        Assert.Equal(EventRecoveryStatus.State.Failed, StatusOf(eventCall).StateValue);
+    }
+
+    [Fact]
+    public void ClosingAnswersEveryoneStillWaitingWithNull()
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        var reply = feed.RecoverEvent(Harness.Pre);
+        feed.Machine.Close();
+        // a request in flight: failed with the reason and no HTTP status
+        var answer = Assert.IsType<EventRecoveryReply.Failed>(Harness.Done(reply));
+        Assert.Equal(EventRecoveryStatuses.FeedClosed, answer.Reason);
+        Assert.Null(answer.HttpStatus);
+    }
 }

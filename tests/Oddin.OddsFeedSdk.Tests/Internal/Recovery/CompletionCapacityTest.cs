@@ -245,4 +245,21 @@ public class CompletionCapacityTest
         // and only then is its place free
         Assert.False(feed.RecoverEvent(Harness.Pre).Task.IsCompleted, "room again");
     }
+
+    [Fact]
+    public void TheRoomOfAnEventRecoveryWaitingForASessionsMarkerIsFreeOnceTheFeedHasClosed()
+    {
+        UpWithRoomFor(2);
+        WaitingEventRecovery();
+        var inFlight = feed.RecoverEvent(Harness.Pre);
+        Assert.False(inFlight.Task.IsCompleted);
+        Assert.Equal(2, feed.Machine.PendingCompletions());
+
+        feed.Machine.Closing();
+        feed.Machine.Close();
+
+        // both have failed, none is told
+        Assert.Equal(0, feed.Machine.PendingCompletions());
+        Assert.IsType<EventRecoveryReply.Failed>(Refused(inFlight));
+    }
 }

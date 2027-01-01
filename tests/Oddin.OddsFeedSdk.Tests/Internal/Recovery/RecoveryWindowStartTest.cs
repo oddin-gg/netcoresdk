@@ -2415,4 +2415,40 @@ public class RecoveryWindowStartTest
         Assert.True(point.Value > clamped.After);
     }
 
+    /// <summary>
+    /// Session 2 may still hold what the clamped recovery sent when the feed closes, and a late sample of its queue is
+    /// read then, with the producer's clock offset lapsed: it has no age, and keeps a late start all the same. The late
+    /// start keeps where the clamped recovery asked from as well: a queue lost after it asks again from there, not from
+    /// the window's start and the edge's minute as they are then, which would skip what lies between.
+    /// </summary>
+    [Fact]
+    public void ASampleReadAtTheCloseWithTheOffsetLapsedKeepsWhereARecoveryClampedToTheWindowAsked()
+    {
+        var split = new Harness(Harness.Settings(), false, 60);
+        var clamped = ClampedRecoveryLowPriorityMayHold(split);
+        split.Complete(clamped, 1);
+        // no alive: the offset has lapsed
+        split.Advance(TimeSpan.FromSeconds(21));
+
+        split.Machine.SampleAtClose(
+            2, Harness.Pre, split.Now() - 30_000, split.FeedClock.Stamp(), RecoveryMachine.NewestQueue, 0);
+        var lateFrom = split.Machine.LateFrom(2, Harness.Pre);
+        // session 2 late from where the clamped recovery's messages began
+        Assert.NotNull(lateFrom);
+        Assert.NotNull(clamped.After);
+        Assert.True(lateFrom < clamped.After.Value.ToUnixTimeMilliseconds());
+        // a message handled after it, past what the completion owes the lane: it may hold none of the recovery any
+        // more, so only the late start keeps where it asked from
+        split.LiveMessage(2, Harness.Pre, TimeSpan.Zero);
+        split.Machine.ChannelLost(2);
+        split.Machine.ChannelReopened(2);
+        // the producer was silent: the recovery waits for its next alive
+        split.Alive(Harness.Pre);
+
+        var again = split.LastSnapshot(Harness.Pre);
+        // asked for again
+        Assert.NotEqual(clamped.RequestId, again.RequestId);
+        // from where the recovery session 2 may have held asked
+        Assert.Equal(clamped.After, again.After);
+    }
 }
