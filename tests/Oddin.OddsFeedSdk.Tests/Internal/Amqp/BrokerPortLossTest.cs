@@ -88,6 +88,7 @@ public class BrokerPortLossTest
             TimeSpan.FromSeconds(10),
             TimeSpan.FromSeconds(1),
             1 << 20,
+            10,
             TimeSpan.FromSeconds(1),
             TimeSpan.FromSeconds(8));
         var connection = new RabbitBrokerConnection(
@@ -112,7 +113,7 @@ public class BrokerPortLossTest
     {
         internal BrokerFailure? Last { get; private set; }
 
-        public void Lost(BrokerFailure failure) => Last = failure;
+        public void Lost(BrokerFailure failure, bool connectionLost) => Last = failure;
 
         public void Delivered(in BrokerDelivery delivery)
         {

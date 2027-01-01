@@ -86,6 +86,26 @@ public class RoutingKeysTest
     }
 
     [Fact]
+    public void SpecifiedMatchesWithANodeIdBindBothBindingsOfEachEvent()
+    {
+        var interest = MessageInterest.SpecificEventsOnly(new[]
+        {
+            new URN("od:match:1"),
+            new URN("od:match:2")
+        });
+
+        Assert.Equal(
+        [
+            "#.od:match.1.7.#",
+            "#.od:match.1.-.#",
+            "#.od:match.2.7.#",
+            "#.od:match.2.-.#",
+            "-.-.-.snapshot_complete.-.-.-.7",
+            "-.-.-.alive.#"
+        ], RoutingKeys.ForSession(interest, 7));
+    }
+
+    [Fact]
     public void AnAliveSessionDoesNotBindTheAlivesTwice()
     {
         Assert.Equal(AliveOnlyKeys, RoutingKeys.ForSession(MessageInterest.SystemAliveOnlyMessages, null));

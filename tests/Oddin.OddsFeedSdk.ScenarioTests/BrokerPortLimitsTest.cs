@@ -340,6 +340,7 @@ public class BrokerPortLimitsTest : ScenarioTest
             heartbeat ?? TimeSpan.FromSeconds(10),
             TimeSpan.FromSeconds(10),
             1 << 20,
+            200,
             TimeSpan.FromSeconds(1),
             TimeSpan.FromSeconds(10));
 
@@ -363,6 +364,8 @@ public class BrokerPortLimitsTest : ScenarioTest
         internal Task<BrokerFailure> LostTask => _lost.Task;
 
         internal int LostCount => Volatile.Read(ref _lostCount);
+
+        public void Lost(BrokerFailure failure, bool connectionLost) => Lost(failure);
 
         public void Lost(BrokerFailure failure)
         {

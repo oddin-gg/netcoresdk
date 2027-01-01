@@ -70,9 +70,10 @@ internal interface IChannelListener
     /// <summary>
     /// Called at most once per channel: when the broker closes it, when the broker cancels its consumer, or
     /// when <see cref="Delivered"/> threw. Never for a close the SDK asked for. When the connection is lost,
-    /// the library shuts the channels first, so this may come before the connection's loss.
+    /// the library shuts the channels first and reports the connection after them, so
+    /// <paramref name="connectionLost"/> says here already that the connection is gone and not the channel alone.
     /// </summary>
-    void Lost(BrokerFailure failure);
+    void Lost(BrokerFailure failure, bool connectionLost);
 
     /// <summary>Called synchronously on the library's consumer path; it must not block or await.</summary>
     void Delivered(in BrokerDelivery delivery);

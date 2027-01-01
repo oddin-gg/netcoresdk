@@ -265,6 +265,7 @@ public class FailureTest
             TimeSpan.FromSeconds(10),
             TimeSpan.FromSeconds(5),
             1 << 20,
+            200,
             TimeSpan.FromSeconds(1),
             TimeSpan.FromSeconds(10));
         string text = settings.ToString();

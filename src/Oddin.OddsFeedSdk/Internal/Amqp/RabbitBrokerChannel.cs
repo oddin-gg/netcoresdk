@@ -320,7 +320,7 @@ internal sealed class RabbitBrokerChannel : IBrokerChannel
         if (!TakeLoss(failure))
             return Task.CompletedTask;
 
-        _listener.Lost(failure);
+        _listener.Lost(failure, _connection.IsGone);
         return Task.CompletedTask;
     }
 
@@ -335,7 +335,7 @@ internal sealed class RabbitBrokerChannel : IBrokerChannel
         if (!TakeLoss(failure))
             return;
 
-        _listener.Lost(failure);
+        _listener.Lost(failure, _connection.IsGone);
     }
 
     private void OnDelivered(
@@ -360,7 +360,7 @@ internal sealed class RabbitBrokerChannel : IBrokerChannel
         {
             BrokerFailure failure = Failures.FromException(exception, _mask);
             if (TakeLoss(failure))
-                _listener.Lost(failure);
+                _listener.Lost(failure, _connection.IsGone);
         }
     }
 

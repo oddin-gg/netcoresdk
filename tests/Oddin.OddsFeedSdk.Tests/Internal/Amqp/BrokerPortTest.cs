@@ -1112,6 +1112,7 @@ public class BrokerPortTest
             TimeSpan.FromSeconds(10),
             stepLimit ?? TimeSpan.FromSeconds(1),
             1 << 20,
+            200,
             closeGrace ?? TimeSpan.FromSeconds(1),
             closeLimit ?? TimeSpan.FromSeconds(8));
 
@@ -1164,7 +1165,7 @@ public class BrokerPortTest
 
         internal BrokerFailure? LastFailure => Volatile.Read(ref _lastFailure);
 
-        public void Lost(BrokerFailure failure)
+        public void Lost(BrokerFailure failure, bool connectionLost)
         {
             Volatile.Write(ref _lastFailure, failure);
             Interlocked.Increment(ref _lostCount);
@@ -1185,7 +1186,7 @@ public class BrokerPortTest
 
         internal BrokerFailure? LastFailure => Volatile.Read(ref _lastFailure);
 
-        public void Lost(BrokerFailure failure)
+        public void Lost(BrokerFailure failure, bool connectionLost)
         {
             Volatile.Write(ref _lastFailure, failure);
             Interlocked.Increment(ref _lostCount);
@@ -1211,7 +1212,7 @@ public class BrokerPortTest
 
         internal void Release() => _release.Set();
 
-        public void Lost(BrokerFailure failure) => Interlocked.Increment(ref _lostCount);
+        public void Lost(BrokerFailure failure, bool connectionLost) => Interlocked.Increment(ref _lostCount);
 
         public void Delivered(in BrokerDelivery delivery)
         {
