@@ -210,4 +210,39 @@ public class CompletionCapacityTest
         Assert.Equal(0, feed.Machine.PendingCompletions());
         Assert.False(feed.RecoverEvent(Harness.Pre).Task.IsCompleted, "room again");
     }
+
+    [Fact]
+    public void ACallerThatLeavesAfterItsRequestWasSentKeepsItsPlaceUntilTheRequestEnds()
+    {
+        UpWithRoomFor(1);
+        var reply = feed.RecoverEvent(Harness.Pre);
+        IOutbox.Call call = feed.Calls[^1];
+        Assert.Equal(1, feed.Machine.PendingCompletions());
+
+        // the caller leaves after its request was sent
+        Assert.True(reply.TrySetCanceled(TestContext.Current.CancellationToken));
+
+        // its place is still taken: the next ask is refused
+        Assert.IsType<EventRecoveryReply.Refused>(Refused(feed.RecoverEvent(Harness.Pre)));
+        // the REST call is not cancelled
+        Assert.DoesNotContain(call.RequestId, feed.Cancelled);
+
+        feed.Accept(call);
+        Assert.Equal(EventRecoveryStatus.State.Pending, feed.RecoveryStatuses.Get(call.RequestId)!.StateValue);
+        Assert.Equal(1, feed.Machine.PendingCompletions());
+        Assert.DoesNotContain(call.RequestId, feed.Cancelled);
+
+        // the marker ends it as completed, once
+        feed.Machine.SnapshotComplete(1, Harness.Pre, call.RequestId);
+        feed.Machine.SnapshotComplete(2, Harness.Pre, call.RequestId);
+        Assert.Equal(EventRecoveryStatus.State.Completed, feed.RecoveryStatuses.Get(call.RequestId)!.StateValue);
+        Assert.Single(feed.Events);
+        // its completion still holds the place until the events thread delivers it
+        Assert.Equal(1, feed.Machine.PendingCompletions());
+        feed.CompletionsDelivered = 1;
+        Assert.Equal(0, feed.Machine.PendingCompletions());
+
+        // and only then is its place free
+        Assert.False(feed.RecoverEvent(Harness.Pre).Task.IsCompleted, "room again");
+    }
 }

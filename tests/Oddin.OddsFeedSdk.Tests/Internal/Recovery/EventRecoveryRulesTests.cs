@@ -140,8 +140,8 @@ public class EventRecoveryRulesTests
         feed.Refuse(call);
         AssertEndedLikeStatus(feed, call, reply, EventRecoveryStatus.State.Failed, "the API did not accept it: 503", null);
 
-        // the API refused it with a status, a 404 with its range answer, a 401 and a 429
-        foreach ((int status, string message) in new[] { (404, "answered 404"), (401, "answered 401"), (429, "answered 429") })
+        // the API refused it with a status, a 404 with its range answer, a 401, a 429 and a 500
+        foreach ((int status, string message) in new[] { (404, "answered 404"), (401, "answered 401"), (429, "answered 429"), (500, "answered 500") })
         {
             feed = new Harness();
             feed.Open(1, MessageInterest.AllMessages);

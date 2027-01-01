@@ -7,7 +7,8 @@ internal sealed partial class RecoveryActor
 {
     /// <summary>
     /// Puts a fact in one of the lesser queues, never waiting; false when it was dropped or the actor
-    /// is closed. The essential facts go through <see cref="PostEssential"/>.
+    /// was closed before the write. A fact written is the actor's from then on, whatever the close says
+    /// by the time the write returns. The essential facts go through <see cref="PostEssential"/>.
     /// </summary>
     private bool Post(Channel<Fact> queue, Fact fact)
     {
@@ -16,6 +17,7 @@ internal sealed partial class RecoveryActor
             return false;
         }
 
+        BeforePostWrite(fact);
         if (!queue.Writer.TryWrite(fact))
         {
             if (_closed)
@@ -27,12 +29,7 @@ internal sealed partial class RecoveryActor
             return false;
         }
 
-        if (_closed)
-        {
-            // the close came between the check and the write, and its last drain may be over
-            return false;
-        }
-
+        AfterPostWrite(fact);
         _signal.Set();
         return true;
     }

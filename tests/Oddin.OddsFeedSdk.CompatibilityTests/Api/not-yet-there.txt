@@ -222,8 +222,6 @@ Oddin.OddsFeedSdk.Managers.Abstractions.IProducerManager method abstract System.
 Oddin.OddsFeedSdk.Managers.Abstractions.IProducerManager method abstract System.Void RemoveTimestampBeforeDisconnect(System.Int32 id)
 Oddin.OddsFeedSdk.Managers.Abstractions.IProducerManager method internal abstract System.Void Lock()
 Oddin.OddsFeedSdk.Managers.Abstractions.IProducerManager property abstract System.Collections.Generic.IReadOnlyCollection<Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer> Producers get
-Oddin.OddsFeedSdk.Managers.Abstractions.IRecoveryManager method abstract System.Net.HttpStatusCode InitiateEventOddsMessagesRecovery(Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer producer, Oddin.OddsFeedSdk.Common.URN eventId)
-Oddin.OddsFeedSdk.Managers.Abstractions.IRecoveryManager method abstract System.Net.HttpStatusCode InitiateEventStatefulMessagesRecovery(Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer producer, Oddin.OddsFeedSdk.Common.URN eventId)
 Oddin.OddsFeedSdk.Managers.Abstractions.IReplayManager method abstract System.Threading.Tasks.Task<System.Boolean> AddMessagesToReplayQueue(Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent sportEvent)
 Oddin.OddsFeedSdk.Managers.Abstractions.IReplayManager method abstract System.Threading.Tasks.Task<System.Boolean> AddMessagesToReplayQueue(Oddin.OddsFeedSdk.Common.URN eventId)
 Oddin.OddsFeedSdk.Managers.Abstractions.IReplayManager method abstract System.Threading.Tasks.Task<System.Boolean> RemoveEventFromReplayQueue(Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent sportEvent)
@@ -314,7 +312,6 @@ type interface Oddin.OddsFeedSdk.Dispatch.Abstractions.IProducerStatusChange
 type interface Oddin.OddsFeedSdk.Managers.Abstractions.IHeroManager
 type interface Oddin.OddsFeedSdk.Managers.Abstractions.IMarketDescriptionManager
 type interface Oddin.OddsFeedSdk.Managers.Abstractions.IProducerManager
-type interface Oddin.OddsFeedSdk.Managers.Abstractions.IRecoveryManager
 type interface Oddin.OddsFeedSdk.Managers.Abstractions.IReplayManager
 type interface Oddin.OddsFeedSdk.Managers.Abstractions.ISportDataProvider
 type interface Oddin.OddsFeedSdk.Sessions.Abstractions.IOddsFeedSession
