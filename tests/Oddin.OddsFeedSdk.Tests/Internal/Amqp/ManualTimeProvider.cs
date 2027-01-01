@@ -10,6 +10,7 @@ internal sealed class ManualTimeProvider : TimeProvider
     private readonly List<ManualTimer> _timers = [];
     private readonly List<TimeSpan> _dueTimes = [];
     private readonly List<(int Count, TaskCompletionSource Signal)> _waiters = [];
+    private readonly List<(TimeSpan Due, TaskCompletionSource Signal)> _dueWaiters = [];
     private readonly List<TaskCompletionSource> _noTimersWaiters = [];
     private DateTimeOffset _wall;
     private TimeSpan _elapsed;
@@ -66,6 +67,19 @@ internal sealed class ManualTimeProvider : TimeProvider
         }
     }
 
+    /// <summary>Completes once a timer with exactly this due time has been created.</summary>
+    internal Task WhenTimerDueAsync(TimeSpan due)
+    {
+        lock (_lock)
+        {
+            if (_dueTimes.Contains(due))
+                return Task.CompletedTask;
+            var signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _dueWaiters.Add((due, signal));
+            return signal.Task;
+        }
+    }
+
     public override DateTimeOffset GetUtcNow()
     {
         lock (_lock)
@@ -96,6 +110,15 @@ internal sealed class ManualTimeProvider : TimeProvider
                 {
                     _waiters[i].Signal.TrySetResult();
                     _waiters.RemoveAt(i);
+                }
+            }
+
+            for (int i = _dueWaiters.Count - 1; i >= 0; i--)
+            {
+                if (_dueWaiters[i].Due == dueTime)
+                {
+                    _dueWaiters[i].Signal.TrySetResult();
+                    _dueWaiters.RemoveAt(i);
                 }
             }
         }

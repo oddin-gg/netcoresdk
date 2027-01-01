@@ -23,15 +23,69 @@ public class ProducerManagerCompatibilityTests
         new(2, "live", "Live feed", true, "https://api.example.invalid/v1/live", "live|prematch", 4320),
     ];
 
+    private static readonly ProducerSpec[] InactiveSpecs =
+    [
+        new(1, "pre", "Prematch feed", false, "https://api.example.invalid/v1/pre", "prematch", 4320),
+    ];
+
     private static readonly string[] PrematchScopes = ["Prematch"];
     private static readonly string[] LivePrematchScopes = ["Live", "Prematch"];
     private static readonly int[] ProducerIds = [1, 2];
 
+    [Fact]
+    public void TheSameStepsOn1139And20GiveTheSameOutcome()
+    {
+        var now = LocalNow();
+        var when = now.AddHours(-1);
+        var future = now.AddDays(1);
+        var tooOld = now.AddDays(-10);
+        var oldMessages = RunSteps("1.1.39", when, future, tooOld);
+        var currentMessages = RunSteps("2.0", when, future, tooOld);
+
+        Assert.Equal(oldMessages.Keys, currentMessages.Keys);
+        foreach (var (name, oldMessage) in oldMessages)
+        {
+            var currentMessage = currentMessages[name];
+            if (name == TooOldCase)
+            {
+                Assert.Equal(FixedBeforeOldest(oldMessage), FixedBeforeOldest(currentMessage));
+            }
+            else
+            {
+                Assert.Equal(oldMessage, currentMessage);
+            }
+        }
+    }
+
     [Theory]
     [InlineData("1.1.39")]
     [InlineData("2.0")]
-    public void TheSameStepsOn1139And20GiveTheSameOutcome(string version)
+    public void AnInactiveProducerIsUnavailableAndDisabled(string version)
     {
+        var side = Side.For(version, InactiveSpecs, ApiHost);
+        var producer = side.Get(1);
+
+        Assert.False(side.BoolProperty(producer, "IsAvailable"));
+        Assert.True(side.BoolProperty(producer, "IsDisabled"));
+    }
+
+    private const string TooOldCase = "add too old";
+    private const string TooOldMarker = "Timestamp must be greater then ";
+
+    private static string FixedBeforeOldest(string message)
+    {
+        var at = message.IndexOf(TooOldMarker, StringComparison.Ordinal);
+        Assert.True(at >= 0, "the too-old message names the oldest timestamp: " + message);
+        return message[..(at + TooOldMarker.Length)];
+    }
+
+    private static Dictionary<string, string> RunSteps(
+        string version,
+        DateTime when,
+        DateTime future,
+        DateTime tooOld)
+    {
+        var messages = new Dictionary<string, string>(StringComparer.Ordinal);
         var side = Side.For(version, Specs, ApiHost);
 
         // every member of a fresh producer except ProcessingQueDelay
@@ -80,7 +134,6 @@ public class ProducerManagerCompatibilityTests
         // add and remove a timestamp and read TimestampForRecovery on the object already held
         var held = side.Get(2);
         Assert.Equal(0L, side.LongProperty(held, "TimestampForRecovery"));
-        var when = LocalNow().AddHours(-1);
         side.AddTimestampBeforeDisconnect(2, when);
         var expected = new DateTimeOffset(when).ToUnixTimeMilliseconds();
         Assert.Equal(expected, side.LongProperty(held, "TimestampForRecovery"));
@@ -93,34 +146,44 @@ public class ProducerManagerCompatibilityTests
         Assert.Equal(0L, side.LongProperty(held, "TimestampForRecovery"));
 
         // each exception's type and parameter name before Lock
-        AssertException<ArgumentException>(() => side.AddTimestampBeforeDisconnect(0, when), null);
-        AssertException<ArgumentException>(() => side.AddTimestampBeforeDisconnect(-1, when), null);
-        AssertException<ArgumentOutOfRangeException>(
-            () => side.AddTimestampBeforeDisconnect(1, LocalNow().AddDays(1)), "timestamp");
-        AssertException<ArgumentOutOfRangeException>(
-            () => side.AddTimestampBeforeDisconnect(1, LocalNow().AddDays(-10)), "timestamp");
-        AssertException<ArgumentException>(() => side.RemoveTimestampBeforeDisconnect(0), null);
-        AssertException<ArgumentException>(() => side.RemoveTimestampBeforeDisconnect(-1), null);
+        messages["add id 0"] = AssertException<ArgumentException>(
+            () => side.AddTimestampBeforeDisconnect(0, when), null);
+        messages["add id -1"] = AssertException<ArgumentException>(
+            () => side.AddTimestampBeforeDisconnect(-1, when), null);
+        messages["add future"] = AssertException<ArgumentOutOfRangeException>(
+            () => side.AddTimestampBeforeDisconnect(1, future), "timestamp");
+        messages[TooOldCase] = AssertException<ArgumentOutOfRangeException>(
+            () => side.AddTimestampBeforeDisconnect(1, tooOld), "timestamp");
+        messages["remove id 0"] = AssertException<ArgumentException>(
+            () => side.RemoveTimestampBeforeDisconnect(0), null);
+        messages["remove id -1"] = AssertException<ArgumentException>(
+            () => side.RemoveTimestampBeforeDisconnect(-1), null);
 
         // Lock throws when no producer is both available and enabled, and leaves the producers changeable
         var allDisabled = Side.For(version, Specs, ApiHost);
         allDisabled.DisableProducer(1);
         allDisabled.DisableProducer(2);
-        AssertException<InvalidOperationException>(() => allDisabled.Lock(), null);
+        messages["lock none"] = AssertException<InvalidOperationException>(() => allDisabled.Lock(), null);
         allDisabled.AddTimestampBeforeDisconnect(1, when);
 
         // Lock opens the producers; calling it twice is fine; calls after it throw
         var locked = Side.For(version, Specs, ApiHost);
         locked.Lock();
         locked.Lock();
-        AssertException<InvalidOperationException>(() => locked.AddTimestampBeforeDisconnect(1, when), null);
-        AssertException<InvalidOperationException>(() => locked.AddTimestampBeforeDisconnect(0, when), null);
-        AssertException<InvalidOperationException>(
-            () => locked.AddTimestampBeforeDisconnect(1, LocalNow().AddDays(1)), null);
-        AssertException<InvalidOperationException>(() => locked.RemoveTimestampBeforeDisconnect(1), null);
-        AssertException<InvalidOperationException>(() => locked.RemoveTimestampBeforeDisconnect(0), null);
-        AssertException<InvalidOperationException>(() => locked.DisableProducer(1), null);
+        messages["opened add"] = AssertException<InvalidOperationException>(
+            () => locked.AddTimestampBeforeDisconnect(1, when), null);
+        messages["opened add id 0"] = AssertException<InvalidOperationException>(
+            () => locked.AddTimestampBeforeDisconnect(0, when), null);
+        messages["opened add future"] = AssertException<InvalidOperationException>(
+            () => locked.AddTimestampBeforeDisconnect(1, future), null);
+        messages["opened remove"] = AssertException<InvalidOperationException>(
+            () => locked.RemoveTimestampBeforeDisconnect(1), null);
+        messages["opened remove id 0"] = AssertException<InvalidOperationException>(
+            () => locked.RemoveTimestampBeforeDisconnect(0), null);
+        messages["opened disable"] = AssertException<InvalidOperationException>(
+            () => locked.DisableProducer(1), null);
         Assert.False(locked.BoolProperty(locked.Get(1), "IsDisabled"));
+        return messages;
     }
 
     [Fact]
@@ -175,7 +238,7 @@ public class ProducerManagerCompatibilityTests
         Assert.Equal("timestamp", exception.ParamName);
     }
 
-    private static void AssertException<T>(Action action, string? parameterName)
+    private static string AssertException<T>(Action action, string? parameterName)
         where T : Exception
     {
         var exception = Assert.Throws<T>(action);
@@ -187,6 +250,8 @@ public class ProducerManagerCompatibilityTests
         {
             Assert.Null(parameterName);
         }
+
+        return exception.Message;
     }
 
     private static DateTime LocalNow()

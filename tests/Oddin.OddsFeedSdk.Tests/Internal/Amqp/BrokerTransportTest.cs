@@ -1048,7 +1048,7 @@ public class BrokerTransportTest
         events.OnEvent = text =>
         {
             if (text.StartsWith("lost:", StringComparison.Ordinal))
-                closeTask.TrySetResult(Task.Run(transport.CloseAsync));
+                closeTask.TrySetResult(Task.Run(() => transport.CloseAsync()));
         };
         var session = transport.AddSession(["#"], events);
         await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");

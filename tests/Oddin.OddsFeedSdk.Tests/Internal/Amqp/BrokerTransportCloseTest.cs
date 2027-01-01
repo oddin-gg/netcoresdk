@@ -176,6 +176,64 @@ public class BrokerTransportCloseTest
     }
 
     [Fact]
+    public async Task ACloseWaitsNoLongerThanFifteenSecondsWhateverLimitItIsGiven()
+    {
+        BrokerTransport transport = Transport();
+        transport.AddSession(["#"], new RecordingSessionEvents());
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+        _broker.Script(FakeBroker.CloseConnectionStep, StepScript.Never());
+
+        Task<TransportCloseReport> closing = transport.CloseAsync(TimeSpan.FromMinutes(1));
+        await _broker.WhenStepCountAsync(FakeBroker.CloseConnectionStep, 1).OrHang("the held connection close");
+        _time.Advance(TimeSpan.FromSeconds(14));
+        Assert.False(closing.IsCompleted);
+        _time.Advance(TimeSpan.FromSeconds(1));
+        TransportCloseReport report = await closing.OrHang("the close at the fixed deadline", TimeSpan.FromSeconds(2));
+
+        Assert.False(report.LoopEnded);
+        Assert.Contains(_broker.Steps, s => s.Name == FakeBroker.CutStep);
+        _broker.Release(FakeBroker.CloseConnectionStep);
+        await transport.LoopTask!.OrHang("the loop");
+    }
+
+    [Fact]
+    public async Task TheFirstCloseSetsTheLimitAndALaterCallGetsTheSameTask()
+    {
+        BrokerTransport transport = Transport();
+        transport.AddSession(["#"], new RecordingSessionEvents());
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+        _broker.Script(FakeBroker.CloseConnectionStep, StepScript.Never());
+
+        Task<TransportCloseReport> first = transport.CloseAsync(TimeSpan.FromSeconds(1));
+        Task<TransportCloseReport> second = transport.CloseAsync(TimeSpan.FromMinutes(1));
+        Assert.Same(first, second);
+        await _broker.WhenStepCountAsync(FakeBroker.CloseConnectionStep, 1).OrHang("the held connection close");
+        _time.Advance(TimeSpan.FromSeconds(1));
+        TransportCloseReport report = await first.OrHang("the close at the first limit", TimeSpan.FromSeconds(2));
+
+        Assert.False(report.LoopEnded);
+        Assert.Contains(_broker.Steps, s => s.Name == FakeBroker.CutStep);
+        _broker.Release(FakeBroker.CloseConnectionStep);
+        await transport.LoopTask!.OrHang("the loop");
+    }
+
+    [Fact]
+    public async Task ACloseWithALimitAndAnAnsweringBrokerEndsInOrder()
+    {
+        BrokerTransport transport = Transport();
+        transport.AddSession(["#"], new RecordingSessionEvents());
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+
+        TransportCloseReport report = await transport.CloseAsync(TimeSpan.FromSeconds(1)).OrHang("the close");
+
+        Assert.True(report.AllEnded);
+        Assert.Equal(1, _broker.StepCount(FakeBroker.CloseConnectionStep));
+        Assert.Equal(0, _broker.StepCount(FakeBroker.CutStep));
+        Assert.Equal(FakeBroker.CloseConnectionStep, _broker.Steps[^1].Name);
+        AssertNothingOpen();
+    }
+
+    [Fact]
     public async Task AddSessionAfterACloseBeforeAnyOpenThrows()
     {
         BrokerTransport transport = Transport();

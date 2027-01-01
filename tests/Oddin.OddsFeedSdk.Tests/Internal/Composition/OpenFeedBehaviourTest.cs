@@ -315,6 +315,98 @@ public class OpenFeedBehaviourTest
     }
 
     [Fact]
+    public async Task ACloseEndsAtTheDeadlineWhenTheBrokerNeverAnswersTheClose()
+    {
+        await using var world = new CompositionWorld(shutdownTimeoutSeconds: 2);
+        OpenFeed open = world.BuildFeed(recovery: false);
+        await open.StartAsync(CancellationToken.None).OrHang("the start");
+        world.Broker.Script(FakeBroker.CloseConnectionStep, StepScript.Never());
+        // the threads end first, so the only wait as long as the timeout is the connection's
+        open.Stop();
+        await open.Sessions[0].Ended.OrHang("the session dispatcher ended");
+
+        Task<bool> closing = open.CloseAsync();
+        await world.Broker.WhenStepCountAsync(FakeBroker.CloseConnectionStep, 1).OrHang("the held connection close");
+        await world.Time.WhenTimerDueAsync(TimeSpan.FromSeconds(2)).OrHang("the timer of the connection's close");
+        Assert.False(closing.IsCompleted);
+
+        world.Time.Advance(TimeSpan.FromSeconds(2));
+
+        Assert.False(await closing.OrHang("the close at the deadline", TimeSpan.FromSeconds(2)));
+        Assert.Contains(world.Broker.Steps, step => step.Name == FakeBroker.CutStep);
+        Assert.Equal(0, world.Broker.OpenConnections);
+        world.Broker.Release(FakeBroker.CloseConnectionStep);
+        await open.Transport.LoopTask!.OrHang("the loop");
+    }
+
+    [Fact]
+    public async Task TheConnectionStillGetsTwoHundredMillisecondsWhenTheDeadlineIsUsedUp()
+    {
+        await using var world = new CompositionWorld();
+        OpenFeed open = world.BuildFeed(recovery: false);
+        await open.StartAsync(CancellationToken.None).OrHang("the start");
+        world.Broker.Script(FakeBroker.CloseConnectionStep, StepScript.Never());
+        open.Stop();
+        await open.Sessions[0].Ended.OrHang("the session dispatcher ended");
+
+        Task<bool> closing = open.AwaitStopAsync(
+            Deadline.After(world.Clock, TimeSpan.Zero),
+            Thread.CurrentThread);
+        await world.Broker.WhenStepCountAsync(FakeBroker.CloseConnectionStep, 1).OrHang("the held connection close");
+        await world.Time.WhenTimerDueAsync(TimeSpan.FromMilliseconds(200)).OrHang("the timer of the connection's close");
+        Assert.False(closing.IsCompleted);
+        Assert.DoesNotContain(world.Broker.Steps, step => step.Name == FakeBroker.CutStep);
+
+        world.Time.Advance(TimeSpan.FromMilliseconds(199));
+        Assert.False(closing.IsCompleted);
+        Assert.DoesNotContain(world.Broker.Steps, step => step.Name == FakeBroker.CutStep);
+
+        world.Time.Advance(TimeSpan.FromMilliseconds(1));
+
+        Assert.False(await closing.OrHang("the close after the floor", TimeSpan.FromSeconds(2)));
+        Assert.Contains(world.Broker.Steps, step => step.Name == FakeBroker.CutStep);
+        Assert.Equal(0, world.Broker.OpenConnections);
+        world.Broker.Release(FakeBroker.CloseConnectionStep);
+        await open.Transport.LoopTask!.OrHang("the loop");
+    }
+
+    [Fact]
+    public async Task ACloseWithAnAnsweringBrokerClosesInOrderAndReturnsTrue()
+    {
+        await using var world = new CompositionWorld();
+        OpenFeed open = world.BuildFeed();
+        RecoveryActor actor = open.Actor!;
+        var facts = new List<string>();
+        actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.Closing)
+            {
+                lock (facts)
+                    facts.Add("closing");
+            }
+            else if (fact is Fact.Closed closed)
+            {
+                lock (facts)
+                    facts.Add("closed " + closed.Session);
+            }
+        };
+        await open.StartAsync(CancellationToken.None).OrHang("the start");
+
+        Assert.True(await open.CloseAsync().OrHang("the close"));
+
+        int closingAt = facts.IndexOf("closing");
+        int closedAt = facts.IndexOf("closed 1");
+        Assert.True(closingAt >= 0, "the actor was told the feed is closing");
+        Assert.True(closedAt > closingAt, "the session is closed to the actor after the closing");
+        Assert.Equal(1, facts.Count(fact => fact == "closed 1"));
+        Assert.Equal(1, world.Broker.StepCount(FakeBroker.CloseConnectionStep));
+        Assert.Equal(0, world.Broker.StepCount(FakeBroker.CutStep));
+        Assert.Equal(FakeBroker.CloseConnectionStep, world.Broker.Steps[^1].Name);
+        Assert.Equal(0, world.Broker.OpenConnections);
+        Assert.Equal(0, world.Broker.OpenChannels);
+    }
+
+    [Fact]
     public async Task ACloseDuringTheOpenFailsTheStartAndLeavesNothingRunning()
     {
         await using var world = new CompositionWorld();
