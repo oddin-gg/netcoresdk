@@ -1612,7 +1612,9 @@ public partial class SafetyNetTest
         Assert.DoesNotContain(feed.Calls, call => call is IOutbox.Call.Event);
         // counted when it is asked for, whether or not the request goes out
         Assert.Equal(1, feed.Counters.EventRequested());
+        Assert.Equal(0, feed.RecoveryStatuses.Size());
         feed.Machine.Close();
+        Assert.Equal(0, feed.RecoveryStatuses.Size());
         Assert.Single(feed.Replied);
         var answer = Assert.IsType<EventRecoveryReply.Refused>(Harness.Done(reply));
         Assert.Equal("the recovery actor is closed", answer.Reason);

@@ -605,10 +605,17 @@ public partial class RecoveryActorTest
 
     [Theory]
     [InlineData("a message still queued")]
-    [InlineData("an alive still queued")]
     [InlineData("a message taken as the closure came")]
+    public Task ALateDeliveryOfASessionTheClosingFeedClosesTakesThePointBackBeforeItsLaneGoes(string where)
+        => LateDeliveryOfAClosedSessionAsync(where);
+
+    [Theory]
+    [InlineData("an alive still queued")]
     [InlineData("an alive taken as the closure came")]
-    public async Task ALateDeliveryOfASessionTheClosingFeedClosesTakesThePointBackBeforeItsLaneGoes(string where)
+    public Task ALateAliveOfASessionTheClosingFeedClosesTakesThePointBackBeforeItsLaneGoes(string where)
+        => LateDeliveryOfAClosedSessionAsync(where);
+
+    private static async Task LateDeliveryOfAClosedSessionAsync(string where)
     {
         var clock = new HarnessClock(false);
         // one a turn: the delivery behind the fact the actor is held in waits for the turn after
@@ -751,9 +758,14 @@ public partial class RecoveryActorTest
     [Theory]
     [InlineData("of the queue lost", false)]
     [InlineData("of the new queue", true)]
-    [InlineData("of the new queue, replayed by a recovery", false)]
-    public async Task ALateDeliveryReadAtTheCloseCountsOnlyForTheQueueItCameFrom(
-        string delivery, bool counts)
+    public Task ALateDeliveryReadAtTheCloseCountsOnlyForTheQueueItCameFrom(string delivery, bool counts)
+        => LateDeliveryReadAtTheCloseAsync(delivery, counts);
+
+    [Fact]
+    public Task ALateDeliveryOfARecoveryReadAtTheCloseDoesNotTakeThePointBack()
+        => LateDeliveryReadAtTheCloseAsync("of the new queue, replayed by a recovery", false);
+
+    private static async Task LateDeliveryReadAtTheCloseAsync(string delivery, bool counts)
     {
         var clock = new HarnessClock(false);
         // one a turn: the delivery behind the fact the actor is held in waits for the turn after

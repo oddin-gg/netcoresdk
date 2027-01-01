@@ -808,6 +808,79 @@ public class ActorCloseTests
         Assert.Equal(1, harness.Actor.Counters().FactsFailed());
     }
 
+    /// <summary>
+    /// The API's yes is queued as the close comes: the actor still hands the caller the request's id, and the recovery,
+    /// whose snapshot can no longer complete, ends as failed.
+    /// </summary>
+    [Fact]
+    public async Task AnAcceptedEventRecoveryQueuedAtTheCloseStillTellsItsRequestsId()
+    {
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(UntickedSettings(), clock: clock);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        harness.StartUp();
+        await harness.BothUpAsync(session);
+        var answer = new TaskCompletionSource<RequestOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Requests.OnSend = (_, _) => answer.Task;
+        Task<EventRecoveryReply> asked = harness.Actor.RecoverEvent(Harness.Live, Harness.Match, false);
+        RecordedRequest request = await harness.Requests.NextForAsync(Harness.Live).OrHang("the event request");
+        using var release = await HoldAsync(harness, session);
+        try
+        {
+            answer.SetResult(new RequestOutcome.Accepted(null));
+            await Task.Run(
+                () => SpinWait.SpinUntil(() => harness.Actor.TrackedTasks() == 0),
+                TestContext.Current.CancellationToken).OrHang("the answer queued");
+            Task<bool> close = harness.Actor.Close();
+            release.Set();
+            Assert.True(await close.OrHang("the close"));
+        }
+        finally
+        {
+            answer.TrySetResult(new RequestOutcome.Accepted(null));
+            release.Set();
+        }
+
+        var accepted = Assert.IsType<EventRecoveryReply.Accepted>(await asked.OrHang("the reply"));
+        Assert.Equal(request.RequestId, accepted.RequestId);
+        Assert.Equal(
+            EventRecoveryStatus.State.Failed,
+            harness.Actor.RecoveryStatus(request.RequestId)!.StateValue);
+    }
+
+    /// <summary>
+    /// A failure outside any fact ends the loop, with an unsubscribed alive queued: the actor finishes as at a close,
+    /// so the point published past the last subscribed alive goes back to it.
+    /// </summary>
+    [Fact]
+    public async Task ALoopEndedByAFailureStillHandlesWhatIsQueued()
+    {
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(UntickedSettings(), clock: clock);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages);
+        harness.StartUp();
+        long lastSubscribed = harness.Now();
+        await harness.BothUpAsync(session);
+        ProducerView held = harness.Producers.GetProducer(Harness.Pre)!;
+        long later = lastSubscribed + 100;
+        clock.Advance(TimeSpan.FromMilliseconds(150));
+        session.Processed(Harness.Pre, later, Stamp.Of(later), 0);
+        await harness.Actor.Barrier().OrHang("the message processed");
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(later), held.GetTimestampForRecovery());
+
+        harness.Actor.BeforeSamplePoll = () =>
+        {
+            harness.Actor.Alive(Harness.Pre, later, Stamp.Of(later), false);
+            throw new InvalidOperationException("a loop that fails");
+        };
+        session.Processed(Harness.Pre, later, Stamp.Of(later), 0);
+        await harness.Actor.Barrier().OrHang("the loop ended");
+
+        Assert.Equal("System.InvalidOperationException: a loop that fails", harness.Actor.EndedBy());
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(lastSubscribed), held.GetTimestampForRecovery());
+        Assert.True(await harness.Actor.Close().OrHang("the close"));
+    }
+
     /// <summary>The close comes once the actor has begun to handle the ask: nothing goes out, so it is refused too.</summary>
     [Fact]
     public async Task AnEventRecoveryHandledAsTheCloseComesIsRefusedNotFailed()
