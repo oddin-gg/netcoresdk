@@ -61,7 +61,9 @@ public partial class ApiClientTests
         client.GetTournament(new URN("od:tournament:2"), En);
         client.GetCompetitorProfile(new URN("od:competitor:3"), En);
         client.GetPlayerProfile(new URN("od:player:4"), En);
+#pragma warning disable VSTHRD103 // The synchronous member is under test.
         client.GetMatchSummary(Match, En);
+#pragma warning restore VSTHRD103
         await client.GetReplaySetContent(7);
 
         Assert.Equal(
@@ -169,7 +171,9 @@ public partial class ApiClientTests
         await client.PostEventRecoveryRequest("pre", id, 11, 7);
         await client.PostEventStatefulRecoveryRequest("live", id, 12, 7);
         client.GetFixture(id, En);
+#pragma warning disable VSTHRD103 // The synchronous member is under test.
         client.GetMatchSummary(id, En);
+#pragma warning restore VSTHRD103
         await client.GetMatchSummaryAsync(id, En, CancellationToken.None);
         client.GetTournaments(id, En);
         client.GetTournament(id, En);
@@ -370,7 +374,9 @@ public partial class ApiClientTests
         client.GetCompetitorProfile(new URN("od:competitor:3"), null);
         client.GetCompetitorProfileWithPlayers(new URN("od:competitor:3"), null);
         client.GetPlayerProfile(new URN("od:player:4"), null);
+#pragma warning disable VSTHRD103 // The synchronous member is under test.
         client.GetMatchSummary(Match, null);
+#pragma warning restore VSTHRD103
         await client.GetMatchSummaryAsync(Match, null, CancellationToken.None);
 
         Assert.All(api.Requests(), request =>

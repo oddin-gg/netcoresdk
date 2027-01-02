@@ -512,6 +512,7 @@ Oddin.OddsFeedSdk.API.Abstractions.IApiClient.GetMarketDescriptionsWithDynamicOu
 Oddin.OddsFeedSdk.API.Abstractions.IApiClient.GetMarketVoidReasonsAsync() -> System.Threading.Tasks.Task<Oddin.OddsFeedSdk.API.Models.void_reasons!>!
 Oddin.OddsFeedSdk.API.Abstractions.IApiClient.GetMatchStatusDescriptions(System.Globalization.CultureInfo? culture) -> Oddin.OddsFeedSdk.API.Models.match_status_descriptions!
 Oddin.OddsFeedSdk.API.Abstractions.IApiClient.GetMatchSummary(Oddin.OddsFeedSdk.Common.URN! sportEventId, System.Globalization.CultureInfo? desiredCulture) -> Oddin.OddsFeedSdk.API.Models.matchSummaryEndpoint!
+Oddin.OddsFeedSdk.API.Abstractions.IApiClient.GetMatchSummaryAsync(Oddin.OddsFeedSdk.Common.URN! sportEventId, System.Globalization.CultureInfo? culture = null) -> System.Threading.Tasks.Task<Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatchSummary!>!
 Oddin.OddsFeedSdk.API.Abstractions.IApiClient.GetMatches(System.DateTime dateToGet, System.Globalization.CultureInfo? culture) -> Oddin.OddsFeedSdk.API.Models.scheduleEndpoint!
 Oddin.OddsFeedSdk.API.Abstractions.IApiClient.GetPlayerProfile(Oddin.OddsFeedSdk.Common.URN! id, System.Globalization.CultureInfo? culture = null) -> Oddin.OddsFeedSdk.API.Models.player!
 Oddin.OddsFeedSdk.API.Abstractions.IApiClient.GetProducers() -> System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer!>!

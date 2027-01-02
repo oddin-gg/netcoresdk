@@ -458,7 +458,9 @@ public partial class ApiClientTests
         new("GetMatchSummary",
             c =>
             {
+#pragma warning disable VSTHRD103 // The synchronous member is under test.
                 c.GetMatchSummary(Match, En);
+#pragma warning restore VSTHRD103
                 return Task.CompletedTask;
             },
             typeof(matchSummaryEndpoint), En, Fixtures.Read("rest/match_summary/match_summary.xml"),

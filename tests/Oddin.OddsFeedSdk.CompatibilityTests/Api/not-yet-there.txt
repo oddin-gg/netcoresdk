@@ -1,7 +1,6 @@
 # Public API lines of 1.1.39 that 2.0 does not have yet.
 # When you add a public type or member, delete its lines here.
 # A line whose member exists in 2.0 in another shape belongs in accepted-differences.txt as a changed line.
-Oddin.OddsFeedSdk.API.Abstractions.IApiClient method abstract System.Threading.Tasks.Task<Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatchSummary> GetMatchSummaryAsync(Oddin.OddsFeedSdk.Common.URN sportEventId, System.Globalization.CultureInfo culture = null)
 Oddin.OddsFeedSdk.Abstractions.IOddsFeed property abstract Oddin.OddsFeedSdk.API.Entities.Abstractions.IBookmakerDetails BookmakerDetails get
 Oddin.OddsFeedSdk.Abstractions.IOddsFeed property abstract Oddin.OddsFeedSdk.Managers.Abstractions.IMarketDescriptionManager MarketDescriptionManager get
 Oddin.OddsFeedSdk.Abstractions.IOddsFeed property abstract Oddin.OddsFeedSdk.Managers.Abstractions.IProducerManager ProducerManager get
