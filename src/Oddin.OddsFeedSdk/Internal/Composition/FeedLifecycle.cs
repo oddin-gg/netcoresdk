@@ -71,7 +71,8 @@ internal sealed class FeedLifecycle
     /// Stops every part of the feed at once and waits for them under one shutdown deadline on the
     /// feed's clock. Called at the same time, callers share one task; called from one of the feed's
     /// own threads while a close still runs, it returns a completed task at once, since waiting there
-    /// would wait for that thread. The returned task never faults.
+    /// would wait for that thread. A close called from a handler does not wait for that handler, and a
+    /// caller that joins it does not either. The returned task never faults.
     /// </summary>
     internal Task CloseAsync()
     {
@@ -116,10 +117,10 @@ internal sealed class FeedLifecycle
 
     private void StopParts()
     {
-        Step("the API results", _parts.Results.Dispose);
-        Step("the start", _start.Stop);
-        Step("the REST transport", _parts.Transport.Dispose);
-        Step("the side loads", _parts.SideLoads.Close);
+        Step("API results", _parts.Results.Dispose);
+        Step("start", _start.Stop);
+        Step("REST transport", _parts.Transport.Dispose);
+        Step("side loads", _parts.SideLoads.Close);
     }
 
     private void Step(string name, Action step)
@@ -144,11 +145,11 @@ internal sealed class FeedLifecycle
         {
             var waits = new List<Task>(4)
             {
-                WaitForPartAsync(_start.Ended, "the start", deadline),
-                WaitForPartAsync(_parts.SideLoads.Ended, "the side loads", deadline),
+                WaitForPartAsync(_start.Ended, "start", deadline),
+                WaitForPartAsync(_parts.SideLoads.Ended, "side loads", deadline),
             };
             if (!_parts.Results.IsOwnThread(caller))
-                waits.Add(WaitForPartAsync(_parts.Results.Ended, "the API results", deadline));
+                waits.Add(WaitForPartAsync(_parts.Results.Ended, "API results", deadline));
             if (core is not null)
                 waits.Add(WaitForDispatcherAsync(core.Core.EventsDispatcher, deadline, caller));
 
@@ -157,7 +158,7 @@ internal sealed class FeedLifecycle
         }
         catch (Exception failure)
         {
-            _log.CloseStepFailed("the close", failure);
+            _log.CloseStepFailed("close", failure);
         }
         finally
         {
@@ -197,7 +198,7 @@ internal sealed class FeedLifecycle
         }
         catch (Exception failure)
         {
-            _log.CloseStepFailed("the events dispatcher", failure);
+            _log.CloseStepFailed("events dispatcher", failure);
         }
     }
 
@@ -217,7 +218,7 @@ internal sealed class FeedLifecycle
         }
         catch (Exception failure)
         {
-            _log.CloseStepFailed("the logger", failure);
+            _log.CloseStepFailed("logger", failure);
         }
     }
 
