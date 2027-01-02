@@ -1,6 +1,9 @@
+using System.Globalization;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Oddin.OddsFeedSdk.Internal.Clock;
 using Oddin.OddsFeedSdk.Internal.Entity;
+using Oddin.OddsFeedSdk.Internal.Loader;
 using Oddin.OddsFeedSdk.Internal.Rest;
 using Oddin.OddsFeedSdk.TestFakes;
 using Oddin.OddsFeedSdk.Tests.Internal.Rest;
@@ -15,8 +18,15 @@ internal sealed class EntityWorld : IAsyncDisposable
 {
     internal static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
 
+    private static readonly CultureInfo DefaultLocale = CultureInfo.GetCultureInfo("en");
+
     private readonly RestTransport _transport;
     private readonly ApiResults _results;
+    private readonly SideLoads _sideLoads;
+    private readonly CacheSizes _sizes;
+    private readonly TimeSpan _budget;
+    private readonly ILoggerFactory _loggers;
+    private MatchCaches? _matches;
 
     private EntityWorld(
         FakeRestServer api,
@@ -25,7 +35,11 @@ internal sealed class EntityWorld : IAsyncDisposable
         RestTransport transport,
         ApiResults results,
         ApiClient client,
-        ProfileCaches profiles)
+        ProfileCaches profiles,
+        SideLoads sideLoads,
+        CacheSizes sizes,
+        TimeSpan budget,
+        ILoggerFactory loggers)
     {
         Api = api;
         Time = time;
@@ -34,6 +48,10 @@ internal sealed class EntityWorld : IAsyncDisposable
         _results = results;
         Client = client;
         Profiles = profiles;
+        _sideLoads = sideLoads;
+        _sizes = sizes;
+        _budget = budget;
+        _loggers = loggers;
     }
 
     internal FakeRestServer Api { get; }
@@ -46,25 +64,53 @@ internal sealed class EntityWorld : IAsyncDisposable
 
     internal ProfileCaches Profiles { get; }
 
+    internal SideLoads SideLoads => _sideLoads;
+
+    /// <summary>The match caches, built on the first use so that profile tests need no match cache.</summary>
+    internal MatchCaches Matches => _matches ??= new MatchCaches(
+        Client,
+        Profiles,
+        _sideLoads,
+        _sizes,
+        DefaultLocale,
+        _budget,
+        Clock,
+        _loggers);
+
     internal static async Task<EntityWorld> StartAsync(TimeSpan? timeout = null, CacheSizes? sizes = null)
     {
         var api = await FakeRestServer.StartAsync();
         RestTransport? transport = null;
         ApiResults? results = null;
+        SideLoads? sideLoads = null;
         try
         {
             var budget = timeout ?? Timeout;
+            var cacheSizes = sizes ?? CacheSizes.Defaults;
             var time = new FakeTime();
             var clock = FeedClock.Following(time);
             var settings = RestTestSupport.Settings(api.ApiHost, budget);
             transport = RestTestSupport.Transport(settings, clock);
             results = new ApiResults(NullLoggerFactory.Instance);
             var client = new ApiClient(new ApiReader(transport, settings, new LastSuccess()), settings, results);
-            var profiles = new ProfileCaches(client, sizes ?? CacheSizes.Defaults, budget, clock);
-            return new EntityWorld(api, time, clock, transport, results, client, profiles);
+            var profiles = new ProfileCaches(client, cacheSizes, budget, clock);
+            sideLoads = new SideLoads(100, 2, budget, clock);
+            return new EntityWorld(
+                api,
+                time,
+                clock,
+                transport,
+                results,
+                client,
+                profiles,
+                sideLoads,
+                cacheSizes,
+                budget,
+                NullLoggerFactory.Instance);
         }
         catch
         {
+            sideLoads?.Close();
             transport?.Dispose();
             results?.Dispose();
             await api.DisposeAsync();
@@ -84,6 +130,8 @@ internal sealed class EntityWorld : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        _sideLoads.Close();
+        await _sideLoads.Ended.OrHang("the side-loads");
         _transport.Dispose();
         _results.Dispose();
         await Api.DisposeAsync();
