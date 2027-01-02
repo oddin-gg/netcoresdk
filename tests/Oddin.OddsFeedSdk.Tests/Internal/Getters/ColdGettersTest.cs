@@ -178,6 +178,36 @@ public sealed class ColdGettersTest : IAsyncLifetime
         Assert.Equal(before + loads, Requests(entry.RequestPath));
     }
 
+    [Theory]
+    [MemberData(nameof(MemberNames))]
+    public async Task DEveryMemberOfAnotherEntityEndsInsideAnOddsChangeHandler(string name)
+    {
+        Entry entry = EntryOf(name);
+        _dispatch = new SessionDispatchWorld();
+        Clear();
+        object view = entry.Build(_world);
+        int before = Requests(entry.RequestPath);
+        Exception? failure = null;
+        _dispatch.Listener.OnOdds = _ =>
+        {
+            try
+            {
+                entry.Call(view);
+            }
+            catch (Exception exception)
+            {
+                failure = exception;
+            }
+        };
+        SessionDispatcher dispatcher = _dispatch.Dispatcher(MessageInterest.AllMessages);
+        string xml = SessionDispatchWorld.WithStatusAt("4", _dispatch.Clock.WallMillis());
+        await Task.Run(() => _dispatch.Handle(dispatcher, xml), TestContext.Current.CancellationToken)
+            .OrHang("the odds change handler reading " + entry.Key + " of another entity");
+        Assert.Null(failure);
+        Assert.Single(_dispatch.Listener.Messages);
+        Assert.Equal(before + 1, Requests(entry.RequestPath));
+    }
+
     [Fact]
     public void TheTableAndTheNeverLoadsCoverEverySynchronousMemberOfTheInterfaces()
     {

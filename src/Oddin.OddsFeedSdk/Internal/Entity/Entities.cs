@@ -180,7 +180,8 @@ internal sealed class Entities
     {
         if (!entry.IsLoaded(endpoint, locale))
         {
-            throw new ItemNotFoundException(entity.ToString(), entity + " not found in " + locale);
+            string id = entity.ToString() ?? string.Empty;
+            throw new ItemNotFoundException(id, Quoted.Short(id) + " not found in " + locale);
         }
 
         return entry;

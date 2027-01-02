@@ -191,7 +191,7 @@ internal sealed class MatchStatusView : IMatchStatus, IAsyncMatchStatus
         LiveState<URN>.LiveValues? values = await _entities.Matches.LiveAsync(_id, cancellation).ConfigureAwait(false);
         if (values is null)
         {
-            throw new ItemNotFoundException(ToString(), ToString() + " not found");
+            throw new ItemNotFoundException(ToString(), Quoted.Short(ToString()) + " not found");
         }
 
         return values;

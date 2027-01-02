@@ -7,9 +7,9 @@ namespace Oddin.OddsFeedSdk.Internal.Entity;
 internal interface IMatchStatusDescriptions
 {
     /// <summary>
-    /// The status described in each of <paramref name="locales"/>, or null when the catalog does not have it.
+    /// The status described in each of <paramref name="locales"/>, or null when the catalog does not
+    /// have it or cannot be loaded, under either strategy.
     /// </summary>
-    /// <exception cref="Exception">When the catalog cannot be loaded, which the exception strategy then handles as any other failed load.</exception>
     ValueTask<ILocalizedNamedValue?> DescribeAsync(
         long id,
         IReadOnlyList<CultureInfo> locales,
