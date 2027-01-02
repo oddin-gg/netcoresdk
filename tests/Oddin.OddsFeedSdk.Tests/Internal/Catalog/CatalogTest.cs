@@ -76,14 +76,17 @@ public partial class CatalogTest
         _catalog.RunRefresh = refresh => refreshed = Task.Run(refresh);
         await Get("k");
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _answer = async () =>
         {
+            started.TrySetResult();
             await release.Task;
             return "v2";
         };
         _time.Advance(RefreshAge + Tick);
 
         Assert.Equal("v1", await Get("k"));
+        await started.Task.OrHang("the refresh started");
         Assert.Equal("v1", await Get("k")); // still the refresh runs
         release.TrySetResult();
         await refreshed!.OrHang("the refresh");

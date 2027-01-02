@@ -395,8 +395,8 @@ public partial class CatalogTest
         _catalog = NewCatalog(3, _clock);
         for (var i = 0; i < 10; i++)
             await Get("k" + i);
-        Assert.True(_catalog.PeekAll().Count <= 3);
-        Assert.Equal(10L - _catalog.PeekAll().Count, _catalog.Health().EvictedForRoom);
+        Assert.Equal(3, _catalog.PeekAll().Count);
+        Assert.Equal(7L, _catalog.Health().EvictedForRoom);
     }
 
     [Theory]

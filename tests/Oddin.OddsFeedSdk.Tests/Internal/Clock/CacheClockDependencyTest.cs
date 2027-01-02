@@ -30,7 +30,7 @@ public class CacheClockDependencyTest
     private static readonly Type[] CheckedClasses = [typeof(FixtureChanges)];
 
     private const string FeedClockType = Internal + "Clock.FeedClock";
-    private const string CatalogType = Internal + "Catalog.Catalog";
+    private const string CatalogFetch = Internal + "Catalog.Catalog`2+<FetchAsync>";
     private const string LoaderType = Internal + "Loader.Loader";
     private const string SideLoadsType = Internal + "Loader.SideLoads";
 
@@ -189,7 +189,7 @@ public class CacheClockDependencyTest
             }
 
             // when a fetch failed, for the message of a read it refuses; no age is counted from it
-            if (type == FeedClockType && name == "WallMillis" && IsTypeOrNested(member.Origin, CatalogType))
+            if (type == FeedClockType && name == "WallMillis" && member.Origin.StartsWith(CatalogFetch, StringComparison.Ordinal))
             {
                 why = string.Empty;
                 return false;
