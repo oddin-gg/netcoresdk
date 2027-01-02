@@ -614,6 +614,7 @@ public partial class CatalogTest
         Assert.Equal("v1", await Get("k8"));
         Assert.Equal("v1", await Get("k8")); // read again while it waits
         Assert.Equal(8, QueuedRefreshCount);
+        Assert.Equal(1, _catalog.WaitingRefreshes); // however often it is read, it waits once
         await RunRefreshes();
         Assert.Equal(18, _fetches.Value); // the nine cold reads and one refresh of each
 
