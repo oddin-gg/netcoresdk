@@ -1,10 +1,15 @@
+using System.Text.RegularExpressions;
+using Microsoft.Extensions.Logging;
 using Oddin.OddsFeedSdk.AMQP.Enums;
 using Oddin.OddsFeedSdk.API.Entities;
 using Oddin.OddsFeedSdk.API.Entities.Abstractions;
 using Oddin.OddsFeedSdk.Common;
 using Oddin.OddsFeedSdk.Configuration.Abstractions;
 using Oddin.OddsFeedSdk.Exceptions;
+using Oddin.OddsFeedSdk.Internal.Entity;
+using Oddin.OddsFeedSdk.Internal.Loader;
 using Oddin.OddsFeedSdk.TestFakes;
+using Oddin.OddsFeedSdk.Tests.Internal.Rest;
 using Xunit;
 using static Oddin.OddsFeedSdk.Tests.Internal.Entity.EntityTestData;
 using FeedStatus = Oddin.OddsFeedSdk.AMQP.Messages.sportEventStatus;
@@ -23,6 +28,7 @@ public class MatchViewTest
     private const string HomeEn = "/v1/sports/en/competitors/od:competitor:47214/profile";
     private const string AwayEn = "/v1/sports/en/competitors/od:competitor:47215/profile";
     private static readonly string Summary = Fixtures.Read("rest/match_summary/match_summary.xml");
+    private static readonly string Fixture = Fixtures.Read("rest/fixtures_fixture/fixtures_fixture.xml");
     private static readonly Reply Refused = new(404, Fixtures.Read("rest/error/not_found.xml"));
     private static readonly string[] Qualifiers = ["away", "home"];
     private static readonly int[] PeriodNumbers = [1, 2, 3, 4, 5];
@@ -437,7 +443,8 @@ public class MatchViewTest
             var status = world.Entities(ExceptionHandlingStrategy.THROW).Match(Match, [En]).Status;
             var thrown = Assert.Throws<ItemNotFoundException>(() => { _ = status.HomeScore; });
             Assert.IsType<CommunicationException>(thrown.InnerException);
-            Assert.Throws<ItemNotFoundException>(() => { _ = status.Status; });
+            var statusThrown = Assert.Throws<ItemNotFoundException>(() => { _ = status.Status; });
+            Assert.IsType<CommunicationException>(statusThrown.InnerException);
             Assert.Throws<ItemNotFoundException>(() => { _ = status.WinnerId; });
             Assert.Throws<ItemNotFoundException>(() => { _ = status.PeriodScores; });
             Assert.Throws<ItemNotFoundException>(() => { _ = status.Properties; });
@@ -680,6 +687,203 @@ public class MatchViewTest
             });
             Assert.Empty(world.Requests());
         }
+    }
+
+    [Fact]
+    public async Task TheFixtureIsLoadedOnceInTheDefaultLocale()
+    {
+        await using var world = await EntityWorld.StartAsync();
+        var fixture = world.Entities(ExceptionHandlingStrategy.THROW).Match(Match, [De]).Fixture;
+        Assert.Empty(world.Requests()); // built, not loaded
+        Assert.Equal(Utc(2026, 8, 26, 18, 0, 0), fixture.StartTime);
+        Assert.Equal("esports", fixture.ExtraInfo["sport_format"]);
+        ITvChannel channel = Assert.Single(fixture.TvChannels!);
+        Assert.Equal("Twitch EN", channel.Name);
+        Assert.Equal("https://example.invalid/stream", channel.StreamUrl);
+        Assert.Equal(En, channel.Language);
+        Assert.Single(world.Requests("GET", FixtureEn));
+    }
+
+    [Fact]
+    public async Task AFixtureWithoutExtraInfoOrChannelsHasNoneAndAFailedOneFollowsTheStrategy()
+    {
+        await using (var world = await EntityWorld.StartAsync())
+        {
+            string bare = Regex.Replace(Fixture, "<extra_info>.*</extra_info>", string.Empty, RegexOptions.Singleline);
+            bare = Regex.Replace(bare, "<tv_channels>.*</tv_channels>", string.Empty, RegexOptions.Singleline);
+            world.Api.Respond(FixtureEn, 200, bare);
+            var fixture = world.Entities(ExceptionHandlingStrategy.CATCH).Match(Match, [En]).Fixture;
+            Assert.Empty(fixture.ExtraInfo);
+            Assert.Empty(fixture.TvChannels!);
+        }
+
+        await using (var world = await EntityWorld.StartAsync())
+        {
+            world.Api.Respond(FixtureEn, Refused);
+            var fixture = world.Entities(ExceptionHandlingStrategy.CATCH).Match(Match, [En]).Fixture;
+            Assert.Null(fixture.TvChannels);
+            Assert.Null(fixture.StartTime);
+        }
+    }
+
+    [Fact]
+    public async Task AnEagerPreloadLoadsTheMatchInEachLocaleAndItsCompetitors()
+    {
+        await using var world = await EntityWorld.WarmAsync();
+        world.Matches.Preload(Match, [En, De]);
+        await world.Api.AwaitRequestAsync("GET", SummaryEn).OrHang("the English summary");
+        await world.Api.AwaitRequestAsync("GET", SummaryDe).OrHang("the German summary");
+        await world.Api.AwaitRequestAsync("GET", HomeEn).OrHang("the home profile");
+        await world.Api.AwaitRequestAsync("GET", AwayEn).OrHang("the away profile");
+        await world.Api.AwaitRequestAsync("GET", "/v1/sports/de/competitors/od:competitor:47214/profile")
+            .OrHang("the German home profile");
+        await world.SideLoadsEndAsync();
+        int before = world.Requests().Count;
+        var match = world.Entities(ExceptionHandlingStrategy.THROW).Match(Match, [En, De]);
+        Assert.NotNull(await match.GetNameAsync(De));
+        Assert.Equal(2, match.Competitors.Count());
+        Assert.Equal(before, world.Requests().Count); // all of it warm
+    }
+
+    [Fact]
+    public async Task APreloadQueuesAndReturnsWhileTheApiIsSlow()
+    {
+        await using var world = await EntityWorld.WarmAsync();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            world.Api.Respond(SummaryEn, new Reply(200, Summary).After(release.Task));
+            Task preload = Task.Run(
+                () => world.Matches.Preload(Match, [En]),
+                TestContext.Current.CancellationToken);
+            await preload.OrHang("the preload to return while the API waits");
+            Assert.Equal(1, world.Matches.Preloading); // queued, not waited for
+            await world.Api.AwaitRequestAsync("GET", SummaryEn).OrHang("the preload's request");
+            Assert.False(release.Task.IsCompleted);
+            release.TrySetResult();
+            await world.SideLoadsEndAsync();
+            Assert.Equal(0, world.Matches.Preloading); // done
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+    }
+
+    [Fact]
+    public async Task ABurstOfPreloadsOfOneMatchQueuesOneLoadPerLocale()
+    {
+        await using var world = await EntityWorld.WarmAsync();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            var slow = new Reply(200, Summary).After(release.Task);
+            world.Api.Respond(SummaryEn, slow);
+            world.Api.Respond(SummaryDe, slow);
+            for (int i = 0; i < 50; i++)
+            {
+                world.Matches.Preload(Match, [En, De]);
+            }
+
+            Assert.Equal(2, world.Matches.Preloading); // one per locale, queued or under way
+            await world.Api.AwaitRequestAsync("GET", SummaryEn).OrHang("the English summary");
+            release.TrySetResult();
+            await world.SideLoadsEndAsync();
+            Assert.Single(world.Requests("GET", SummaryEn)); // English summaries
+            Assert.Single(world.Requests("GET", SummaryDe)); // German summaries
+            Assert.Equal(0, world.SideLoads.Dropped);
+            Assert.Equal(0, world.Matches.Preloading);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+    }
+
+    [Fact]
+    public async Task APreloadTheFullQueueRefusesIsDroppedCountedAndQueuedAgainNextTime()
+    {
+        // the one worker is held, so the one place is taken for good
+        await using var world = await EntityWorld.WithSideLoadsAsync(1, 1);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var holding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            Assert.True(world.SideLoads.Offer(async (_, cancellation) =>
+            {
+                holding.TrySetResult();
+                await release.Task.WaitAsync(cancellation).ConfigureAwait(false);
+            }));
+            await holding.Task.OrHang("the held side-load");
+            var other = new URN("od:match:1");
+            world.Matches.Preload(Match, [En]);
+            world.Matches.Preload(other, [En]);
+            Assert.Equal(1, world.SideLoads.Dropped); // dropped for want of room
+            Assert.Equal(1, world.Matches.Preloading); // only the one queued
+            world.Matches.Preload(other, [En]);
+            Assert.Equal(2, world.SideLoads.Dropped); // offered again, not taken for one still queued
+            world.Matches.Preload(Match, [En]);
+            Assert.Equal(2, world.SideLoads.Dropped); // the one queued is not queued twice
+            Assert.Empty(world.Requests()); // nothing asked of the API
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+    }
+
+    [Fact]
+    public async Task APreloadThatFailsIsLoggedAndCountedAndLoadedAgainNextTime()
+    {
+        await using var world = await EntityWorld.WarmAsync();
+        using var loggers = new RecordingLoggerFactory();
+        var sideLoads = new SideLoads(10, 1, EntityWorld.Timeout, world.Clock);
+        try
+        {
+            var caches = new MatchCaches(
+                world.Client,
+                world.Profiles,
+                sideLoads,
+                CacheSizes.Defaults,
+                En,
+                EntityWorld.Timeout,
+                world.Clock,
+                loggers);
+            world.Api.Respond(SummaryEn, Refused);
+            caches.Preload(Match, [En]);
+            await AwaitIdleAsync(sideLoads);
+            Assert.Equal(1, sideLoads.Failed); // counted
+            RecordedLine line = Assert.Single(loggers.Lines);
+            Assert.Equal(LogLevel.Warning, line.Level);
+            Assert.StartsWith(
+                "The eager preload could not load match od:match:198314 in en, 1 so far: ",
+                line.Text,
+                StringComparison.Ordinal);
+            Assert.Equal(0, caches.Preloading);
+
+            world.Api.Respond(SummaryEn, 200, Summary);
+            caches.Preload(Match, [En]);
+            await world.Api.AwaitRequestsAsync("GET", SummaryEn, 2).OrHang("the second preload's request");
+            await AwaitIdleAsync(sideLoads);
+            Assert.Equal(0, caches.Preloading);
+        }
+        finally
+        {
+            sideLoads.Close();
+            await sideLoads.Ended.OrHang("the side-loads");
+        }
+    }
+
+    /// <summary>Waits until the one worker has ended everything queued before.</summary>
+    private static async Task AwaitIdleAsync(SideLoads sideLoads)
+    {
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Assert.True(sideLoads.Offer((_, _) =>
+        {
+            reached.TrySetResult();
+            return Task.CompletedTask;
+        }));
+        await reached.Task.OrHang("the side-loads before");
     }
 
     /// <summary>Occupies the one side-load worker until the world closes, so no background load runs.</summary>
