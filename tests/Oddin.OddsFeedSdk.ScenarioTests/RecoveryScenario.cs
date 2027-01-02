@@ -45,6 +45,13 @@ internal sealed class RecoveryScenario : IAsyncDisposable
     /// <summary>The start the settings give the first recovery of each producer.</summary>
     internal static readonly TimeSpan InitialSnapshotInterval = TimeSpan.FromMinutes(5);
 
+    /// <summary>
+    /// How long a producer may send no alive before the recovery calls it silent, gives up what it asked for and
+    /// waits for the next alive. An hour instead of the SDK's 20 s: a scenario sends an alive only where it means
+    /// one, and on a busy computer its steps take longer than that.
+    /// </summary>
+    private const int MaxInactivitySeconds = 3600;
+
     private static readonly TimeSpan FirstBackoff = TimeSpan.FromMilliseconds(100);
     private static readonly TimeSpan MaxBackoff = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan ResourceBackoff = TimeSpan.FromMilliseconds(300);
@@ -101,7 +108,7 @@ internal sealed class RecoveryScenario : IAsyncDisposable
             UseApiSsl: true,
             NodeId: null,
             HttpClientTimeout: TimeSpan.FromSeconds(30),
-            MaxInactivitySeconds: 20,
+            MaxInactivitySeconds: MaxInactivitySeconds,
             MaxRecoveryExecutionMinutes: 360,
             RaisedMaxRecoveryExecutionMinutes: null,
             InitialSnapshotInterval: InitialSnapshotInterval,
