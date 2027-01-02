@@ -10,9 +10,6 @@ internal static class FeedDecoder
 {
     private static readonly FeedSerializers Shared = new(FeedSerializers.CreateAll);
 
-    /// <summary>The longest reason of a refusal; it may quote a name or a value of the message.</summary>
-    internal const int MaxReasonLength = 512;
-
     /// <summary>
     /// The feed message as its generated class, chosen by the root element's name. A root of another
     /// name, or one in a namespace, fails, as a malformed body does.
@@ -31,10 +28,13 @@ internal static class FeedDecoder
                 return serializers.For(root);
             });
         }
-        catch (DecodeException refused) when (refused.Message.Length > MaxReasonLength)
+        catch (DecodeException refused)
         {
+            var reason = Quoted.Short(refused.Message, Quoted.MaxTextLength);
+            if (reason == refused.Message)
+                throw;
             // without the cause, which quotes the same in full
-            throw new DecodeException(Quoted.Short(refused.Message, MaxReasonLength));
+            throw new DecodeException(reason);
         }
         catch (OutOfMemoryException failed)
         {
