@@ -102,11 +102,12 @@ internal sealed class MatchStatusDescriptions
                 descriptions[status.id] = status.description;
         }
 
+        // what is held now: a preload or a reload may have filled it since this fetch began
+        int held = (_lists.Peek(locale) ?? previous)?.Count ?? 0;
         CatalogFetch.RefuseEmpty(
             descriptions.Count,
-            previous?.Count ?? 0,
-            "match status descriptions in " + locale.Name + ": an empty list does not replace one of "
-                + (previous?.Count ?? 0));
+            held,
+            "match status descriptions in " + locale.Name + ": an empty list does not replace one of " + held);
         return new ReadOnlyDictionary<long, string>(descriptions);
     }
 }
