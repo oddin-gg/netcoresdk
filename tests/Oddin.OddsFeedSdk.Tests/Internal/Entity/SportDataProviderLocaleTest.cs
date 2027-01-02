@@ -1,7 +1,9 @@
 using Microsoft.Extensions.Logging;
 using Oddin.OddsFeedSdk.API.Entities;
 using Oddin.OddsFeedSdk.API.Entities.Abstractions;
+using Oddin.OddsFeedSdk.Common;
 using Oddin.OddsFeedSdk.Configuration.Abstractions;
+using Oddin.OddsFeedSdk.Internal.Entity;
 using Oddin.OddsFeedSdk.TestFakes;
 using Oddin.OddsFeedSdk.Tests.Internal.Rest;
 using Oddin.OddsFeedSdk.Managers.Abstractions;
@@ -98,6 +100,11 @@ public class SportDataProviderLocaleTest
                         : sync.GetMatchesFor(Day, De);
                     var matches = list!.ToList();
                     Assert.NotEmpty(matches);
+                    // the schedule fills the match's name in German, before any summary is read
+                    Assert.Equal(
+                        "Spielplan Alpha gegen Beta",
+                        world.Matches.CachedMatch(new URN("od:match:198314"))!.Get(MatchFields.Name, De));
+                    Assert.Empty(world.Requests("GET", SummaryDe));
                     // the German summary's extra info
                     Assert.Equal(SportFormat.Race, matches[0].SportFormat);
                     Assert.Equal("Mannschaft Alpha gegen Beta", await matches[0].GetNameAsync(De));
@@ -113,6 +120,11 @@ public class SportDataProviderLocaleTest
                         : sync.GetLiveMatches(De);
                     var matches = list!.ToList();
                     Assert.NotEmpty(matches);
+                    // the schedule fills the match's name in German, before any summary is read
+                    Assert.Equal(
+                        "Spielplan Alpha gegen Beta",
+                        world.Matches.CachedMatch(new URN("od:match:198314"))!.Get(MatchFields.Name, De));
+                    Assert.Empty(world.Requests("GET", SummaryDe));
                     Assert.Equal(SportFormat.Race, matches[0].SportFormat);
                     Assert.Equal("Mannschaft Alpha gegen Beta", await matches[0].GetNameAsync(De));
                     await world.SideLoadsEndAsync();
@@ -127,6 +139,11 @@ public class SportDataProviderLocaleTest
                         : sync.GetListOfMatches(0, 10, De);
                     var matches = list!.ToList();
                     Assert.NotEmpty(matches);
+                    // the schedule fills the match's name in German, before any summary is read
+                    Assert.Equal(
+                        "Spielplan Alpha gegen Beta",
+                        world.Matches.CachedMatch(new URN("od:match:198314"))!.Get(MatchFields.Name, De));
+                    Assert.Empty(world.Requests("GET", SummaryDe));
                     Assert.Equal(SportFormat.Race, matches[0].SportFormat);
                     Assert.Equal("Mannschaft Alpha gegen Beta", await matches[0].GetNameAsync(De));
                     await world.SideLoadsEndAsync();
@@ -230,7 +247,7 @@ public class SportDataProviderLocaleTest
                 StringComparison.Ordinal);
         world.Api.Respond(SummaryDe, 200, summary);
         string schedule = Fixtures.Read("rest/schedule/schedule.xml")
-            .Replace("Team Alpha vs Team Beta", "Mannschaft Alpha gegen Beta", StringComparison.Ordinal);
+            .Replace("Team Alpha vs Team Beta", "Spielplan Alpha gegen Beta", StringComparison.Ordinal);
         world.Api.Respond(ScheduleDe, 200, schedule);
         world.Api.Respond(LiveDe, 200, schedule);
         world.Api.Respond(PreDe, 200, schedule);
