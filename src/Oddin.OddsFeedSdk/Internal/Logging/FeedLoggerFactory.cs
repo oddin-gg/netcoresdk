@@ -99,6 +99,13 @@ internal sealed class FeedLoggerFactory : ILoggerFactory
     internal Task Drained => _drained.Task;
 #pragma warning restore VSTHRD003
 
+    /// <summary>Whether <paramref name="thread"/> is the log thread.</summary>
+    internal bool IsOwnThread(Thread thread)
+    {
+        lock (_gate)
+            return ReferenceEquals(_thread, thread);
+    }
+
     /// <summary>A test's hook, run just before the log thread waits for a line.</summary>
     internal Action? BeforeWait { get; set; }
 

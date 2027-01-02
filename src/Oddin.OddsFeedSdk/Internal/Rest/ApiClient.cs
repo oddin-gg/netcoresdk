@@ -118,12 +118,28 @@ internal sealed class ApiClient : IApiClient
 
     private static int BookmakerId(string? text)
     {
+        int? id = BookmakerIdOrProblem(text, out string? problem);
+        if (id is { } value)
+            return value;
+        throw new MappingException(problem!, new FormatException(problem));
+    }
+
+    /// <summary>
+    /// The bookmaker id as the API sent it, or null with the reason it cannot be read. The public
+    /// details and whoami at startup read it the same way.
+    /// </summary>
+    internal static int? BookmakerIdOrProblem(string? text, out string? problem)
+    {
         if (int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int id))
+        {
+            problem = null;
             return id;
-        string what = text is null
+        }
+
+        problem = text is null
             ? "the bookmaker details have no bookmaker_id"
             : $"bookmaker_id '{Quoted.Short(text)}' is not a number the SDK can read";
-        throw new MappingException(what, new FormatException(what));
+        return null;
     }
 
     public Task<sportsEndpoint> GetSports(CultureInfo? culture = null) =>

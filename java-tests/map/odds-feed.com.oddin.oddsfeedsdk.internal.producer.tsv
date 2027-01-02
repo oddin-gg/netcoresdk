@@ -28,5 +28,5 @@ odds-feed:com.oddin.oddsfeedsdk.internal.producer.ProducersTest#theRecoveryTimes
 odds-feed:com.oddin.oddsfeedsdk.internal.producer.ProducersTest#theStateOfAnEpochIsTheOneTheProducerHadInIt	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.producer.ProducersTest#whatCameAfterAChangeNotHeardYetIsToldApartFromWhatCameBefore	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.producer.ProducersTest#whetherAProducerIsEnabledReadsAsItWasWhenTheClientGotIt	twin	=
-odds-feed:com.oddin.oddsfeedsdk.internal.producer.ProducersTest#whoamiSaysWhoTheTokenBelongsTo	part	feed-9
-odds-feed:com.oddin.oddsfeedsdk.internal.producer.ProducersTest#whoamiWithoutWhatTheFeedNeedsFailsTheStartup	part	feed-9
+odds-feed:com.oddin.oddsfeedsdk.internal.producer.ProducersTest#whoamiSaysWhoTheTokenBelongsTo	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.producer.ProducersTest#whoamiWithoutWhatTheFeedNeedsFailsTheStartup	twin	=
