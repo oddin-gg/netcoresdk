@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using Oddin.OddsFeedSdk.API.Entities.Abstractions;
 using Oddin.OddsFeedSdk.API.Models;
 using Oddin.OddsFeedSdk.Common;
 
@@ -7,6 +8,10 @@ namespace Oddin.OddsFeedSdk.API.Abstractions;
 
 public interface IApiClient
 {
+    IEnumerable<IProducer> GetProducers();
+
+    IBookmakerDetails GetBookmakerDetails();
+
     Task<sportsEndpoint> GetSports(CultureInfo? culture = null);
 
     sportTournaments GetTournaments(URN sportId, CultureInfo? culture = null);

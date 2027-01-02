@@ -107,6 +107,9 @@ internal sealed class RestTransport : IDisposable
     /// <summary>Whether <see cref="Dispose"/> has begun: a lock-free read.</summary>
     internal bool IsClosed => Volatile.Read(ref _closed) != 0;
 
+    /// <summary>The wall clock the transport reads its times from.</summary>
+    internal TimeProvider Time => _time;
+
     /// <summary>The permits of a pool that no attempt holds now.</summary>
     internal int FreePermits(Pool pool) => PermitFor(pool).CurrentCount;
 

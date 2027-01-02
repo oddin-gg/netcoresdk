@@ -1,12 +1,7 @@
 # Public API lines of 1.1.39 that 2.0 does not have yet.
 # When you add a public type or member, delete its lines here.
 # A line whose member exists in 2.0 in another shape belongs in accepted-differences.txt as a changed line.
-Oddin.OddsFeedSdk.API.Abstractions.IApiClient method abstract Oddin.OddsFeedSdk.API.Entities.Abstractions.IBookmakerDetails GetBookmakerDetails()
-Oddin.OddsFeedSdk.API.Abstractions.IApiClient method abstract System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.IProducer> GetProducers()
 Oddin.OddsFeedSdk.API.Abstractions.IApiClient method abstract System.Threading.Tasks.Task<Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatchSummary> GetMatchSummaryAsync(Oddin.OddsFeedSdk.Common.URN sportEventId, System.Globalization.CultureInfo culture = null)
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IBookmakerDetails property abstract System.DateTime ExpireAt get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IBookmakerDetails property abstract System.Int32 BookmakerId get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IBookmakerDetails property abstract System.String VirtualHost get
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IHero property abstract System.Int64 Id get
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IHero property abstract System.String IconPath get
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IHero property abstract System.String Key get
@@ -67,7 +62,6 @@ Oddin.OddsFeedSdk.ReplayFeed property Oddin.OddsFeedSdk.Managers.Abstractions.IR
 type class Oddin.OddsFeedSdk.ReplayFeed
 type enum Oddin.OddsFeedSdk.Managers.Recovery.ProducerDownReason : System.Int32
 type enum Oddin.OddsFeedSdk.Managers.Recovery.ProducerUpReason : System.Int32
-type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.IBookmakerDetails
 type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.IHero
 type interface Oddin.OddsFeedSdk.Abstractions.IReplayOddsFeed
 type interface Oddin.OddsFeedSdk.Managers.Abstractions.IHeroManager

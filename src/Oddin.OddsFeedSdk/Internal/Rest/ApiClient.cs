@@ -3,9 +3,14 @@ using System.Net;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Oddin.OddsFeedSdk.API.Abstractions;
+using Oddin.OddsFeedSdk.API.Entities.Abstractions;
 using Oddin.OddsFeedSdk.API.Models;
 using Oddin.OddsFeedSdk.Common;
+using Oddin.OddsFeedSdk.Exceptions;
 using Oddin.OddsFeedSdk.Internal.Configuration;
+using Oddin.OddsFeedSdk.Internal.Getters;
+using Oddin.OddsFeedSdk.Internal.Producers;
+using ProducersStore = Oddin.OddsFeedSdk.Internal.Producers.Producers;
 
 namespace Oddin.OddsFeedSdk.Internal.Rest;
 
@@ -74,6 +79,42 @@ internal sealed class ApiClient : IApiClient
             .ConfigureAwait(false);
         PublishLocalized(result, decoded, culture);
         return decoded;
+    }
+
+    public IEnumerable<IProducer> GetProducers()
+    {
+        producers listed = Blocking.Wait(new ValueTask<producers>(GetProducersAsync(CancellationToken.None)));
+        var list = new List<IProducer>();
+        foreach (producer item in listed.producer)
+        {
+            ProducerDescription description = ProducerDescription.From(item);
+            var state = new ProducerStateHolder(ProducerState.First(
+                description,
+                ProducersStore.Scopes(description.Scopes),
+                description.Active));
+            list.Add(new LiveProducer(state, _reader.Time));
+        }
+
+        return list;
+    }
+
+    public IBookmakerDetails GetBookmakerDetails()
+    {
+        bookmakerDetail details = Blocking.Wait(new ValueTask<bookmakerDetail>(GetWhoAmIAsync(CancellationToken.None)));
+        return new BookmakerDetails(
+            details.expire_at,
+            BookmakerId(details.bookmaker_id),
+            details.virtual_host ?? string.Empty);
+    }
+
+    private static int BookmakerId(string? text)
+    {
+        if (int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int id))
+            return id;
+        string what = text is null
+            ? "the bookmaker details have no bookmaker_id"
+            : $"bookmaker_id '{Quoted.Short(text)}' is not a number the SDK can read";
+        throw new MappingException(what, new FormatException(what));
     }
 
     public Task<sportsEndpoint> GetSports(CultureInfo? culture = null) =>
