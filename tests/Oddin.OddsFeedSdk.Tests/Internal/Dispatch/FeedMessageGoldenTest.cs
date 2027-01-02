@@ -503,10 +503,7 @@ public class FeedMessageGoldenTest : IAsyncLifetime
         SessionDispatcher dispatcher = _world.Dispatcher(MessageInterest.AllMessages);
         _world.Listener.OnOdds = message =>
         {
-            // read only when the message carries a status: else the read loads the summary
-            bool carriesStatus = Encoding.UTF8.GetString(message.RawMessage)
-                .Contains("<sport_event_status", StringComparison.Ordinal);
-            _statuses.Add(carriesStatus ? _world.Matches!.CachedLive(message.Event.Id) : null);
+            _statuses.Add(_world.Matches!.CachedLive(message.Event.Id));
         };
         _world.Handle(dispatcher, xml);
         var received = Assert.Single(_world.Listener.Messages);

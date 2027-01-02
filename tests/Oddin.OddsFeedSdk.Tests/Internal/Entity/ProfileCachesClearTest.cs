@@ -57,6 +57,93 @@ public class ProfileCachesClearTest
         Assert.Equal(2, world.Requests("GET", path).Count);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OneClearCostsAWaitingSportListReaderOneLoadOnly(bool all)
+    {
+        await using var world = await EntityWorld.StartAsync();
+        var caches = world.Profiles;
+        var token = TestContext.Current.CancellationToken;
+        string fresh = SportsXml();
+        string stale = SportListNewer(fresh);
+        var release = Signal();
+        world.Api.Respond(
+            SportsEn,
+            new Reply(200, fresh).After(release.Task),
+            new Reply(200, stale));
+        Task<IReadOnlyList<URN>>? reading = null;
+
+        // a load starts in the middle of the clear of sports: the clear must not forget it
+        var hooked = false;
+        world.Time.OnNextInstant(
+            () =>
+            {
+                hooked = true;
+                reading = caches.SportsAsync(En, cancellation: token).AsTask();
+            },
+            skip: all ? 3 : 0);
+        if (all)
+        {
+            caches.Clear();
+        }
+        else
+        {
+            caches.ClearSport(Lol);
+        }
+
+        Assert.True(hooked);
+        release.TrySetResult();
+
+        Assert.Equal(new[] { Lol, Cs2 }, await reading!.OrHang("the load started in the clear"));
+        Assert.Single(world.Requests("GET", SportsEn));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OneClearCostsAWaitingSportTournamentsReaderOneLoadOnly(bool all)
+    {
+        await using var world = await EntityWorld.StartAsync();
+        var caches = world.Profiles;
+        var token = TestContext.Current.CancellationToken;
+        string path = SportTournamentsPath(Lol);
+        string fresh = SportTournamentsXml(Lol);
+        string stale = fresh.Replace("od:tournament:1042", "od:tournament:7", StringComparison.Ordinal);
+        var release = Signal();
+        world.Api.Respond(
+            path,
+            new Reply(200, fresh).After(release.Task),
+            new Reply(200, stale));
+        Task<Entry>? reading = null;
+
+        // a load starts in the middle of the clear of sports: the clear must not forget it
+        var hooked = false;
+        world.Time.OnNextInstant(
+            () =>
+            {
+                hooked = true;
+                reading = caches.SportTournamentsAsync(Lol, En, cancellation: token).AsTask();
+            },
+            skip: all ? 3 : 0);
+        if (all)
+        {
+            caches.Clear();
+        }
+        else
+        {
+            caches.ClearSport(Lol);
+        }
+
+        Assert.True(hooked);
+        release.TrySetResult();
+
+        Assert.Equal(
+            new[] { new URN("od:tournament:1042"), new URN("od:tournament:1043") },
+            (await reading!.OrHang("the load started in the clear")).Get(SportTournaments, null));
+        Assert.Single(world.Requests("GET", path));
+    }
+
     [Fact]
     public async Task AnEmptySportListOfAForgottenLoadIsNotKept()
     {
@@ -315,6 +402,14 @@ public class ProfileCachesClearTest
     private static string SportTournamentsXml(URN id) => Of("rest/sport_tournaments/sport_tournaments.xml", Lol, id);
 
     private static string SportsXml() => Fixtures.Read("rest/sports/sports.xml");
+
+    private static string SportListNewer(string older) =>
+        older
+            .Replace(
+                "<sport id=\"od:sport:2\" name=\"Counter-Strike 2\" abbreviation=\"CS2\" icon_path=\"/icons/cs2.svg\"/>",
+                string.Empty,
+                StringComparison.Ordinal)
+            .Replace("League of Legends", "League of Legends Again", StringComparison.Ordinal);
 
     private static string Of(string fixture, URN named, URN id) =>
         Fixtures.Read(fixture).Replace($"\"{named}\"", $"\"{id}\"", StringComparison.Ordinal);

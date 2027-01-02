@@ -246,7 +246,9 @@ public class MatchCachesFaultsTest
             preload.Accept(key);
         }
 
-        Assert.All(asked, id => Assert.Equal(URN.TypeMatch, id.Type));
+        Assert.Empty(asked);
+        preload.Accept("hi.pre.-.odds_change.1.od:match.198314.-");
+        Assert.Equal(new[] { Match }, asked);
         sideLoads.Close();
         await sideLoads.Ended.OrHang("the side-loads");
         caches.Preload(Match, [En, De]);

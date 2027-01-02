@@ -420,6 +420,32 @@ public class MatchCachesTest
         Assert.Null(caches.CachedLive(Match)); // nor its live status
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnOldSummaryOrFixtureFillsNoProfilesWhenTheMatchIsInvalidated(bool summary)
+    {
+        await using var world = await EntityWorld.StartAsync();
+        var caches = world.Matches;
+        var token = TestContext.Current.CancellationToken;
+        string path = summary ? SummaryEn : FixtureEn;
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        world.Api.Respond(path, new Reply(200, summary ? Summary : Fixture).After(release.Task), Refused);
+        var reading = summary
+            ? caches.MatchAsync(Match, En, cancellation: token).AsTask()
+            : caches.FixtureAsync(Match, cancellation: token).AsTask();
+        await world.Api.AwaitRequestAsync("GET", path).OrHang("the held request");
+        caches.MatchFixtureChange(Match);
+        release.TrySetResult();
+        await Assert.ThrowsAsync<CommunicationException>(() => reading.OrHang("the held read"));
+
+        Assert.Null(world.Profiles.CachedCompetitor(new URN("od:competitor:47214")));
+        Assert.Null(world.Profiles.CachedCompetitor(new URN("od:competitor:47215")));
+        Assert.Null(world.Profiles.CachedTournament(new URN("od:tournament:1042")));
+        Assert.Null(world.Profiles.CachedSport(new URN("od:sport:23")));
+        Assert.Null(world.Profiles.CachedSport(new URN("od:sport:1")));
+    }
+
     [Fact]
     public async Task AReadAfterAFixtureChangeLoadsTheChangedMatchThoughALoadFromBeforeWasUnderWay()
     {
@@ -647,6 +673,39 @@ public class MatchCachesTest
     }
 
     [Fact]
+    public async Task ASummaryWithAStatusAndNoSportEventLeavesNoLiveStateAndNoMatch()
+    {
+        await using var world = await EntityWorld.StartAsync();
+        var caches = world.Matches;
+        var token = TestContext.Current.CancellationToken;
+        int start = Summary.IndexOf("    <sport_event ", StringComparison.Ordinal);
+        int end = Summary.IndexOf("    </sport_event>", StringComparison.Ordinal) + "    </sport_event>".Length;
+        string withoutEvent = Summary[..start] + Summary[end..];
+        world.Api.Respond(SummaryEn, 200, withoutEvent);
+
+        Assert.Null(await caches.LiveAsync(Match, cancellation: token).AsTask().OrHang("the live state"));
+        Assert.Null(caches.CachedLive(Match));
+        Assert.Null(caches.CachedMatch(Match));
+    }
+
+    [Fact]
+    public async Task AFixtureAnswerWithoutAFixtureReadsAsNotFoundAndWritesNothing()
+    {
+        await using var world = await EntityWorld.StartAsync();
+        var caches = world.Matches;
+        var token = TestContext.Current.CancellationToken;
+        world.Api.Respond(FixtureEn, 200, "<fixtures_fixture generated_at=\"2026-08-26T12:00:00\"/>");
+
+        Entry fixture = await caches.FixtureAsync(Match, cancellation: token).AsTask().OrHang("the fixture");
+        Assert.Same(Entry.None, fixture);
+        Assert.Null(caches.CachedFixture(Match));
+        Assert.Null(caches.CachedMatch(Match));
+        Assert.Null(world.Profiles.CachedCompetitor(new URN("od:competitor:47214")));
+        Assert.Null(world.Profiles.CachedTournament(new URN("od:tournament:1042")));
+        Assert.Null(world.Profiles.CachedSport(new URN("od:sport:1")));
+    }
+
+    [Fact]
     public async Task AFixtureLoadedAfterTheSummaryLeavesItsFieldsAlone()
     {
         await using var world = await EntityWorld.StartAsync();
@@ -825,6 +884,48 @@ public class MatchCachesTest
     }
 
     [Fact]
+    public async Task ASummaryInGermanSideLoadsItsCompetitorsInGerman()
+    {
+        await using var world = await EntityWorld.StartAsync();
+        var caches = world.Matches;
+        var token = TestContext.Current.CancellationToken;
+        const string homeDe = "/v1/sports/de/competitors/od:competitor:47214/profile";
+        const string awayDe = "/v1/sports/de/competitors/od:competitor:47215/profile";
+        const string homeEn = "/v1/sports/en/competitors/od:competitor:47214/profile";
+        const string awayEn = "/v1/sports/en/competitors/od:competitor:47215/profile";
+        world.Api.Respond(
+            SummaryDe,
+            200,
+            Summary.Replace("Team Alpha vs Team Beta", "Mannschaft Alpha gegen Beta", StringComparison.Ordinal));
+        world.Api.Respond(homeDe, 200, Fixtures.Read("rest/competitor/competitor_profile.xml"));
+        world.Api.Respond(
+            awayDe,
+            200,
+            Fixtures.Read("rest/competitor/competitor_profile.xml")
+                .Replace("od:competitor:47214", "od:competitor:47215", StringComparison.Ordinal)
+                .Replace("Team Alpha", "Team Beta", StringComparison.Ordinal));
+        await caches.MatchAsync(Match, De, cancellation: token).AsTask().OrHang("the match in de");
+
+        await world.Api.AwaitRequestAsync("GET", homeDe).OrHang("the home competitor profile request in de");
+        await world.Api.AwaitRequestAsync("GET", awayDe).OrHang("the away competitor profile request in de");
+        Assert.Empty(world.Requests("GET", homeEn));
+        Assert.Empty(world.Requests("GET", awayEn));
+
+        Entry home = await world.Profiles.CompetitorAsync(new URN("od:competitor:47214"), De, cancellation: token)
+            .AsTask()
+            .OrHang("the home competitor in de");
+        Assert.Equal("Team Alpha", home.Get(ProfileFields.CompetitorName, De));
+        Entry away = await world.Profiles.CompetitorAsync(new URN("od:competitor:47215"), De, cancellation: token)
+            .AsTask()
+            .OrHang("the away competitor in de");
+        Assert.Equal("Team Beta", away.Get(ProfileFields.CompetitorName, De));
+        Assert.Single(world.Requests("GET", homeDe));
+        Assert.Single(world.Requests("GET", awayDe));
+        Assert.Empty(world.Requests("GET", homeEn));
+        Assert.Empty(world.Requests("GET", awayEn));
+    }
+
+    [Fact]
     public async Task AFixtureFillsTheProfilesAndSideLoadsNothing()
     {
         await using var world = await EntityWorld.StartAsync();
@@ -865,7 +966,7 @@ public class MatchCachesTest
         await caches.MatchAsync(Match, En, cancellation: token).AsTask().OrHang("the match");
         await caches.FixtureAsync(Match, cancellation: token).AsTask().OrHang("the fixture");
         await caches.LiveAsync(Match, cancellation: token).AsTask().OrHang("the live state");
-        int requests = world.Requests().Count;
+        int requests = world.Requests("GET", SummaryEn).Count + world.Requests("GET", FixtureEn).Count;
 
         ValueTask<Entry> match = caches.MatchAsync(Match, En, cancellation: token);
         Assert.True(match.IsCompletedSuccessfully);
@@ -881,7 +982,7 @@ public class MatchCachesTest
         Assert.True(live.IsCompletedSuccessfully);
         Assert.NotNull(await live.AsTask().OrHang("the fresh live read"));
 
-        Assert.Equal(requests, world.Requests().Count);
+        Assert.Equal(requests, world.Requests("GET", SummaryEn).Count + world.Requests("GET", FixtureEn).Count);
     }
 
     [Fact]
