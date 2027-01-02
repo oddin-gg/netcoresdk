@@ -226,6 +226,12 @@ internal sealed partial class RecoveryLog
     [LoggerMessage(EventId = 53, Level = LogLevel.Warning, Message = "The recovery actor closed with facts it could not handle: producer {ProducerId} resumes from {From}")]
     internal partial void UnhandledAtClose(long producerId, string from);
 
+    [LoggerMessage(EventId = 54, Level = LogLevel.Warning, Message = "Recovery {RequestId} of producer {ProducerId}: the gap began at {GapStart}, but the API rejected the start {Rejected}; asking from {After}, so {Dropped} of what the producer sent cannot be recovered")]
+    internal partial void ClampedByRejectionWarn(long requestId, long producerId, string gapStart, string rejected, string after, string dropped);
+
+    [LoggerMessage(EventId = 55, Level = LogLevel.Debug, Message = "Recovery {RequestId} of producer {ProducerId}: the gap began at {GapStart}, but the API rejected the start {Rejected}; asking from {After}, so {Dropped} of what the producer sent cannot be recovered")]
+    internal partial void ClampedByRejectionDebug(long requestId, long producerId, string gapStart, string rejected, string after, string dropped);
+
     /// <summary>The causes as Java's <c>EnumSet.toString</c> writes them.</summary>
     private static string CausesText(SortedSet<StatusCause> causes)
     {
