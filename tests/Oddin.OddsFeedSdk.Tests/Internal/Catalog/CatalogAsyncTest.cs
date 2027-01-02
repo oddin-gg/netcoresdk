@@ -423,6 +423,49 @@ public class CatalogAsyncTest
     }
 
     [Fact]
+    public async Task AFetchCancelledByATimerThatIsAheadOfTheClockBacksOffWithATimeout()
+    {
+        var time = new SilentClock();
+        var clock = FeedClock.Of(time);
+        var thrown = new OperationCanceledException("the fetch's own cancellation");
+        var cancelled = false;
+        var passed = true;
+        var fetches = new Counter();
+        var catalog = new Catalog<string, string>(
+            "test catalog",
+            10,
+            RefreshAge,
+            (_, _, scope) =>
+            {
+                fetches.Increment();
+                // a system timer can fire slightly before the monotonic clock reaches the deadline;
+                // the due time picks the fetch's timer, not the caller's wait (deadline plus margin)
+                time.Fire(TimeSpan.FromSeconds(10));
+                cancelled = scope.Token.IsCancellationRequested;
+                passed = scope.Deadline.Passed;
+                throw thrown;
+            },
+            TimeSpan.FromSeconds(10),
+            clock,
+            () => false);
+        var failure = await Assert.ThrowsAsync<CommunicationException>(
+            () => catalog.GetAsync("k", cancellation: TestContext.Current.CancellationToken).AsTask());
+        var timeout = Assert.IsType<TimeoutException>(failure.InnerException);
+        Assert.Same(thrown, timeout.InnerException);
+        Assert.True(cancelled);
+        Assert.False(passed);
+        Assert.Equal(1, fetches.Value);
+
+        var refused = await Assert.ThrowsAsync<CommunicationException>(
+            () => catalog.GetAsync("k", cancellation: TestContext.Current.CancellationToken).AsTask());
+        Assert.Contains("not fetched again before", refused.Message, StringComparison.Ordinal);
+        var cause = Assert.IsType<CommunicationException>(refused.InnerException);
+        var causeTimeout = Assert.IsType<TimeoutException>(cause.InnerException);
+        Assert.Same(thrown, causeTimeout.InnerException);
+        Assert.Equal(1, fetches.Value);
+    }
+
+    [Fact]
     public async Task AFetchThatEndsWithACancellationBeforeItsDeadlineKeepsItBare()
     {
         var time = new SilentClock();
