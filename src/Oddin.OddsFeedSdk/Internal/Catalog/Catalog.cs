@@ -72,9 +72,8 @@ internal sealed class Catalog<TKey, TValue>
     /// At most this many background refreshes of a catalog run at once. A stale read over that waits
     /// its turn in the order it was read, and a slot that ends is taken by the next waiting key that
     /// still needs its refresh, so a slot is free only when no key waits. A waiting key is dropped
-    /// when no value past the refresh age is held for it, when the key backs off, or when the client
-    /// is closed. So a find that missed in a younger value and had to wait starts no fetch: a later
-    /// find asks again.
+    /// when the value it was asked for is gone or replaced, when the key backs off, or when the client
+    /// is closed.
     /// </summary>
     internal const int MaximumRefreshes = 8;
 
@@ -110,8 +109,11 @@ internal sealed class Catalog<TKey, TValue>
     /// </summary>
     private readonly Queue<TKey> _waiting = new();
 
-    /// <summary>The keys in <see cref="_waiting"/>: a key waits once.</summary>
-    private readonly HashSet<TKey> _waitingKeys = [];
+    /// <summary>
+    /// The keys in <see cref="_waiting"/>, a key waits once, each with the start of the fetch whose
+    /// value was held when its refresh was last asked for.
+    /// </summary>
+    private readonly Dictionary<TKey, long> _waitingFor = [];
 
     private long _servedStale;
     private long _failedFetches;
@@ -527,8 +529,9 @@ internal sealed class Catalog<TKey, TValue>
                 return;
             if (_refreshing.Count >= MaximumRefreshes)
             {
-                if (_waitingKeys.Add(key))
+                if (!_waitingFor.ContainsKey(key))
                     _waiting.Enqueue(key);
+                _waitingFor[key] = seen.StartedAs;
                 return;
             }
 
@@ -573,8 +576,8 @@ internal sealed class Catalog<TKey, TValue>
     }
 
     /// <summary>
-    /// Takes the next waiting key that still needs its refresh, under the lock: a value past the
-    /// refresh age is held for it, and the key does not back off. False when none does.
+    /// Takes the next waiting key that still needs its refresh, under the lock: the value it was
+    /// last asked for is held still, and the key does not back off. False when none does.
     /// </summary>
     private bool TakeWaiting(out TKey key, out HeldValue seen)
     {
@@ -583,11 +586,11 @@ internal sealed class Catalog<TKey, TValue>
         while (_waiting.Count > 0)
         {
             TKey waiting = _waiting.Dequeue();
-            _waitingKeys.Remove(waiting);
+            _waitingFor.Remove(waiting, out long askedFor);
             if (BackingOff(waiting, now) is not null)
                 continue;
             HeldValue? held = _held.Peek(waiting, nanos);
-            if (held is null || now - held.FetchedAt <= _refreshAgeMillis)
+            if (held is null || held.StartedAs != askedFor)
                 continue;
             key = waiting;
             seen = held;
