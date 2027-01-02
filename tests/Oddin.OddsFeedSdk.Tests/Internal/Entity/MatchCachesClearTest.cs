@@ -106,8 +106,17 @@ public class MatchCachesClearTest
         var caches = world.Matches;
         var token = TestContext.Current.CancellationToken;
         string path = summary ? SummaryPath(Match) : FixturePath(Match);
-        var release = Signal();
+        var (release, profile) = (Signal(), Signal());
         world.Api.Respond(path, new Reply(200, summary ? SummaryXml(Match) : FixtureXml(Match)).After(release.Task));
+        // the summary side-loads the competitors' profiles: the cleared one's reply is held until after the assertion
+        const string clearedProfile = "/v1/sports/en/competitors/od:competitor:47215/profile";
+        if (summary)
+        {
+            world.Api.Respond(
+                clearedProfile,
+                new Reply(200, Fixtures.Read("rest/competitor/competitor_profile.xml")).After(profile.Task));
+        }
+
         var reading = summary
             ? caches.MatchAsync(Match, En, cancellation: token).AsTask()
             : caches.FixtureAsync(Match, cancellation: token).AsTask();
@@ -121,6 +130,12 @@ public class MatchCachesClearTest
         Assert.Equal(
             "Team Alpha",
             world.Profiles.CachedCompetitor(new URN("od:competitor:47214"))!.Get(ProfileFields.CompetitorName, En));
+        if (summary)
+        {
+            await world.Api.AwaitRequestAsync("GET", clearedProfile).OrHang("the cleared competitor's profile request");
+        }
+
+        profile.TrySetResult();
     }
 
     [Fact]
