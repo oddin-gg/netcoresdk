@@ -258,7 +258,12 @@ internal sealed partial class MarketNames : IMarketNames
         }
         catch (Exception failed) when (Strategy.Decides(failed))
         {
-            LogPlayerNotRead(Naming.Logger, urn, failed);
+            if (Naming.Logger.IsEnabled(LogLevel.Debug))
+            {
+                string quoted = Quoted.Short(urn.ToString());
+                LogPlayerNotRead(Naming.Logger, quoted, failed);
+            }
+
             return value;
         }
 
@@ -269,7 +274,7 @@ internal sealed partial class MarketNames : IMarketNames
         "market " + MarketId.ToString(CultureInfo.InvariantCulture) + " in culture " + culture.Name;
 
     [LoggerMessage(EventId = 1, Level = LogLevel.Debug, Message = "The name of {Id} could not be read; the market names it by its id")]
-    private static partial void LogPlayerNotRead(ILogger logger, URN id, Exception exception);
+    private static partial void LogPlayerNotRead(ILogger logger, string id, Exception exception);
 
     /// <summary>One locale's description once read, null when the catalog does not have it.</summary>
     private readonly record struct Held(LocalizedMarket? Market);

@@ -46,7 +46,7 @@ internal sealed partial class Strategy
             Exception failure = failed is CommunicationException api
                 ? new ItemNotFoundException(
                     of.ToString(),
-                    what + " " + of + " could not be loaded: " + api.Message,
+                    Text(what, of) + " could not be loaded: " + api.Message,
                     api)
                 : failed;
             return NotRead<T>(failure, what, of);
@@ -85,7 +85,12 @@ internal sealed partial class Strategy
         }
         catch (Exception failed) when (Decides(failed))
         {
-            LogNotRead(_logger, what + " " + of + " not read, null returned as in 0.0.x", failed);
+            if (_logger.IsEnabled(LogLevel.Debug))
+            {
+                string text = Text(what, of) + " not read, null returned as in 0.0.x";
+                LogNotRead(_logger, text, failed);
+            }
+
             return null;
         }
     }
@@ -103,7 +108,7 @@ internal sealed partial class Strategy
         where T : class
     {
         if (value is null && _strategy == ExceptionHandlingStrategy.THROW)
-            throw new ItemNotFoundException(of.ToString(), what + " " + of + " not found in " + @in);
+            throw new ItemNotFoundException(of.ToString(), Text(what, of) + " not found in " + @in);
         return value;
     }
 
@@ -120,12 +125,17 @@ internal sealed partial class Strategy
         if (_strategy == ExceptionHandlingStrategy.THROW)
             ExceptionDispatchInfo.Capture(failure).Throw();
 
-        LogNotRead(
-            _logger,
-            what + " " + of + " not read, null returned as the exception handling strategy is CATCH",
-            failure);
+        if (_logger.IsEnabled(LogLevel.Debug))
+        {
+            string text = Text(what, of) + " not read, null returned as the exception handling strategy is CATCH";
+            LogNotRead(_logger, text, failure);
+        }
+
         return null;
     }
+
+    private static string Text(string what, object of) =>
+        what + " " + Quoted.Short(of.ToString() ?? string.Empty);
 
     [LoggerMessage(EventId = 1, Level = LogLevel.Debug, Message = "{Text}")]
     private static partial void LogNotRead(ILogger logger, string text, Exception? exception);

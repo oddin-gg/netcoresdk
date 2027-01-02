@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Oddin.OddsFeedSdk.Configuration.Abstractions;
 using Oddin.OddsFeedSdk.Exceptions;
+using Oddin.OddsFeedSdk.Internal;
 using Oddin.OddsFeedSdk.Internal.Getters;
 using Oddin.OddsFeedSdk.TestFakes;
 using Oddin.OddsFeedSdk.Tests.Internal.Rest;
@@ -187,6 +188,70 @@ public sealed class StrategyTest
         var subject = new Strategy(ExceptionHandlingStrategy.CATCH, factory.CreateLogger("test"));
         Assert.Null(subject.Found<string>(null, What, Of, Inside));
         Assert.Empty(factory.Lines);
+    }
+
+    [Fact]
+    public async Task EveryMessageAndLogQuotesTheOfValue()
+    {
+        var raw = "line\nfeed" + new string('x', 5000);
+        var shown = Quoted.Short(raw);
+        Assert.DoesNotContain('\n', shown);
+        var failure = new CommunicationException("api failed");
+        foreach (var strategy in Enum.GetValues<ExceptionHandlingStrategy>())
+        {
+            var factory = new RecordingLoggerFactory();
+            var subject = new Strategy(strategy, factory.CreateLogger("test"));
+            Func<ValueTask<string?>> reader = () => ValueTask.FromException<string?>(failure);
+
+            var read = subject.ReadAsync(reader, What, raw);
+            if (strategy == ExceptionHandlingStrategy.THROW)
+            {
+                var thrown = await Assert.ThrowsAsync<ItemNotFoundException>(() => read.AsTask());
+                Assert.Equal(raw, thrown.Id);
+                Assert.DoesNotContain('\n', thrown.Message);
+                Assert.Contains(shown, thrown.Message, StringComparison.Ordinal);
+            }
+            else
+            {
+                Assert.Null(await read);
+                var line = Assert.Single(factory.Lines);
+                Assert.DoesNotContain('\n', line.Text);
+                Assert.Contains(shown, line.Text, StringComparison.Ordinal);
+            }
+
+            factory = new RecordingLoggerFactory();
+            subject = new Strategy(strategy, factory.CreateLogger("test"));
+            if (strategy == ExceptionHandlingStrategy.THROW)
+            {
+                Assert.Same(
+                    failure,
+                    await Assert.ThrowsAsync<CommunicationException>(
+                        () => subject.CallAsync(reader, What, raw).AsTask()));
+            }
+            else
+            {
+                Assert.Null(await subject.CallAsync(reader, What, raw));
+                var callLine = Assert.Single(factory.Lines);
+                Assert.DoesNotContain('\n', callLine.Text);
+                Assert.Contains(shown, callLine.Text, StringComparison.Ordinal);
+            }
+
+            factory = new RecordingLoggerFactory();
+            subject = new Strategy(strategy, factory.CreateLogger("test"));
+            Assert.Null(await subject.QuietlyAsync(reader, What, raw));
+            var quietLine = Assert.Single(factory.Lines);
+            Assert.DoesNotContain('\n', quietLine.Text);
+            Assert.Contains(shown, quietLine.Text, StringComparison.Ordinal);
+
+            if (strategy == ExceptionHandlingStrategy.THROW)
+            {
+                var found = Assert.Throws<ItemNotFoundException>(
+                    () => subject.Found<string>(null, What, raw, Inside));
+                Assert.Equal(raw, found.Id);
+                Assert.DoesNotContain('\n', found.Message);
+                Assert.Contains(shown, found.Message, StringComparison.Ordinal);
+            }
+        }
     }
 
     private static async Task<string?> Run(Func<ValueTask<string?>> call) => await call();

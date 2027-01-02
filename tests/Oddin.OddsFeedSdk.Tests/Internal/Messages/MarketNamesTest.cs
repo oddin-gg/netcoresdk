@@ -10,6 +10,7 @@ using Oddin.OddsFeedSdk.API.Entities.Abstractions;
 using Oddin.OddsFeedSdk.Common;
 using Oddin.OddsFeedSdk.Configuration.Abstractions;
 using Oddin.OddsFeedSdk.Exceptions;
+using Oddin.OddsFeedSdk.Internal;
 using Oddin.OddsFeedSdk.Internal.Catalog;
 using Oddin.OddsFeedSdk.Internal.Clock;
 using Oddin.OddsFeedSdk.Internal.Getters;
@@ -75,6 +76,7 @@ public class MarketNamesTest
         await using var world = await MarketNamesWorld.StartAsync(ExceptionHandlingStrategy.THROW);
         world.Api.Respond(ListEn, 200, Markets("""
             <market id="2" name="{team} to win map {mapnr}, {team} again, {unknown} as it is" groups="all"/>
+            <market id="7" name="{a}" groups="all"/>
             """));
         // each link names the next twice: filled in again, link after link, the name would double at each
         var chain = new StringBuilder("team={s0}{s0}");
@@ -85,6 +87,10 @@ public class MarketNamesTest
         Assert.Equal(
             "{s0}{s0} to win map 2, {s0}{s0} again, {unknown} as it is",
             change.Markets!.Single().GetName(MarketNamesWorld.En));
+        // the keys sort in the order of expansion: filling in one key after another would expand them all
+        var sorted = world.OddsChange(OddsChangeXml(
+            "<market id=\"7\" specifiers=\"a={b}{b}|b={c}{c}|c=final\" status=\"1\"/>"));
+        Assert.Equal("{b}{b}", sorted.Markets!.Single().GetName(MarketNamesWorld.En));
     }
 
     /// <summary>What a replacement reads as a group or an escape is text in a name, as 0.0.x's plain replace kept it.</summary>
@@ -139,6 +145,37 @@ public class MarketNamesTest
     }
 
     [Fact]
+    public async Task APlayerPropsSpecifierOfAnotherUrnTypeStaysAndAsksNoProfile()
+    {
+        await using var world = await MarketNamesWorld.StartAsync(ExceptionHandlingStrategy.THROW);
+        world.Api.Respond(ListEn, 200, Markets("""
+            <market id="3" name="{player} to score" groups="all|player_props"/>
+            """));
+        world.Profiles.Competitor("od:competitor:47214", "Team Alpha");
+        var market = world.OddsChange(OddsChangeXml(
+            "<market id=\"3\" specifiers=\"player=od:competitor:47214\" status=\"1\"/>")).Markets!.Single();
+        Assert.Equal("od:competitor:47214 to score", market.GetName(MarketNamesWorld.En));
+        Assert.Empty(world.Profiles.Calls);
+    }
+
+    [Fact]
+    public async Task APlayerIdWithAControlCharacterIsQuotedInTheLogWhenItsReadFails()
+    {
+        await using var world = await MarketNamesWorld.StartAsync(ExceptionHandlingStrategy.THROW);
+        world.Api.Respond(ListEn, 200, Markets("""
+            <market id="3" name="{player} to score" groups="all|player_props"/>
+            """));
+        const string playerId = "od\n:player:9001";
+        world.Profiles.PlayerThrows(playerId, new CommunicationException("down", null, null));
+        var market = world.OddsChange(OddsChangeXml(
+            "<market id=\"3\" specifiers=\"player=od&#10;:player:9001\" status=\"1\"/>")).Markets!.Single();
+        Assert.Equal(playerId + " to score", market.GetName(MarketNamesWorld.En));
+        var line = Assert.Single(world.Logs);
+        Assert.DoesNotContain(line.Text, c => char.IsControl(c));
+        Assert.Contains("od?:player:9001", line.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task AnOutcomeTheDescriptionDoesNotListIsThePlayerOrCompetitorOfAMarketOfThem()
     {
         await using var world = await MarketNamesWorld.StartAsync(ExceptionHandlingStrategy.THROW);
@@ -152,6 +189,45 @@ public class MarketNamesTest
         Assert.Equal(
             ["Listed Player", "Player One"],
             change.Markets!.Single().OutcomeOdds!.Select(outcome => outcome.GetName(MarketNamesWorld.En)));
+    }
+
+    [Theory]
+    [InlineData(ExceptionHandlingStrategy.THROW)]
+    [InlineData(ExceptionHandlingStrategy.CATCH)]
+    public async Task AnUnlistedOutcomeWhoseProfileFailsOrHasNoNameIsNotFoundAsTheStrategySays(
+        ExceptionHandlingStrategy strategy)
+    {
+        await using var world = await MarketNamesWorld.StartAsync(strategy);
+        world.Api.Respond(ListEn, 200, Markets("""
+            <market id="5" name="Player" outcome_type="player"/>
+            <market id="6" name="Competitor" outcome_type="competitor"/>
+            """));
+        var failure = new CommunicationException("down", null, null);
+        world.Profiles.PlayerThrows("od:player:9002", failure);
+        world.Profiles.Player("od:player:9003", null);
+        world.Profiles.CompetitorThrows("od:competitor:99998", failure);
+        world.Profiles.Competitor("od:competitor:99997", null);
+        var markets = world.OddsChange(OddsChangeXml("""
+            <market id="5" status="1"><outcome id="od:player:9002" odds="2"/><outcome id="od:player:9003" odds="2"/></market>
+            <market id="6" status="1"><outcome id="od:competitor:99998" odds="2"/><outcome id="od:competitor:99997" odds="2"/></market>
+            """)).Markets!.ToList();
+        var outcomes = markets.SelectMany(market => market.OutcomeOdds!).ToList();
+        Assert.Equal(4, outcomes.Count);
+        foreach (var outcome in outcomes)
+        {
+            if (strategy == ExceptionHandlingStrategy.THROW)
+            {
+                var thrown = Assert.Throws<ItemNotFoundException>(() => outcome.GetName(MarketNamesWorld.En));
+                if (outcome.Id is "od:player:9002" or "od:competitor:99998")
+                    Assert.Same(failure, thrown.InnerException);
+                else
+                    Assert.Null(thrown.InnerException);
+            }
+            else
+            {
+                Assert.Null(outcome.GetName(MarketNamesWorld.En));
+            }
+        }
     }
 
     /// <summary>Go's #65 asked for it: the description of such a market lists none, as the API sends it.</summary>
@@ -225,6 +301,94 @@ public class MarketNamesTest
         }
     }
 
+    [Theory]
+    [InlineData(ExceptionHandlingStrategy.THROW)]
+    [InlineData(ExceptionHandlingStrategy.CATCH)]
+    public async Task AnOutcomeIdOfAnUnknownMarketIsQuotedInTheMessageAndTheLog(
+        ExceptionHandlingStrategy strategy)
+    {
+        var withLineFeed = "line\nfeed";
+        var longId = new string('x', 5000);
+        var xml = "<market id=\"999\" status=\"1\">"
+            + "<outcome id=\"line&#10;feed\" odds=\"2\"/>"
+            + "<outcome id=\"" + longId + "\" odds=\"2\"/>"
+            + "</market>";
+
+        await using (var world = await MarketNamesWorld.StartAsync(strategy))
+        {
+            world.Api.Respond(ListEn, 404, Fixtures.Read("rest/error/not_found.xml"));
+            var outcomes = world.OddsChange(OddsChangeXml(xml)).Markets!.Single().OutcomeOdds!.ToList();
+            Assert.Equal(2, outcomes.Count);
+            foreach (var (outcome, raw) in outcomes.Zip([withLineFeed, longId]))
+            {
+                if (strategy == ExceptionHandlingStrategy.THROW)
+                {
+                    var failure = Assert.Throws<ItemNotFoundException>(() => outcome.GetName(MarketNamesWorld.En));
+                    Assert.Equal(raw, failure.Id);
+                    Assert.DoesNotContain('\n', failure.Message);
+                    Assert.True(failure.Message.Length < 500, failure.Message);
+                    Assert.Contains(Quoted.Short(raw), failure.Message, StringComparison.Ordinal);
+                }
+                else
+                {
+                    Assert.Null(outcome.GetName(MarketNamesWorld.En));
+                    var line = Assert.Single(
+                        world.Logs,
+                        recorded => recorded.Text.Contains(Quoted.Short(raw), StringComparison.Ordinal));
+                    Assert.DoesNotContain('\n', line.Text);
+                    Assert.True(line.Text.Length < 500, line.Text);
+                    var failure = Assert.IsType<ItemNotFoundException>(line.Exception);
+                    Assert.Equal(raw, failure.Id);
+                }
+            }
+        }
+
+        if (strategy == ExceptionHandlingStrategy.THROW)
+        {
+            await using var world = await MarketNamesWorld.StartAsync(strategy);
+            world.Api.Respond(ListEn, 200, Markets("""
+                <market id="1" name="Winner" groups="all"/>
+                """));
+            var outcomes = world.OddsChange(OddsChangeXml(xml)).Markets!.Single().OutcomeOdds!.ToList();
+            foreach (var (outcome, raw) in outcomes.Zip([withLineFeed, longId]))
+            {
+                var failure = Assert.Throws<ItemNotFoundException>(() => outcome.GetName(MarketNamesWorld.En));
+                Assert.Equal(raw, failure.Id);
+                Assert.DoesNotContain('\n', failure.Message);
+                Assert.True(failure.Message.Length < 500, failure.Message);
+                Assert.Contains(Quoted.Short(raw), failure.Message, StringComparison.Ordinal);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(ExceptionHandlingStrategy.THROW)]
+    [InlineData(ExceptionHandlingStrategy.CATCH)]
+    public async Task AClosedClientThrowsObjectDisposedForANameItMustLoadAndStillGivesAHeldOne(
+        ExceptionHandlingStrategy strategy)
+    {
+        await using var world = await MarketNamesWorld.StartAsync(strategy);
+        world.Api.Respond(ListEn, 200, Markets("""
+            <market id="1" name="Winner" groups="all"><outcomes><outcome id="1" name="one"/></outcomes></market>
+            """));
+        var market = world.OddsChange(OddsChangeXml(
+            "<market id=\"1\" status=\"1\"><outcome id=\"1\" odds=\"2\"/></market>")).Markets!.Single();
+        var outcome = market.OutcomeOdds!.Single();
+        Assert.Equal("Winner", market.GetName(MarketNamesWorld.En));
+        world.Close();
+        var token = TestContext.Current.CancellationToken;
+        Assert.Equal("Winner", market.GetName(MarketNamesWorld.En));
+        Assert.Equal("Winner", await GetNameAsync(market, MarketNamesWorld.En, token).OrHang("the held market name"));
+        Assert.Equal("one", outcome.GetName(MarketNamesWorld.En));
+        Assert.Equal("one", await GetNameAsync(outcome, MarketNamesWorld.En, token).OrHang("the held outcome name"));
+        Assert.Throws<ObjectDisposedException>(() => market.GetName(MarketNamesWorld.De));
+        await Assert.ThrowsAsync<ObjectDisposedException>(
+            () => GetNameAsync(market, MarketNamesWorld.De, token).OrHang("the unheld market name"));
+        Assert.Throws<ObjectDisposedException>(() => outcome.GetName(MarketNamesWorld.De));
+        await Assert.ThrowsAsync<ObjectDisposedException>(
+            () => GetNameAsync(outcome, MarketNamesWorld.De, token).OrHang("the unheld outcome name"));
+    }
+
     [Fact]
     public async Task ACatalogThatCannotBeFetchedIsANameNotFoundUnderThrow()
     {
@@ -275,6 +439,50 @@ public class MarketNamesTest
     }
 
     [Fact]
+    public async Task TheOutcomesReadTheDescriptionTheMessageHolds()
+    {
+        await using var world = await MarketNamesWorld.StartAsync(ExceptionHandlingStrategy.THROW);
+        world.Api.Respond(ListEn, 200, Markets("""
+            <market id="1" name="Winner" groups="all"><outcomes><outcome id="1" name="one"/><outcome id="2" name="two"/></outcomes></market>
+            """));
+        const string xml = "<market id=\"1\" status=\"1\"><outcome id=\"1\" odds=\"2\"/><outcome id=\"2\" odds=\"2\"/></market>";
+        var first = world.OddsChange(OddsChangeXml(xml)).Markets!.Single();
+        Assert.Equal("Winner", first.GetName(MarketNamesWorld.En));
+        world.Api.Respond(ListEn, 200, Markets("""
+            <market id="1" name="Winner" groups="all"><outcomes><outcome id="1" name="new one"/><outcome id="2" name="new two"/></outcomes></market>
+            """));
+        world.Catalog.Clear();
+        Assert.Equal(
+            ["one", "two"],
+            first.OutcomeOdds!.Select(outcome => outcome.GetName(MarketNamesWorld.En)));
+        var second = world.OddsChange(OddsChangeXml(xml)).Markets!.Single();
+        Assert.Equal(
+            ["new one", "new two"],
+            second.OutcomeOdds!.Select(outcome => outcome.GetName(MarketNamesWorld.En)));
+    }
+
+    [Fact]
+    public async Task AnOutcomeAsTheFirstReaderHoldsTheDescriptionForTheMarketsNameAfterIt()
+    {
+        await using var world = await MarketNamesWorld.StartAsync(ExceptionHandlingStrategy.THROW);
+        world.Api.Respond(ListEn, 200, Markets("""
+            <market id="1" name="Winner" groups="all"><outcomes><outcome id="1" name="one"/></outcomes></market>
+            """));
+        const string xml = "<market id=\"1\" status=\"1\"><outcome id=\"1\" odds=\"2\"/></market>";
+        var first = world.OddsChange(OddsChangeXml(xml)).Markets!.Single();
+        Assert.Equal("one", first.OutcomeOdds!.Single().GetName(MarketNamesWorld.En));
+        world.Api.Respond(ListEn, 200, Markets("""
+            <market id="1" name="Match Winner" groups="all"><outcomes><outcome id="1" name="new one"/></outcomes></market>
+            """));
+        world.Catalog.Clear();
+        Assert.Equal("Winner", first.GetName(MarketNamesWorld.En));
+        Assert.Equal("one", first.OutcomeOdds!.Single().GetName(MarketNamesWorld.En));
+        var second = world.OddsChange(OddsChangeXml(xml)).Markets!.Single();
+        Assert.Equal("Match Winner", second.GetName(MarketNamesWorld.En));
+        Assert.Equal("new one", second.OutcomeOdds!.Single().GetName(MarketNamesWorld.En));
+    }
+
+    [Fact]
     public async Task AnOutcomeNamedHomeOfAnEventWithoutCompetitorsIsNullUnderThrowAsIn0x()
     {
         await using var world = await MarketNamesWorld.StartAsync(ExceptionHandlingStrategy.THROW);
@@ -288,6 +496,83 @@ public class MarketNamesTest
         Assert.Equal(
             HomeAndDraw,
             change.Markets!.First().OutcomeOdds!.Select(outcome => outcome.GetName(MarketNamesWorld.En)));
+    }
+
+    [Theory]
+    [InlineData(ExceptionHandlingStrategy.THROW, true)]
+    [InlineData(ExceptionHandlingStrategy.THROW, false)]
+    [InlineData(ExceptionHandlingStrategy.CATCH, true)]
+    [InlineData(ExceptionHandlingStrategy.CATCH, false)]
+    public async Task AMissingOrUnnamedCompetitorKeepsHomeAndAwayInTheMarketNameAndLeavesTheOutcomeUnnamed(
+        ExceptionHandlingStrategy strategy,
+        bool competitorMissing)
+    {
+        await using var world = await MarketNamesWorld.StartAsync(strategy);
+        world.Api.Respond(ListEn, 200, Markets("""
+            <market id="1" name="Winner" groups="all"><outcomes><outcome id="1" name="home"/><outcome id="2" name="away"/></outcomes></market>
+            <market id="2" name="{team} to win" groups="all"/>
+            """));
+        if (!competitorMissing)
+        {
+            world.Profiles.Competitor("od:competitor:47214", null);
+            world.Profiles.Competitor("od:competitor:47215", null);
+        }
+        var markets = world.OddsChange(OddsChangeXml("""
+            <market id="2" specifiers="team=home" status="1"/>
+            <market id="2" specifiers="team=away" status="1"/>
+            <market id="1" status="1"><outcome id="1" odds="2"/><outcome id="2" odds="2"/></market>
+            """)).Markets!.ToList();
+        if (competitorMissing)
+            world.LastMatch!.NoCompetitors = true;
+        Assert.Equal(
+            ["home to win", "away to win"],
+            markets.Take(2).Select(market => market.GetName(MarketNamesWorld.En)));
+        Assert.Equal(
+            [null, null],
+            markets[2].OutcomeOdds!.Select(outcome => outcome.GetName(MarketNamesWorld.En)));
+    }
+
+    [Theory]
+    [InlineData(ExceptionHandlingStrategy.THROW)]
+    [InlineData(ExceptionHandlingStrategy.CATCH)]
+    public async Task ACompetitorNameThatFailsWrapsTheMarketNameAndLeavesTheOutcomeFailureAsItIs(
+        ExceptionHandlingStrategy strategy)
+    {
+        await using var world = await MarketNamesWorld.StartAsync(strategy);
+        world.Api.Respond(ListEn, 200, Markets("""
+            <market id="1" name="Winner" groups="all"><outcomes><outcome id="1" name="home"/><outcome id="2" name="away"/></outcomes></market>
+            <market id="2" name="{team} to win" groups="all"/>
+            """));
+        var failure = new CommunicationException("down", null, null);
+        world.Profiles.CompetitorThrows("od:competitor:47214", failure);
+        world.Profiles.CompetitorThrows("od:competitor:47215", failure);
+        var markets = world.OddsChange(OddsChangeXml("""
+            <market id="2" specifiers="team=home" status="1"/>
+            <market id="2" specifiers="team=away" status="1"/>
+            <market id="1" status="1"><outcome id="1" odds="2"/><outcome id="2" odds="2"/></market>
+            """)).Markets!.ToList();
+        foreach (var market in markets.Take(2))
+        {
+            if (strategy == ExceptionHandlingStrategy.THROW)
+            {
+                var thrown = Assert.Throws<ItemNotFoundException>(() => market.GetName(MarketNamesWorld.En));
+                Assert.Same(failure, thrown.InnerException);
+            }
+            else
+            {
+                Assert.Null(market.GetName(MarketNamesWorld.En));
+            }
+        }
+
+        var token = TestContext.Current.CancellationToken;
+        foreach (var outcome in markets[2].OutcomeOdds!)
+        {
+            Assert.Same(failure, Assert.Throws<CommunicationException>(() => outcome.GetName(MarketNamesWorld.En)));
+            Assert.Same(
+                failure,
+                await Assert.ThrowsAsync<CommunicationException>(
+                    () => GetNameAsync(outcome, MarketNamesWorld.En, token).OrHang("the outcome name")));
+        }
     }
 
     [Fact]
@@ -759,6 +1044,7 @@ internal sealed class MarketNamesWorld : IAsyncDisposable
     private readonly RestTransport _transport;
     private readonly MarketDescriptions _catalog;
     private readonly FakeProfileNames _profiles = new();
+    private readonly RecordingLoggerFactory _logs = new();
     private readonly MarketNaming _naming;
     private readonly MessageMapper _mapper;
     private readonly HarnessClock _time;
@@ -781,8 +1067,8 @@ internal sealed class MarketNamesWorld : IAsyncDisposable
         _naming = new MarketNaming(
             catalog,
             _profiles,
-            new Strategy(strategy, NullLogger.Instance),
-            NullLogger.Instance);
+            new Strategy(strategy, _logs.CreateLogger("strategy")),
+            _logs.CreateLogger("names"));
         _mapper = new MessageMapper(new WorldDependencies(this), new MapperClock(1));
     }
 
@@ -808,6 +1094,8 @@ internal sealed class MarketNamesWorld : IAsyncDisposable
 
     internal FakeProfileNames Profiles => _profiles;
 
+    internal IReadOnlyList<RecordedLine> Logs => _logs.Lines;
+
     internal MarketNaming Naming => _naming;
 
     internal HarnessClock Time => _time;
@@ -823,6 +1111,8 @@ internal sealed class MarketNamesWorld : IAsyncDisposable
         var key = route ?? FeedMessages.RoutingKey(xml);
         return _mapper.MapOddsChange<ISportEvent>(decoded, Routes.Parse(key), bytes, new MessageTimes(1, 1, 1), []);
     }
+
+    internal void Close() => _transport.Dispose();
 
     public async ValueTask DisposeAsync()
     {
@@ -874,6 +1164,9 @@ internal sealed class FakeProfileNames : IProfileNames
     internal void Competitor(string id, string? name) =>
         _competitors[id] = (_, _) => new ValueTask<string?>(name);
 
+    internal void CompetitorThrows(string id, Exception failure) =>
+        _competitors[id] = (_, _) => throw failure;
+
     public ValueTask<string?> PlayerAsync(URN id, CultureInfo culture, CancellationToken cancellation)
     {
         Calls.Enqueue(("player", id, culture, cancellation));
@@ -906,6 +1199,8 @@ internal sealed class FakeMatch : IMatch, IAsyncMatch
     internal FakeTeamCompetitor Home => _home;
 
     internal FakeTeamCompetitor Away => _away;
+
+    internal bool NoCompetitors { get; set; }
 
     internal ConcurrentQueue<CancellationToken> HomeCalls { get; } = new();
 
@@ -968,13 +1263,13 @@ internal sealed class FakeMatch : IMatch, IAsyncMatch
     public Task<ITeamCompetitor?> GetHomeCompetitorAsync(CancellationToken cancellationToken = default)
     {
         HomeCalls.Enqueue(cancellationToken);
-        return Task.FromResult<ITeamCompetitor?>(_home);
+        return Task.FromResult<ITeamCompetitor?>(NoCompetitors ? null : _home);
     }
 
     public Task<ITeamCompetitor?> GetAwayCompetitorAsync(CancellationToken cancellationToken = default)
     {
         AwayCalls.Enqueue(cancellationToken);
-        return Task.FromResult<ITeamCompetitor?>(_away);
+        return Task.FromResult<ITeamCompetitor?>(NoCompetitors ? null : _away);
     }
 
     public Task<ITournament?> GetTournamentAsync(CancellationToken cancellationToken = default) =>
