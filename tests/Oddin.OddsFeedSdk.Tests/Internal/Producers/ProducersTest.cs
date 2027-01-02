@@ -9,7 +9,7 @@ using RecoveryType = Oddin.OddsFeedSdk.Internal.Producers.Recovery;
 
 namespace Oddin.OddsFeedSdk.Tests.Internal.Producers;
 
-public class ProducersTest
+public partial class ProducersTest
 {
     private static readonly DateTimeOffset Now = new(2026, 9, 30, 12, 0, 0, TimeSpan.Zero);
     private const long Pre = 1;
