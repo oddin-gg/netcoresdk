@@ -249,20 +249,32 @@ public class RepeatForAnotherSessionTest
         {
             case Trouble.Refused:
                 feed.Refuse(call);
+                Assert.Equal(0, feed.Machine.InFlightRecovery(Harness.Pre));
+                Assert.Equal(1, feed.Counters.Failed());
                 break;
             case Trouble.TimedOut:
                 Seconds(400, One, Two);
+                Assert.Contains(call.RequestId, feed.Cancelled);
+                Assert.NotEqual(call.RequestId, feed.Machine.InFlightRecovery(Harness.Pre));
+                Assert.Equal(1, feed.Counters.TimedOut());
                 break;
             case Trouble.GivenUp:
                 Lose(1);
+                Assert.Contains(call.RequestId, feed.Cancelled);
+                Assert.NotEqual(0, feed.Machine.InFlightRecovery(Harness.Pre));
+                Assert.NotEqual(call.RequestId, feed.Machine.InFlightRecovery(Harness.Pre));
                 break;
             case Trouble.Unsubscribed:
                 feed.Unsubscribed(Harness.Pre);
                 feed.Alive(Harness.Pre);
+                Assert.Contains(call.RequestId, feed.Cancelled);
+                Assert.NotEqual(0, feed.Machine.InFlightRecovery(Harness.Pre));
+                Assert.NotEqual(call.RequestId, feed.Machine.InFlightRecovery(Harness.Pre));
                 break;
             case Trouble.NewSession:
                 feed.Open(3, MessageInterest.AllMessages);
                 both = AllThree;
+                Assert.Equal(call.RequestId, feed.Machine.InFlightRecovery(Harness.Pre));
                 break;
         }
 
