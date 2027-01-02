@@ -14,6 +14,16 @@ public class QuotedTests
     }
 
     [Fact]
+    public void TheLimitsArePinned()
+    {
+        Assert.Equal(100, Quoted.MaxValueLength);
+        Assert.Equal(512, Quoted.MaxTextLength);
+        string cut = Quoted.Short(new string('a', 101));
+        Assert.Equal(100, cut.Length);
+        Assert.Equal('…', cut[^1]);
+    }
+
+    [Fact]
     public void ACharacterOfTwoUnitsIsNotCutInHalf()
         => Assert.Equal("ab…", Quoted.Short("ab\U0001F600cd", 4));
 

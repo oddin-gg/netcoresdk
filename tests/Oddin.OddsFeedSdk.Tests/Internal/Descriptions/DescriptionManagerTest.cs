@@ -745,6 +745,8 @@ public sealed class DescriptionManagerTest : IAsyncLifetime
     [InlineData(ExceptionHandlingStrategy.CATCH, "500")]
     [InlineData(ExceptionHandlingStrategy.THROW, "backoff")]
     [InlineData(ExceptionHandlingStrategy.CATCH, "backoff")]
+    [InlineData(ExceptionHandlingStrategy.THROW, "deadline")]
+    [InlineData(ExceptionHandlingStrategy.CATCH, "deadline")]
     [InlineData(ExceptionHandlingStrategy.THROW, "undescribed")]
     [InlineData(ExceptionHandlingStrategy.CATCH, "undescribed")]
     public async Task AControlCharacterInAVariantLeavesNoExceptionOrLogWithOne(
@@ -770,6 +772,12 @@ public sealed class DescriptionManagerTest : IAsyncLifetime
                 ? new Reply(200, List("<market id=\"7\" name=\"Other\"><outcomes/></market>"))
                 : null);
         }
+        else if (string.Equals(scenario, "deadline", StringComparison.Ordinal))
+        {
+            _api.RespondWith(request => MatchesVariant(request)
+                ? new Reply(200, string.Empty).NeverComes()
+                : null);
+        }
         else
         {
             _api.RespondWith(request => MatchesVariant(request) ? new Reply(500, "") : null);
@@ -777,40 +785,7 @@ public sealed class DescriptionManagerTest : IAsyncLifetime
 
         manager.DeleteVariantMarketDescriptionFromCache(768, variant);
 
-        Exception? thrown = null;
-        if (string.Equals(scenario, "500", StringComparison.Ordinal))
-        {
-            if (strategy == ExceptionHandlingStrategy.THROW)
-            {
-                thrown = await Assert.ThrowsAsync<ItemNotFoundException>(
-                    () => RunWithRetriesAsync(() => view.GetName(En), "the read"));
-            }
-            else
-            {
-                Assert.Null(await RunWithRetriesAsync(() => view.GetName(En), "the read"));
-            }
-        }
-        else if (string.Equals(scenario, "backoff", StringComparison.Ordinal))
-        {
-            if (strategy == ExceptionHandlingStrategy.THROW)
-            {
-                await Assert.ThrowsAsync<ItemNotFoundException>(
-                    () => RunWithRetriesAsync(() => view.GetName(En), "the first read"));
-                thrown = Assert.Throws<ItemNotFoundException>(() => { _ = view.GetName(En); });
-            }
-            else
-            {
-                Assert.Null(await RunWithRetriesAsync(() => view.GetName(En), "the first read"));
-                Assert.Null(view.GetName(En));
-            }
-        }
-        else
-        {
-            if (strategy == ExceptionHandlingStrategy.THROW)
-                thrown = Assert.Throws<ItemNotFoundException>(() => { _ = view.GetName(En); });
-            else
-                Assert.Null(view.GetName(En));
-        }
+        Exception? thrown = await ReadAfterDeleteAsync(view, strategy, scenario, logs, variant);
 
         // the manager's own read, which logs under either strategy
         Assert.Null(manager.GetMarketDescriptionByIdAndVariant(768, variant));
@@ -872,7 +847,103 @@ public sealed class DescriptionManagerTest : IAsyncLifetime
             Assert.DoesNotContain(variant, failure.Message, StringComparison.Ordinal);
     }
 
+    private async Task<Exception?> ReadAfterDeleteAsync(
+        IMarketDescription view,
+        ExceptionHandlingStrategy strategy,
+        string scenario,
+        RecordingLoggerFactory logs,
+        string variant)
+    {
+        if (string.Equals(scenario, "500", StringComparison.Ordinal))
+        {
+            if (strategy == ExceptionHandlingStrategy.THROW)
+            {
+                return await Assert.ThrowsAsync<ItemNotFoundException>(
+                    () => RunWithRetriesAsync(() => view.GetName(En), "the read"));
+            }
+
+            Assert.Null(await RunWithRetriesAsync(() => view.GetName(En), "the read"));
+            return null;
+        }
+
+        if (string.Equals(scenario, "backoff", StringComparison.Ordinal))
+        {
+            if (strategy == ExceptionHandlingStrategy.THROW)
+            {
+                await Assert.ThrowsAsync<ItemNotFoundException>(
+                    () => RunWithRetriesAsync(() => view.GetName(En), "the first read"));
+                Exception second = Assert.Throws<ItemNotFoundException>(() => { _ = view.GetName(En); });
+                AssertChainHas(second, "not fetched again before", Quoted.Short(variant));
+                return second;
+            }
+
+            Assert.Null(await RunWithRetriesAsync(() => view.GetName(En), "the first read"));
+            int loggedBefore = logs.Lines.Count;
+            Assert.Null(view.GetName(En));
+            ItemNotFoundException? logged = LoggedFailure(logs, loggedBefore);
+            Assert.NotNull(logged);
+            AssertChainHas(logged!, "not fetched again before", Quoted.Short(variant));
+            return null;
+        }
+
+        if (string.Equals(scenario, "deadline", StringComparison.Ordinal))
+        {
+            (Exception? thrown, ItemNotFoundException? logged) =
+                await ReadAtDeadlineAsync(view, strategy, logs, variant);
+            Exception? read = thrown ?? logged;
+            Assert.NotNull(read);
+            AssertChainHas(read!, "not loaded within", Quoted.Short(variant));
+            return thrown;
+        }
+
+        if (strategy == ExceptionHandlingStrategy.THROW)
+            return Assert.Throws<ItemNotFoundException>(() => { _ = view.GetName(En); });
+        Assert.Null(view.GetName(En));
+        return null;
+    }
+
+    private async Task<(Exception? Thrown, ItemNotFoundException? Logged)> ReadAtDeadlineAsync(
+        IMarketDescription view,
+        ExceptionHandlingStrategy strategy,
+        RecordingLoggerFactory logs,
+        string variant)
+    {
+        string path = "/v1/descriptions/en/markets/768/variants/" + variant;
+        int requests = Requests("GET", path);
+        int loggedBefore = logs.Lines.Count;
+        Task<string?> read = Task.Run(() => view.GetName(En));
+        await _api.AwaitRequestsAsync("GET", path, requests + 1).OrHang("the variant request");
+        _time.Advance(Timeout - TimeSpan.FromTicks(1));
+        Assert.False(read.IsCompleted);
+        _time.Advance(TimeSpan.FromTicks(1));
+        if (strategy == ExceptionHandlingStrategy.THROW)
+            return (await Assert.ThrowsAsync<ItemNotFoundException>(() => read.OrHang("the read")), null);
+        Assert.Null(await read.OrHang("the read"));
+        return (null, LoggedFailure(logs, loggedBefore));
+    }
+
+    private static ItemNotFoundException? LoggedFailure(RecordingLoggerFactory logs, int from) =>
+        logs.Lines.Skip(from).Select(line => line.Exception).OfType<ItemNotFoundException>().FirstOrDefault();
+
     private static void AssertCleanChain(Exception exception)
+    {
+        foreach (Exception next in Chain(exception))
+            Assert.DoesNotContain(next.Message, c => char.IsControl(c));
+    }
+
+    private static void AssertChainHas(Exception exception, string first, string second)
+    {
+        foreach (Exception each in Chain(exception))
+        {
+            if (each.Message.Contains(first, StringComparison.Ordinal)
+                && each.Message.Contains(second, StringComparison.Ordinal))
+                return;
+        }
+
+        Assert.Fail("no exception in the chain has \"" + first + "\" and \"" + second + "\"");
+    }
+
+    private static IEnumerable<Exception> Chain(Exception exception)
     {
         var seen = new HashSet<Exception>(ReferenceEqualityComparer.Instance);
         var queue = new Queue<Exception>();
@@ -882,7 +953,7 @@ public sealed class DescriptionManagerTest : IAsyncLifetime
             Exception next = queue.Dequeue();
             if (!seen.Add(next))
                 continue;
-            Assert.DoesNotContain(next.Message, c => char.IsControl(c));
+            yield return next;
             if (next.InnerException is { } inner)
                 queue.Enqueue(inner);
             if (next is AggregateException aggregate)
