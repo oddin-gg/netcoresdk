@@ -58,8 +58,9 @@ internal sealed class ProfileCaches
     private readonly Loader<Key, bool> _sportTournamentLoads;
     private readonly Loader<CultureInfo, bool> _sportListLoads;
 
-    /// <summary>The sports each locale's list named, and when it was loaded.</summary>
+    /// <summary>The sports each locale's list named, and when it was loaded. Written under <see cref="_sportListGate"/>.</summary>
     private readonly ConcurrentDictionary<CultureInfo, SportList> _sportLists = new();
+    private readonly Lock _sportListGate = new();
 
     /// <param name="client">the REST client the fetches call</param>
     /// <param name="sizes">how many competitors and players are cached</param>
@@ -211,47 +212,56 @@ internal sealed class ProfileCaches
     /// <summary>Drops what is cached of the competitor, as the public clear of one competitor does.</summary>
     internal void ClearCompetitor(URN id)
     {
-        _competitors.Invalidate(id);
-        _competitorLoads.Forget(key => key.Id.Equals(id));
+        _competitorLoads.Forget(key => key.Id.Equals(id), () => _competitors.Invalidate(id));
     }
 
     /// <summary>Drops what is cached of the player, as the public clear of one player does.</summary>
     internal void ClearPlayer(URN id)
     {
-        _players.Invalidate(id);
-        _playerLoads.Forget(key => key.Id.Equals(id));
+        _playerLoads.Forget(key => key.Id.Equals(id), () => _players.Invalidate(id));
     }
 
     /// <summary>Drops what is cached of the tournament, as the public clear of one tournament does.</summary>
     internal void ClearTournament(URN id)
     {
-        _tournaments.Invalidate(id);
-        _tournamentLoads.Forget(key => key.Id.Equals(id));
+        _tournamentLoads.Forget(key => key.Id.Equals(id), () => _tournaments.Invalidate(id));
     }
 
     /// <summary>
-    /// Drops what is cached of the sport, its tournament list with it: what a change of one sport does.
-    /// A sport list that names it stays, and its next read loads the list again for the sport.
+    /// Drops what is cached of the sport, its tournament list with it, and the sport list of every
+    /// locale: what a change of one sport does.
     /// </summary>
-    internal void ClearSport(URN id)
-    {
-        _sports.Invalidate(id);
-        _sportTournamentLoads.Forget(key => key.Id.Equals(id));
-        _sportListLoads.Forget(_ => true);
-    }
+    internal void ClearSport(URN id) => ClearSports(key => key.Id.Equals(id), () => _sports.Invalidate(id));
 
     /// <summary>Drops every cached competitor, player, tournament and sport.</summary>
     internal void Clear()
     {
-        _competitors.Clear();
-        _players.Clear();
-        _tournaments.Clear();
-        _sports.Clear();
-        _competitorLoads.Forget(_ => true);
-        _playerLoads.Forget(_ => true);
-        _tournamentLoads.Forget(_ => true);
-        _sportTournamentLoads.Forget(_ => true);
-        _sportListLoads.Forget(_ => true);
+        _competitorLoads.Forget(_ => true, _competitors.Clear);
+        _playerLoads.Forget(_ => true, _players.Clear);
+        _tournamentLoads.Forget(_ => true, _tournaments.Clear);
+        ClearSports(_ => true, _sports.Clear);
+    }
+
+    /// <summary>
+    /// The one step of every clear of sports, which two loaders write: under both their gates, always
+    /// taken in this order, so that no load of either starts between the forget and the invalidation.
+    /// Such a load would be forgotten after it started, and cost its reader the second of its two tries.
+    /// </summary>
+    private void ClearSports(Func<Key, bool> which, Action invalidate)
+    {
+        _sportListLoads.Forget(
+            _ => true,
+            () => _sportTournamentLoads.Forget(
+                which,
+                () =>
+                {
+                    invalidate();
+                    // the loads of a list are abandoned by now: one that has not kept its list yet will not
+                    lock (_sportListGate)
+                    {
+                        _sportLists.Clear();
+                    }
+                }));
     }
 
     /// <summary>
@@ -342,11 +352,7 @@ internal sealed class ProfileCaches
             return null;
         }
 
-        long now = _clock.MonoMillis();
-        return now - list.LoadedAt <= (long)ProfileAge.TotalMilliseconds
-               && !_sports.ClearedSince(list.Started)
-            ? list
-            : null;
+        return _clock.MonoMillis() - list.LoadedAt <= (long)ProfileAge.TotalMilliseconds ? list : null;
     }
 
     private async Task<bool> FetchCompetitorAsync(Key key, LoadScope scope)
@@ -463,26 +469,30 @@ internal sealed class ProfileCaches
             }
         }
 
-        // a list a clear overtook is not the one to read from, nor is the answer of a forgotten load
-        if (allWritten && !scope.Abandoned())
-        {
-            KeepSportList(locale, ids, at, started);
-        }
-
-        return allWritten;
+        // a list a clear overtook is not the one to read from
+        return allWritten && KeepSportList(locale, ids, at, scope.Abandoned);
     }
 
     /// <summary>
-    /// Keeps the list, unless the one held comes from a load that started later: a change can forget
-    /// this load after it was asked for the last time, and the load after the change can end first.
+    /// Keeps the list, unless its load was abandoned: asked under the lock a clear drops the lists
+    /// under, after it abandoned their loads, so a list from before the clear is either dropped by it
+    /// or not kept. A later load of the locale's list starts only once this one is abandoned, so the
+    /// list kept last is the newest.
     /// </summary>
-    internal void KeepSportList(CultureInfo locale, IEnumerable<URN> ids, long loadedAt, Stamp started)
+    /// <returns>whether it was kept</returns>
+    internal bool KeepSportList(CultureInfo locale, IEnumerable<URN> ids, long loadedAt, Func<bool> abandoned)
     {
-        var made = new SportList(ids.ToImmutableArray(), loadedAt, started);
-        _sportLists.AddOrUpdate(
-            locale,
-            made,
-            (_, held) => held.Started.Fetch > started.Fetch ? held : made);
+        var made = new SportList(ids.ToImmutableArray(), loadedAt);
+        lock (_sportListGate)
+        {
+            if (abandoned())
+            {
+                return false;
+            }
+
+            _sportLists[locale] = made;
+            return true;
+        }
     }
 
     private void FillSport(sport? sport, CultureInfo locale, Stamp started)
@@ -508,5 +518,5 @@ internal sealed class ProfileCaches
     private sealed record Key(URN Id, CultureInfo Locale);
 
     /// <summary>A locale's sport list: the sports it named, and when it was loaded, on the feed's monotonic clock.</summary>
-    private sealed record SportList(IReadOnlyList<URN> Ids, long LoadedAt, Stamp Started);
+    private sealed record SportList(IReadOnlyList<URN> Ids, long LoadedAt);
 }

@@ -204,7 +204,8 @@ internal sealed class Loader<TKey, TValue>
     /// it still get its result; it writes nothing; the next caller starts a new fetch. With no
     /// <paramref name="then"/> the owner has invalidated its cache before calling, never after; with
     /// <paramref name="then"/> the owner invalidates its cache there, in one step with the forget. No
-    /// lock may be held by the caller.
+    /// lock may be held by the caller, except the gate of another loader whose <paramref name="then"/>
+    /// calls this: an owner of two loaders that write one cache takes their gates in one order always.
     /// </summary>
     /// <param name="which">the keys whose flights are forgotten; asked under the loader's lock, so it must be quick and call nothing that waits</param>
     /// <param name="then">runs under the loader's gate after the matching flights were abandoned, also when none matched</param>

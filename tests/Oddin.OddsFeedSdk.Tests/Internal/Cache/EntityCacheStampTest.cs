@@ -67,7 +67,6 @@ public class EntityCacheStampTest
         Assert.False(many.Present);
         Assert.Equal(0L, many.Generation);
         Assert.Equal(many.StartedAt, many.LastInvalidation);
-        Assert.False(_cache.ClearedSince(many));
 
         _cache.Invalidate("c1");
         Assert.False(_cache.WriteAuthoritative("c1", ProfileWrite("Before"), many));
@@ -76,21 +75,6 @@ public class EntityCacheStampTest
         var after = _cache.StampForMany(() => false);
         Assert.True(after.Fetch > many.Fetch);
         Assert.True(_cache.WriteAuthoritative("c1", ProfileWrite("After"), after));
-    }
-
-    [Fact]
-    public void ClearedSinceIsTrueAfterAClearAndAfterAForgottenInvalidation()
-    {
-        var before = _cache.StampForMany(() => false);
-        _cache.Clear();
-        Assert.True(_cache.ClearedSince(before));
-
-        var afterClear = _cache.StampForMany(() => false);
-        Assert.False(_cache.ClearedSince(afterClear));
-        _cache.Invalidate("c1");
-        Assert.False(_cache.ClearedSince(afterClear)); // remembered, not forgotten
-        _time.Advance(LongestFetch + TimeSpan.FromSeconds(1));
-        Assert.True(_cache.ClearedSince(afterClear)); // aged out, so forgotten
     }
 
     [Fact]
