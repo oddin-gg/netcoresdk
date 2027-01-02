@@ -97,6 +97,9 @@ internal sealed class SideLoads
     /// <summary>Loads that threw, errors included; a side-load's failure reaches no caller.</summary>
     internal long Failed => Interlocked.Read(ref _failed);
 
+    /// <summary>Whether the close has begun: a lock-free read.</summary>
+    internal bool IsClosed => _closed;
+
     /// <summary>
     /// Completes when the close began and no worker runs any more.
     /// </summary>

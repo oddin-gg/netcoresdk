@@ -128,6 +128,9 @@ internal sealed class EntityWorld : IAsyncDisposable
 
     internal IReadOnlyList<RecordedRequest> Requests() => Api.Requests();
 
+    /// <summary>Closes the REST client as the feed's close does: a request under way ends as closed.</summary>
+    internal void CloseClient() => _transport.Dispose();
+
     public async ValueTask DisposeAsync()
     {
         _sideLoads.Close();
