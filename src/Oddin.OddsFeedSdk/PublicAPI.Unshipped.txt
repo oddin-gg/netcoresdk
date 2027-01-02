@@ -1556,6 +1556,10 @@ Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IFixtureChange<T>
 Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IFixtureChange<T>.ChangeType.get -> Oddin.OddsFeedSdk.AMQP.Enums.FixtureChangeType?
 Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IFixtureChange<T>.NextLiveTime.get -> long?
 Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IFixtureChange<T>.StartTime.get -> long
+Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IAsyncMarket
+Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IAsyncMarket.GetNameAsync(System.Globalization.CultureInfo! culture, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<string?>!
+Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IAsyncOutcome
+Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IAsyncOutcome.GetNameAsync(System.Globalization.CultureInfo! culture, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<string?>!
 Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarket
 Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarket.ExtendedSpecifiers.get -> string?
 Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions.IMarket.GetName(System.Globalization.CultureInfo! culture) -> string?

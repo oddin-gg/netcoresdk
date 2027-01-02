@@ -110,6 +110,10 @@ internal sealed class FakeDependencies : IMessageDependencies
 
     internal ConcurrentQueue<(int MarketId, IReadOnlyDictionary<string, string> Specifiers, ISportEvent Event, string? OutcomeId, CultureInfo Culture)> OutcomeNameCalls { get; } = new();
 
+    internal ConcurrentQueue<(int MarketId, IReadOnlyDictionary<string, string> Specifiers, ISportEvent Event, IMarketNames Names)> NamesCalls { get; } = new();
+
+    internal ConcurrentQueue<IMarketNames> NameSources { get; } = new();
+
     public IProducer Producer(int id)
     {
         ProducerCalls.Enqueue(id);
@@ -123,27 +127,48 @@ internal sealed class FakeDependencies : IMessageDependencies
         return EventFactory(id, sport, list);
     }
 
-    public string? MarketName(
+    public IMarketNames Names(int marketId, IReadOnlyDictionary<string, string> specifiers, ISportEvent sportEvent)
+    {
+        var names = new FakeMarketNames(this, marketId, specifiers, sportEvent);
+        NamesCalls.Enqueue((marketId, specifiers, sportEvent, names));
+        return names;
+    }
+}
+
+internal sealed class FakeMarketNames : IMarketNames
+{
+    private readonly FakeDependencies _dependencies;
+    private readonly int _marketId;
+    private readonly IReadOnlyDictionary<string, string> _specifiers;
+    private readonly ISportEvent _sportEvent;
+
+    internal FakeMarketNames(
+        FakeDependencies dependencies,
         int marketId,
         IReadOnlyDictionary<string, string> specifiers,
-        ISportEvent sportEvent,
-        CultureInfo culture)
+        ISportEvent sportEvent)
     {
-        MarketNameCalls.Enqueue((marketId, specifiers, sportEvent, culture));
-        return MarketNameHandler is null ? null : MarketNameHandler(marketId, specifiers, sportEvent, culture);
+        _dependencies = dependencies;
+        _marketId = marketId;
+        _specifiers = specifiers;
+        _sportEvent = sportEvent;
     }
 
-    public string? OutcomeName(
-        int marketId,
-        IReadOnlyDictionary<string, string> specifiers,
-        ISportEvent sportEvent,
-        string? outcomeId,
-        CultureInfo culture)
+    public ValueTask<string?> MarketAsync(CultureInfo culture, CancellationToken cancellation)
     {
-        OutcomeNameCalls.Enqueue((marketId, specifiers, sportEvent, outcomeId, culture));
-        return OutcomeNameHandler is null
-            ? null
-            : OutcomeNameHandler(marketId, specifiers, sportEvent, outcomeId, culture);
+        _dependencies.MarketNameCalls.Enqueue((_marketId, _specifiers, _sportEvent, culture));
+        _dependencies.NameSources.Enqueue(this);
+        var handler = _dependencies.MarketNameHandler;
+        return new ValueTask<string?>(handler is null ? null : handler(_marketId, _specifiers, _sportEvent, culture));
+    }
+
+    public ValueTask<string?> OutcomeAsync(string? id, CultureInfo culture, CancellationToken cancellation)
+    {
+        _dependencies.OutcomeNameCalls.Enqueue((_marketId, _specifiers, _sportEvent, id, culture));
+        _dependencies.NameSources.Enqueue(this);
+        var handler = _dependencies.OutcomeNameHandler;
+        return new ValueTask<string?>(
+            handler is null ? null : handler(_marketId, _specifiers, _sportEvent, id, culture));
     }
 }
 

@@ -10,7 +10,7 @@ feed-4	finished	connection, channels and reconnect
 feed-5	finished	sessions, dispatch and global events
 feed-6	finished	bounded caches with single-flight loads
 feed-7	open	sports data: matches, tournaments, competitors, players
-feed-8	open	market descriptions, names, void reasons and match statuses
+feed-8	finished	market descriptions, names, void reasons and match statuses
 feed-9	open	open, close and dispose of the whole feed
 in-feed	open	recovery in the feed
 joined	finished	recovery actor with the connection, the sessions and the REST client

@@ -351,20 +351,21 @@ public class SessionDispatcherTimingTest
 
         public ISportEvent Event(URN id, URN? sport, IEnumerable<CultureInfo> cultures) => new TestEvent(id);
 
-        public string? MarketName(
+        public IMarketNames Names(
             int marketId,
             IReadOnlyDictionary<string, string> specifiers,
-            ISportEvent sportEvent,
-            CultureInfo culture)
-            => null;
+            ISportEvent sportEvent) => NoNames.Instance;
 
-        public string? OutcomeName(
-            int marketId,
-            IReadOnlyDictionary<string, string> specifiers,
-            ISportEvent sportEvent,
-            string? outcomeId,
-            CultureInfo culture)
-            => null;
+        private sealed class NoNames : IMarketNames
+        {
+            internal static readonly NoNames Instance = new();
+
+            public ValueTask<string?> MarketAsync(CultureInfo culture, CancellationToken cancellation) =>
+                ValueTask.FromResult<string?>(null);
+
+            public ValueTask<string?> OutcomeAsync(string? id, CultureInfo culture, CancellationToken cancellation) =>
+                ValueTask.FromResult<string?>(null);
+        }
     }
 
     private sealed class TestProducer : IProducer
