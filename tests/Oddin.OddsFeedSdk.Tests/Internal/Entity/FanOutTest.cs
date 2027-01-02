@@ -273,6 +273,99 @@ public class FanOutTest
     }
 
     [Fact]
+    public async Task TheCallersCancellationRunsNoContinuationOfTheFanOutOnItsThread()
+    {
+        var fanOut = new FanOut(2);
+        var items = new[] { 0, 1 };
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var cancellation = new CancellationTokenSource();
+        var task = fanOut.EachAsync(items, async (item, _) =>
+        {
+            started.TrySetResult();
+            await gate.Task.ConfigureAwait(false);
+            return item;
+        }, cancellation.Token).AsTask();
+        await started.Task.OrHang("the loads to start");
+
+        using var blocking = new ManualResetEventSlim(false);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var continuation = task.ContinueWith(
+            _ =>
+            {
+                entered.TrySetResult();
+                blocking.Wait();
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+        try
+        {
+            var cancel = Task.Run(cancellation.Cancel, TestContext.Current.CancellationToken);
+            await cancel.OrHang("the Cancel to return while the continuation blocks");
+            await entered.Task.OrHang("the continuation to start");
+            Assert.False(continuation.IsCompleted);
+        }
+        finally
+        {
+            blocking.Set();
+            gate.TrySetResult();
+        }
+
+        await continuation.OrHang("the continuation");
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task.OrHang("the fan-out"));
+    }
+
+    [Fact]
+    public async Task ACallerThatCancelledSeesItsCancellationAlthoughALoadFailedMeanwhile()
+    {
+        var fanOut = new FanOut(2);
+        var items = new[] { 0, 1 };
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fail = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var failure = new SdkException("item 1 failed");
+        using var cancellation = new CancellationTokenSource();
+        var task = fanOut.EachAsync(items, async (item, _) =>
+        {
+            if (item == 0)
+            {
+                started.TrySetResult();
+                return item;
+            }
+
+            await fail.Task.ConfigureAwait(false);
+            throw failure;
+        }, cancellation.Token).AsTask();
+        await started.Task.OrHang("the first load to start");
+
+        // Registered after the fan-out's own registration, so it runs before it: the token is
+        // cancelled while this callback holds, before the fan-out's callback has run.
+        using var holding = new ManualResetEventSlim(false);
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var registration = cancellation.Token.Register(() =>
+        {
+            held.TrySetResult();
+            holding.Wait();
+        });
+        try
+        {
+            var cancel = Task.Run(cancellation.Cancel, TestContext.Current.CancellationToken);
+            await held.Task.OrHang("the holding callback to run");
+            fail.TrySetResult();
+            var thrown = await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                () => task.OrHang("the fan-out"));
+            Assert.Equal(cancellation.Token, thrown.CancellationToken);
+            Assert.False(cancel.IsCompleted); // the Cancel is still held
+            holding.Set();
+            await cancel.OrHang("the Cancel");
+        }
+        finally
+        {
+            holding.Set();
+        }
+    }
+
+    [Fact]
     public async Task ASingleItemGetsTheCallersToken()
     {
         var fanOut = new FanOut(2);
