@@ -19,7 +19,7 @@ namespace Oddin.OddsFeedSdk.Tests.Internal.Composition;
 public class OpenFeedBehaviourTest
 {
     [Fact]
-    public async Task TheActorsFactsArriveInOrderWithStartFirst()
+    public async Task TheActorsFactsArriveInOrderWithTheSessionsOpeningBeforeTheStart()
     {
         await using var world = new CompositionWorld();
         OpenFeed open = world.BuildFeed();
@@ -144,8 +144,26 @@ public class OpenFeedBehaviourTest
         OperationCanceledException thrown = await Assert.ThrowsAsync<OperationCanceledException>(
             () => starting.OrHang("the start"));
         Assert.Equal(cancellation.Token, thrown.CancellationToken);
+        Assert.True(open.OpenToken.IsCancellationRequested);
         CompositionWorld.AssertNothingRuns(world, open);
         Assert.True(open.Transport.IsClosed);
+    }
+
+    [Fact]
+    public async Task CancellingTheCallersTokenAfterTheStartDoesNotCancelTheFeedsSource()
+    {
+        await using var world = new CompositionWorld();
+        OpenFeed open = world.BuildFeed();
+        using var cancellation = new CancellationTokenSource();
+        await open.StartAsync(cancellation.Token).OrHang("the start");
+        Assert.False(open.OpenToken.IsCancellationRequested);
+
+        await cancellation.CancelAsync();
+
+        Assert.False(open.OpenToken.IsCancellationRequested);
+        Assert.True(open.Actor!.Running());
+        Assert.Equal(1, world.Broker.OpenConnections);
+        Assert.True(await open.CloseAsync().OrHang("the close"));
     }
 
     [Fact]
@@ -620,6 +638,324 @@ public class OpenFeedBehaviourTest
         Assert.Contains("the rest of the close goes on", step.Text, StringComparison.Ordinal);
         ClientLine closing = await world.Client.NextAsync("the failed closing logged");
         Assert.Contains("the start's failure is kept", closing.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ACloseHeldBeforeTheActorIsToldIsAwaitedByAFailedStart()
+    {
+        await using var world = new CompositionWorld();
+        world.Broker.Script(FakeBroker.ConnectStep, StepScript.HoldThenFail());
+        OpenFeed open = world.BuildFeed(
+            world.Plan(MessageInterest.LiveMessagesOnly, MessageInterest.PrematchMessagesOnly));
+        RecoveryActor actor = open.Actor!;
+        var facts = new List<string>();
+        Fact?[] postedClosing = [null];
+        actor.AfterPostWrite = fact =>
+        {
+            if (fact is Fact.Closing)
+            {
+                Volatile.Write(ref postedClosing[0], fact);
+            }
+        };
+        actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.Closing && ReferenceEquals(fact, Volatile.Read(ref postedClosing[0])))
+            {
+                lock (facts)
+                    facts.Add("closing");
+            }
+            else if (fact is Fact.Closed closed)
+            {
+                lock (facts)
+                    facts.Add("closed " + closed.Session);
+            }
+        };
+        Task starting = open.StartAsync(CancellationToken.None);
+        await world.Broker.WhenStepCountAsync(FakeBroker.ConnectStep, 1).OrHang("the connect under way");
+
+        var closeHeld = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var joined = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim(false);
+        open.BeforeActorToldOfClosing = () =>
+        {
+            closeHeld.TrySetResult();
+            release.Wait(TestContext.Current.CancellationToken);
+        };
+        open.AfterJoiningClose = () => joined.TrySetResult();
+        Task<bool> closing = Task.Run(() => open.CloseAsync(), TestContext.Current.CancellationToken);
+        await closeHeld.Task.OrHang("the close held before the actor is told");
+        // the alives end, so a failed start that closes on its own would go on to close the actor
+        open.Alives!.Stop();
+        await open.Alives.Ended.OrHang("the alives ended");
+
+        // the open fails while the close is held: the failed start waits for the same close
+        world.Broker.Release(FakeBroker.ConnectStep);
+        await world.Broker.WhenCompletedCountAsync(FakeBroker.ConnectStep, 1).OrHang("the failed connect");
+        await Task.WhenAny(starting, joined.Task).OrHang("the failed start joining the close or finishing");
+        Assert.False(starting.IsCompleted, "the failed start finished while the close was held");
+        release.Set();
+
+        CommunicationException thrown = await Assert.ThrowsAsync<CommunicationException>(
+            () => starting.OrHang("the start"));
+        Assert.Equal("Failed to open the feed: the feed was closed as it opened", thrown.Message);
+        Assert.True(await closing.OrHang("the close"));
+
+        lock (facts)
+        {
+            Assert.Equal(1, facts.Count(fact => fact == "closing"));
+            Assert.Equal(1, facts.Count(fact => fact == "closed 1"));
+            Assert.Equal(1, facts.Count(fact => fact == "closed 2"));
+            int closingAt = facts.IndexOf("closing");
+            Assert.True(closingAt >= 0, "the actor was told the feed is closing");
+            Assert.True(facts.IndexOf("closed 1") > closingAt, "session 1 closed before the closing was handled");
+            Assert.True(facts.IndexOf("closed 2") > closingAt, "session 2 closed before the closing was handled");
+        }
+
+        CompositionWorld.AssertNothingRuns(world, open);
+    }
+
+    [Fact]
+    public async Task ALaterCloseFromAHandlerReturnsAtOnceWhileACloseIsUnderWay()
+    {
+        await using var world = new CompositionWorld();
+        OpenFeed open = world.BuildFeed();
+        RecoveryActor actor = open.Actor!;
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var proceed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var second = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        world.Listener.OnOdds = _ =>
+        {
+            entered.TrySetResult();
+#pragma warning disable VSTHRD002 // The handler waits for another thread to start the close, then closes from its own thread.
+            proceed.Task.GetAwaiter().GetResult();
+            second.TrySetResult(open.CloseAsync().GetAwaiter().GetResult());
+#pragma warning restore VSTHRD002
+        };
+        await open.StartAsync(CancellationToken.None).OrHang("the start");
+        world.Deliver(world.SessionChannel(), world.StampedOddsChange());
+        await entered.Task.OrHang("the handler running");
+        long before = world.Clock.MonoMillis();
+
+        Task<bool> closing = open.CloseAsync();
+        proceed.TrySetResult();
+
+        Assert.False(await second.Task.OrHang("the later close from the handler"));
+        Assert.True(await closing.OrHang("the close"));
+        Assert.Equal(before, world.Clock.MonoMillis());
+        Assert.False(actor.Running());
+        Assert.Equal(0, world.Broker.OpenConnections);
+        await open.Sessions[0].Ended.OrHang("the session dispatcher ended");
+    }
+
+    [Fact]
+    public async Task TheConnectionGetsWhatIsLeftOfTheDeadlineAfterASessionWaits()
+    {
+        await using var world = new CompositionWorld(shutdownTimeoutSeconds: 3);
+        OpenFeed open = world.BuildFeed(recovery: false);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim(false);
+        world.Listener.OnOdds = _ =>
+        {
+            entered.TrySetResult();
+            release.Wait(TestContext.Current.CancellationToken);
+        };
+        await open.StartAsync(CancellationToken.None).OrHang("the start");
+        world.Deliver(world.SessionChannel(), world.StampedOddsChange());
+        await entered.Task.OrHang("the handler entered");
+        world.Broker.Script(FakeBroker.CloseConnectionStep, StepScript.Never());
+
+        Task<bool> closing = open.CloseAsync();
+        await world.Time.WhenTimerDueAsync(TimeSpan.FromSeconds(3)).OrHang("the timer of the session's wait");
+        world.Time.Advance(TimeSpan.FromSeconds(1));
+        release.Set();
+
+        await world.Time.WhenTimerDueAsync(TimeSpan.FromSeconds(2)).OrHang("the timer of the connection's close");
+        Assert.False(closing.IsCompleted);
+
+        world.Time.Advance(TimeSpan.FromSeconds(2));
+
+        Assert.False(await closing.OrHang("the close at the deadline"));
+        Assert.Contains(world.Broker.Steps, step => step.Name == FakeBroker.CutStep);
+        Assert.Equal(0, world.Broker.OpenConnections);
+        world.Broker.Release(FakeBroker.CloseConnectionStep);
+        await open.Transport.LoopTask!.OrHang("the loop");
+    }
+
+    [Theory]
+    [InlineData(FakeBroker.ConnectStep)]
+    [InlineData(FakeBroker.OpenChannelStep)]
+    [InlineData(FakeBroker.DeclareStep)]
+    [InlineData(FakeBroker.BindStep)]
+    [InlineData(FakeBroker.QosStep)]
+    [InlineData(FakeBroker.ConsumeStep)]
+    public async Task ACloseWhileAStepOfTheOpenHangsFailsTheStartAndLeavesNothing(string step)
+    {
+        await using var world = new CompositionWorld();
+        world.Broker.Script(step, StepScript.Hold());
+        OpenFeed open = world.BuildFeed();
+        Task starting = open.StartAsync(CancellationToken.None);
+        await world.Broker.WhenStepCountAsync(step, 1).OrHang("the step under way");
+
+        Task<bool> first = open.CloseAsync();
+        Task<bool> second = open.CloseAsync();
+
+        await Assert.ThrowsAsync<CommunicationException>(
+            () => starting.OrHang("the start"));
+        Assert.Same(first, second);
+        Assert.True(await first.OrHang("the close"));
+        CompositionWorld.AssertNothingRuns(world, open);
+    }
+
+    [Fact]
+    public async Task ACloseJustBeforeTheTransportOpensFailsTheStartAndConnectsNowhere()
+    {
+        await using var world = new CompositionWorld();
+        OpenFeed open = world.BuildFeed();
+        Task<bool>? closing = null;
+        open.BeforeTransportOpens = () => closing = open.CloseAsync();
+
+        await Assert.ThrowsAsync<CommunicationException>(
+            () => open.StartAsync(CancellationToken.None).OrHang("the start"));
+        Assert.True(await closing!.OrHang("the close"));
+        CompositionWorld.AssertNothingRuns(world, open);
+    }
+
+    [Fact]
+    public async Task ACloseFromAHandlerWhileTheNextSessionsThreadFailsReturns()
+    {
+        await using var world = new CompositionWorld();
+        OpenFeed open = world.BuildFeed(
+            world.Plan(MessageInterest.LiveMessagesOnly, MessageInterest.PrematchMessagesOnly));
+        var calling = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var returned = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        world.Listener.OnRaw = () =>
+        {
+            calling.TrySetResult();
+#pragma warning disable VSTHRD002 // The handler closes the feed from its own thread, which must not wait for itself.
+            returned.TrySetResult(open.CloseAsync().GetAwaiter().GetResult());
+#pragma warning restore VSTHRD002
+        };
+        open.AfterTransportOpens = () => world.Deliver(world.SessionChannel(), world.StampedOddsChange());
+        open.StartDispatcher = dispatcher =>
+        {
+            if (dispatcher.Id == 2)
+            {
+#pragma warning disable VSTHRD002 // The start waits for the handler to enter; the handler's thread sets it, not this one.
+                calling.Task.GetAwaiter().GetResult();
+#pragma warning restore VSTHRD002
+                throw new InvalidOperationException("no thread for the session");
+            }
+
+            dispatcher.Start();
+        };
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => open.StartAsync(CancellationToken.None).OrHang("the start"));
+        await returned.Task.OrHang("the close from the handler");
+        await open.Sessions[0].Ended.OrHang("the dispatcher ended");
+        Assert.Equal(0, world.Broker.OpenConnections);
+    }
+
+    [Fact]
+    public async Task A401HoldsUntilTheBackoffEndsEvenWhenACallSucceededBeforeIt()
+    {
+        await using var world = new CompositionWorld();
+        OpenFeed open = world.BuildFeed();
+        RecoveryActor actor = open.Actor!;
+        int sends = 0;
+        long secondSentAt = 0;
+        world.Requests.OnSend = (_, _) =>
+        {
+            if (Interlocked.Increment(ref sends) == 1)
+            {
+                long refusedAt = world.Clock.MonoMillis();
+                return Task.FromResult<RequestOutcome>(
+                    new RequestOutcome.CredentialsRejected(401, "refused", refusedAt));
+            }
+
+            Volatile.Write(ref secondSentAt, world.Clock.MonoMillis());
+            return Task.FromResult<RequestOutcome>(new RequestOutcome.Accepted(null));
+        };
+        var handled = new List<(Fact Fact, long Requested)>();
+        var answered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        long refused = 0;
+        actor.BeforeHandle = fact =>
+        {
+            lock (handled)
+            {
+                handled.Add((fact, actor.Counters().Requested()));
+            }
+
+            if (fact is Fact.Answered { Outcome: RequestOutcome.CredentialsRejected rejected })
+            {
+                Volatile.Write(ref refused, rejected.AtMono);
+                answered.TrySetResult();
+            }
+        };
+        await open.StartAsync(CancellationToken.None).OrHang("the start");
+        world.DeliverAlives(1, world.Now(), producer: 1);
+        await world.Requests.NextForAsync(1).OrHang("the first request");
+        await answered.Task.OrHang("the refusal handled");
+        await actor.Barrier().OrHang("the refusal handled");
+        long refusedAt = Volatile.Read(ref refused);
+        Assert.True(refusedAt > 0, "the refusal was handled");
+        Assert.True(world.Producers.IsProducerDown(1));
+
+        // the success comes before the backoff has passed
+        world.Time.Advance(TimeSpan.FromMilliseconds(1_000));
+        world.LastSuccess.Record(world.Clock.MonoMillis());
+        long successAt = world.LastSuccess.AtMono;
+        long backoffEnd = refusedAt + (long)RecoverySettings.Defaults.FirstReissueBackoff.TotalMilliseconds;
+        Assert.True(successAt < backoffEnd, $"the success at {successAt} came before the backoff end {backoffEnd}");
+
+        // a tick at the success, then one every second until the backoff's end: none asks for anything
+        for (int i = 0; i < 4; i++)
+        {
+            actor.Wake();
+            await actor.Barrier().OrHang("a tick before the backoff ends");
+            Assert.Equal(1, world.Requests.Count);
+            world.Time.Advance(TimeSpan.FromMilliseconds(1_000));
+        }
+
+        actor.Wake();
+        await world.Requests.NextForAsync(1).OrHang("the request at the backoff's end");
+        await actor.Barrier().OrHang("the tick at the backoff's end handled");
+        Assert.Equal(2, world.Requests.Count);
+
+        List<(Fact Fact, long Requested)> snapshot;
+        lock (handled)
+        {
+            snapshot = [.. handled];
+        }
+
+        long finalRequested = actor.Counters().Requested();
+        Assert.Equal(2, finalRequested);
+        var ticks = new List<(long At, long Issued)>();
+        long issuedOutsideTicks = 0;
+        for (int i = 0; i < snapshot.Count; i++)
+        {
+            // the counter seen at the next fact says what the actor did while handling this one
+            long next = i + 1 < snapshot.Count ? snapshot[i + 1].Requested : finalRequested;
+            long issued = next - snapshot[i].Requested;
+            if (snapshot[i].Fact is Fact.Tick tick)
+            {
+                ticks.Add((tick.At, issued));
+            }
+            else if (issued > 0 && snapshot[i].Fact is not Fact.Alives)
+            {
+                issuedOutsideTicks += issued;
+            }
+        }
+
+        Assert.Equal(0, issuedOutsideTicks);
+        Assert.NotEmpty(ticks);
+        Assert.All(ticks.Where(tick => tick.At < backoffEnd), tick => Assert.Equal(0, tick.Issued));
+        (long firstAt, long firstIssued) = ticks.First(tick => tick.At >= backoffEnd);
+        Assert.Equal(backoffEnd, firstAt);
+        Assert.Equal(1, firstIssued);
+        Assert.Equal(1, ticks.Count(tick => tick.Issued > 0));
+        Assert.Equal(backoffEnd, Volatile.Read(ref secondSentAt));
+        Assert.True(await open.CloseAsync().OrHang("the close"));
     }
 
     private static string Describe(Fact fact) => fact switch

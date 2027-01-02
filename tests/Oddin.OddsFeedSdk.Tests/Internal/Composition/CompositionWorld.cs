@@ -12,6 +12,7 @@ using Oddin.OddsFeedSdk.Internal.Events;
 using Oddin.OddsFeedSdk.Internal.Logging;
 using Oddin.OddsFeedSdk.Internal.Messages;
 using Oddin.OddsFeedSdk.Internal.Producers;
+using Oddin.OddsFeedSdk.Internal.Rest;
 using Oddin.OddsFeedSdk.Internal.Session;
 using Oddin.OddsFeedSdk.Sessions;
 using Oddin.OddsFeedSdk.TestFakes;
@@ -85,6 +86,7 @@ internal sealed class CompositionWorld : IAsyncDisposable
             10,
             TimeSpan.FromSeconds(1),
             TimeSpan.FromSeconds(8));
+        Requests.LastSuccess = LastSuccess;
     }
 
     internal ClientRecorder Client { get; } = new();
@@ -112,6 +114,8 @@ internal sealed class CompositionWorld : IAsyncDisposable
     internal EventsDispatcher EventsDispatcher { get; }
 
     internal FakeRequests Requests { get; } = new();
+
+    internal LastSuccess LastSuccess { get; } = new();
 
     internal FakeBroker Broker { get; } = new();
 

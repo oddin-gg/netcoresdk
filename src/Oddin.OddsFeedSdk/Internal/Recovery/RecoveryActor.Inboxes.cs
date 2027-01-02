@@ -56,6 +56,7 @@ internal sealed partial class RecoveryActor
                 return false;
             }
 
+            AfterPostWrite(fact);
             return true;
         }
         finally

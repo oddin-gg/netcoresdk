@@ -16,15 +16,15 @@ namespace Oddin.OddsFeedSdk.Internal.Composition;
 /// connection, then started once; closed once, by the feed or by a start that fails. The events
 /// dispatcher it reports to is the feed's and stays when an open fails, with the managers.
 ///
-/// <para>The actor hears of the connection from the transport itself, before the events dispatcher
-/// does, of the alives from the alive dispatcher, of each session's messages from its dispatcher, and
+/// <para>The actor is told of the connection by the transport itself, before the events dispatcher is
+/// told, of the alives from the alive dispatcher, of each session's messages from its dispatcher, and
 /// of each session's channel from the transport. It starts before the transport opens and asks for
 /// nothing before the transport's first up, which comes once every session's queue is bound.</para>
 /// </summary>
 [SuppressMessage(
     "Design",
     "CA1001:Types that own disposable fields should be disposable",
-    Justification = "The token source is cancelled when the feed closes and left to the garbage collector.")]
+    Justification = "The token source is cancelled when the feed closes and left to the garbage collector; the registration on the caller's token is disposed when the start ends, whatever its outcome, so a long-lived caller token keeps nothing of the feed.")]
 internal sealed class OpenFeed
 {
     private const string TransportCategory = "Oddin.OddsFeedSdk.Amqp";
@@ -96,6 +96,15 @@ internal sealed class OpenFeed
     /// <summary>A test's hook, run in a start once the transport has opened.</summary>
     internal Action AfterTransportOpens { get; set; } = () => { };
 
+    /// <summary>A test's hook, run in a close after the state changed and before the actor is told the feed is closing.</summary>
+    internal Action BeforeActorToldOfClosing { get; set; } = () => { };
+
+    /// <summary>A test's hook, run in a caller that joins a close already under way, before it awaits it.</summary>
+    internal Action AfterJoiningClose { get; set; } = () => { };
+
+    /// <summary>The token the open runs on; for a test.</summary>
+    internal CancellationToken OpenToken => _openCts?.Token ?? CancellationToken.None;
+
     /// <summary>Starts a session's dispatcher; a test replaces it to make a start fail.</summary>
     internal Action<SessionDispatcher> StartDispatcher { get; set; } = static dispatcher => dispatcher.Start();
 
@@ -133,7 +142,7 @@ internal sealed class OpenFeed
     /// <param name="exchange">The feed's exchange.</param>
     /// <param name="virtualHost">The broker's virtual host.</param>
     /// <param name="feedClosed">Whether the feed's close has begun; read by each session's dispatcher.</param>
-    /// <param name="recovery">Whether the feed runs recovery; false for a replay feed.</param>
+    /// <param name="recovery">Whether the feed runs recovery: the recovery actor and its alive dispatcher are built only when true; the sessions are live ones also without it.</param>
     /// <param name="firstBackoff">The first pause of a reconnect or a reopen; a test's.</param>
     /// <param name="maxBackoff">The longest pause of a reconnect or a reopen; a test's.</param>
     /// <param name="resourceBackoff">The pause while the broker is out of resources; a test's.</param>
@@ -197,7 +206,8 @@ internal sealed class OpenFeed
                 sampleCapacity: sampleCapacity);
         }
 
-        // the actor first, so a producer's state follows the connection before the client hears of it
+        // the actor is told first; each listener takes its event in its own thread, so a client's handler
+        // can still read the producer's former state
         IConnectionEvents[] listeners = actor is null
             ? [core.EventsDispatcher]
             : [new ActorConnectionEvents(actor), core.EventsDispatcher];
@@ -269,9 +279,12 @@ internal sealed class OpenFeed
 
     /// <summary>
     /// Starts the alives and the recovery actor, then opens the transport, then starts each session's
-    /// dispatcher: no handler runs before the open succeeded, and the actor hears of the start before
-    /// the transport tells it anything. All or nothing: when any of it fails, or the feed closes
-    /// meanwhile, everything started is closed again before this throws.
+    /// dispatcher one by one: no handler runs before the connection opened, but a session's thread may
+    /// already deliver before this returns, and the first session may have delivered when a later
+    /// thread fails to start. The actor hears of the start before the transport tells it anything. All
+    /// or nothing: when any of it fails, or the feed closes meanwhile, everything started is closed
+    /// again before this throws. A close that comes while those threads start waits for them and counts
+    /// as coming after the open: the start reports success and the close then runs.
     /// </summary>
     /// <exception cref="InvalidOperationException">The feed was started before.</exception>
     /// <exception cref="CommunicationException">
@@ -295,7 +308,7 @@ internal sealed class OpenFeed
             }
 
             _state = State.Opening;
-            open = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            open = new CancellationTokenSource();
             _openCts = open;
             try
             {
@@ -309,67 +322,77 @@ internal sealed class OpenFeed
             }
         }
 
-        if (startFailure is not null)
-        {
-            // what started before the failure is closed, as for a failed open; the first exception is thrown
-            await CloseAfterFailedStartAsync().ConfigureAwait(false);
-            ExceptionDispatchInfo.Capture(startFailure).Throw();
-        }
-
+        // the caller's token cancels the open while it runs; the registration is disposed when the start
+        // ends, whatever its outcome, so a caller's token that lives long keeps nothing of this feed
+        CancellationTokenRegistration registration = cancellationToken.Register(() => CancelOpen(open));
         try
         {
-            BeforeTransportOpens();
-            await _transport.OpenAsync(_virtualHost, open.Token).ConfigureAwait(false);
-        }
-        catch (Exception exception)
-        {
-            bool closedMeanwhile = IsClosed();
-            await CloseAfterFailedStartAsync().ConfigureAwait(false);
-            if (closedMeanwhile)
+            if (startFailure is not null)
             {
-                throw ClosedAsOpened(exception);
+                // what started before the failure is closed, as for a failed open; the first exception is thrown
+                await CloseAfterFailedStartAsync().ConfigureAwait(false);
+                ExceptionDispatchInfo.Capture(startFailure).Throw();
             }
 
-            if (exception is OperationCanceledException && cancellationToken.IsCancellationRequested)
+            try
             {
-                throw new OperationCanceledException(cancellationToken);
+                BeforeTransportOpens();
+                await _transport.OpenAsync(_virtualHost, open.Token).ConfigureAwait(false);
             }
-
-            throw;
-        }
-
-        AfterTransportOpens();
-
-        Exception? failure = null;
-        lock (_lock)
-        {
-            if (_state == State.Opening)
+            catch (Exception exception)
             {
-                try
+                bool closedMeanwhile = IsClosed();
+                await CloseAfterFailedStartAsync().ConfigureAwait(false);
+                if (closedMeanwhile)
                 {
-                    foreach (SessionDispatcher dispatcher in _sessions)
+                    throw ClosedAsOpened(exception);
+                }
+
+                if (exception is OperationCanceledException && cancellationToken.IsCancellationRequested)
+                {
+                    throw new OperationCanceledException(cancellationToken);
+                }
+
+                throw;
+            }
+
+            AfterTransportOpens();
+
+            Exception? failure = null;
+            lock (_lock)
+            {
+                if (_state == State.Opening)
+                {
+                    try
                     {
-                        StartDispatcher(dispatcher);
-                    }
+                        foreach (SessionDispatcher dispatcher in _sessions)
+                        {
+                            StartDispatcher(dispatcher);
+                        }
 
-                    _state = State.Open;
+                        _state = State.Open;
+                    }
+                    catch (Exception exception)
+                    {
+                        failure = exception;
+                    }
                 }
-                catch (Exception exception)
+                else
                 {
-                    failure = exception;
+                    // a close came as the transport opened, and stopped what started: no open to report
+                    failure = ClosedAsOpened(null);
                 }
             }
-            else
+
+            if (failure is not null)
             {
-                // a close came as the transport opened, and stopped what started: no open to report
-                failure = ClosedAsOpened(null);
+                await CloseAfterFailedStartAsync().ConfigureAwait(false);
+                ExceptionDispatchInfo.Capture(failure).Throw();
             }
         }
-
-        if (failure is not null)
+        finally
         {
-            await CloseAfterFailedStartAsync().ConfigureAwait(false);
-            ExceptionDispatchInfo.Capture(failure).Throw();
+            await registration.DisposeAsync().ConfigureAwait(false);
         }
     }
 
@@ -400,6 +423,7 @@ internal sealed class OpenFeed
 
         if (_actor is not null)
         {
+            BeforeActorToldOfClosing();
             // before any session closes: closing them one by one must not move a resume point forward
             _actor.Closing();
         }
@@ -415,17 +439,22 @@ internal sealed class OpenFeed
 
         if (open is not null)
         {
-            try
-            {
-                open.Cancel();
-            }
-            catch (Exception failure)
-            {
-                _log.CancelFailed(failure);
-            }
+            CancelOpen(open);
         }
 
         return true;
+    }
+
+    private void CancelOpen(CancellationTokenSource open)
+    {
+        try
+        {
+            open.Cancel();
+        }
+        catch (Exception failure)
+        {
+            _log.CancelFailed(failure);
+        }
     }
 
     /// <summary>
@@ -439,7 +468,10 @@ internal sealed class OpenFeed
     /// session's lanes go. When a dispatcher does not stop in time, or is the caller's own, the
     /// session is closed all the same. A step that fails is logged, and the next still runs.
     /// </summary>
-    /// <returns>Whether every thread ended in time and the transport's loop ended.</returns>
+    /// <returns>
+    /// Whether every thread ended in time and the transport's loop ended; not that the broker answered the
+    /// connection's close.
+    /// </returns>
     internal async Task<bool> AwaitStopAsync(Deadline deadline, Thread caller)
     {
         ArgumentNullException.ThrowIfNull(caller);
@@ -527,13 +559,18 @@ internal sealed class OpenFeed
     /// <summary>
     /// Closes the feed within the shutdown timeout: both halves of the close. The calling thread is
     /// captured before the first await, so a close from a session's own callback does not wait for that
-    /// callback's thread. Calls at the same time get the same task.
+    /// callback's thread. Calls at the same time get the same task; a later call from one of the feed's
+    /// own callback threads while the close is under way returns a completed task with false at once,
+    /// since waiting for the close there would wait for that thread, which the close waits for. The
+    /// result says that the feed's threads and the transport's loop ended, not that the broker answered
+    /// the connection's close.
     /// </summary>
     internal Task<bool> CloseAsync()
     {
         Thread caller = Thread.CurrentThread;
         Task<bool> task;
         TaskCompletionSource<bool>? start = null;
+        bool joined = false;
         lock (_lock)
         {
             if (_closeTcs is null)
@@ -541,6 +578,14 @@ internal sealed class OpenFeed
                 start = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 _closeTcs = start;
                 _closeTask = start.Task;
+            }
+            else if (!_closeTask!.IsCompleted && IsOwnThread(caller))
+            {
+                return Task.FromResult(false);
+            }
+            else
+            {
+                joined = true;
             }
 
             task = _closeTask!;
@@ -550,8 +595,30 @@ internal sealed class OpenFeed
         {
             _ = RunCloseAsync(caller, start);
         }
+        else if (joined)
+        {
+            AfterJoiningClose();
+        }
 
         return task;
+    }
+
+    private bool IsOwnThread(Thread caller)
+    {
+        if (_alives is not null && ReferenceEquals(_alives.Thread, caller))
+        {
+            return true;
+        }
+
+        foreach (SessionDispatcher dispatcher in _sessions)
+        {
+            if (ReferenceEquals(dispatcher.Thread, caller))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private async Task RunCloseAsync(Thread caller, TaskCompletionSource<bool> completion)
@@ -569,14 +636,15 @@ internal sealed class OpenFeed
         }
     }
 
-    /// <summary>Closes it all, within the shutdown timeout: for a start that fails, which keeps nothing of it.</summary>
+    /// <summary>
+    /// Closes it all, within the shutdown timeout: for a start that fails, which keeps nothing of it. It
+    /// awaits the same shared close as everybody, so a close already under way is waited for, not raced.
+    /// </summary>
     private async Task CloseAfterFailedStartAsync()
     {
         try
         {
-            Stop();
-            Deadline deadline = Deadline.After(_clock, _shutdownTimeout);
-            await AwaitStopAsync(deadline, Thread.CurrentThread).ConfigureAwait(false);
+            await CloseAsync().ConfigureAwait(false);
         }
         catch (Exception failure)
         {

@@ -5,6 +5,7 @@ using Oddin.OddsFeedSdk.Internal.Amqp;
 using Oddin.OddsFeedSdk.Internal.Clock;
 using Oddin.OddsFeedSdk.Internal.Producers;
 using Oddin.OddsFeedSdk.Internal.Recovery;
+using Oddin.OddsFeedSdk.Internal.Rest;
 using Oddin.OddsFeedSdk.Sessions;
 using Oddin.OddsFeedSdk.TestFakes;
 using Xunit;
@@ -56,9 +57,12 @@ internal sealed class FakeRequests : IRecoveryRequests
 
     internal int CheckCount => Volatile.Read(ref _checkCount);
 
+    /// <summary>When set, the last success is read from here, as the feed's one record of it.</summary>
+    internal LastSuccess? LastSuccess { get; set; }
+
     public long LastSuccessAt
     {
-        get => Interlocked.Read(ref _lastSuccessAt);
+        get => LastSuccess?.AtMono ?? Interlocked.Read(ref _lastSuccessAt);
         set => Interlocked.Exchange(ref _lastSuccessAt, value);
     }
 
