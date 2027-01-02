@@ -348,6 +348,14 @@ public class RecoveryScenariosTest : ScenarioTest
 
             // the management API publishes over a connection of its own, which the limit would refuse
             await Broker.SetLimitAsync("max-connections", -1).OrHang("removing the connection limit");
+
+            // the steps above take longer than the SDK's default inactivity on a busy computer
+            Clock.Advance(TimeSpan.FromSeconds(SdkDefaults.MaxInactivitySeconds + 1));
+            long late = scenario.Clock.MonoMillis();
+            scenario.Open.Actor!.Wake();
+            await scenario.WaitForFactHandledAsync(fact => fact is Fact.Tick tick && tick.At >= late)
+                .OrHang("the tick that looks for silent producers handled");
+
             await scenario.PublishSnapshotCompleteAsync(RecoveryScenario.PrematchProducer, prematchId);
             await scenario.WaitForStatusAsync(RecoveryScenario.PrematchProducer, down: false, count: 2)
                 .OrHang("the prematch producer up again");
