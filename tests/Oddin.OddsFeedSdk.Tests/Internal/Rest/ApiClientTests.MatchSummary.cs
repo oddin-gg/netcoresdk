@@ -1,7 +1,11 @@
 using System.Globalization;
 using System.Net;
+using Microsoft.Extensions.Logging.Abstractions;
+using Oddin.OddsFeedSdk.API.Abstractions;
+using Oddin.OddsFeedSdk.API.Models;
 using Oddin.OddsFeedSdk.Common;
 using Oddin.OddsFeedSdk.Exceptions;
+using Oddin.OddsFeedSdk.Internal.Rest;
 using Oddin.OddsFeedSdk.TestFakes;
 using Xunit;
 
@@ -175,6 +179,95 @@ public partial class ApiClientTests
         Assert.Equal("the match summary has no sport_event", failure.Message);
         var inner = Assert.IsType<ArgumentException>(failure.InnerException);
         Assert.Equal("sport_event is missing", inner.Message);
+    }
+
+    [Fact]
+    public async Task AMatchSummaryWithoutASportEventPublishesNothingAndRecordsNoSuccess()
+    {
+        await using var api = await FakeRestServer.StartAsync().OrHang("the fake server");
+        var settings = RestTestSupport.Settings(api.ApiHost);
+        using var transport = Transport(settings);
+        using var results = new ApiResults(NullLoggerFactory.Instance);
+        var last = new LastSuccess();
+        var client = new ApiClient(new ApiReader(transport, settings, last), settings, results);
+        var observer = new ResultObserver();
+        var subscription = client.SubscribeForClass<IRequestResult<object>>().Subscribe(observer);
+        const string missing = "<match_summary><sport_event_status status=\"closed\"/></match_summary>";
+        api.Respond(RestTestSupport.Route(Summary), new Reply(200, missing));
+
+        var failure = await Assert.ThrowsAsync<MappingException>(() => client.GetMatchSummaryAsync(Match, En));
+
+        Assert.Equal("the match summary has no sport_event", failure.Message);
+        long atMono = last.AtMono;
+
+        string valid = Fixtures.Read("rest/match_summary/match_summary.xml");
+        api.Respond(RestTestSupport.Route(Summary), new Reply(200, valid));
+        await client.GetMatchSummaryAsync(Match, En).OrHang("the valid summary");
+        await observer.WaitForCountAsync(1).OrHang("the successful result");
+        Assert.Equal(1, observer.Count);
+        Assert.Equal(valid, observer.Items[0].RawData);
+        Assert.Equal(typeof(matchSummaryEndpoint), observer.Items[0].GetType().GetGenericArguments()[0]);
+        Assert.Equal(En, observer.Items[0].Culture);
+        Assert.Equal(0, atMono);
+        Assert.True(last.AtMono > 0);
+        subscription.Dispose();
+        results.Dispose();
+        await results.Ended.OrHang("the stream end");
+    }
+
+    [Fact]
+    public async Task AValidMatchSummaryRecordsTheSuccessAndPublishesItsLanguage()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        var settings = RestTestSupport.Settings(api.ApiHost);
+        using var transport = Transport(settings);
+        using var results = new ApiResults(NullLoggerFactory.Instance);
+        var last = new LastSuccess();
+        var client = new ApiClient(new ApiReader(transport, settings, last), settings, results);
+        var observer = new ResultObserver();
+        var subscription = client.SubscribeForClass<IRequestResult<object>>().Subscribe(observer);
+        api.Respond(
+            RestTestSupport.Route(Summary),
+            new Reply(200, Fixtures.Read("rest/match_summary/match_summary.xml")));
+
+        var summary = await client.GetMatchSummaryAsync(Match, En);
+
+        Assert.Equal("Team Alpha vs Team Beta", summary.Name);
+        await observer.WaitForCountAsync(1).OrHang("the successful result");
+        Assert.Equal(1, observer.Count);
+        Assert.Equal(En, observer.Items[0].Culture);
+        Assert.True(last.AtMono > 0);
+        subscription.Dispose();
+        results.Dispose();
+        await results.Ended.OrHang("the stream end");
+    }
+
+    [Fact]
+    public async Task TheInternalMatchSummaryReturnsAndPublishesAnAnswerWithoutASportEvent()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        var settings = RestTestSupport.Settings(api.ApiHost);
+        using var transport = Transport(settings);
+        using var results = new ApiResults(NullLoggerFactory.Instance);
+        var last = new LastSuccess();
+        var client = new ApiClient(new ApiReader(transport, settings, last), settings, results);
+        var observer = new ResultObserver();
+        var subscription = client.SubscribeForClass<IRequestResult<object>>().Subscribe(observer);
+        const string body = "<match_summary><sport_event_status status=\"closed\"/></match_summary>";
+        api.Respond(RestTestSupport.Route(Summary), new Reply(200, body));
+
+        matchSummaryEndpoint summary = await client.GetMatchSummaryAsync(Match, En, CancellationToken.None);
+
+        Assert.Null(summary.sport_event);
+        await observer.WaitForCountAsync(1).OrHang("the published result");
+        Assert.Equal(1, observer.Count);
+        Assert.Equal(body, observer.Items[0].RawData);
+        Assert.Equal(typeof(matchSummaryEndpoint), observer.Items[0].GetType().GetGenericArguments()[0]);
+        Assert.Equal(En, observer.Items[0].Culture);
+        Assert.True(last.AtMono > 0);
+        subscription.Dispose();
+        results.Dispose();
+        await results.Ended.OrHang("the stream end");
     }
 
     [Fact]
