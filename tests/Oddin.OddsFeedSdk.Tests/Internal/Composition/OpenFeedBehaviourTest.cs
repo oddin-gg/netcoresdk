@@ -219,27 +219,27 @@ public class OpenFeedBehaviourTest
             entered.TrySetResult();
             release.Wait(TestContext.Current.CancellationToken);
         };
-        await open.StartAsync(CancellationToken.None).OrHang("the start");
-        world.Deliver(world.SessionChannel(), world.StampedOddsChange());
-        await entered.Task.OrHang("the handler entered");
-        int offers = 0;
-        long closedAt = 0;
-        actor.BeforeEssentialOffer = () =>
-        {
-            if (Interlocked.Increment(ref offers) == 2)
-            {
-                Volatile.Write(ref closedAt, world.Clock.MonoMillis());
-            }
-        };
-
-        // stop first and let the alives end, so the session's wait is what the close waits on next
-        Assert.True(open.Stop());
-        await open.Alives!.Ended.OrHang("the alives ended");
-        long startedAt = world.Clock.MonoMillis();
-        Task<bool> closing = open.CloseAsync();
-        world.Time.Advance(TimeSpan.FromSeconds(2));
         try
         {
+            await open.StartAsync(CancellationToken.None).OrHang("the start");
+            world.Deliver(world.SessionChannel(), world.StampedOddsChange());
+            await entered.Task.OrHang("the handler entered");
+            int offers = 0;
+            long closedAt = 0;
+            actor.BeforeEssentialOffer = () =>
+            {
+                if (Interlocked.Increment(ref offers) == 2)
+                {
+                    Volatile.Write(ref closedAt, world.Clock.MonoMillis());
+                }
+            };
+
+            // stop first and let the alives end, so the session's wait is what the close waits on next
+            Assert.True(open.Stop());
+            await open.Alives!.Ended.OrHang("the alives ended");
+            long startedAt = world.Clock.MonoMillis();
+            Task<bool> closing = open.CloseAsync();
+            world.Time.Advance(TimeSpan.FromSeconds(2));
             bool stopped = await closing.OrHang("the close");
 
             Assert.False(stopped);
@@ -1201,8 +1201,11 @@ public class OpenFeedBehaviourTest
                     IsBackground = true,
                 };
                 closer.Start();
+#pragma warning disable RS0030 // The limit only ends a test that would hang; the assertion after it reports it.
                 SpinWait.SpinUntil(
-                    () => (closer.ThreadState & (ThreadState.WaitSleepJoin | ThreadState.Stopped)) != 0);
+                    () => (closer.ThreadState & (ThreadState.WaitSleepJoin | ThreadState.Stopped)) != 0,
+                    TimeSpan.FromSeconds(10));
+#pragma warning restore RS0030
                 Assert.True(
                     (closer.ThreadState & ThreadState.WaitSleepJoin) != 0,
                     "the close waits for the feed's lock while the sessions start");
