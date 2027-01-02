@@ -158,19 +158,21 @@ internal sealed class CompositionWorld : IAsyncDisposable
     internal OpenFeed BuildFeed(
         MessageInterest? interest = null,
         bool recovery = true,
-        Func<bool>? feedClosed = null)
-        => BuildFeed(Plan(interest ?? MessageInterest.AllMessages), recovery, feedClosed);
+        Func<bool>? feedClosed = null,
+        IBrokerConnector? connector = null)
+        => BuildFeed(Plan(interest ?? MessageInterest.AllMessages), recovery, feedClosed, connector);
 
     internal OpenFeed BuildFeed(
         SessionRules.PlanResult plan,
         bool recovery = true,
-        Func<bool>? feedClosed = null)
+        Func<bool>? feedClosed = null,
+        IBrokerConnector? connector = null)
     {
         OpenFeed open = OpenFeed.Build(
             Core,
             plan,
             Amqp,
-            Broker,
+            connector ?? Broker,
             Exchange,
             VirtualHost,
             feedClosed ?? (() => false),
