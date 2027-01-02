@@ -76,6 +76,8 @@ public class RecoveryOverTheTransportTest : ScenarioTest
         long firstPrematch = await BringUpAsync(scenario, RecoveryScenario.PrematchProducer);
         long firstLive = await BringUpAsync(scenario, RecoveryScenario.LiveProducer);
 
+        // clear of the first recovery's completion, so the message is taken in a later millisecond than it
+        Clock.Advance(TimeSpan.FromSeconds(1));
         long prematchStamp = await scenario.PublishLiveOddsChangeAsync(
             RecoveryScenario.PrematchProducer,
             "od:match:1");
@@ -111,9 +113,13 @@ public class RecoveryOverTheTransportTest : ScenarioTest
         await scenario.Connection.WhenCountAsync("up", 2).OrHang("the second up");
 
         // the old request's snapshot complete, after the reconnect, brings nothing up
+        int from = scenario.Facts.Count;
         await scenario.PublishSnapshotCompleteAsync(RecoveryScenario.PrematchProducer, firstPrematch);
-        await scenario.WaitForSnapshotCompleteHandledAsync(RecoveryScenario.PrematchProducer, firstPrematch)
+        Fact.SnapshotComplete complete = await scenario
+            .WaitForSnapshotCompleteHandledAsync(RecoveryScenario.PrematchProducer, firstPrematch, from)
             .OrHang("the old snapshot complete handled");
+        Assert.Equal(1, complete.Session);
+        Assert.Equal(scenario.NewestChannelReopenedEpoch(1), complete.QueueEpoch);
         Assert.True(scenario.Producers.IsProducerDown(RecoveryScenario.PrematchProducer));
         Assert.Equal(
             1,
@@ -140,6 +146,8 @@ public class RecoveryOverTheTransportTest : ScenarioTest
         long firstPrematch = await BringUpAsync(scenario, RecoveryScenario.PrematchProducer);
         await BringUpAsync(scenario, RecoveryScenario.LiveProducer);
 
+        // clear of the first recovery's completion, so the message is taken in a later millisecond than it
+        Clock.Advance(TimeSpan.FromSeconds(1));
         long prematchStamp = await scenario.PublishLiveOddsChangeAsync(
             RecoveryScenario.PrematchProducer,
             "od:match:1");
@@ -177,9 +185,13 @@ public class RecoveryOverTheTransportTest : ScenarioTest
         Assert.Equal(1, scenario.RecoveryCount(RecoveryScenario.LiveProducer));
 
         // the old request's snapshot complete, on the reopened channel, brings nothing up
+        int from = scenario.Facts.Count;
         await scenario.PublishSnapshotCompleteAsync(RecoveryScenario.PrematchProducer, firstPrematch);
-        await scenario.WaitForSnapshotCompleteHandledAsync(RecoveryScenario.PrematchProducer, firstPrematch)
+        Fact.SnapshotComplete complete = await scenario
+            .WaitForSnapshotCompleteHandledAsync(RecoveryScenario.PrematchProducer, firstPrematch, from)
             .OrHang("the old snapshot complete handled");
+        Assert.Equal(1, complete.Session);
+        Assert.Equal(scenario.NewestChannelReopenedEpoch(1), complete.QueueEpoch);
         Assert.True(scenario.Producers.IsProducerDown(RecoveryScenario.PrematchProducer));
         Assert.Equal(
             1,
@@ -220,9 +232,13 @@ public class RecoveryOverTheTransportTest : ScenarioTest
         long freshId = RecoveryScenario.RequestId(fresh);
         Assert.NotEqual(oldId, freshId);
 
+        int from = scenario.Facts.Count;
         await scenario.PublishSnapshotCompleteAsync(RecoveryScenario.PrematchProducer, oldId);
-        await scenario.WaitForSnapshotCompleteHandledAsync(RecoveryScenario.PrematchProducer, oldId)
+        Fact.SnapshotComplete complete = await scenario
+            .WaitForSnapshotCompleteHandledAsync(RecoveryScenario.PrematchProducer, oldId, from)
             .OrHang("the old snapshot complete handled");
+        Assert.Equal(1, complete.Session);
+        Assert.Equal(scenario.NewestChannelReopenedEpoch(1), complete.QueueEpoch);
         Assert.True(scenario.Producers.IsProducerDown(RecoveryScenario.PrematchProducer));
         Assert.DoesNotContain(scenario.Status.Items, record =>
             record.ProducerId == RecoveryScenario.PrematchProducer && !record.Down);

@@ -370,11 +370,40 @@ internal sealed class RecoveryScenario : IAsyncDisposable
             && processed.ProducerId == producerId
             && processed.GeneratedAt == generatedAt);
 
-    internal Task WaitForSnapshotCompleteHandledAsync(long producerId, long requestId) =>
-        WaitForFactHandledAsync(fact =>
-            fact is Fact.SnapshotComplete complete
-            && complete.ProducerId == producerId
-            && complete.RequestId == requestId);
+    /// <summary>
+    /// Waits for the first snapshot complete of the producer and request at <paramref name="from"/> or later
+    /// in the log of facts, and until the actor has finished handling it: the hook of the fact handled after
+    /// it runs only once its handling ended. Gives that fact.
+    /// </summary>
+    internal async Task<Fact.SnapshotComplete> WaitForSnapshotCompleteHandledAsync(
+        long producerId,
+        long requestId,
+        int from)
+    {
+        Fact.SnapshotComplete complete = (Fact.SnapshotComplete)await _facts
+            .WhenFromAsync(from, fact =>
+                fact is Fact.SnapshotComplete snapshot
+                && snapshot.ProducerId == producerId
+                && snapshot.RequestId == requestId)
+            .OrHang("the snapshot complete handled");
+        await _facts.WhenAfterAsync(complete, _ => true).OrHang("the actor past the fact");
+        return complete;
+    }
+
+    /// <summary>The queue epoch of the newest channel reopened fact of the session.</summary>
+    internal long NewestChannelReopenedEpoch(int sessionId)
+    {
+        IReadOnlyList<Fact> facts = _facts.Items;
+        for (int i = facts.Count - 1; i >= 0; i--)
+        {
+            if (facts[i] is Fact.ChannelReopened reopened && reopened.Session == sessionId)
+            {
+                return reopened.QueueEpoch;
+            }
+        }
+
+        throw new InvalidOperationException($"no channel reopened fact for session {sessionId}");
+    }
 
     /// <summary>The queue of the session at <paramref name="sessionIndex"/>, found by the keys it bound.</summary>
     internal async Task<string> SessionQueueAsync(int sessionIndex)
@@ -518,6 +547,18 @@ internal sealed class SignalLog<T>
         }
     }
 
+    /// <summary>How many items are logged now: a position for <see cref="WhenFromAsync"/>.</summary>
+    internal int Count
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _items.Count;
+            }
+        }
+    }
+
     internal void Add(T item)
     {
         lock (_gate)
@@ -562,6 +603,37 @@ internal sealed class SignalLog<T>
             }
 
             var waiter = new Waiter(match, count - seen);
+            _waiters.Add(waiter);
+            return waiter.Signal.Task;
+        }
+    }
+
+    /// <summary>
+    /// Completes with the first item at <paramref name="position"/> or later that matches, one already
+    /// logged included.
+    /// </summary>
+    internal Task<T> WhenFromAsync(int position, Func<T, bool> match)
+    {
+        ArgumentNullException.ThrowIfNull(match);
+        lock (_gate)
+        {
+            if (position < 0 || position > _items.Count)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(position),
+                    position,
+                    "the position is outside the log");
+            }
+
+            for (int i = position; i < _items.Count; i++)
+            {
+                if (match(_items[i]))
+                {
+                    return Task.FromResult(_items[i]);
+                }
+            }
+
+            var waiter = new Waiter(match, 1);
             _waiters.Add(waiter);
             return waiter.Signal.Task;
         }
