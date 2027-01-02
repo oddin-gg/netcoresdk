@@ -56,3 +56,10 @@ public interface ICompetitor
     /// <summary>The players of the competitor; empty when it has none.</summary>
     IEnumerable<IPlayer> GetPlayers();
 }
+
+/// <summary>A competitor of a match, with the qualifier the match gives it.</summary>
+public interface ITeamCompetitor : ICompetitor
+{
+    /// <summary>The qualifier of the competitor in the match, such as home or away.</summary>
+    string? Qualifier { get; }
+}

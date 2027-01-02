@@ -7,25 +7,10 @@ Oddin.OddsFeedSdk.API.Abstractions.IApiClient method abstract System.Threading.T
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IBookmakerDetails property abstract System.DateTime ExpireAt get
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IBookmakerDetails property abstract System.Int32 BookmakerId get
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IBookmakerDetails property abstract System.String VirtualHost get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetition : Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetition property abstract Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitionStatus Status get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetition property abstract System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor> Competitors get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitionStatus property abstract Oddin.OddsFeedSdk.AMQP.Enums.EventStatus Status get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitionStatus property abstract Oddin.OddsFeedSdk.Common.URN WinnerId get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitionStatus property abstract System.Collections.Generic.IReadOnlyDictionary<System.String, System.Object> Properties get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IFixture property abstract Oddin.OddsFeedSdk.Common.URN Id get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IFixture property abstract System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.ITvChannel> TvChannels get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IFixture property abstract System.Collections.Generic.IReadOnlyDictionary<System.String, System.String> ExtraInfo get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IFixture property abstract System.Nullable<System.DateTime> StartTime get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IFixtureChange property abstract Oddin.OddsFeedSdk.Common.URN SportEventId get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IFixtureChange property abstract System.DateTime UpdateTime get
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IHero property abstract System.Int64 Id get
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IHero property abstract System.String IconPath get
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IHero property abstract System.String Key get
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IHero property abstract System.String Name get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ILocalizedNamedValue : Oddin.OddsFeedSdk.API.Entities.Abstractions.INamedValue
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ILocalizedNamedValue method abstract System.String GetDescription(System.Globalization.CultureInfo culture)
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ILocalizedNamedValue property abstract System.Collections.Generic.IReadOnlyDictionary<System.Globalization.CultureInfo, System.String> Descriptions get
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketDescription method abstract System.String GetName(System.Globalization.CultureInfo culture)
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketDescription property abstract System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.IOutcomeDescription> Outcomes get
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketDescription property abstract System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.ISpecifier> Specifiers get
@@ -40,110 +25,12 @@ Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketVoidReason property abstract 
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketVoidReason property abstract System.String Description get
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketVoidReason property abstract System.String Name get
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketVoidReason property abstract System.String Template get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatch : Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatch property abstract Oddin.OddsFeedSdk.API.Entities.Abstractions.IFixture Fixture get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatch property abstract Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatchStatus Status get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatch property abstract Oddin.OddsFeedSdk.API.Entities.Abstractions.ITeamCompetitor AwayCompetitor get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatch property abstract Oddin.OddsFeedSdk.API.Entities.Abstractions.ITeamCompetitor HomeCompetitor get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatch property abstract Oddin.OddsFeedSdk.API.Entities.Abstractions.ITournament Tournament get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatch property abstract Oddin.OddsFeedSdk.API.Entities.SportFormat SportFormat get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatch property abstract Oddin.OddsFeedSdk.Common.URN SportId get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatch property abstract System.Collections.Generic.IDictionary<System.String, System.String> ExtraInfo get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatch property abstract System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.ITeamCompetitor> Competitors get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatch property abstract System.Nullable<Oddin.OddsFeedSdk.AMQP.Enums.LiveOddsAvailability> LiveOddsAvailability get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatchStatus : Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitionStatus
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatchStatus method abstract Oddin.OddsFeedSdk.API.Entities.Abstractions.ILocalizedNamedValue GetMatchStatus(System.Globalization.CultureInfo culture)
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatchStatus property abstract Oddin.OddsFeedSdk.API.Entities.Abstractions.ILocalizedNamedValue MatchStatus get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatchStatus property abstract Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard Scoreboard get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatchStatus property abstract System.Boolean IsScoreboardAvailable get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatchStatus property abstract System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.IPeriodScore> PeriodScores get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatchStatus property abstract System.Nullable<System.Double> AwayScore get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatchStatus property abstract System.Nullable<System.Double> HomeScore get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatchStatus property abstract System.Nullable<System.Int32> MatchStatusId get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatchSummary property abstract Oddin.OddsFeedSdk.Common.URN SportId get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatchSummary property abstract System.Nullable<System.DateTime> ScheduledEndTime get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatchSummary property abstract System.Nullable<System.DateTime> ScheduledTime get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatchSummary property abstract System.String Name get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.INamedValue property abstract System.Int64 Id get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.INamedValue property abstract System.String Description get
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IOutcomeDescription method abstract System.String GetDescription(System.Globalization.CultureInfo culture)
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IOutcomeDescription method abstract System.String GetName(System.Globalization.CultureInfo culture)
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IOutcomeDescription property abstract System.Nullable<System.Int64> RefId get [Obsolete]
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IOutcomeDescription property abstract System.String Id get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IPeriodScore property abstract System.Double AwayScore get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IPeriodScore property abstract System.Double HomeScore get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IPeriodScore property abstract System.Int32 MatchStatusCode get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IPeriodScore property abstract System.Int32 PeriodNumber get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IPeriodScore property abstract System.Nullable<System.Boolean> HomeWonCoinToss get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IPeriodScore property abstract System.Nullable<System.Int32> AwayBallsPlayed get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IPeriodScore property abstract System.Nullable<System.Int32> AwayGoals get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IPeriodScore property abstract System.Nullable<System.Int32> AwayKills get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IPeriodScore property abstract System.Nullable<System.Int32> AwayOversPlayed get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IPeriodScore property abstract System.Nullable<System.Int32> AwayPoints get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IPeriodScore property abstract System.Nullable<System.Int32> AwayRuns get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IPeriodScore property abstract System.Nullable<System.Int32> AwayWicketsFallen get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IPeriodScore property abstract System.Nullable<System.Int32> AwayWonRounds get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IPeriodScore property abstract System.Nullable<System.Int32> HomeBallsPlayed get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IPeriodScore property abstract System.Nullable<System.Int32> HomeGoals get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IPeriodScore property abstract System.Nullable<System.Int32> HomeKills get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IPeriodScore property abstract System.Nullable<System.Int32> HomeOversPlayed get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IPeriodScore property abstract System.Nullable<System.Int32> HomePoints get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IPeriodScore property abstract System.Nullable<System.Int32> HomeRuns get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IPeriodScore property abstract System.Nullable<System.Int32> HomeWicketsFallen get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IPeriodScore property abstract System.Nullable<System.Int32> HomeWonRounds get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IPeriodScore property abstract System.String Type get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Boolean> AwayBatting get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Boolean> ClockRunning get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Boolean> HomeBatting get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Boolean> HomeWonCoinToss get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Int32> AwayBallsPlayed get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Int32> AwayDestroyedTowers get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Int32> AwayDestroyedTurrets get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Int32> AwayGames get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Int32> AwayGoals get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Int32> AwayGold get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Int32> AwayKills get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Int32> AwayOversPlayed get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Int32> AwayPoints get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Int32> AwayRuns get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Int32> AwayWicketsFallen get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Int32> AwayWonRounds get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Int32> CurrentCtTeam get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Int32> CurrentDefenderTeam get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Int32> CurrentRound get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Int32> ElapsedTime get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Int32> GameTime get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Int32> HomeBallsPlayed get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Int32> HomeDestroyedTowers get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Int32> HomeDestroyedTurrets get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Int32> HomeGames get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Int32> HomeGoals get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Int32> HomeGold get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Int32> HomeKills get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Int32> HomeOversPlayed get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Int32> HomePoints get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Int32> HomeRuns get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Int32> HomeWicketsFallen get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Int32> HomeWonRounds get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Int32> Inning get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Int32> RemainingGameTime get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard property abstract System.Nullable<System.Int32> Time get
 Oddin.OddsFeedSdk.API.Entities.Abstractions.ISpecifier property abstract System.String Name get
 Oddin.OddsFeedSdk.API.Entities.Abstractions.ISpecifier property abstract System.String Type get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ITeamCompetitor : Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ITeamCompetitor property abstract System.String Qualifier get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ITvChannel property abstract System.Globalization.CultureInfo Language get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ITvChannel property abstract System.Nullable<System.DateTime> StartTime get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ITvChannel property abstract System.String Name get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ITvChannel property abstract System.String StreamUrl get
-Oddin.OddsFeedSdk.API.Entities.SportFormat method System.Boolean IsClassic()
-Oddin.OddsFeedSdk.API.Entities.SportFormat method System.Boolean IsRace()
-Oddin.OddsFeedSdk.API.Entities.SportFormat method System.Boolean IsUnknown()
-Oddin.OddsFeedSdk.API.Entities.SportFormat method override System.String ToString()
-Oddin.OddsFeedSdk.API.Entities.SportFormat property System.String Value get
-Oddin.OddsFeedSdk.API.Entities.SportFormat property static Oddin.OddsFeedSdk.API.Entities.SportFormat Classic get
-Oddin.OddsFeedSdk.API.Entities.SportFormat property static Oddin.OddsFeedSdk.API.Entities.SportFormat Race get
-Oddin.OddsFeedSdk.API.Entities.SportFormat property static Oddin.OddsFeedSdk.API.Entities.SportFormat Unknown get
 Oddin.OddsFeedSdk.Abstractions.IOddsFeed property abstract Oddin.OddsFeedSdk.API.Entities.Abstractions.IBookmakerDetails BookmakerDetails get
 Oddin.OddsFeedSdk.Abstractions.IOddsFeed property abstract Oddin.OddsFeedSdk.Managers.Abstractions.IMarketDescriptionManager MarketDescriptionManager get
 Oddin.OddsFeedSdk.Abstractions.IOddsFeed property abstract Oddin.OddsFeedSdk.Managers.Abstractions.IProducerManager ProducerManager get
@@ -189,22 +76,6 @@ Oddin.OddsFeedSdk.Managers.Abstractions.IReplayManager method abstract System.Th
 Oddin.OddsFeedSdk.Managers.Abstractions.IReplayManager method abstract System.Threading.Tasks.Task<System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent>> GetReplayList()
 Oddin.OddsFeedSdk.Managers.Abstractions.IReplayManager method abstract System.Threading.Tasks.Task<System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.Common.URN>> GetEventsInQueue()
 Oddin.OddsFeedSdk.Managers.Abstractions.IReplayManager method abstract System.Threading.Tasks.Task<System.String> GetStatusOfReplay()
-Oddin.OddsFeedSdk.Managers.Abstractions.ISportDataProvider method abstract Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitor GetCompetitor(Oddin.OddsFeedSdk.Common.URN id, System.Globalization.CultureInfo culture = null)
-Oddin.OddsFeedSdk.Managers.Abstractions.ISportDataProvider method abstract Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatch GetMatch(Oddin.OddsFeedSdk.Common.URN id, System.Globalization.CultureInfo culture = null)
-Oddin.OddsFeedSdk.Managers.Abstractions.ISportDataProvider method abstract Oddin.OddsFeedSdk.API.Entities.Abstractions.IPlayer GetPlayer(Oddin.OddsFeedSdk.Common.URN id, System.Globalization.CultureInfo culture = null)
-Oddin.OddsFeedSdk.Managers.Abstractions.ISportDataProvider method abstract System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.IFixtureChange> GetFixtureChanges(System.Globalization.CultureInfo culture = null)
-Oddin.OddsFeedSdk.Managers.Abstractions.ISportDataProvider method abstract System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatch> GetListOfMatches(System.Int32 startIndex, System.Int32 limit, System.Globalization.CultureInfo culture = null)
-Oddin.OddsFeedSdk.Managers.Abstractions.ISportDataProvider method abstract System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatch> GetLiveMatches(System.Globalization.CultureInfo culture = null)
-Oddin.OddsFeedSdk.Managers.Abstractions.ISportDataProvider method abstract System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatch> GetMatchesFor(System.DateTime dateTime, System.Globalization.CultureInfo culture = null)
-Oddin.OddsFeedSdk.Managers.Abstractions.ISportDataProvider method abstract System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.ITournament> GetActiveTournaments(System.Globalization.CultureInfo culture = null)
-Oddin.OddsFeedSdk.Managers.Abstractions.ISportDataProvider method abstract System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.ITournament> GetActiveTournaments(System.String name, System.Globalization.CultureInfo culture = null)
-Oddin.OddsFeedSdk.Managers.Abstractions.ISportDataProvider method abstract System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.ITournament> GetAvailableTournaments(Oddin.OddsFeedSdk.Common.URN sportId, System.Globalization.CultureInfo culture)
-Oddin.OddsFeedSdk.Managers.Abstractions.ISportDataProvider method abstract System.Threading.Tasks.Task<Oddin.OddsFeedSdk.API.Entities.Abstractions.ISport> GetSportAsync(Oddin.OddsFeedSdk.Common.URN id, System.Globalization.CultureInfo culture = null)
-Oddin.OddsFeedSdk.Managers.Abstractions.ISportDataProvider method abstract System.Threading.Tasks.Task<System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.ISport>> GetSportsAsync(System.Globalization.CultureInfo culture = null)
-Oddin.OddsFeedSdk.Managers.Abstractions.ISportDataProvider method abstract System.Void DeleteCompetitorFromCache(Oddin.OddsFeedSdk.Common.URN id)
-Oddin.OddsFeedSdk.Managers.Abstractions.ISportDataProvider method abstract System.Void DeleteMatchFromCache(Oddin.OddsFeedSdk.Common.URN id)
-Oddin.OddsFeedSdk.Managers.Abstractions.ISportDataProvider method abstract System.Void DeletePlayerFromCache(Oddin.OddsFeedSdk.Common.URN id)
-Oddin.OddsFeedSdk.Managers.Abstractions.ISportDataProvider method abstract System.Void DeleteTournamentFromCache(Oddin.OddsFeedSdk.Common.URN id)
 Oddin.OddsFeedSdk.Managers.Recovery.ProducerDownReason enum-member AliveIntervalViolation = 0
 Oddin.OddsFeedSdk.Managers.Recovery.ProducerDownReason enum-member Other = 2
 Oddin.OddsFeedSdk.Managers.Recovery.ProducerDownReason enum-member ProcessingQueueDelayViolation = 1
@@ -218,32 +89,17 @@ Oddin.OddsFeedSdk.ReplayFeed : Oddin.OddsFeedSdk.Feed
 Oddin.OddsFeedSdk.ReplayFeed : System.IDisposable
 Oddin.OddsFeedSdk.ReplayFeed ctor (Oddin.OddsFeedSdk.Configuration.Abstractions.IFeedConfiguration config, Microsoft.Extensions.Logging.ILoggerFactory loggerFactory = null)
 Oddin.OddsFeedSdk.ReplayFeed property Oddin.OddsFeedSdk.Managers.Abstractions.IReplayManager ReplayManager get
-type class Oddin.OddsFeedSdk.API.Entities.SportFormat
 type class Oddin.OddsFeedSdk.ReplayFeed
 type class static Oddin.OddsFeedSdk.Common.MarketDescriptionGroups
 type enum Oddin.OddsFeedSdk.Managers.Recovery.ProducerDownReason : System.Int32
 type enum Oddin.OddsFeedSdk.Managers.Recovery.ProducerUpReason : System.Int32
 type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.IBookmakerDetails
-type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetition
-type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.ICompetitionStatus
-type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.IFixture
-type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.IFixtureChange
 type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.IHero
-type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.ILocalizedNamedValue
 type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketDescription
 type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketVoidReason
-type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatch
-type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatchStatus
-type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatchSummary
-type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.INamedValue
 type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.IOutcomeDescription
-type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.IPeriodScore
-type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.IScoreboard
 type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.ISpecifier
-type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.ITeamCompetitor
-type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.ITvChannel
 type interface Oddin.OddsFeedSdk.Abstractions.IReplayOddsFeed
 type interface Oddin.OddsFeedSdk.Managers.Abstractions.IHeroManager
 type interface Oddin.OddsFeedSdk.Managers.Abstractions.IMarketDescriptionManager
 type interface Oddin.OddsFeedSdk.Managers.Abstractions.IReplayManager
-type interface Oddin.OddsFeedSdk.Managers.Abstractions.ISportDataProvider
