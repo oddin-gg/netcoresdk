@@ -94,7 +94,8 @@ internal sealed class EntityWorld : IAsyncDisposable
         TimeSpan? timeout = null,
         CacheSizes? sizes = null,
         int sideLoadCapacity = 100,
-        int sideLoadWorkers = 2)
+        int sideLoadWorkers = 2,
+        ILoggerFactory? loggers = null)
     {
         var api = await FakeRestServer.StartAsync();
         RestTransport? transport = null;
@@ -123,7 +124,7 @@ internal sealed class EntityWorld : IAsyncDisposable
                 sideLoads,
                 cacheSizes,
                 budget,
-                NullLoggerFactory.Instance);
+                loggers ?? NullLoggerFactory.Instance);
         }
         catch
         {
@@ -297,7 +298,9 @@ internal sealed class FakeTime : TimeProvider
     private readonly Lock _lock = new();
     private readonly List<FakeTimer> _timers = [];
     private readonly List<TimeSpan> _dueTimes = [];
+    private readonly List<TimeSpan> _disposedDueTimes = [];
     private readonly List<(int Wanted, TimeSpan ShorterThan, TaskCompletionSource Signal)> _shortTimers = [];
+    private readonly List<(int Wanted, TimeSpan LongerThan, TaskCompletionSource Signal)> _disposedTimers = [];
     private DateTimeOffset _now = new(2026, 8, 26, 17, 0, 0, TimeSpan.Zero);
     private Hook? _hook;
 
@@ -328,8 +331,9 @@ internal sealed class FakeTime : TimeProvider
             timer.DueNanos = dueTime == Timeout.InfiniteTimeSpan
                 ? long.MaxValue
                 : NowMonoLocked() + Math.Max(0, dueTime.Ticks * 100L);
+            timer.DueTime = dueTime == Timeout.InfiniteTimeSpan ? TimeSpan.MaxValue : dueTime;
             _timers.Add(timer);
-            _dueTimes.Add(dueTime == Timeout.InfiniteTimeSpan ? TimeSpan.MaxValue : dueTime);
+            _dueTimes.Add(timer.DueTime);
             for (int index = _shortTimers.Count - 1; index >= 0; index--)
             {
                 if (ShortTimers(_shortTimers[index].ShorterThan) >= _shortTimers[index].Wanted)
@@ -370,6 +374,40 @@ internal sealed class FakeTime : TimeProvider
         foreach (TimeSpan due in _dueTimes)
         {
             if (due < limit)
+            {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    /// <summary>
+    /// Waits until <paramref name="count"/> timers with a due time longer than
+    /// <paramref name="longerThan"/> have been disposed, such as the waits of callers after they end.
+    /// </summary>
+    internal Task WaitForDisposedTimersAsync(int count, TimeSpan longerThan, string what)
+    {
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_lock)
+        {
+            if (DisposedTimers(longerThan) >= count)
+            {
+                return Task.CompletedTask;
+            }
+
+            _disposedTimers.Add((count, longerThan, reached));
+        }
+
+        return reached.Task.OrHang(what);
+    }
+
+    private int DisposedTimers(TimeSpan longerThan)
+    {
+        var count = 0;
+        foreach (TimeSpan due in _disposedDueTimes)
+        {
+            if (due > longerThan)
             {
                 count++;
             }
@@ -468,6 +506,8 @@ internal sealed class FakeTime : TimeProvider
 
         internal long DueNanos { get; set; }
 
+        internal TimeSpan DueTime { get; set; }
+
         internal bool Fired { get; set; }
 
         internal bool Disposed { get; set; }
@@ -484,6 +524,7 @@ internal sealed class FakeTime : TimeProvider
                 DueNanos = dueTime == Timeout.InfiniteTimeSpan
                     ? long.MaxValue
                     : _clock.NowMonoLocked() + Math.Max(0, dueTime.Ticks * 100L);
+                DueTime = dueTime == Timeout.InfiniteTimeSpan ? TimeSpan.MaxValue : dueTime;
                 return true;
             }
         }
@@ -496,6 +537,17 @@ internal sealed class FakeTime : TimeProvider
                     return;
                 Disposed = true;
                 _clock._timers.Remove(this);
+                _clock._disposedDueTimes.Add(DueTime);
+                for (int index = _clock._disposedTimers.Count - 1; index >= 0; index--)
+                {
+                    if (_clock.DisposedTimers(_clock._disposedTimers[index].LongerThan)
+                        >= _clock._disposedTimers[index].Wanted)
+                    {
+                        TaskCompletionSource signal = _clock._disposedTimers[index].Signal;
+                        _clock._disposedTimers.RemoveAt(index);
+                        signal.TrySetResult();
+                    }
+                }
             }
         }
 
