@@ -112,12 +112,24 @@ public static class TestCertificates
         var pfx = withKey.Export(X509ContentType.Pkcs12);
         // Windows cannot serve TLS with a key that exists in memory only, so the key goes through PKCS #12.
         var serverCertificate = X509CertificateLoader.LoadPkcs12(pfx, password: null);
+        ReadWhole(serverCertificate);
 
         return new Material(
             authority,
             serverCertificate,
             withKey.ExportCertificatePem(),
             serverKey.ExportPkcs8PrivateKeyPem());
+    }
+
+    /// <summary>
+    /// Reads the key usages once, on one thread. The certificate decodes them at the first read, and a
+    /// second thread reading meanwhile can see none: then one of two servers that start at once refuses
+    /// the certificate they share.
+    /// </summary>
+    private static void ReadWhole(X509Certificate2 certificate)
+    {
+        foreach (var usages in certificate.Extensions.OfType<X509EnhancedKeyUsageExtension>())
+            _ = usages.EnhancedKeyUsages;
     }
 
     private sealed class Material
