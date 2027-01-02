@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using Oddin.OddsFeedSdk.API.Entities.Abstractions;
 using Oddin.OddsFeedSdk.Internal.Catalog;
 using Oddin.OddsFeedSdk.Internal.Getters;
@@ -13,9 +14,19 @@ namespace Oddin.OddsFeedSdk.Internal.Descriptions;
 ///
 /// <para>Safe for concurrent use.</para>
 /// </summary>
-internal sealed class HeroManager(Heroes heroes) : IHeroManager, IAsyncHeroManager
+internal sealed partial class HeroManager : IHeroManager, IAsyncHeroManager
 {
     private static readonly IReadOnlyCollection<IHero> None = Array.AsReadOnly(Array.Empty<IHero>());
+
+    private readonly Heroes _heroes;
+    private readonly ILogger _logger;
+
+    internal HeroManager(Heroes heroes, ILogger logger)
+    {
+        ArgumentNullException.ThrowIfNull(logger);
+        _heroes = heroes;
+        _logger = logger;
+    }
 
     /// <summary>Every Dota 2 hero, by id; empty when the list cannot be had.</summary>
     public IReadOnlyCollection<IHero> GetHeroes() =>
@@ -30,14 +41,15 @@ internal sealed class HeroManager(Heroes heroes) : IHeroManager, IAsyncHeroManag
     {
         try
         {
-            return await heroes.AllAsync(cancellation: cancellationToken).ConfigureAwait(false);
+            return await _heroes.AllAsync(cancellation: cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
-        catch (Exception)
+        catch (Exception failed)
         {
+            LogNotRead(_logger, "heroes not read, an empty list returned", failed);
             return None;
         }
     }
@@ -49,18 +61,27 @@ internal sealed class HeroManager(Heroes heroes) : IHeroManager, IAsyncHeroManag
             return null;
         try
         {
-            return await heroes.HeroAsync(key, cancellation: cancellationToken).ConfigureAwait(false);
+            return await _heroes.HeroAsync(key, cancellation: cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
-        catch (Exception)
+        catch (Exception failed)
         {
+            if (_logger.IsEnabled(LogLevel.Debug))
+            {
+                string hero = Quoted.Short(key);
+                LogNotRead(_logger, "hero " + hero + " not read, null returned", failed);
+            }
+
             return null;
         }
     }
 
     /// <summary>Drops the list, so the next read fetches it again.</summary>
-    internal void ClearHeroes() => heroes.Clear();
+    internal void ClearHeroes() => _heroes.Clear();
+
+    [LoggerMessage(EventId = 1, Level = LogLevel.Debug, Message = "{Text}")]
+    private static partial void LogNotRead(ILogger logger, string text, Exception? exception);
 }

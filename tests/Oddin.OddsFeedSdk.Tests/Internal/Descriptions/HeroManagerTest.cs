@@ -1,5 +1,8 @@
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Oddin.OddsFeedSdk.API.Entities.Abstractions;
+using Oddin.OddsFeedSdk.Exceptions;
+using Oddin.OddsFeedSdk.Internal;
 using Oddin.OddsFeedSdk.Internal.Catalog;
 using Oddin.OddsFeedSdk.Internal.Clock;
 using Oddin.OddsFeedSdk.Internal.Descriptions;
@@ -25,6 +28,7 @@ public sealed class HeroManagerTest : IAsyncLifetime
 
     private readonly HarnessClock _time = new(split: false);
     private readonly FeedClock _clock;
+    private readonly RecordingLoggerFactory _logs = new();
     private FakeRestServer _api = null!;
     private RestTransport _transport = null!;
     private ApiClient _client = null!;
@@ -43,7 +47,7 @@ public sealed class HeroManagerTest : IAsyncLifetime
             settings,
             new ApiResults(NullLoggerFactory.Instance));
         _heroes = new Heroes(_client, Timeout, _clock);
-        _manager = new HeroManager(_heroes);
+        _manager = new HeroManager(_heroes, _logs.CreateLogger("heroes"));
     }
 
     public async ValueTask DisposeAsync()
@@ -55,7 +59,7 @@ public sealed class HeroManagerTest : IAsyncLifetime
     }
 
     [Fact]
-    public async Task TheHeroesReadAsTheApiDescribesThemInANewListEachTime()
+    public async Task TheHeroesReadAsTheApiDescribesThemInAListNobodyCanChange()
     {
         // as a client calls it, on the public interface
         var all = ((IHeroManager)_manager).GetHeroes();
@@ -69,7 +73,11 @@ public sealed class HeroManagerTest : IAsyncLifetime
         // Java hands out a copy the caller may change; here it is one list that nobody can change
         var mutable = Assert.IsAssignableFrom<ICollection<IHero>>(all);
         Assert.Throws<NotSupportedException>(() => mutable.Clear());
-        Assert.Equal(3, _manager.GetHeroes().Count);
+        var indexed = Assert.IsAssignableFrom<IList<IHero>>(all);
+        Assert.Throws<NotSupportedException>(() => indexed[0] = new ListedHero(99, "Replacement", "replacement", null));
+        var again = _manager.GetHeroes();
+        Assert.Equal(3, again.Count);
+        Assert.Equal("Anti-Mage", again.First().Name);
         var async = await ((IAsyncHeroManager)_manager).GetHeroesAsync(TestContext.Current.CancellationToken);
         Assert.Equal(
             [
@@ -83,7 +91,7 @@ public sealed class HeroManagerTest : IAsyncLifetime
     }
 
     [Fact]
-    public async Task AHeroIsFoundByItsKeyAndAnUnknownKeyIsNullUnderEitherStrategy()
+    public async Task AHeroIsFoundByItsKeyAndAnUnknownKeyIsNull()
     {
         // the key the API sends is the short one, the value a market specifier carries (hero=axe)
         _api.Respond(
@@ -129,6 +137,42 @@ public sealed class HeroManagerTest : IAsyncLifetime
         Assert.Null(_manager.GetHeroByKey("axe"));
         Assert.Empty(await _manager.GetHeroesAsync(TestContext.Current.CancellationToken));
         Assert.Null(await _manager.GetHeroByKeyAsync("axe", TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task AFailedHeroesReadLogsOnce()
+    {
+        _api.Respond(HeroesPath, 400, Fixtures.Read("rest/error/not_found.xml"));
+        Assert.Empty(await _manager.GetHeroesAsync(TestContext.Current.CancellationToken));
+        var line = Assert.Single(_logs.Lines);
+        Assert.Equal(LogLevel.Debug, line.Level);
+        Assert.Equal("heroes not read, an empty list returned", line.Text);
+        Assert.IsType<CommunicationException>(line.Exception);
+    }
+
+    [Fact]
+    public async Task AFailedHeroByKeyReadLogsOnce()
+    {
+        _api.Respond(HeroesPath, 400, Fixtures.Read("rest/error/not_found.xml"));
+        var key = new string('k', Quoted.MaxValueLength + 5);
+        Assert.Null(await _manager.GetHeroByKeyAsync(key, TestContext.Current.CancellationToken));
+        var line = Assert.Single(_logs.Lines);
+        Assert.Equal(LogLevel.Debug, line.Level);
+        Assert.Equal("hero " + Quoted.Short(key) + " not read, null returned", line.Text);
+        Assert.IsType<CommunicationException>(line.Exception);
+    }
+
+    [Fact]
+    public async Task AGoodReadAndAnUnknownKeyLogNothing()
+    {
+        Assert.Equal(3, _manager.GetHeroes().Count);
+        Assert.NotNull(_manager.GetHeroByKey("npc_dota_hero_axe"));
+        Assert.Null(_manager.GetHeroByKey("nobody"));
+        Assert.Null(_manager.GetHeroByKey(null!));
+        Assert.Equal(3, (await _manager.GetHeroesAsync(TestContext.Current.CancellationToken)).Count);
+        Assert.NotNull(await _manager.GetHeroByKeyAsync("npc_dota_hero_axe", TestContext.Current.CancellationToken));
+        Assert.Null(await _manager.GetHeroByKeyAsync("nobody", TestContext.Current.CancellationToken));
+        Assert.Empty(_logs.Lines);
     }
 
     /// <summary>A list with a refusing code and a hero is no list, held or not: a cold read fails as a failed fetch does.</summary>
@@ -195,6 +239,7 @@ public sealed class HeroManagerTest : IAsyncLifetime
         var all = await _manager.GetHeroesAsync(TestContext.Current.CancellationToken);
         Assert.Equal(3, all.Count);
         Assert.Equal(1, Requests("GET", HeroesPath));
+        Assert.Empty(_logs.Lines);
     }
 
     [Fact]
@@ -214,6 +259,7 @@ public sealed class HeroManagerTest : IAsyncLifetime
         Assert.NotNull(axe);
         Assert.Equal(2L, axe.Id);
         Assert.Equal(1, Requests("GET", HeroesPath));
+        Assert.Empty(_logs.Lines);
     }
 
     [Fact]
@@ -227,6 +273,12 @@ public sealed class HeroManagerTest : IAsyncLifetime
         Assert.Null(await _manager.GetHeroByKeyAsync("axe", TestContext.Current.CancellationToken));
         Assert.Equal(0L, _heroes.Health().FailedFetches);
         Assert.Equal(0L, _heroes.Health().Failing);
+        Assert.Equal(4, _logs.Lines.Count);
+        Assert.All(_logs.Lines, line =>
+        {
+            Assert.Equal(LogLevel.Debug, line.Level);
+            Assert.IsType<ObjectDisposedException>(line.Exception);
+        });
     }
 
     [Fact]
