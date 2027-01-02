@@ -2,6 +2,7 @@ using System.Net;
 using Microsoft.Extensions.Time.Testing;
 using Oddin.OddsFeedSdk.API.Models;
 using Oddin.OddsFeedSdk.Exceptions;
+using Oddin.OddsFeedSdk.Internal;
 using Oddin.OddsFeedSdk.Internal.Logging;
 using Oddin.OddsFeedSdk.Internal.Rest;
 using Oddin.OddsFeedSdk.Internal.Xml;
@@ -950,6 +951,109 @@ public class ApiReaderTests
         Assert.Equal(nameof(Feed), failure.ObjectName);
         Assert.Contains("<access token>", failure.Message, StringComparison.Ordinal);
         AssertNoToken(failure, Secret);
+    }
+
+    [Fact]
+    public async Task AnAddressOverTheLongestTextIsCutAndTheReasonAfterItStaysWhole()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        var settings = RestTestSupport.Settings(api.ApiHost);
+        using var transport = RestTestSupport.Transport(settings);
+        var reader = new ApiReader(transport, settings, new LastSuccess());
+        api.RespondWith(_ => new Reply(404, ""));
+        Assert.Equal(512, Quoted.MaxTextLength);
+        const string pathPrefix = "/users/";
+        string prefix = "https://" + api.ApiHost + "/v1" + pathPrefix;
+        string exact = prefix + new string('a', Quoted.MaxTextLength - prefix.Length);
+        string longer = prefix + new string('a', Quoted.MaxTextLength - prefix.Length + 1);
+        Assert.Equal(Quoted.MaxTextLength, exact.Length);
+        Assert.Equal(Quoted.MaxTextLength + 1, longer.Length);
+
+        var unchanged = await Assert.ThrowsAsync<CommunicationException>(
+            () => reader.GetAsync<bookmakerDetail>(
+                Pool.Catalog, pathPrefix + exact[prefix.Length..], CancellationToken.None).OrHang("the exact call"));
+        Assert.Equal("Failed to get data: GET " + exact + ": answered 404", unchanged.Message);
+
+        var cut = await Assert.ThrowsAsync<CommunicationException>(
+            () => reader.GetAsync<bookmakerDetail>(
+                Pool.Catalog, pathPrefix + longer[prefix.Length..], CancellationToken.None).OrHang("the longer call"));
+        Assert.Equal(
+            "Failed to get data: GET " + Quoted.Short(longer, Quoted.MaxTextLength) + ": answered 404",
+            cut.Message);
+        Assert.EndsWith(": answered 404", cut.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ATokenAcrossTheCutOfAnAddressLeavesNoPartOfItself()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        const string token = "QzXwVuTrSqPoNmLkJiHg";
+        var settings = RestTestSupport.Settings(api.ApiHost, accessToken: token);
+        using var transport = RestTestSupport.Transport(settings);
+        var reader = new ApiReader(transport, settings, new LastSuccess());
+        api.RespondWith(_ => new Reply(404, ""));
+        const string pathPrefix = "/users/";
+        string prefix = "https://" + api.ApiHost + "/v1" + pathPrefix;
+        string padding = new string('a', 497 - prefix.Length);
+        string path = pathPrefix + padding + token + "tail";
+        string address = prefix + padding + token + "tail";
+        Assert.Equal(497, address.IndexOf(token, StringComparison.Ordinal));
+        Assert.True(address.Length > Quoted.MaxTextLength);
+
+        var failure = await Assert.ThrowsAsync<CommunicationException>(
+            () => reader.GetAsync<bookmakerDetail>(Pool.Catalog, path, CancellationToken.None).OrHang("the call"));
+
+        Assert.Contains(TokenMask.Token, failure.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(token[..4], failure.Message, StringComparison.Ordinal);
+        Assert.EndsWith(": answered 404", failure.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheAddressOfAnUnreadableAnswerIsCutAndTheReasonAfterItStaysWhole()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        var settings = RestTestSupport.Settings(api.ApiHost, accessToken: Token);
+        using var transport = RestTestSupport.Transport(settings);
+        var reader = new ApiReader(transport, settings, new LastSuccess());
+        const string pathPrefix = "/sports/en/sport_events/";
+        string prefix = "https://" + api.ApiHost + "/v1" + pathPrefix;
+        string path = pathPrefix + new string('e', Quoted.MaxTextLength - prefix.Length + 10) + "/summary";
+        string address = "https://" + api.ApiHost + "/v1" + path;
+        Assert.True(address.Length > Quoted.MaxTextLength);
+        api.RespondWith(_ => new Reply(200, "<match_summary"));
+
+        var failure = await Assert.ThrowsAsync<CommunicationException>(
+            () => reader.GetAsync<matchSummaryEndpoint>(Pool.Data, path, CancellationToken.None).OrHang("the call"));
+
+        Assert.Equal(
+            "Failed to get data: the answer to " + Quoted.Short(address, Quoted.MaxTextLength) + " could not be read",
+            failure.Message);
+        Assert.EndsWith(" could not be read", failure.Message, StringComparison.Ordinal);
+        Assert.IsType<DecodeException>(failure.InnerException);
+    }
+
+    [Fact]
+    public async Task TheAddressOfAnAnswerWithoutThePartIsCutAndTheReasonAfterItStaysWhole()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        var settings = RestTestSupport.Settings(api.ApiHost);
+        using var transport = RestTestSupport.Transport(settings);
+        var reader = new ApiReader(transport, settings, new LastSuccess());
+        const string pathPrefix = "/sports/en/competitors/";
+        string prefix = "https://" + api.ApiHost + "/v1" + pathPrefix;
+        string path = pathPrefix + new string('c', Quoted.MaxTextLength - prefix.Length + 10) + "/profile";
+        string address = "https://" + api.ApiHost + "/v1" + path;
+        Assert.True(address.Length > Quoted.MaxTextLength);
+        api.RespondWith(_ => new Reply(200, "<competitor_profile><players/></competitor_profile>"));
+
+        var failure = await Assert.ThrowsAsync<CommunicationException>(
+            () => reader.ReadPartWithResultAsync<competitorProfileEndpoint, teamExtended>(
+                Pool.Data, path, profile => profile.competitor, "competitor", CancellationToken.None).OrHang("the call"));
+
+        Assert.Equal(
+            "Failed to get data: the answer to " + Quoted.Short(address, Quoted.MaxTextLength) + " has no competitor",
+            failure.Message);
+        Assert.EndsWith(" has no competitor", failure.Message, StringComparison.Ordinal);
     }
 
     private static void AssertNoToken(Exception exception, string token)

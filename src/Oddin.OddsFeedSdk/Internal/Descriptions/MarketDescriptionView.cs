@@ -50,7 +50,7 @@ internal sealed class MarketDescriptionView : IMarketDescription, IAsyncMarketDe
         _key = described.Key;
         _what = described.Key.Variant is null
             ? What
-            : "description of the variant " + described.Key.Variant + " of market";
+            : "description of the variant " + Quoted.Short(described.Key.Variant) + " of market";
         _includesOutcomesOfType = described.IncludesOutcomesOfType;
         _outcomeType = described.Type;
         _languages = languages;

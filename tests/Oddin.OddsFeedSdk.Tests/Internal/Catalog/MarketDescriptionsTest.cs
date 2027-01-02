@@ -2,6 +2,7 @@ using System.Globalization;
 using Microsoft.Extensions.Logging.Abstractions;
 using Oddin.OddsFeedSdk.AMQP.Enums;
 using Oddin.OddsFeedSdk.Exceptions;
+using Oddin.OddsFeedSdk.Internal;
 using Oddin.OddsFeedSdk.Internal.Catalog;
 using Oddin.OddsFeedSdk.Internal.Clock;
 using Oddin.OddsFeedSdk.Internal.Rest;
@@ -541,6 +542,24 @@ public sealed class MarketDescriptionsTest : IAsyncLifetime
 
         foreach (var refresh in queued)
             await refresh().OrHang("a queued refresh");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AVariantAnswerThatDoesNotDescribeTheMarketQuotesAndCutsTheKey(bool longVariant)
+    {
+        string variant = longVariant ? "od:dynamic_outcomes:" + new string('v', 150) : Dynamic;
+        string path = "/v1/descriptions/en/markets/768/variants/" + variant;
+        _api.Respond(path, 200, List("<market id=\"7\" name=\"Other\"><outcomes/></market>"));
+
+        var failure = await Assert.ThrowsAsync<CommunicationException>(
+            () => _markets.MarketAsync(768, variant, En, cancellation: TestContext.Current.CancellationToken).AsTask());
+
+        Assert.Equal(
+            "market descriptions: the answer for " + Quoted.Short("768 " + variant + " in en")
+                + " does not describe market 768 with that variant or none",
+            failure.Message);
     }
 
     private int Requests(string method, string path) =>

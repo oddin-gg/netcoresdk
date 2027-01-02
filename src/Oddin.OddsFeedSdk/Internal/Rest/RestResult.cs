@@ -1,4 +1,5 @@
 using System.Net.Http.Headers;
+using Oddin.OddsFeedSdk.Internal.Logging;
 
 namespace Oddin.OddsFeedSdk.Internal.Rest;
 
@@ -53,8 +54,12 @@ internal sealed record RestResult(HttpMethod Method, Uri Uri)
     /// <summary>Why the call failed, in the words of the Java SDK and without the access token; empty for a success.</summary>
     internal string Why { get; init; } = string.Empty;
 
+    /// <summary>The address as a failure text shows it: the access token masked, then cut.</summary>
+    internal string Address(TokenMask mask) =>
+        Quoted.Short(mask.Text(Uri.AbsoluteUri), Quoted.MaxTextLength);
+
     /// <summary>The failure text of 0.0.x, which a client's logs may be matching.</summary>
-    internal string FailureText()
+    internal string FailureText(TokenMask mask)
     {
         var action = Method.Method switch
         {
@@ -63,7 +68,7 @@ internal sealed record RestResult(HttpMethod Method, Uri Uri)
             "DELETE" => "Failed to delete data",
             _ => "Failed to post data",
         };
-        return action + ": " + Method.Method + " " + Uri.AbsoluteUri + ": " + Why;
+        return action + ": " + Method.Method + " " + Address(mask) + ": " + Why;
     }
 
     public override string ToString() => $"{Method} {Uri}: {Status}, {End}{(Why.Length == 0 ? string.Empty : ", failed: " + Why)}";

@@ -1,4 +1,5 @@
 using Oddin.OddsFeedSdk.Exceptions;
+using Oddin.OddsFeedSdk.Internal;
 using Oddin.OddsFeedSdk.Internal.Catalog;
 using Oddin.OddsFeedSdk.Internal.Clock;
 using Oddin.OddsFeedSdk.Internal.Loader;
@@ -243,6 +244,74 @@ public class CatalogAsyncTest
         Assert.Equal("v2", await Get("k8")); // refreshed by the one that ended
         Assert.Equal(7, QueuedRefreshCount);
         Assert.Equal(11, _fetches.Value); // the nine cold reads and the two refreshes that ran
+    }
+
+    [Theory]
+    [InlineData("control")]
+    [InlineData("long")]
+    [InlineData("ordinary")]
+    public async Task ADeadlineMessageThatALaterBackoffCarriesQuotesAndCutsItsKey(string kind)
+    {
+        string key = kind switch
+        {
+            "control" => "k\n1",
+            "long" => new string('k', 150),
+            _ => "k",
+        };
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _answer = async scope =>
+        {
+            started.TrySetResult();
+            var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using (scope.Token.Register(() => cancelled.TrySetResult()))
+                await cancelled.Task;
+            scope.Token.ThrowIfCancellationRequested();
+            return "never";
+        };
+        var read = Task.Run(() => Get(key));
+        await WaitFor(started.Task, read, "the fetch started");
+        _time.Advance(TimeSpan.FromSeconds(10)); // the fetch's deadline
+        await Assert.ThrowsAsync<CommunicationException>(() => read.OrHang("the read"));
+
+        var refused = await Assert.ThrowsAsync<CommunicationException>(() => Get(key));
+        string quoted = Quoted.Short(key);
+        Assert.StartsWith(
+            "test catalog " + quoted + ": not fetched again before ",
+            refused.Message,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain(refused.Message, c => char.IsControl(c));
+        var cause = Assert.IsType<CommunicationException>(refused.InnerException);
+        Assert.Equal(
+            "test catalog " + quoted + " not loaded within 11000 ms of its fetch starting",
+            cause.Message);
+        Assert.IsType<TimeoutException>(cause.InnerException);
+        Assert.Equal(1, _fetches.Value);
+    }
+
+    [Fact]
+    public async Task AKeyWithNoTextIsShownAsEmptyInTheBackoff()
+    {
+        var time = new SilentClock();
+        var clock = FeedClock.Of(time);
+        var catalog = new Catalog<NullTextKey, string>(
+            "test catalog",
+            10,
+            RefreshAge,
+            (_, _, _) => throw new CommunicationException("down"),
+            TimeSpan.FromSeconds(10),
+            clock,
+            () => false);
+        var key = new NullTextKey();
+        await Assert.ThrowsAsync<CommunicationException>(
+            () => catalog.GetAsync(key, cancellation: TestContext.Current.CancellationToken).AsTask());
+        var refused = await Assert.ThrowsAsync<CommunicationException>(
+            () => catalog.GetAsync(key, cancellation: TestContext.Current.CancellationToken).AsTask());
+        Assert.StartsWith("test catalog : not fetched again before ", refused.Message, StringComparison.Ordinal);
+    }
+
+    private sealed class NullTextKey
+    {
+        public override string? ToString() => null;
     }
 
     [Fact]

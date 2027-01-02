@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using Oddin.OddsFeedSdk.Exceptions;
+using Oddin.OddsFeedSdk.Internal;
 using Oddin.OddsFeedSdk.Internal.Clock;
 using Oddin.OddsFeedSdk.Internal.Loader;
 using Oddin.OddsFeedSdk.TestFakes;
@@ -391,6 +392,133 @@ public class LoaderDeadlineTest
         var failure = await Assert.ThrowsAsync<OperationCanceledException>(
             () => loader.LoadAsync("m1", cancellation: TestContext.Current.CancellationToken));
         Assert.Same(thrown, failure);
+    }
+
+    [Theory]
+    [InlineData("control")]
+    [InlineData("long")]
+    public async Task ACallerWhoseWithinHasPassedQuotesAndCutsItsKey(string kind)
+    {
+        string key = kind == "control" ? "m\n1" : new string('k', 150);
+        var time = new HarnessClock(split: true);
+        var clock = FeedClock.Of(time);
+        var fetches = new Counter();
+        var loader = new Loader<string, string>(
+            "match",
+            (_, _) =>
+            {
+                fetches.Increment();
+                return Task.FromResult("value");
+            },
+            DeadlineBudget,
+            Margin,
+            clock);
+        var within = Deadline.In(TimeSpan.FromMilliseconds(100), clock.MonoNanos);
+        time.AdvanceMono(TimeSpan.FromMilliseconds(101));
+        var failure = await Assert.ThrowsAsync<CommunicationException>(
+            () => loader.LoadAsync(key, within, cancellation: TestContext.Current.CancellationToken));
+        Assert.Equal("match " + Quoted.Short(key) + " not loaded within its caller's deadline", failure.Message);
+        Assert.Equal(0, fetches.Value);
+    }
+
+    [Theory]
+    [InlineData("control", true)]
+    [InlineData("control", false)]
+    [InlineData("long", true)]
+    [InlineData("long", false)]
+    public async Task ACallerWhoseWaitRunsOutQuotesAndCutsItsKey(string kind, bool startingLimit)
+    {
+        string key = kind == "control" ? "m\n1" : new string('k', 150);
+        var time = new HarnessClock(split: true);
+        var clock = FeedClock.Of(time);
+        var release = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var loader = new Loader<string, string>("match", (_, _) => release.Task, DeadlineBudget, Margin, clock);
+        var joins = CountJoins(loader);
+        try
+        {
+            if (startingLimit)
+            {
+                var caller = Task.Run(() => loader.LoadAsync(key, cancellation: TestContext.Current.CancellationToken));
+                await joins.WaitAsync(1).OrHang("the join");
+                time.AdvanceMono(DeadlineBudget + Margin + TimeSpan.FromMilliseconds(1));
+                var failure = await Assert.ThrowsAsync<CommunicationException>(() => caller.OrHang("the caller"));
+                Assert.Equal(
+                    "match " + Quoted.Short(key) + " not loaded within 700 ms of its fetch starting",
+                    failure.Message);
+            }
+            else
+            {
+                var elsewhereTime = new HarnessClock(split: true);
+                var elsewhere = FeedClock.Of(elsewhereTime);
+                var within = Deadline.In(TimeSpan.FromMilliseconds(400), elsewhere.MonoNanos);
+                elsewhereTime.AdvanceMono(TimeSpan.FromMilliseconds(300));
+                var first = loader.LoadAsync(key, cancellation: TestContext.Current.CancellationToken);
+                var bounded = loader.LoadAsync(key, within, cancellation: TestContext.Current.CancellationToken);
+                await joins.WaitAsync(2).OrHang("both joins");
+                time.AdvanceMono(TimeSpan.FromMilliseconds(100));
+                var failure = await Assert.ThrowsAsync<CommunicationException>(
+                    () => bounded.OrHang("the bounded caller"));
+                Assert.Equal(
+                    "match " + Quoted.Short(key) + " not loaded within its caller's deadline",
+                    failure.Message);
+                release.SetResult("value");
+                Assert.Equal("value", await first.OrHang("the first caller"));
+            }
+        }
+        finally
+        {
+            release.TrySetResult("value");
+        }
+    }
+
+    [Theory]
+    [InlineData("control")]
+    [InlineData("long")]
+    public async Task AFetchThatEndsAtItsDeadlineQuotesAndCutsItsKey(string kind)
+    {
+        string key = kind == "control" ? "m\n1" : new string('k', 150);
+        var time = new HarnessClock(split: true);
+        var clock = FeedClock.Of(time);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var loader = new Loader<string, string>(
+            "match",
+            async (_, scope) =>
+            {
+                started.TrySetResult();
+                await new TaskCompletionSource().Task.WaitAsync(scope.Token);
+                return "never";
+            },
+            DeadlineBudget,
+            Margin,
+            clock);
+        var joins = CountJoins(loader);
+        var caller = Task.Run(() => loader.LoadAsync(key, cancellation: TestContext.Current.CancellationToken));
+        await joins.WaitAsync(1).OrHang("the join");
+        await started.Task.OrHang("the fetch started");
+        time.AdvanceMono(DeadlineBudget);
+        var failure = await Assert.ThrowsAsync<CommunicationException>(() => caller.OrHang("the caller"));
+        Assert.Equal(
+            "match " + Quoted.Short(key) + " not loaded within 700 ms of its fetch starting",
+            failure.Message);
+    }
+
+    [Fact]
+    public async Task AKeyWithNoTextIsShownAsEmpty()
+    {
+        var time = new HarnessClock(split: true);
+        var clock = FeedClock.Of(time);
+        var loader = new Loader<NullTextKey, string>(
+            "match", (_, _) => Task.FromResult("value"), DeadlineBudget, Margin, clock);
+        var within = Deadline.In(TimeSpan.FromMilliseconds(100), clock.MonoNanos);
+        time.AdvanceMono(TimeSpan.FromMilliseconds(101));
+        var failure = await Assert.ThrowsAsync<CommunicationException>(
+            () => loader.LoadAsync(new NullTextKey(), within, cancellation: TestContext.Current.CancellationToken));
+        Assert.Equal("match  not loaded within its caller's deadline", failure.Message);
+    }
+
+    private sealed class NullTextKey
+    {
+        public override string? ToString() => null;
     }
 
     [Fact]

@@ -139,7 +139,7 @@ internal sealed class Loader<TKey, TValue>
             return found!;
         if (expired)
             throw new CommunicationException(
-                _name + " " + key + " not loaded within its caller's deadline",
+                KeyText(key) + " not loaded within its caller's deadline",
                 null,
                 new TimeoutException());
 
@@ -175,7 +175,7 @@ internal sealed class Loader<TKey, TValue>
             cancellation.ThrowIfCancellationRequested();
             var limit = until == flight.ExpiresAt ? _startingLimit : "its caller's deadline";
             throw new CommunicationException(
-                _name + " " + key + " not loaded within " + limit,
+                KeyText(key) + " not loaded within " + limit,
                 null,
                 new TimeoutException("the load did not finish in time", e));
         }
@@ -187,7 +187,7 @@ internal sealed class Loader<TKey, TValue>
         await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
         if (outcome.EndedByDeadline)
             throw new CommunicationException(
-                _name + " " + key + " not loaded within " + _startingLimit,
+                KeyText(key) + " not loaded within " + _startingLimit,
                 null,
                 new TimeoutException("the load did not finish in time", outcome.Failure));
         if (outcome.Failure is { } failure)
@@ -340,6 +340,8 @@ internal sealed class Loader<TKey, TValue>
     }
 
     private static long Earlier(long a, long b) => a - b <= 0 ? a : b;
+
+    private string KeyText(TKey key) => _name + " " + Quoted.Short(key.ToString() ?? string.Empty);
 
     /// <summary>
     /// One fetch: its deadline, until when its callers wait for it on the feed's monotonic clock, its

@@ -176,6 +176,24 @@ public class MarketNamesTest
     }
 
     [Fact]
+    public async Task ALongPlayerIdWhoseReadFailsIsCutInTheLogAndKeptWholeInTheName()
+    {
+        await using var world = await MarketNamesWorld.StartAsync(ExceptionHandlingStrategy.THROW);
+        world.Api.Respond(ListEn, 200, Markets("""
+            <market id="3" name="{player} to score" groups="all|player_props"/>
+            """));
+        var playerId = new string('p', 150) + ":player:9001";
+        world.Profiles.PlayerThrows(playerId, new CommunicationException("down", null, null));
+        var market = world.OddsChange(OddsChangeXml(
+            "<market id=\"3\" specifiers=\"player=" + playerId + "\" status=\"1\"/>")).Markets!.Single();
+        Assert.Equal(playerId + " to score", market.GetName(MarketNamesWorld.En));
+        var line = Assert.Single(world.Logs);
+        Assert.Contains(Quoted.Short(playerId), line.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain(playerId, line.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain(line.Text, c => char.IsControl(c));
+    }
+
+    [Fact]
     public async Task AnOutcomeTheDescriptionDoesNotListIsThePlayerOrCompetitorOfAMarketOfThem()
     {
         await using var world = await MarketNamesWorld.StartAsync(ExceptionHandlingStrategy.THROW);

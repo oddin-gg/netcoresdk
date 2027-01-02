@@ -8,6 +8,9 @@ internal static class Quoted
     /// <summary>The longest single value.</summary>
     internal const int MaxValueLength = 100;
 
+    /// <summary>The longest text that is not a single value.</summary>
+    internal const int MaxTextLength = 512;
+
     /// <summary>
     /// At most <paramref name="max"/> characters, the last one an ellipsis when it is cut. Control
     /// characters and the line and paragraph separators become <c>?</c>, so a value from the wire
