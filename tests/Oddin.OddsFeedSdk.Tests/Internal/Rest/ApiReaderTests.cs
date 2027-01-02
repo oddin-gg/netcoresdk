@@ -992,13 +992,7 @@ public class ApiReaderTests
         using var transport = RestTestSupport.Transport(settings);
         var reader = new ApiReader(transport, settings, new LastSuccess());
         api.RespondWith(_ => new Reply(404, ""));
-        const string pathPrefix = "/users/";
-        string prefix = "https://" + api.ApiHost + "/v1" + pathPrefix;
-        string padding = new string('a', 497 - prefix.Length);
-        string path = pathPrefix + padding + token + "tail";
-        string address = prefix + padding + token + "tail";
-        Assert.Equal(497, address.IndexOf(token, StringComparison.Ordinal));
-        Assert.True(address.Length > Quoted.MaxTextLength);
+        string path = PathWithTokenAcrossTheCut(api.ApiHost, "/users/", "", token);
 
         var failure = await Assert.ThrowsAsync<CommunicationException>(
             () => reader.GetAsync<bookmakerDetail>(Pool.Catalog, path, CancellationToken.None).OrHang("the call"));
@@ -1006,6 +1000,60 @@ public class ApiReaderTests
         Assert.Contains(TokenMask.Token, failure.Message, StringComparison.Ordinal);
         Assert.DoesNotContain(token[..4], failure.Message, StringComparison.Ordinal);
         Assert.EndsWith(": answered 404", failure.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ATokenAcrossTheCutOfTheAddressOfAnUnreadableAnswerLeavesNoPartOfItself()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        const string token = "QzXwVuTrSqPoNmLkJiHg";
+        var settings = RestTestSupport.Settings(api.ApiHost, accessToken: token);
+        using var transport = RestTestSupport.Transport(settings);
+        var reader = new ApiReader(transport, settings, new LastSuccess());
+        api.RespondWith(_ => new Reply(200, "<match_summary"));
+        string path = PathWithTokenAcrossTheCut(api.ApiHost, "/sports/en/sport_events/", "/summary", token);
+
+        var failure = await Assert.ThrowsAsync<CommunicationException>(
+            () => reader.GetAsync<matchSummaryEndpoint>(Pool.Data, path, CancellationToken.None).OrHang("the call"));
+
+        Assert.Contains(TokenMask.Token, failure.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(token[..4], failure.Message, StringComparison.Ordinal);
+        Assert.EndsWith(" could not be read", failure.Message, StringComparison.Ordinal);
+        Assert.IsType<DecodeException>(failure.InnerException);
+    }
+
+    [Fact]
+    public async Task ATokenAcrossTheCutOfTheAddressOfAnAnswerWithoutThePartLeavesNoPartOfItself()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        const string token = "QzXwVuTrSqPoNmLkJiHg";
+        var settings = RestTestSupport.Settings(api.ApiHost, accessToken: token);
+        using var transport = RestTestSupport.Transport(settings);
+        var reader = new ApiReader(transport, settings, new LastSuccess());
+        api.RespondWith(_ => new Reply(200, "<competitor_profile><players/></competitor_profile>"));
+        string path = PathWithTokenAcrossTheCut(api.ApiHost, "/sports/en/competitors/", "/profile", token);
+
+        var failure = await Assert.ThrowsAsync<CommunicationException>(
+            () => reader.ReadPartWithResultAsync<competitorProfileEndpoint, teamExtended>(
+                Pool.Data, path, profile => profile.competitor, "competitor", CancellationToken.None).OrHang("the call"));
+
+        Assert.Contains(TokenMask.Token, failure.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(token[..4], failure.Message, StringComparison.Ordinal);
+        Assert.EndsWith(" has no competitor", failure.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A path whose address holds <paramref name="token"/> across position <see cref="Quoted.MaxTextLength"/>.
+    /// </summary>
+    private static string PathWithTokenAcrossTheCut(string apiHost, string pathPrefix, string suffix, string token)
+    {
+        string prefix = "https://" + apiHost + "/v1" + pathPrefix;
+        string padding = new string('a', 497 - prefix.Length);
+        string path = pathPrefix + padding + token + "tail" + suffix;
+        string address = prefix + padding + token + "tail" + suffix;
+        Assert.Equal(497, address.IndexOf(token, StringComparison.Ordinal));
+        Assert.True(address.Length > Quoted.MaxTextLength);
+        return path;
     }
 
     [Fact]
