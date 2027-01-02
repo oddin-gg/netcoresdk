@@ -364,6 +364,26 @@ internal sealed class FakeBroker : IBrokerConnector
             signal.TrySetResult();
     }
 
+    /// <summary>
+    /// For the end of a test: no step is held after it unless a test scripts one again.
+    /// </summary>
+    internal void LetEverythingPass()
+    {
+        List<TaskCompletionSource> held = [];
+        lock (_gate)
+        {
+            _scripts.Clear();
+            foreach (List<TaskCompletionSource> list in _held.Values)
+            {
+                held.AddRange(list);
+                list.Clear();
+            }
+        }
+
+        foreach (TaskCompletionSource signal in held)
+            signal.TrySetResult();
+    }
+
     public async Task<IBrokerConnection> ConnectAsync(
         string virtualHost,
         IConnectionListener listener,

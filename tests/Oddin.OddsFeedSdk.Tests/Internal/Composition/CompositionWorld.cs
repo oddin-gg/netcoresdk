@@ -232,10 +232,12 @@ internal sealed class CompositionWorld : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        Broker.LetEverythingPass();
         List<Exception> hung = [];
         foreach (OpenFeed open in _feeds)
         {
-            Task<bool> closing = open.CloseAsync();
+            // the call itself can block on the feed's lock while a start hangs
+            Task<bool> closing = Task.Run(() => open.CloseAsync());
             try
             {
                 await closing.OrHang("the close of a feed at the world's dispose").ConfigureAwait(false);
