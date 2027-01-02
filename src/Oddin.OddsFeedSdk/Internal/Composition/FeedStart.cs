@@ -367,4 +367,10 @@ internal sealed partial class FeedLog
 
     [LoggerMessage(EventId = 2, Level = LogLevel.Debug, Message = "The start's round {Round} failed: {Failure}")]
     internal partial void RoundFailed(int round, string failure);
+
+    [LoggerMessage(EventId = 3, Level = LogLevel.Warning, Message = "The {Part} did not end within the shutdown timeout of the feed's close")]
+    internal partial void PartDidNotEnd(string part);
+
+    [LoggerMessage(EventId = 4, Level = LogLevel.Warning, Message = "A step of the feed's close failed ({Step}); the rest of the close goes on")]
+    internal partial void CloseStepFailed(string step, Exception? exception);
 }
