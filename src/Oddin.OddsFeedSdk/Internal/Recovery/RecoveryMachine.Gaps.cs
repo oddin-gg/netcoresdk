@@ -719,12 +719,17 @@ internal sealed partial class RecoveryMachine
     /// tells no start it takes. A full snapshot the API rejects too is asked again as any failed request is, at the
     /// pace of the reissues and the cool-down.
     /// </para>
+    /// <para>
+    /// <paramref name="byRejection"/> is true when the request would ask from an earlier start had the API rejected
+    /// none: a rejection moved the start on, and the log says so instead of blaming the window.
+    /// </para>
     /// </summary>
-    private long After(Track track, long oldestGap)
+    private long After(Track track, long oldestGap, out bool byRejection)
     {
         long after = oldestGap;
         long window = Window(track);
         long rejected = RejectedFloor(track);
+        byRejection = false;
         if (after == 0 || AsksFullSnapshot(track))
         {
             // no start but the one a full snapshot is without
@@ -734,7 +739,9 @@ internal sealed partial class RecoveryMachine
         if (window <= 0)
         {
             // no window to count from, but a start the API rejected is no start to ask from either
-            return Math.Max(Capped(track, after), rejected);
+            long capped = Capped(track, after);
+            byRejection = rejected > capped;
+            return Math.Max(capped, rejected);
         }
 
         long windowStart = WindowClock(track) - window;
@@ -746,7 +753,9 @@ internal sealed partial class RecoveryMachine
             // no later than the earliest start inside the window of another gap of the producer, or of a recovery that
             // a gap asks for again: the edge, a moment on, lies past it, and would skip what the API still holds. A
             // start the API rejected is no such start, nor is any before it: the edge, or what follows it
-            return Math.Min(Math.Max(edge, floor), EarliestInWindow(track, floor));
+            long start = Math.Min(Math.Max(edge, floor), EarliestInWindow(track, floor));
+            byRejection = start > Math.Min(edge, EarliestInWindow(track, windowStart));
+            return start;
         }
 
         // a start of the floor or later stays there: the cap is the producer's now, and the floor of a rejected start

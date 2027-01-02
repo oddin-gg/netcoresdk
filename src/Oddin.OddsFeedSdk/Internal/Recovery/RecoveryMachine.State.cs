@@ -183,7 +183,7 @@ internal sealed partial class RecoveryMachine
         /// How many requests of this streak that asked from a start the API rejected (<see cref="RejectedUpTo"/>), whatever
         /// other failures came between them:
         /// after the first a producer with no stateful window asks for a full snapshot, after the second a producer
-        /// with one does (<see cref="After(Track, long)"/>). A rejected full snapshot does not count, nor does a timeout, a
+        /// with one does (<see cref="After(Track, long, out bool)"/>). A rejected full snapshot does not count, nor does a timeout, a
         /// 5xx or any other failure. A completion, and nothing missing any more, clear it; a re-arm, which is no word
         /// of the API's, does not.
         /// </summary>

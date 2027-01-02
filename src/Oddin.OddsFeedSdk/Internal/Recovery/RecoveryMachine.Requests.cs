@@ -841,7 +841,7 @@ internal sealed partial class RecoveryMachine
         long wall = Wall();
         long gapStart = OldestGap(track);
         // a DateTimeOffset ends with the year 9999: a producer's clock past it still gets its request out
-        long afterStart = Math.Min(After(track, gapStart), LatestInstant);
+        long afterStart = Math.Min(After(track, gapStart, out bool byRejection), LatestInstant);
         // where the machine counts its messages from: the start without the window edge's margin.
         // A full snapshot has no start, but what is outstanding began at the gap's: that is where its
         // messages are counted from, so that the resume point and a retry of it keep the start of the
@@ -899,7 +899,7 @@ internal sealed partial class RecoveryMachine
             afterStart == 0 ? "as a full snapshot" : "from " + InstantText(afterStart));
         if (afterStart > gapStart)
         {
-            Clamped(track, requestId, gapStart, afterStart);
+            Clamped(track, requestId, gapStart, afterStart, byRejection);
         }
 
         _outbox.Request(new IOutbox.Call.Snapshot(
@@ -910,20 +910,37 @@ internal sealed partial class RecoveryMachine
     }
 
     /// <summary>
-    /// A recovery asked for from <paramref name="after"/>, after the producer's stateful recovery window, not
-    /// from <paramref name="gapStart"/>, where its oldest gap began: what the producer sent between them is not
-    /// recovered. A warning the first time for that gap; the re-issues of the same request, with the
-    /// window moving on, are debug.
+    /// A recovery asked for from <paramref name="after"/>, after the producer's stateful recovery window or a start
+    /// the API rejected, not from <paramref name="gapStart"/>, where its oldest gap began: what the producer sent
+    /// between them is not recovered. A warning the first time for that gap, whatever the reason; the re-issues of
+    /// the same request, with the window moving on, are debug.
     /// </summary>
-    private void Clamped(Track track, long requestId, long gapStart, long after)
+    private void Clamped(Track track, long requestId, long gapStart, long after, bool byRejection)
     {
         string gapStartText = InstantText(gapStart);
         long windowMinutes = Window(track) / 60_000;
         string afterText = InstantText(after);
         string dropped = JavaDuration(after - gapStart);
-        if (track.ClampWarnedFrom != gapStart)
+        bool warn = track.ClampWarnedFrom != gapStart;
+        if (warn)
         {
             track.ClampWarnedFrom = gapStart;
+        }
+
+        if (byRejection)
+        {
+            string rejectedText = InstantText(track.RejectedUpTo);
+            if (warn)
+            {
+                _log.ClampedByRejectionWarn(requestId, track.Id, gapStartText, rejectedText, afterText, dropped);
+            }
+            else
+            {
+                _log.ClampedByRejectionDebug(requestId, track.Id, gapStartText, rejectedText, afterText, dropped);
+            }
+        }
+        else if (warn)
+        {
             _log.ClampedWarn(requestId, track.Id, gapStartText, windowMinutes, afterText, dropped);
         }
         else

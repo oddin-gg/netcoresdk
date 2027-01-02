@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using Oddin.OddsFeedSdk.Internal.Clock;
 using Oddin.OddsFeedSdk.Internal.Recovery;
 using Oddin.OddsFeedSdk.Sessions;
@@ -476,13 +478,21 @@ public class RejectedStartConvergenceTest
         Assert.Equal(first.After, feed.LastSnapshot(Harness.Pre).After);
         Assert.False(feed.Machine.Refused(Harness.Pre));
 
-        // the next rejection of the request in flight is the first of the streak: the reissue asks from a start
-        feed.Refuse(second, 404);
+        // the request in flight fails with a 503: its reissue asks again from exactly the same start
+        feed.Refuse(second, 503);
         feed.Advance(TimeSpan.FromSeconds(5));
         var third = feed.LastSnapshot(Harness.Pre);
         Assert.NotEqual(second.RequestId, third.RequestId);
-        Assert.NotNull(third.After);
-        Assert.True(third.After!.Value > first.After!.Value);
+        Assert.Equal(first.After, third.After);
+
+        // only the rejection of the reissue moves the start on: the next request asks from a later start
+        feed.Refuse(third, 404);
+        feed.Advance(TimeSpan.FromSeconds(10));
+        var fourth = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(third.RequestId, fourth.RequestId);
+        Assert.NotNull(fourth.After);
+        Assert.True(fourth.After!.Value > first.After!.Value);
+        Assert.True(fourth.After!.Value > third.After!.Value);
     }
 
     /// <summary>
@@ -692,5 +702,308 @@ public class RejectedStartConvergenceTest
         feed.Machine.ChannelLost(1);
         feed.Machine.ChannelReopened(1);
         return feed;
+    }
+
+    /// <summary>
+    /// A start inside the window rejected: the reissue asks from past the rejected start, and the log says the API
+    /// rejected it, not that the window clamped it.
+    /// </summary>
+    [Fact]
+    public void ARejectedStartInsideTheWindowIsLoggedAsRejectedNotAsClampedToTheWindow()
+    {
+        var feed = LostAfter(5, 1);
+        var first = feed.LastSnapshot(Harness.Pre);
+        long gapStart = first.After!.Value.ToUnixTimeMilliseconds();
+        feed.Refuse(first, 404);
+        var second = Reissued(feed, first, 5);
+        Assert.Equal(first.After!.Value.AddMilliseconds(1), second.After);
+        Assert.Equal(
+            new[] { RejectedClampLine("WARN", second, gapStart, gapStart) },
+            ClampLines(feed));
+        Assert.DoesNotContain(
+            feed.Log.Lines,
+            line => line.Contains("stateful recovery window", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// A producer with no window whose reissue asks from past a rejected start: the log says the API rejected it,
+    /// not that a window of zero minutes clamped it.
+    /// </summary>
+    [Fact]
+    public void ARejectedStartOfAProducerWithNoWindowIsLoggedAsRejectedNotAsClampedToTheWindow()
+    {
+        var feed = new Harness(Harness.Settings(), false, 0);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.Advance(TimeSpan.FromSeconds(10));
+        feed.Alive(Harness.Pre);
+        long gapStart = feed.Now();
+        feed.Advance(TimeSpan.FromSeconds(2));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.Zero);
+        feed.Machine.ChannelLost(1);
+        feed.Machine.ChannelReopened(1);
+        var first = feed.LastSnapshot(Harness.Pre);
+        Assert.NotNull(first.After);
+        feed.Refuse(first, 404);
+        feed.Advance(TimeSpan.FromSeconds(5));
+        var full = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(first.RequestId, full.RequestId);
+        Assert.Null(full.After);
+        feed.Close(1);
+        feed.Refuse(full, 404);
+        feed.Open(2, MessageInterest.AllMessages);
+        var next = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(full.RequestId, next.RequestId);
+        Assert.Equal(first.After!.Value.AddMilliseconds(1), next.After);
+        Assert.Equal(
+            new[] { RejectedClampLine("WARN", next, gapStart, first.After!.Value.ToUnixTimeMilliseconds()) },
+            ClampLines(feed));
+        Assert.DoesNotContain(
+            feed.Log.Lines,
+            line => line.Contains("stateful recovery window", StringComparison.Ordinal));
+        Assert.DoesNotContain(feed.Log.Lines, line => line.Contains("0 minutes", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// A gap older than the window, its request at the edge rejected: the reissue asks from the edge that moved on
+    /// by the backoff, and the log still blames the window, as a debug line.
+    /// </summary>
+    [Fact]
+    public void AReissueAfterARejectedEdgeIsStillLoggedAsClampedToTheWindow()
+    {
+        var feed = new Harness(Harness.Settings(), false, 60);
+        var (clamped, gapStart) = AskedClampedRecoveryOfTheProducersOwnGap(feed);
+        feed.Refuse(clamped, 404);
+        feed.Advance(TimeSpan.FromSeconds(5));
+        feed.Alive(Harness.Pre);
+        var again = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(clamped.RequestId, again.RequestId);
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(feed.Now() - 3_600_000 + 60_000),
+            again.After);
+        Assert.Equal(
+            new[]
+            {
+                WindowClampLine("WARN", clamped, gapStart, 60),
+                WindowClampLine("DEBUG", again, gapStart, 60)
+            },
+            ClampLines(feed));
+    }
+
+    /// <summary>
+    /// A gap older than the window beside a second gap inside the edge's margin: the first request asks from the
+    /// second gap's start and is logged as clamped to the window; rejected, the reissue asks from the edge and is
+    /// logged as rejected.
+    /// </summary>
+    [Fact]
+    public void ARejectedStartBesideAnOlderGapIsLoggedAsRejectedOnTheReissue()
+    {
+        var feed = new Harness(Harness.Settings(), false, 60);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Open(2, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1, 2);
+        long gapStart = feed.Now();
+        for (int i = 0; i < 420; i++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(10));
+            feed.Alive(Harness.Pre);
+            feed.Alive(Harness.Live);
+        }
+
+        long now = feed.Now();
+        // inside the window, within the edge's margin of its start
+        long second = now - (long)TimeSpan.FromMinutes(59.5).TotalMilliseconds;
+        feed.Machine.Processed(2, Harness.Pre, second, second, Stamp.Of(now), 0, 0);
+        feed.Machine.SessionAlive(1, Harness.Pre, now, Stamp.Of(now), false);
+        feed.Machine.ChannelLost(1);
+        feed.Machine.ChannelLost(2);
+        feed.Machine.ChannelReopened(1);
+        feed.Machine.ChannelReopened(2);
+        var first = feed.LastSnapshot(Harness.Pre);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(second), first.After);
+        feed.Refuse(first, 404);
+        feed.Advance(TimeSpan.FromSeconds(5));
+        feed.Alive(Harness.Pre);
+        var again = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(first.RequestId, again.RequestId);
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(feed.Now() - 3_600_000 + 60_000),
+            again.After);
+        Assert.Equal(
+            new[]
+            {
+                WindowClampLine("WARN", first, gapStart, 60),
+                RejectedClampLine("DEBUG", again, gapStart, second)
+            },
+            ClampLines(feed));
+    }
+
+    /// <summary>
+    /// A gap older than the window that still holds the start of an earlier recovery inside it: the API rejects
+    /// that start, and the reissue is logged as rejected; answered with a 503, the start stays and the log says the
+    /// window.
+    /// </summary>
+    [Theory]
+    [InlineData(404)]
+    [InlineData(503)]
+    public void AStartHeldByAGapNumberedAnewIsLoggedAsRejectedOrAsClampedToTheWindow(int status)
+    {
+        var feed = new Harness(Harness.Settings(), false, 60);
+        var (clamped, gapStart) = AskedClampedRecoveryOfTheProducersOwnGap(feed);
+        feed.Advance(TimeSpan.FromSeconds(1));
+        feed.Unsubscribed(Harness.Pre);
+        feed.Refuse(clamped, status);
+        feed.Advance(TimeSpan.FromSeconds(5));
+        feed.Alive(Harness.Pre);
+        var again = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(clamped.RequestId, again.RequestId);
+        long rejected = clamped.After!.Value.ToUnixTimeMilliseconds();
+        var expected = status == 404
+            ? new[]
+            {
+                WindowClampLine("WARN", clamped, gapStart, 60),
+                RejectedClampLine("DEBUG", again, gapStart, rejected)
+            }
+            : new[]
+            {
+                WindowClampLine("WARN", clamped, gapStart, 60),
+                WindowClampLine("DEBUG", again, gapStart, 60)
+            };
+        Assert.Equal(expected, ClampLines(feed));
+        if (status == 503)
+        {
+            Assert.Equal(clamped.After, again.After);
+        }
+        else
+        {
+            Assert.Equal(
+                DateTimeOffset.FromUnixTimeMilliseconds(feed.Now() - 3_600_000 + 60_000),
+                again.After);
+        }
+    }
+
+    /// <summary>
+    /// Two sessions whose gaps begin at different times inside the edge's margin: the first request asks from the
+    /// earlier start, the API rejects it, and the reissue asks from exactly the second gap's start, not the edge.
+    /// </summary>
+    [Fact]
+    public void ARejectedStartInsideTheEdgesMarginIsFollowedByTheOtherGapsStart()
+    {
+        var feed = new Harness(Harness.Settings(), false, 60);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Open(2, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1, 2);
+        for (int i = 0; i < 360; i++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(10));
+            feed.Alive(Harness.Pre);
+            feed.Alive(Harness.Live);
+        }
+
+        long now = feed.Now();
+        // a window of sixty minutes has an edge one minute past its start: both gaps lie inside the margin
+        long earlier = now - (long)TimeSpan.FromMinutes(59.75).TotalMilliseconds;
+        long later = now - (long)TimeSpan.FromMinutes(59.25).TotalMilliseconds;
+        feed.Machine.Processed(1, Harness.Pre, earlier, earlier, Stamp.Of(now), 0, 0);
+        feed.Machine.Processed(2, Harness.Pre, later, later, Stamp.Of(now), 0, 0);
+        feed.Machine.ChannelLost(1);
+        feed.Machine.ChannelLost(2);
+        feed.Machine.ChannelReopened(1);
+        feed.Machine.ChannelReopened(2);
+        var first = feed.LastSnapshot(Harness.Pre);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(earlier), first.After);
+        feed.Refuse(first, 404);
+        feed.Advance(TimeSpan.FromSeconds(5));
+        feed.Alive(Harness.Pre);
+        var second = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(first.RequestId, second.RequestId);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(later), second.After);
+    }
+
+    /// <summary>
+    /// One session, both producers up, then seventy minutes of silence and an alive of prematch, which asks for the
+    /// producer's own gap clamped to the window, from its start and the edge's minute; the API has not answered yet.
+    /// </summary>
+    private static (IOutbox.Call.Snapshot Clamped, long GapStart) AskedClampedRecoveryOfTheProducersOwnGap(Harness feed)
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        long gapStart = feed.Now();
+        feed.Advance(TimeSpan.FromMinutes(70));
+        feed.Alive(Harness.Pre);
+        var clamped = feed.LastSnapshot(Harness.Pre);
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(feed.Now() - 3_600_000 + 60_000),
+            clamped.After);
+        return (clamped, gapStart);
+    }
+
+    private static List<string> ClampLines(Harness feed)
+        => feed.Log.Lines
+            .Where(line => line.Contains("of producer 1: the gap began at", StringComparison.Ordinal))
+            .ToList();
+
+    private static string RejectedClampLine(string level, IOutbox.Call.Snapshot recovery, long gapStart, long rejected)
+    {
+        long after = recovery.After!.Value.ToUnixTimeMilliseconds();
+        return level + " Recovery " + recovery.RequestId + " of producer 1: the gap began at "
+               + InstantText(gapStart) + ", but the API rejected the start " + InstantText(rejected)
+               + "; asking from " + InstantText(after) + ", so " + DurationText(after - gapStart)
+               + " of what the producer sent cannot be recovered";
+    }
+
+    private static string WindowClampLine(string level, IOutbox.Call.Snapshot recovery, long gapStart, long windowMinutes)
+    {
+        long after = recovery.After!.Value.ToUnixTimeMilliseconds();
+        return level + " Recovery " + recovery.RequestId + " of producer 1: the gap began at "
+               + InstantText(gapStart) + ", before the producer's stateful recovery window of " + windowMinutes
+               + " minutes; asking from " + InstantText(after) + ", so " + DurationText(after - gapStart)
+               + " of what the producer sent cannot be recovered";
+    }
+
+    /// <summary>An instant as Java's <c>Instant.toString</c> writes it, from epoch millis.</summary>
+    private static string InstantText(long millis)
+    {
+        DateTime time = DateTimeOffset.FromUnixTimeMilliseconds(millis).UtcDateTime;
+        string format = millis % 1000 == 0 ? "yyyy-MM-dd'T'HH:mm:ss'Z'" : "yyyy-MM-dd'T'HH:mm:ss.fff'Z'";
+        return time.ToString(format, CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>A duration as Java's <c>Duration.toString</c> writes it, from millis.</summary>
+    private static string DurationText(long totalMillis)
+    {
+        long seconds = totalMillis / 1000;
+        long millis = totalMillis % 1000;
+        long hours = seconds / 3600;
+        long minutes = seconds % 3600 / 60;
+        long secs = seconds % 60;
+        var text = new StringBuilder("PT");
+        if (hours != 0)
+        {
+            text.Append(hours.ToString(CultureInfo.InvariantCulture)).Append('H');
+        }
+
+        if (minutes != 0)
+        {
+            text.Append(minutes.ToString(CultureInfo.InvariantCulture)).Append('M');
+        }
+
+        if (secs != 0 || millis != 0 || (hours == 0 && minutes == 0))
+        {
+            text.Append(secs.ToString(CultureInfo.InvariantCulture));
+            if (millis != 0)
+            {
+                text.Append('.')
+                    .Append(millis.ToString("000", CultureInfo.InvariantCulture).TrimEnd('0'));
+            }
+
+            text.Append('S');
+        }
+
+        return text.ToString();
     }
 }
