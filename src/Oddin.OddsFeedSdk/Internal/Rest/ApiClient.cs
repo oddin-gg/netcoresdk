@@ -8,6 +8,7 @@ using Oddin.OddsFeedSdk.API.Models;
 using Oddin.OddsFeedSdk.Common;
 using Oddin.OddsFeedSdk.Exceptions;
 using Oddin.OddsFeedSdk.Internal.Configuration;
+using Oddin.OddsFeedSdk.Internal.Entity;
 using Oddin.OddsFeedSdk.Internal.Getters;
 using Oddin.OddsFeedSdk.Internal.Logging;
 using Oddin.OddsFeedSdk.Internal.Producers;
@@ -252,6 +253,22 @@ internal sealed class ApiClient : IApiClient
 
     public player GetPlayerProfile(URN id, CultureInfo? culture = null) =>
         GetPlayerProfileAsync(id, culture, CancellationToken.None).GetAwaiter().GetResult();
+
+    public async Task<IMatchSummary> GetMatchSummaryAsync(URN sportEventId, CultureInfo? culture = null)
+    {
+        matchSummaryEndpoint summary = await GetMatchSummaryAsync(sportEventId, culture, CancellationToken.None)
+            .ConfigureAwait(false);
+        API.Models.sportEvent sportEvent = summary.sport_event
+            ?? throw new MappingException(
+                "the match summary has no sport_event",
+                new ArgumentException("sport_event is missing"));
+        API.Models.sport? sport = sportEvent.tournament?.sport;
+        return new MatchSummary(
+            sportEvent.name,
+            ApiValues.Time(sportEvent.scheduled, sportEvent.scheduledSpecified),
+            ApiValues.Time(sportEvent.scheduled_end, sportEvent.scheduled_endSpecified),
+            sport is null ? null : ApiValues.Urn(sport.id));
+    }
 
     public matchSummaryEndpoint GetMatchSummary(URN sportEventId, CultureInfo? desiredCulture) =>
         GetMatchSummaryAsync(sportEventId, desiredCulture, CancellationToken.None).GetAwaiter().GetResult();

@@ -38,6 +38,8 @@ public interface IApiClient
 
     player GetPlayerProfile(URN id, CultureInfo? culture = null);
 
+    Task<IMatchSummary> GetMatchSummaryAsync(URN sportEventId, CultureInfo? culture = null);
+
     matchSummaryEndpoint GetMatchSummary(URN sportEventId, CultureInfo? desiredCulture);
 
     fixturesEndpoint GetFixture(URN id, CultureInfo? culture);
