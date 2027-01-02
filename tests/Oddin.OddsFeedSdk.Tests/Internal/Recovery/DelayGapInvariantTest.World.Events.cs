@@ -145,6 +145,16 @@ public partial class DelayGapInvariantTest
         /// <summary>The session's queue is gone, with what it held.</summary>
         private void LoseQueue(Sess s, string why)
         {
+            // the loss opens a gap that must reach back to what the full queue dropped before it
+            foreach (Owed o in s.Owed)
+            {
+                if (!o.Due)
+                {
+                    o.Due = true;
+                    o.DueAt = _step;
+                }
+            }
+
             int lost = 0;
             foreach (Item it in s.Queue)
             {

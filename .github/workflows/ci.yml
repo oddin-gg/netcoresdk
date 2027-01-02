@@ -250,12 +250,15 @@ jobs:
         with:
           global-json-file: global.json
 
-      # the unit tests run 60 of these seeds, each in eight variants; a failure names its seed and its steps
+      # the unit tests run 60 of these seeds, each in eight variants; a failure names its seed and its steps.
+      # 500 seeds in eight variants are 4000 tests, so a run that silently tests fewer fails.
       - name: Run the Recovery Against 500 Random Seeds
-        run: >
-          dotnet test --project tests/Oddin.OddsFeedSdk.Tests/Oddin.OddsFeedSdk.Tests.csproj
-          --configuration Release --zero-tests-policy strict
-          --filter-method '*DelayGapInvariantTest.MoreRandomRunsKeepTheRules'
+        run: |
+          : "${RECOVERY_INVARIANT_FIRST_SEED:?RECOVERY_INVARIANT_FIRST_SEED must be set}"
+          dotnet test --project tests/Oddin.OddsFeedSdk.Tests/Oddin.OddsFeedSdk.Tests.csproj \
+            --configuration Release --zero-tests-policy strict \
+            --filter-method '*DelayGapInvariantTest.MoreRandomRunsKeepTheRules' \
+            --minimum-expected-tests 4000
         env:
           RECOVERY_INVARIANT_SEEDS: 500
           RECOVERY_INVARIANT_FIRST_SEED: ${{ matrix.first_seed }}

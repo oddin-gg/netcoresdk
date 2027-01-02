@@ -42,8 +42,9 @@ public partial class DelayGapInvariantTest
 
     /// <summary>
     /// A live message the session never got. It is due once the machine has been told: the first delivery of its
-    /// producer behind it the session took has been handled, with everything taken before it, or the loss of the queue,
-    /// or the drop of a disabled producer's message, which the machine knows of by the disable.
+    /// producer behind it the session took has been handled, with everything taken before it, or the drop of a disabled
+    /// producer's message, which the machine knows of by the disable; the loss of the queue makes every owed message
+    /// due, as the gap it opens must reach back to what the full queue dropped before it.
     /// </summary>
     private sealed class Owed
     {
