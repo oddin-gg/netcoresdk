@@ -69,6 +69,9 @@ internal sealed class Producers
     /// <summary>A test's hook, run once a change of a producer's state is written, before the count of changes is raised.</summary>
     internal Action AfterStateWritten { get; set; } = () => { };
 
+    /// <summary>A test's hook, run in an open once it found a producer available and enabled, before the producers open.</summary>
+    internal Action AfterOpenChecked { get; set; } = () => { };
+
     /// <summary>Every producer of the list, in its order, for the recovery machine, which must not hold a view.</summary>
     internal IReadOnlyList<ProducerDescription> Descriptions { get; }
 
@@ -492,6 +495,7 @@ internal sealed class Producers
                 var now = entry.State.Read();
                 if (now.Description.Active && now.Enabled)
                 {
+                    AfterOpenChecked();
                     _opened = true;
                     return;
                 }
