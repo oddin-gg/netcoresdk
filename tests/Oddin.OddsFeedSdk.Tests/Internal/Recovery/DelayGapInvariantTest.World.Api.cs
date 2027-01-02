@@ -513,6 +513,13 @@ public partial class DelayGapInvariantTest
                 }
             }
 
+            if (_disabled[(int)it.Producer] && (it.Kind == Kind.Replay || it.Kind == Kind.Marker))
+            {
+                // before the queue position reaches the recovery: one whose last replay was dropped must not count
+                // as reached and covering
+                s.Discarded.Add(it.Request);
+            }
+
             if (s.ReachAt.Count != 0)
             {
                 foreach (long key in s.ReachAt.Keys.ToList())
@@ -552,7 +559,10 @@ public partial class DelayGapInvariantTest
             }
         }
 
-        /// <summary>The dispatcher drops what a disabled producer sends, and tells the drop of a recovery's message.</summary>
+        /// <summary>
+        /// The dispatcher drops what a disabled producer sends, and tells the drop of a recovery's message the machine
+        /// issued; an event recovery's is told as one, and a foreign id is not told.
+        /// </summary>
         private void Discard(Sess s, Item it)
         {
             LeaveQueue(s, it);
@@ -563,19 +573,29 @@ public partial class DelayGapInvariantTest
             }
             else if (it.Kind == Kind.Replay)
             {
-                s.Discarded.Add(it.Request);
                 if (!ToldBefore(s, it.Request))
                 {
                     s.Told[s.ToldNext] = it.Request;
                     s.ToldNext = (s.ToldNext + 1) % s.Told.Length;
-                    Call(() => _m.RecoveryDiscarded(s.N, it.Producer, it.Request));
+                    TellDiscarded(s, it);
                 }
             }
             else if (it.Kind == Kind.Marker)
             {
-                s.Discarded.Add(it.Request);
-                Call(() => _m.RecoveryDiscarded(s.N, it.Producer, it.Request));
+                TellDiscarded(s, it);
                 Call(() => _m.SnapshotComplete(s.N, it.Producer, it.Request, s.Epoch));
+            }
+        }
+
+        /// <summary>
+        /// Tells the actor of the drop of a recovery's message as its inbox does: an id it did not issue is not told,
+        /// and an event recovery's is told as one.
+        /// </summary>
+        private void TellDiscarded(Sess s, Item it)
+        {
+            if (_requests.TryGetValue(it.Request, out Request? r))
+            {
+                Call(() => _m.RecoveryDiscarded(s.N, it.Producer, it.Request, r.Event));
             }
         }
 
@@ -597,7 +617,10 @@ public partial class DelayGapInvariantTest
             return false;
         }
 
-        /// <summary>The session took the recovery's snapshot complete, or passed all it sent.</summary>
+        /// <summary>
+        /// The session took the recovery's snapshot complete, or passed the last of what it sent. One whose replay it
+        /// dropped for a disabled producer is reached too, but covers nothing (<see cref="Cover"/>).
+        /// </summary>
         private void Reached(Sess s, long request)
         {
             s.Reached.Add(request);

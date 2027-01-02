@@ -92,6 +92,7 @@ public class RecoveryRequestsTests
     {
         await using var api = await FakeRestServer.StartAsync();
         api.Respond(RestTestSupport.Route(ProducerRecovery), new Reply(status, "Supported is only 3 day range"));
+        // on the test's clock, which stands: too short for a second attempt, so a 429 or a 5xx is not asked again
         var settings = RestTestSupport.Settings(api.ApiHost, TimeSpan.FromMilliseconds(100));
         using var transport = RestTestSupport.Transport(settings);
         var requests = new RecoveryRequests(transport, settings, new LastSuccess(), NullLoggerFactory.Instance);

@@ -57,14 +57,7 @@ internal static class RestTestSupport
             settings,
             FeedClock.Following(time ?? new FakeTimeProvider()),
             loggerFactory ?? NullLoggerFactory.Instance,
-            handler =>
-            {
-                handler.UseProxy = false;
-                handler.SslOptions = new SslClientAuthenticationOptions
-                {
-                    CertificateChainPolicy = TestCertificates.CreateChainPolicy(),
-                };
-            },
+            AdjustHandler,
             maxBytes,
             maxErrorBytes);
     }
@@ -80,16 +73,20 @@ internal static class RestTestSupport
             settings,
             clock,
             loggerFactory ?? NullLoggerFactory.Instance,
-            handler =>
-            {
-                handler.UseProxy = false;
-                handler.SslOptions = new SslClientAuthenticationOptions
-                {
-                    CertificateChainPolicy = TestCertificates.CreateChainPolicy(),
-                };
-            },
+            AdjustHandler,
             maxBytes,
             maxErrorBytes);
+    }
+
+    private static void AdjustHandler(SocketsHttpHandler handler)
+    {
+        handler.UseProxy = false;
+        // the deadline runs on the test's clock, the connect timeout would run on real time
+        handler.ConnectTimeout = Timeout.InfiniteTimeSpan;
+        handler.SslOptions = new SslClientAuthenticationOptions
+        {
+            CertificateChainPolicy = TestCertificates.CreateChainPolicy(),
+        };
     }
 
     internal static RestTransport TransportWith(
