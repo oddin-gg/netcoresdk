@@ -32,7 +32,7 @@ internal static class ProfileWrites
         Player(Write.From(PlayerProfile, locale), player).Put(PlayerUnderage, UnderageOf(player.underage));
 
     /// <summary>
-    /// A player a competitor profile lists. Its underage is left out: as on 0.0.58, only the
+    /// A player a competitor profile lists. Its underage is left out: as in the Java SDK, only the
     /// player's own profile says it, so the list neither sets it nor keeps it set.
     /// </summary>
     internal static Write ListedPlayer(API.Models.player player, CultureInfo locale) =>

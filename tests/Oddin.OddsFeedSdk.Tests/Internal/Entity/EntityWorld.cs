@@ -1,0 +1,266 @@
+using Microsoft.Extensions.Logging.Abstractions;
+using Oddin.OddsFeedSdk.Internal.Clock;
+using Oddin.OddsFeedSdk.Internal.Entity;
+using Oddin.OddsFeedSdk.Internal.Rest;
+using Oddin.OddsFeedSdk.TestFakes;
+using Oddin.OddsFeedSdk.Tests.Internal.Rest;
+
+namespace Oddin.OddsFeedSdk.Tests.Internal.Entity;
+
+/// <summary>
+/// What an entity cache test needs: the fake API, a real REST client over it, a clock the test moves
+/// and the profile caches, built the way the feed will build them. One per test.
+/// </summary>
+internal sealed class EntityWorld : IAsyncDisposable
+{
+    internal static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
+
+    private readonly RestTransport _transport;
+    private readonly ApiResults _results;
+
+    private EntityWorld(
+        FakeRestServer api,
+        FakeTime time,
+        FeedClock clock,
+        RestTransport transport,
+        ApiResults results,
+        ApiClient client,
+        ProfileCaches profiles)
+    {
+        Api = api;
+        Time = time;
+        Clock = clock;
+        _transport = transport;
+        _results = results;
+        Client = client;
+        Profiles = profiles;
+    }
+
+    internal FakeRestServer Api { get; }
+
+    internal FakeTime Time { get; }
+
+    internal FeedClock Clock { get; }
+
+    internal ApiClient Client { get; }
+
+    internal ProfileCaches Profiles { get; }
+
+    internal static async Task<EntityWorld> StartAsync(TimeSpan? timeout = null, CacheSizes? sizes = null)
+    {
+        var api = await FakeRestServer.StartAsync();
+        RestTransport? transport = null;
+        ApiResults? results = null;
+        try
+        {
+            var budget = timeout ?? Timeout;
+            var time = new FakeTime();
+            var clock = FeedClock.Following(time);
+            var settings = RestTestSupport.Settings(api.ApiHost, budget);
+            transport = RestTestSupport.Transport(settings, clock);
+            results = new ApiResults(NullLoggerFactory.Instance);
+            var client = new ApiClient(new ApiReader(transport, settings, new LastSuccess()), settings, results);
+            var profiles = new ProfileCaches(client, sizes ?? CacheSizes.Defaults, budget, clock);
+            return new EntityWorld(api, time, clock, transport, results, client, profiles);
+        }
+        catch
+        {
+            transport?.Dispose();
+            results?.Dispose();
+            await api.DisposeAsync();
+            throw;
+        }
+    }
+
+    internal IReadOnlyList<RecordedRequest> Requests(string method, string path)
+    {
+        return Api.Requests()
+            .Where(request => string.Equals(request.Method, method, StringComparison.Ordinal)
+                              && string.Equals(request.Path, path, StringComparison.Ordinal))
+            .ToArray();
+    }
+
+    internal IReadOnlyList<RecordedRequest> Requests() => Api.Requests();
+
+    public async ValueTask DisposeAsync()
+    {
+        _transport.Dispose();
+        _results.Dispose();
+        await Api.DisposeAsync();
+    }
+}
+
+/// <summary>
+/// One clock for a test to move: the wall and monotonic sides move together, and one-shot timers fire
+/// on the thread that advances it.
+/// </summary>
+internal sealed class FakeTime : TimeProvider
+{
+    private const long NanosPerMilli = 1_000_000L;
+
+    private readonly Lock _lock = new();
+    private readonly List<FakeTimer> _timers = [];
+    private DateTimeOffset _now = new(2026, 8, 26, 17, 0, 0, TimeSpan.Zero);
+    private Hook? _hook;
+
+    public override long TimestampFrequency => 1_000_000_000L;
+
+    public override DateTimeOffset GetUtcNow()
+    {
+        RunHook();
+        lock (_lock)
+            return _now;
+    }
+
+    public override long GetTimestamp()
+    {
+        RunHook();
+        lock (_lock)
+            return _now.ToUnixTimeMilliseconds() * NanosPerMilli;
+    }
+
+    public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+    {
+        ArgumentNullException.ThrowIfNull(callback);
+        if (period != Timeout.InfiniteTimeSpan)
+            throw new NotSupportedException("the fake clock has no periodic timers");
+        var timer = new FakeTimer(this, callback, state);
+        lock (_lock)
+        {
+            timer.DueNanos = dueTime == Timeout.InfiniteTimeSpan
+                ? long.MaxValue
+                : NowMonoLocked() + Math.Max(0, dueTime.Ticks * 100L);
+            _timers.Add(timer);
+        }
+
+        return timer;
+    }
+
+    internal void Advance(TimeSpan by)
+    {
+        List<FakeTimer>? due = null;
+        lock (_lock)
+        {
+            _now = _now.Add(by);
+            long now = NowMonoLocked();
+            foreach (FakeTimer timer in _timers)
+            {
+                if (!timer.Disposed && !timer.Fired && timer.DueNanos - now <= 0)
+                {
+                    timer.Fired = true;
+                    (due ??= []).Add(timer);
+                }
+            }
+        }
+
+        if (due is null)
+            return;
+        foreach (FakeTimer timer in due)
+        {
+            timer.Callback(timer.State);
+            timer.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Runs <paramref name="action"/> once, the next time the calling thread asks for the time:
+    /// inside a read it makes, between what the read has looked at and what it decides from it.
+    /// <paramref name="skip"/> readings of the calling thread are let through first.
+    /// </summary>
+    internal void OnNextInstant(Action action, int skip = 0)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        ArgumentOutOfRangeException.ThrowIfNegative(skip);
+        Volatile.Write(ref _hook, new Hook(Environment.CurrentManagedThreadId, action, skip));
+    }
+
+    private void RunHook()
+    {
+        Hook? hook = Volatile.Read(ref _hook);
+        if (hook is null || hook.ThreadId != Environment.CurrentManagedThreadId)
+            return;
+        if (hook.Skip > 0)
+        {
+            hook.Skip--;
+            return;
+        }
+
+        if (ReferenceEquals(Interlocked.CompareExchange(ref _hook, null, hook), hook))
+        {
+            hook.Action();
+        }
+    }
+
+    private long NowMonoLocked() => _now.ToUnixTimeMilliseconds() * NanosPerMilli;
+
+    private sealed class Hook
+    {
+        internal Hook(int threadId, Action action, int skip)
+        {
+            ThreadId = threadId;
+            Action = action;
+            Skip = skip;
+        }
+
+        internal int ThreadId { get; }
+
+        internal Action Action { get; }
+
+        internal int Skip { get; set; }
+    }
+
+    private sealed class FakeTimer : ITimer
+    {
+        private readonly FakeTime _clock;
+
+        internal FakeTimer(FakeTime clock, TimerCallback callback, object? state)
+        {
+            _clock = clock;
+            Callback = callback;
+            State = state;
+        }
+
+        internal TimerCallback Callback { get; }
+
+        internal object? State { get; }
+
+        internal long DueNanos { get; set; }
+
+        internal bool Fired { get; set; }
+
+        internal bool Disposed { get; set; }
+
+        public bool Change(TimeSpan dueTime, TimeSpan period)
+        {
+            if (period != Timeout.InfiniteTimeSpan)
+                throw new NotSupportedException("the fake clock has no periodic timers");
+            lock (_clock._lock)
+            {
+                if (Disposed)
+                    return false;
+                Fired = false;
+                DueNanos = dueTime == Timeout.InfiniteTimeSpan
+                    ? long.MaxValue
+                    : _clock.NowMonoLocked() + Math.Max(0, dueTime.Ticks * 100L);
+                return true;
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (_clock._lock)
+            {
+                if (Disposed)
+                    return;
+                Disposed = true;
+                _clock._timers.Remove(this);
+            }
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            Dispose();
+            return ValueTask.CompletedTask;
+        }
+    }
+}
