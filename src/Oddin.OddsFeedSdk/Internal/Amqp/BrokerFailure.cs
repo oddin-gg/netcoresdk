@@ -1,3 +1,4 @@
+using System.Net.Sockets;
 using System.Text.RegularExpressions;
 using Oddin.OddsFeedSdk.Internal.Logging;
 using RabbitMQ.Client;
@@ -101,13 +102,15 @@ internal static class Failures
     /// Whether <paramref name="failure"/> is a timeout of the library or the network rather than a refusal:
     /// a <see cref="TimeoutException"/>, or the library's own <see cref="OperationCanceledException"/> when
     /// the caller did not cancel, or the library's <see cref="IOException"/> when the connection start never
-    /// arrived and the exception has no inner cause.
+    /// arrived and the exception has no inner cause, or a socket that timed out.
     /// </summary>
     internal static bool IsTimeout(Exception? failure, CancellationToken callerToken)
     {
         foreach (Exception cause in Causes(failure))
         {
             if (cause is TimeoutException)
+                return true;
+            if (cause is SocketException { SocketErrorCode: SocketError.TimedOut })
                 return true;
             if (cause is OperationCanceledException && !callerToken.IsCancellationRequested)
                 return true;
