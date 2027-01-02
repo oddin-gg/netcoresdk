@@ -33,7 +33,8 @@ public class RecoveryManagerTests
     {
         "WARN Recovery of od:match:1 from producer 99 not accepted: unknown producer 99, 1 so far",
         "DEBUG Recovery of od:match:1 from producer 99 not accepted: unknown producer 99",
-        "WARN Recovery of od:match:1 from producer 1 failed: the API did not accept it: boom, 1 so far"
+        "WARN Recovery of od:match:1 from producer 1 failed: the API did not accept it: boom, 1 so far",
+        "DEBUG Recovery of od:match:1 from producer 1 failed: the API did not accept it: boom"
     };
 
     public enum Scenario
@@ -172,10 +173,14 @@ public class RecoveryManagerTests
 
         h.Producer = new FakeProducer((int)Harness.Pre);
         h.Actor.Requests.OnSend = (_, _) => throw new InvalidOperationException("boom");
-        HttpStatusCode failed = await Task.Run(
-            () => h.Manager.InitiateEventOddsMessagesRecovery(h.Producer, h.EventId),
-            TestContext.Current.CancellationToken);
-        Assert.Equal(HttpStatusCode.InternalServerError, failed);
+        for (int i = 0; i < 2; i++)
+        {
+            HttpStatusCode failed = await Task.Run(
+                () => h.Manager.InitiateEventOddsMessagesRecovery(h.Producer, h.EventId),
+                TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.InternalServerError, failed);
+        }
+
         Assert.Equal(RefusalAndFailureLog, h.Log.Lines);
     }
 
@@ -225,7 +230,8 @@ public class RecoveryManagerTests
     [Fact]
     public async Task AWaitPastIntMaxValueMillisIsCut()
     {
-        await using var h = new ManagerHarness(httpClientTimeout: TimeSpan.FromDays(30));
+        // the actor keeps its own clock, so a tick after the jump does not end the request by its six hours
+        await using var h = new ManagerHarness(httpClientTimeout: TimeSpan.FromDays(30), ownActorClock: true);
         await h.OpenAsync();
         h.HoldRequest();
 
@@ -267,6 +273,65 @@ public class RecoveryManagerTests
         Assert.Null(completed.Reason);
     }
 
+    [Theory]
+    [InlineData("token")]
+    [InlineData("clock")]
+    public async Task AnAnswerThatCameBeforeTheCallersEndWins(string way)
+    {
+        await using var h = new ManagerHarness();
+        await h.OpenAsync();
+        h.Actor.Requests.OnSend = (_, _) =>
+            Task.FromResult<RequestOutcome>(new RequestOutcome.Accepted(202));
+        var written = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<EventRecoveryReply>? reply = null;
+        using var releasePoster = new ManualResetEventSlim(false);
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        h.Actor.Actor.AfterPostWrite = fact =>
+        {
+            if (fact is Fact.RecoverEvent recover)
+            {
+                reply = recover.Reply;
+                written.TrySetResult();
+                releasePoster.Wait(cancellation);
+            }
+        };
+        using var cts = new CancellationTokenSource();
+        Task<EventRecoveryResult>? call = null;
+        Task poster = Task.Run(
+            () =>
+            {
+                call = h.Manager.RecoverEventOddsMessagesAsync(h.Producer, h.EventId, cts.Token);
+            },
+            cancellation);
+        try
+        {
+            await written.Task.OrHang("the fact written");
+            h.Actor.Actor.Wake();
+            RecordedRequest request = await h.Actor.Requests.NextAsync().OrHang("the request");
+            await reply!.Task.OrHang("the answer of the fact");
+            if (way == "token")
+            {
+                await cts.CancelAsync();
+            }
+            else
+            {
+                h.Clock.Advance(TimeSpan.FromSeconds(31));
+            }
+
+            releasePoster.Set();
+            await poster.OrHang("the post returned");
+            EventRecoveryResult result = await call!.OrHang("the result");
+            Assert.Equal(EventRecoveryOutcome.Accepted, result.Outcome);
+            Assert.Equal(request.RequestId, result.RequestId);
+            Assert.Equal(HttpStatusCode.Accepted, result.HttpStatus);
+            Assert.Null(result.Reason);
+        }
+        finally
+        {
+            releasePoster.Set();
+        }
+    }
+
     // ---- the token
 
     [Fact]
@@ -300,6 +365,26 @@ public class RecoveryManagerTests
         h.Actor.StartUp();
         await h.Actor.Actor.Barrier().OrHang("the queued ask handled");
         Assert.Equal(0, h.Actor.Requests.Count);
+        Assert.Equal(0, h.Actor.Actor.Counters().EventRequested());
+        Assert.Equal(1, h.Actor.Actor.Counters().EventCallerGone());
+    }
+
+    [Fact]
+    public async Task AWaitEndedWhileQueuedMakesNoRequest()
+    {
+        await using var h = new ManagerHarness();
+        h.Actor.Open(1, MessageInterest.AllMessages);
+
+        Task<EventRecoveryResult> call = h.Manager.RecoverEventOddsMessagesAsync(h.Producer, h.EventId, TestContext.Current.CancellationToken);
+        h.Clock.Advance(TimeSpan.FromSeconds(31));
+        EventRecoveryResult result = await call.OrHang("the timeout");
+        Assert.Equal(EventRecoveryOutcome.TimedOut, result.Outcome);
+        Assert.Equal("no answer within 31 s", result.Reason);
+
+        h.Actor.StartUp();
+        await h.Actor.Actor.Barrier().OrHang("the queued ask handled");
+        Assert.Equal(0, h.Actor.Requests.Count);
+        Assert.Equal(0, h.Actor.Actor.Counters().EventRequested());
         Assert.Equal(1, h.Actor.Actor.Counters().EventCallerGone());
     }
 
@@ -321,6 +406,29 @@ public class RecoveryManagerTests
         h.Session.ChannelReopened();
         await h.Actor.Actor.Barrier().OrHang("the release handled");
         Assert.Equal(0, h.Actor.Requests.Count);
+        Assert.Equal(0, h.Actor.Actor.Counters().EventRequested());
+        Assert.Equal(1, h.Actor.Actor.Counters().EventCallerGone());
+    }
+
+    [Fact]
+    public async Task AWaitEndedWhileDeferredMakesNoRequestAtTheRelease()
+    {
+        await using var h = new ManagerHarness();
+        await h.OpenAsync();
+        h.Session.ChannelLost();
+        await h.Actor.Actor.Barrier().OrHang("the loss handled");
+
+        Task<EventRecoveryResult> call = h.Manager.RecoverEventOddsMessagesAsync(h.Producer, h.EventId, TestContext.Current.CancellationToken);
+        await h.Actor.Actor.Barrier().OrHang("the ask deferred");
+        h.Clock.Advance(TimeSpan.FromSeconds(31));
+        EventRecoveryResult result = await call.OrHang("the timeout");
+        Assert.Equal(EventRecoveryOutcome.TimedOut, result.Outcome);
+        Assert.Equal("no answer within 31 s", result.Reason);
+
+        h.Session.ChannelReopened();
+        await h.Actor.Actor.Barrier().OrHang("the release handled");
+        Assert.Equal(0, h.Actor.Requests.Count);
+        Assert.Equal(0, h.Actor.Actor.Counters().EventRequested());
         Assert.Equal(1, h.Actor.Actor.Counters().EventCallerGone());
     }
 
@@ -1005,9 +1113,12 @@ public class RecoveryManagerTests
             ExceptionHandlingStrategy strategy = ExceptionHandlingStrategy.CATCH,
             TimeSpan? httpClientTimeout = null,
             bool open = true,
-            int controlCapacity = RecoveryActor.ControlCapacity)
+            int controlCapacity = RecoveryActor.ControlCapacity,
+            bool ownActorClock = false)
         {
-            Actor = new ActorHarness(clock: Clock, controlCapacity: controlCapacity);
+            Actor = new ActorHarness(
+                clock: ownActorClock ? new ManagerClock() : Clock,
+                controlCapacity: controlCapacity);
             Manager = new RecoveryManager(
                 () => open ? Actor.Actor : null,
                 httpClientTimeout ?? TimeSpan.FromSeconds(30),
