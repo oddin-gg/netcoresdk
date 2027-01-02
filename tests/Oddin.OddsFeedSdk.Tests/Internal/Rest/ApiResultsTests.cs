@@ -111,22 +111,16 @@ public class ApiResultsTests
     public async Task AResultQueuedBeforeASubscriptionIsNotDeliveredToIt()
     {
         using var results = new ApiResults(NullLoggerFactory.Instance);
-        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var first = new CollectingObserver<IRequestResult<string>>(
-            onNext: _ =>
-            {
-                entered.TrySetResult();
-                release.Task.OrHang("the release").GetAwaiter().GetResult();
-            });
+        var hold = new Hold();
+        var first = new CollectingObserver<IRequestResult<string>>(onNext: _ => hold.Wait());
         var firstSubscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(first);
         results.Publish(Result("one"));
-        await entered.Task.OrHang("the blocked observer");
+        await hold.Entered.OrHang("the blocked observer");
         results.Publish(Result("two"));
 
         var second = new CollectingObserver<IRequestResult<string>>();
         var secondSubscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(second);
-        release.TrySetResult();
+        hold.Release();
         await first.WaitForCountAsync(2).OrHang("the first observer");
         results.Publish(Result("three"));
         await second.WaitForCountAsync(1).OrHang("the second subscriber");
@@ -137,14 +131,14 @@ public class ApiResultsTests
         secondSubscription.Dispose();
         results.Dispose();
         await results.Ended.OrHang("the stream end");
+        hold.AssertDidNotTimeOut();
     }
 
     [Fact]
     public async Task TwoSubscribersShareTheThreadAndTheSecondGetsAResultAfterTheFirstReturned()
     {
         using var results = new ApiResults(NullLoggerFactory.Instance);
-        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hold = new Hold();
         var events = new List<string>();
         var eventsGate = new object();
         void Record(string what)
@@ -157,8 +151,7 @@ public class ApiResultsTests
             onNext: _ =>
             {
                 Record("first-start");
-                entered.TrySetResult();
-                release.Task.OrHang("the release").GetAwaiter().GetResult();
+                hold.Wait();
                 Record("first-end");
             });
         var second = new CollectingObserver<IRequestResult<string>>(onNext: _ => Record("second"));
@@ -166,7 +159,7 @@ public class ApiResultsTests
         var secondSubscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(second);
 
         results.Publish(Result("one"));
-        await entered.Task.OrHang("the first observer");
+        await hold.Entered.OrHang("the first observer");
         Assert.Equal(0, second.Count);
 
         var third = new CollectingObserver<IRequestResult<string>>();
@@ -177,7 +170,7 @@ public class ApiResultsTests
         }, TestContext.Current.CancellationToken).OrHang("the third subscription while the first observer is blocked");
 
         results.Publish(Result("two"));
-        release.TrySetResult();
+        hold.Release();
         await second.WaitForCountAsync(2).OrHang("the second subscriber");
         await third.WaitForCountAsync(1).OrHang("the third subscriber");
 
@@ -194,6 +187,7 @@ public class ApiResultsTests
         thirdSubscription!.Dispose();
         results.Dispose();
         await results.Ended.OrHang("the stream end");
+        hold.AssertDidNotTimeOut();
     }
 
     [Fact]
@@ -336,6 +330,7 @@ public class ApiResultsTests
             await observer.WaitForCountAsync(2).OrHang("the delivered results");
             results.Dispose();
             await results.Ended.OrHang("the stream end");
+            observer.AssertDidNotTimeOut();
         }
 
         var byteLogs = new ThrowingLoggerFactory();
@@ -353,6 +348,7 @@ public class ApiResultsTests
             await observer.WaitForCountAsync(1).OrHang("the delivered results");
             results.Dispose();
             await results.Ended.OrHang("the stream end");
+            observer.AssertDidNotTimeOut();
         }
     }
 
@@ -389,30 +385,25 @@ public class ApiResultsTests
     public async Task DisposingASubscriptionWhileItIsBlockedReturnsWithoutWaitingAndNoOnCompletedFollows()
     {
         using var results = new ApiResults(NullLoggerFactory.Instance);
-        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var blocked = new CollectingObserver<IRequestResult<string>>(
-            onNext: _ =>
-            {
-                entered.TrySetResult();
-                release.Task.OrHang("the release").GetAwaiter().GetResult();
-            });
+        var hold = new Hold();
+        var blocked = new CollectingObserver<IRequestResult<string>>(onNext: _ => hold.Wait());
         var other = new CollectingObserver<IRequestResult<string>>();
         var blockedSubscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(blocked);
         var otherSubscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(other);
 
         results.Publish(Result("one"));
-        await entered.Task.OrHang("the blocked observer");
+        await hold.Entered.OrHang("the blocked observer");
         await Task.Run(blockedSubscription.Dispose, TestContext.Current.CancellationToken)
             .OrHang("the subscription dispose while OnNext is blocked");
         results.Publish(Result("two"));
-        release.TrySetResult();
+        hold.Release();
         await other.WaitForCountAsync(2).OrHang("the other observer");
 
         Assert.Equal(["one"], blocked.Items.Select(item => item.RawData));
         Assert.Equal(0, blocked.CompletedCount);
         results.Dispose();
         await results.Ended.OrHang("the stream end");
+        hold.AssertDidNotTimeOut();
         Assert.Equal(0, blocked.CompletedCount);
         Assert.Equal(1, other.CompletedCount);
         otherSubscription.Dispose();
@@ -467,6 +458,7 @@ public class ApiResultsTests
 
         observer.Release();
         await results.Ended.OrHang("the stream end");
+        observer.AssertDidNotTimeOut();
         subscription.Dispose();
     }
 
@@ -507,22 +499,16 @@ public class ApiResultsTests
     {
         var logs = new RecordingLoggerFactory();
         using var results = new ApiResults(logs);
-        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var first = new CollectingObserver<IRequestResult<string>>(
-            onNext: _ =>
-            {
-                entered.TrySetResult();
-                release.Task.OrHang("the release").GetAwaiter().GetResult();
-            });
+        var hold = new Hold();
+        var first = new CollectingObserver<IRequestResult<string>>(onNext: _ => hold.Wait());
         var second = new CollectingObserver<IRequestResult<string>>();
         var firstSubscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(first);
         var secondSubscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(second);
 
         results.Publish(Result("one"));
-        await entered.Task.OrHang("the blocked observer");
+        await hold.Entered.OrHang("the blocked observer");
         secondSubscription.Dispose();
-        release.TrySetResult();
+        hold.Release();
         await first.WaitForCountAsync(1).OrHang("the first observer");
         results.Publish(Result("two"));
         await first.WaitForCountAsync(2).OrHang("the first observer again");
@@ -533,6 +519,7 @@ public class ApiResultsTests
         firstSubscription.Dispose();
         results.Dispose();
         await results.Ended.OrHang("the stream end");
+        hold.AssertDidNotTimeOut();
     }
 
     [Fact]
@@ -540,23 +527,18 @@ public class ApiResultsTests
     {
         var logs = new RecordingLoggerFactory();
         using var results = new ApiResults(logs);
-        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var first = new CollectingObserver<IRequestResult<string>>(
-            onCompleted: () =>
-            {
-                entered.TrySetResult();
-                release.Task.OrHang("the release").GetAwaiter().GetResult();
-            });
+        var hold = new Hold();
+        var first = new CollectingObserver<IRequestResult<string>>(onCompleted: () => hold.Wait());
         var second = new CollectingObserver<IRequestResult<string>>();
         var firstSubscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(first);
         var secondSubscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(second);
 
         results.Dispose();
-        await entered.Task.OrHang("the first OnCompleted");
+        await hold.Entered.OrHang("the first OnCompleted");
         secondSubscription.Dispose();
-        release.TrySetResult();
+        hold.Release();
         await results.Ended.OrHang("the stream end");
+        hold.AssertDidNotTimeOut();
 
         Assert.Equal(1, first.CompletedCount);
         Assert.Equal(0, second.CompletedCount);
@@ -584,20 +566,14 @@ public class ApiResultsTests
     public async Task DisposeOfTheStreamCompletesSubscribersAfterRunningOnNextAndDropsTheQueue()
     {
         using var results = new ApiResults(NullLoggerFactory.Instance);
-        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var blocked = new CollectingObserver<IRequestResult<string>>(
-            onNext: _ =>
-            {
-                entered.TrySetResult();
-                release.Task.OrHang("the release").GetAwaiter().GetResult();
-            });
+        var hold = new Hold();
+        var blocked = new CollectingObserver<IRequestResult<string>>(onNext: _ => hold.Wait());
         var other = new CollectingObserver<IRequestResult<string>>();
         var blockedSubscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(blocked);
         var otherSubscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(other);
 
         results.Publish(Result("one"));
-        await entered.Task.OrHang("the blocked observer");
+        await hold.Entered.OrHang("the blocked observer");
         results.Publish(Result("two"));
         results.Publish(Result("three"));
 
@@ -608,8 +584,9 @@ public class ApiResultsTests
         Assert.Equal(0, other.Count);
         Assert.Equal(0, results.Publish(Result("during")));
 
-        release.TrySetResult();
+        hold.Release();
         await results.Ended.OrHang("the stream end");
+        hold.AssertDidNotTimeOut();
 
         Assert.Equal(["one"], blocked.Items.Select(item => item.RawData));
         Assert.Empty(other.Items);
@@ -708,6 +685,7 @@ public class ApiResultsTests
                 .Prepend("delivered")
                 .Append("newest"),
             observer.Items.Select(item => item.RawData));
+        observer.AssertDidNotTimeOut();
     }
 
     [Fact]
@@ -726,6 +704,7 @@ public class ApiResultsTests
         observer.Release();
         await observer.WaitForCountAsync(2).OrHang("the delivered results");
         Assert.Equal(["delivered", "4"], observer.Items.Select(item => item.RawData));
+        observer.AssertDidNotTimeOut();
     }
 
     [Fact]
@@ -749,6 +728,7 @@ public class ApiResultsTests
         observer.Release();
         await observer.WaitForCountAsync(4).OrHang("the delivered results");
         Assert.Equal(["é", "first", "second", "fits"], observer.Items.Select(item => item.RawData));
+        observer.AssertDidNotTimeOut();
     }
 
     [Fact]
@@ -777,7 +757,7 @@ public class ApiResultsTests
     public async Task ASubscriberThatLeavesWhileOnNextRunsFreesItsRoomByCount(bool leaveInsideOnNext)
     {
         using var results = new ApiResults(NullLoggerFactory.Instance, maxResults: 2, maxBytes: 1024);
-        var filled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var filled = new Hold();
         var left = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         IDisposable? firstSubscription = null;
         Action? onNext = null;
@@ -785,7 +765,7 @@ public class ApiResultsTests
         {
             onNext = () =>
             {
-                filled.Task.OrHang("the filled queue").GetAwaiter().GetResult();
+                filled.Wait();
                 firstSubscription!.Dispose();
                 left.TrySetResult();
             };
@@ -803,7 +783,7 @@ public class ApiResultsTests
 
             if (leaveInsideOnNext)
             {
-                filled.TrySetResult();
+                filled.Release();
                 await left.Task.OrHang("the leaving inside OnNext");
             }
             else
@@ -822,10 +802,12 @@ public class ApiResultsTests
             await second.WaitForCountAsync(2).OrHang("the second subscriber");
             Assert.Equal(["new-1", "new-2"], second.Items.Select(item => item.RawData));
             Assert.Equal(0, results.Dropped);
+            filled.AssertDidNotTimeOut();
+            first.AssertDidNotTimeOut();
         }
         finally
         {
-            filled.TrySetResult();
+            filled.Release();
             first.Release();
             firstSubscription.Dispose();
         }
@@ -837,7 +819,7 @@ public class ApiResultsTests
     public async Task ASubscriberThatLeavesWhileOnNextRunsFreesItsBytes(bool leaveInsideOnNext)
     {
         using var results = new ApiResults(NullLoggerFactory.Instance, maxResults: 10, maxBytes: 10);
-        var filled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var filled = new Hold();
         var left = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         IDisposable? firstSubscription = null;
         Action? onNext = null;
@@ -845,7 +827,7 @@ public class ApiResultsTests
         {
             onNext = () =>
             {
-                filled.Task.OrHang("the filled queue").GetAwaiter().GetResult();
+                filled.Wait();
                 firstSubscription!.Dispose();
                 left.TrySetResult();
             };
@@ -863,7 +845,7 @@ public class ApiResultsTests
 
             if (leaveInsideOnNext)
             {
-                filled.TrySetResult();
+                filled.Release();
                 await left.Task.OrHang("the leaving inside OnNext");
             }
             else
@@ -884,10 +866,12 @@ public class ApiResultsTests
             first.Release();
             await second.WaitForCountAsync(1).OrHang("the second subscriber");
             Assert.Equal(["fits"], second.Items.Select(item => item.RawData));
+            filled.AssertDidNotTimeOut();
+            first.AssertDidNotTimeOut();
         }
         finally
         {
-            filled.TrySetResult();
+            filled.Release();
             first.Release();
             firstSubscription.Dispose();
         }
@@ -925,6 +909,7 @@ public class ApiResultsTests
                 ["delivered", "string-1", "string-2", "fits"],
                 strings.Items.Select(item => item.RawData));
             Assert.Empty(objects.Items);
+            strings.AssertDidNotTimeOut();
         }
         finally
         {
@@ -966,6 +951,7 @@ public class ApiResultsTests
                 ["new-1", "new-2", "new-3", "new-4"],
                 second.Items.Select(item => item.RawData));
             Assert.Equal(0, results.Dropped);
+            first.AssertDidNotTimeOut();
         }
         finally
         {
@@ -1005,6 +991,7 @@ public class ApiResultsTests
             first.Release();
             await second.WaitForCountAsync(3).OrHang("the second subscriber");
             Assert.Equal(["new-1", "new-2", "fits"], second.Items.Select(item => item.RawData));
+            first.AssertDidNotTimeOut();
         }
         finally
         {
@@ -1034,6 +1021,7 @@ public class ApiResultsTests
             await observer.WaitForCountAsync(3).OrHang("the delivered results");
             Assert.Equal(["delivered", "one", "two"], observer.Items.Select(item => item.RawData));
             Assert.Equal(0, results.Dropped);
+            observer.AssertDidNotTimeOut();
         }
         finally
         {
@@ -1070,6 +1058,37 @@ public class ApiResultsTests
             Assert.Equal(
                 ["delivered", "one", "two", "fits"],
                 observer.Items.Select(item => item.RawData));
+            observer.AssertDidNotTimeOut();
+        }
+        finally
+        {
+            observer.Release();
+            subscription.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task ResultsOfATypeNoSubscriberWantsThatWouldFitTakeNoRoom()
+    {
+        using var results = new ApiResults(NullLoggerFactory.Instance, maxResults: 1, maxBytes: 4);
+        var observer = new HeldObserver();
+        var subscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(observer);
+        try
+        {
+            results.Publish(Result("delivered", bodyBytes: 0));
+            await observer.Entered.OrHang("the held observer");
+
+            Assert.Equal(0, results.Publish(EmptyResult("other", bodyBytes: 4)));
+            Assert.Equal(0, results.Dropped);
+
+            Assert.NotEqual(0, results.Publish(Result("wanted", bodyBytes: 4)));
+            Assert.Equal(0, results.Dropped);
+
+            observer.Release();
+            await observer.WaitForCountAsync(2).OrHang("the delivered results");
+            Assert.Equal(["delivered", "wanted"], observer.Items.Select(item => item.RawData));
+            Assert.Equal(0, results.Dropped);
+            observer.AssertDidNotTimeOut();
         }
         finally
         {
@@ -1113,18 +1132,12 @@ public class ApiResultsTests
     {
         var logs = new RecordingLoggerFactory();
         using var results = new ApiResults(logs, maxResults: 2, maxBytes: 1024);
-        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var observer = new CollectingObserver<IRequestResult<string>>(
-            onNext: _ =>
-            {
-                entered.TrySetResult();
-                release.Task.OrHang("the release").GetAwaiter().GetResult();
-            });
+        var hold = new Hold();
+        var observer = new CollectingObserver<IRequestResult<string>>(onNext: _ => hold.Wait());
         var subscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(observer);
 
         results.Publish(Result("1"));
-        await entered.Task.OrHang("the blocked observer");
+        await hold.Entered.OrHang("the blocked observer");
         results.Publish(Result("2"));
         results.Publish(Result("3"));
         for (var i = 4; i <= 1003; i++)
@@ -1139,10 +1152,11 @@ public class ApiResultsTests
         results.Publish(Result("1004"));
         Assert.Equal(1001, results.Dropped);
         Assert.Equal(2, logs.Lines.Count(line => line.Level == LogLevel.Warning));
-        release.TrySetResult();
+        hold.Release();
         subscription.Dispose();
         results.Dispose();
         await results.Ended.OrHang("the stream end");
+        hold.AssertDidNotTimeOut();
     }
 
     [Fact]
@@ -1150,37 +1164,33 @@ public class ApiResultsTests
     {
         var logs = new BlockingLoggerFactory();
         using var results = new ApiResults(logs, maxResults: 2, maxBytes: 1024);
-        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var observer = new CollectingObserver<IRequestResult<string>>(
-            onNext: _ =>
-            {
-                entered.TrySetResult();
-                release.Task.OrHang("the release").GetAwaiter().GetResult();
-            });
+        var hold = new Hold();
+        var observer = new CollectingObserver<IRequestResult<string>>(onNext: _ => hold.Wait());
         var subscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(observer);
         results.Publish(Result("1"));
-        await entered.Task.OrHang("the blocked observer");
+        await hold.Entered.OrHang("the blocked observer");
         results.Publish(Result("2"));
         results.Publish(Result("3"));
 
         var dropping = Task.Run(() => results.Publish(Result("4")));
         try
         {
-            await logs.Entered.Task.OrHang("the blocked logger");
+            await logs.Entered.OrHang("the blocked logger");
             var next = Task.Run(() => results.Publish(Result("5")));
             await next.OrHang("a publish while the logger is blocked");
         }
         finally
         {
-            logs.Release.TrySetResult();
-            release.TrySetResult();
+            logs.Release();
+            hold.Release();
         }
 
         await dropping.OrHang("the publish that logged");
         subscription.Dispose();
         results.Dispose();
         await results.Ended.OrHang("the stream end");
+        hold.AssertDidNotTimeOut();
+        logs.AssertDidNotTimeOut();
     }
 
     [Fact]
@@ -1191,29 +1201,24 @@ public class ApiResultsTests
         using var transport = RestTestSupport.Transport(settings);
         using var results = new ApiResults(NullLoggerFactory.Instance);
         var client = Client(transport, settings, results);
-        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var observer = new CollectingObserver<IRequestResult<object>>(
-            onNext: _ =>
-            {
-                entered.TrySetResult();
-                release.Task.OrHang("the release").GetAwaiter().GetResult();
-            });
+        var hold = new Hold();
+        var observer = new CollectingObserver<IRequestResult<object>>(onNext: _ => hold.Wait());
         var subscription = client.SubscribeForClass<IRequestResult<object>>().Subscribe(observer);
 
         await client.GetMatchSummaryAsync(new URN("od:match:1"), En, CancellationToken.None).OrHang("the call");
-        await entered.Task.OrHang("the blocked observer");
+        await hold.Entered.OrHang("the blocked observer");
         Assert.Equal(RestTransport.ProducerPermits, transport.FreePermits(Pool.Producer));
         Assert.Equal(settings.Options.RestConcurrencyLimit, transport.FreePermits(Pool.Data));
 
         await client.GetMatchSummaryAsync(new URN("od:match:1"), En, CancellationToken.None).OrHang("the call");
         Assert.Equal(settings.Options.RestConcurrencyLimit, transport.FreePermits(Pool.Data));
-        release.TrySetResult();
+        hold.Release();
         await observer.WaitForCountAsync(2).OrHang("the delivered results");
         Assert.Equal(2, observer.Count);
         subscription.Dispose();
         results.Dispose();
         await results.Ended.OrHang("the stream end");
+        hold.AssertDidNotTimeOut();
     }
 
     [Fact]
@@ -1533,28 +1538,63 @@ public class ApiResultsTests
         }
     }
 
-    /// <summary>Holds the stream's thread in its first <c>OnNext</c> until it is released.</summary>
-    private sealed class HeldObserver : IObserver<IRequestResult<string>>
+    /// <summary>
+    /// A wait of a logger or an observer. The stream swallows what one throws, so a wait that ran out
+    /// is recorded here and the test asserts at its end that none did.
+    /// </summary>
+    private sealed class Hold
     {
         private readonly TaskCompletionSource _entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _timedOut;
+
+        internal Task Entered => _entered.Task;
+
+        internal void Enter() => _entered.TrySetResult();
+
+        internal void Wait()
+        {
+            _entered.TrySetResult();
+            try
+            {
+                _release.Task.OrHang("the release").GetAwaiter().GetResult();
+            }
+            catch (TimeoutException)
+            {
+                Volatile.Write(ref _timedOut, 1);
+                throw;
+            }
+        }
+
+        internal void Release() => _release.TrySetResult();
+
+        internal void AssertDidNotTimeOut() =>
+            Assert.False(Volatile.Read(ref _timedOut) != 0, "the wait of a logger or an observer ran out");
+    }
+
+    /// <summary>Holds the stream's thread in its first <c>OnNext</c> until it is released.</summary>
+    private sealed class HeldObserver : IObserver<IRequestResult<string>>
+    {
+        private readonly Hold _hold = new();
         private readonly CollectingObserver<IRequestResult<string>> _collected;
 
         internal HeldObserver(Action? onNext = null) => _collected = new CollectingObserver<IRequestResult<string>>(
             onNext: _ =>
             {
-                _entered.TrySetResult();
+                _hold.Enter();
                 onNext?.Invoke();
-                _release.Task.OrHang("the release").GetAwaiter().GetResult();
+                _hold.Wait();
             });
 
-        internal Task Entered => _entered.Task;
+        internal Task Entered => _hold.Entered;
 
         internal IReadOnlyList<IRequestResult<string>> Items => _collected.Items;
 
-        internal void Release() => _release.TrySetResult();
+        internal void Release() => _hold.Release();
 
         internal Task WaitForCountAsync(int count) => _collected.WaitForCountAsync(count);
+
+        internal void AssertDidNotTimeOut() => _hold.AssertDidNotTimeOut();
 
         public void OnNext(IRequestResult<string> value) => _collected.OnNext(value);
 
@@ -1619,9 +1659,11 @@ public class ApiResultsTests
     {
         private readonly BlockingLogger _logger = new();
 
-        internal TaskCompletionSource Entered => _logger.Entered;
+        internal Task Entered => _logger.Entered;
 
-        internal TaskCompletionSource Release => _logger.Release;
+        internal void Release() => _logger.Release();
+
+        internal void AssertDidNotTimeOut() => _logger.AssertDidNotTimeOut();
 
         public ILogger CreateLogger(string categoryName) => _logger;
 
@@ -1673,9 +1715,13 @@ public class ApiResultsTests
 
     private sealed class BlockingLogger : ILogger
     {
-        internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly Hold _hold = new();
 
-        internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal Task Entered => _hold.Entered;
+
+        internal void Release() => _hold.Release();
+
+        internal void AssertDidNotTimeOut() => _hold.AssertDidNotTimeOut();
 
         public IDisposable? BeginScope<TState>(TState state)
             where TState : notnull
@@ -1692,8 +1738,7 @@ public class ApiResultsTests
         {
             if (logLevel != LogLevel.Warning)
                 return;
-            Entered.TrySetResult();
-            Release.Task.OrHang("the release").GetAwaiter().GetResult();
+            _hold.Wait();
         }
     }
 }
