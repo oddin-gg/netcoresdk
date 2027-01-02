@@ -282,6 +282,7 @@ public class CatalogAsyncTest
         var abandoned = new List<bool>();
         _catalog.Clear(key =>
         {
+            Assert.True(_catalog.LoaderGate.IsHeldByCurrentThread); // so no fetch starts in between
             abandoned.Add(scope!.Abandoned());
             return key == "k";
         });

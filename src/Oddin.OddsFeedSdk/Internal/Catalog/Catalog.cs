@@ -366,6 +366,9 @@ internal sealed class Catalog<TKey, TValue>
     /// </summary>
     internal Action<Func<Task>>? RunRefresh { get; set; }
 
+    /// <summary>For a test: the loader's lock, to see that a clear holds it throughout.</summary>
+    internal Lock LoaderGate => _loader.Gate;
+
     /// <summary>For a test: how many refreshes wait for a slot.</summary>
     internal int WaitingRefreshes
     {

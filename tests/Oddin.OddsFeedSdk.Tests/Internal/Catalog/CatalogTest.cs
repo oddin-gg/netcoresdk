@@ -719,6 +719,37 @@ public partial class CatalogTest
         Assert.Null(_catalog.Peek("k8"));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ADroppedWaitingKeyPassesItsTurnToTheKeyBehindIt(bool cleared)
+    {
+        for (var i = 0; i < 10; i++)
+            await Get("k" + i);
+        _time.Advance(RefreshAge + Tick);
+        for (var i = 0; i < 10; i++)
+            await Get("k" + i); // k8 and k9 wait
+        Assert.Equal(2, _catalog.WaitingRefreshes);
+        if (cleared)
+        {
+            _catalog.Clear(key => key == "k8");
+        }
+        else
+        {
+            _answer = () => throw new CommunicationException("down");
+            await Assert.ThrowsAsync<CommunicationException>(() => Reload("k8")); // it backs off
+        }
+
+        _answer = () => Task.FromResult("v2");
+        Func<Task> one;
+        lock (_refreshLock)
+            one = _queuedRefreshes[0];
+        await one().OrHang("one refresh, the other seven slots stay taken");
+        Assert.Equal("v2", _catalog.Peek("k9"));
+        Assert.Equal(0, _catalog.WaitingRefreshes);
+        Assert.Equal(cleared ? null : "v1", _catalog.Peek("k8"));
+    }
+
     [Fact]
     public async Task AWaitingKeyWhoseValueWasEvictedIsDropped()
     {
