@@ -31,6 +31,9 @@ internal sealed class ApiClient : IApiClient
         _results = results;
     }
 
+    /// <summary>Whether the client is closed: a lock-free read.</summary>
+    internal bool IsClosed => _reader.IsClosed;
+
     internal async Task<producers> GetProducersAsync(CancellationToken cancellation)
     {
         var (result, decoded) = await _reader
@@ -90,26 +93,39 @@ internal sealed class ApiClient : IApiClient
     public sportTournaments GetTournaments(URN sportId, CultureInfo? culture = null) =>
         GetTournamentsAsync(sportId, culture, CancellationToken.None).GetAwaiter().GetResult();
 
-    public async Task<market_descriptions> GetMarketDescriptionsAsync(CultureInfo? culture = null)
+    public Task<market_descriptions> GetMarketDescriptionsAsync(CultureInfo? culture = null) =>
+        GetMarketDescriptionsCoreAsync(culture, CancellationToken.None);
+
+    internal async Task<market_descriptions> GetMarketDescriptionsCoreAsync(
+        CultureInfo? culture,
+        CancellationToken cancellation)
     {
         var language = Language(culture);
         var (result, decoded) = await _reader.ReadWithResultAsync<market_descriptions>(
-            Pool.Catalog, "/descriptions/" + language + "/markets", CancellationToken.None).ConfigureAwait(false);
+            Pool.Catalog, "/descriptions/" + language + "/markets", cancellation).ConfigureAwait(false);
         Publish(result, decoded);
         return decoded;
     }
 
-    public async Task<market_descriptions> GetMarketDescriptionsWithDynamicOutcomesAsync(
+    public Task<market_descriptions> GetMarketDescriptionsWithDynamicOutcomesAsync(
         int marketTypeId,
         string marketVariant,
-        CultureInfo? desiredCulture = null)
+        CultureInfo? desiredCulture = null) =>
+        GetMarketDescriptionsWithDynamicOutcomesCoreAsync(marketTypeId, marketVariant, desiredCulture, CancellationToken.None);
+
+    internal async Task<market_descriptions> GetMarketDescriptionsWithDynamicOutcomesCoreAsync(
+        int marketTypeId,
+        string marketVariant,
+        CultureInfo? desiredCulture,
+        CancellationToken cancellation)
     {
         ThrowIfNotASegment(marketVariant);
         var language = Language(desiredCulture);
         var path = "/descriptions/" + language + "/markets/"
             + marketTypeId.ToString(CultureInfo.InvariantCulture)
             + "/variants/" + ApiPath.Segment(marketVariant);
-        var (result, decoded) = await _reader.ReadWithResultAsync<market_descriptions>(Pool.Catalog, path, CancellationToken.None)
+        var (result, decoded) = await _reader
+            .ReadWithResultAsync<market_descriptions>(Pool.Catalog, path, cancellation)
             .ConfigureAwait(false);
         Publish(result, decoded);
         return decoded;
@@ -133,10 +149,13 @@ internal sealed class ApiClient : IApiClient
         return (HttpStatusCode)result.Status;
     }
 
-    public async Task<void_reasons> GetMarketVoidReasonsAsync()
+    public Task<void_reasons> GetMarketVoidReasonsAsync() =>
+        GetMarketVoidReasonsCoreAsync(CancellationToken.None);
+
+    internal async Task<void_reasons> GetMarketVoidReasonsCoreAsync(CancellationToken cancellation)
     {
         var (result, decoded) = await _reader.ReadWithResultAsync<void_reasons>(
-            Pool.Catalog, "/descriptions/void_reasons", CancellationToken.None).ConfigureAwait(false);
+            Pool.Catalog, "/descriptions/void_reasons", cancellation).ConfigureAwait(false);
         Publish(result, decoded);
         return decoded;
     }
@@ -391,14 +410,19 @@ internal sealed class ApiClient : IApiClient
         return decoded;
     }
 
-    private async Task<match_status_descriptions> GetMatchStatusDescriptionsAsync(CultureInfo? culture)
+    internal async Task<match_status_descriptions> GetMatchStatusDescriptionsCoreAsync(
+        CultureInfo? culture,
+        CancellationToken cancellation)
     {
         var language = Language(culture);
         var (result, decoded) = await _reader.ReadWithResultAsync<match_status_descriptions>(
-            Pool.Catalog, "/descriptions/" + language + "/match_status", CancellationToken.None).ConfigureAwait(false);
+            Pool.Catalog, "/descriptions/" + language + "/match_status", cancellation).ConfigureAwait(false);
         PublishLocalized(result, decoded, culture);
         return decoded;
     }
+
+    private Task<match_status_descriptions> GetMatchStatusDescriptionsAsync(CultureInfo? culture) =>
+        GetMatchStatusDescriptionsCoreAsync(culture, CancellationToken.None);
 
     internal async Task<scheduleEndpoint> GetLiveMatchesAsync(CultureInfo? culture, CancellationToken cancellation)
     {

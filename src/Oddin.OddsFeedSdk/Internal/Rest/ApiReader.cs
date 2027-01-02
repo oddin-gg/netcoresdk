@@ -31,6 +31,9 @@ internal sealed class ApiReader
         _lastSuccess = lastSuccess;
     }
 
+    /// <summary>Whether the transport is closed: a lock-free read.</summary>
+    internal bool IsClosed => _transport.IsClosed;
+
     /// <summary>GETs <paramref name="path"/> and decodes the answer as <typeparamref name="T"/>.</summary>
     internal async Task<T> GetAsync<T>(Pool pool, string path, CancellationToken cancellation)
         where T : class
