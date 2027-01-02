@@ -5,6 +5,7 @@ using Oddin.OddsFeedSdk.API.Abstractions;
 using Oddin.OddsFeedSdk.API.Models;
 using Oddin.OddsFeedSdk.Common;
 using Oddin.OddsFeedSdk.Exceptions;
+using Oddin.OddsFeedSdk.Internal.Logging;
 using Oddin.OddsFeedSdk.Internal.Rest;
 using Oddin.OddsFeedSdk.TestFakes;
 using Xunit;
@@ -17,8 +18,9 @@ public partial class ApiClientTests
     [Fact]
     public async Task EveryMemberPublishesItsResultWithItsOwnType()
     {
-        await using var api = await FakeRestServer.StartAsync();
-        var settings = RestTestSupport.Settings(api.ApiHost);
+        await using var api = await FakeRestServer.StartAsync().OrHang("the fake server");
+        var german = CultureInfo.GetCultureInfo("de");
+        var settings = RestTestSupport.Settings(api.ApiHost) with { DefaultLocale = german };
         using var transport = Transport(settings);
         using var results = new ApiResults(NullLoggerFactory.Instance);
         var client = Client(transport, settings, results);
@@ -66,7 +68,7 @@ public partial class ApiClientTests
     [Fact]
     public async Task TheResolvedCultureIsPublishedAndNoneForTheMarketDescriptions()
     {
-        await using var api = await FakeRestServer.StartAsync();
+        await using var api = await FakeRestServer.StartAsync().OrHang("the fake server");
         var german = CultureInfo.GetCultureInfo("de");
         var settings = RestTestSupport.Settings(api.ApiHost) with { DefaultLocale = german };
         using var transport = Transport(settings);
@@ -75,12 +77,12 @@ public partial class ApiClientTests
         var observer = new ResultObserver();
         var subscription = client.SubscribeForClass<IRequestResult<object>>().Subscribe(observer);
 
-        await client.GetSports(null);
+        await client.GetSports(null).OrHang("GetSports");
         client.GetFixture(Match, null);
-        await client.GetSports(En);
-        await client.GetMarketDescriptionsAsync(null);
-        await client.GetMarketDescriptionsAsync(En);
-        await client.GetWhoAmIAsync(CancellationToken.None);
+        await client.GetSports(En).OrHang("GetSports");
+        await client.GetMarketDescriptionsAsync(null).OrHang("GetMarketDescriptionsAsync");
+        await client.GetMarketDescriptionsAsync(En).OrHang("GetMarketDescriptionsAsync");
+        await client.GetWhoAmIAsync(CancellationToken.None).OrHang("GetWhoAmIAsync");
         await observer.WaitForCountAsync(6).OrHang("the results");
 
         var cultures = observer.Items.Select(result => result.Culture).ToArray();
@@ -93,7 +95,7 @@ public partial class ApiClientTests
     [Fact]
     public async Task TheEventRecoveryMembersPublishEveryStatus()
     {
-        await using var api = await FakeRestServer.StartAsync();
+        await using var api = await FakeRestServer.StartAsync().OrHang("the fake server");
         var settings = RestTestSupport.Settings(api.ApiHost);
         using var transport = Transport(settings);
         using var results = new ApiResults(NullLoggerFactory.Instance);
@@ -115,7 +117,7 @@ public partial class ApiClientTests
             {
                 var body = status == 202 ? string.Empty : Refused;
                 api.Respond(path, new Reply(status, body));
-                Assert.Equal((HttpStatusCode)status, await call(client));
+                Assert.Equal((HttpStatusCode)status, await call(client).OrHang("the recovery call"));
                 expected++;
                 await observer.WaitForCountAsync(expected).OrHang("the result of " + status);
                 var result = observer.Items[^1];
@@ -123,7 +125,11 @@ public partial class ApiClientTests
                 Assert.True(result.Successful);
                 Assert.Equal(string.Empty, result.Message);
                 Assert.Equal((HttpStatusCode)status, result.ResponseCode);
-                Assert.Equal(body, result.RawData);
+                Assert.Equal(
+                    status == 202
+                        ? string.Empty
+                        : Refused.Replace(RestTestSupport.Token, TokenMask.Token, StringComparison.Ordinal),
+                    result.RawData);
                 Assert.Null(result.Data);
                 Assert.Null(result.Culture);
                 Assert.Equal(typeof(object), result.GetType().GetGenericArguments()[0]);
@@ -131,6 +137,139 @@ public partial class ApiClientTests
         }
 
         Assert.Equal(expected, observer.Items.Length);
+        subscription.Dispose();
+        results.Dispose();
+        await results.Ended.OrHang("the stream end");
+    }
+
+    [Fact]
+    public async Task ARefusedEventRecoveryPublishesItsBodyWithTheTokenMasked()
+    {
+        await using var api = await FakeRestServer.StartAsync().OrHang("the fake server");
+        var settings = RestTestSupport.Settings(api.ApiHost);
+        using var transport = Transport(settings);
+        using var results = new ApiResults(NullLoggerFactory.Instance);
+        var client = Client(transport, settings, results);
+        var observer = new ResultObserver();
+        var subscription = client.SubscribeForClass<IRequestResult<object>>().Subscribe(observer);
+        (string Path, Func<ApiClient, Task<HttpStatusCode>> Call)[] members =
+        [
+            ("/v1/pre/odds/events/od:match:1/initiate_request",
+                c => c.PostEventRecoveryRequest("pre", Match, 1, 7)),
+            ("/v1/live/stateful_messages/events/od:match:1/initiate_request",
+                c => c.PostEventStatefulRecoveryRequest("live", Match, 2, 7)),
+        ];
+        var forms = new[]
+        {
+            RestTestSupport.Token,
+            string.Concat(RestTestSupport.Token.Select(c => $"%{(int)c:X2}")),
+            string.Concat(RestTestSupport.Token.Select(c => $"&#{(int)c};")),
+        };
+        var expected = 0;
+
+        foreach (var (path, call) in members)
+        {
+            foreach (var form in forms)
+            {
+                var body = "<response response_code=\"FORBIDDEN\"><message>refused " + form + "</message></response>";
+                api.Respond(path, new Reply(403, body));
+                Assert.Equal(HttpStatusCode.Forbidden, await call(client).OrHang("the recovery call"));
+                expected++;
+                await observer.WaitForCountAsync(expected).OrHang("the result of the refused recovery");
+                var result = Assert.IsType<RequestResult<object>>(observer.Items[^1]);
+
+                Assert.Equal(HttpStatusCode.Forbidden, result.ResponseCode);
+                Assert.Equal(
+                    "<response response_code=\"FORBIDDEN\"><message>refused " + TokenMask.Token + "</message></response>",
+                    result.RawData);
+                Assert.Equal(System.Text.Encoding.UTF8.GetByteCount(body), result.BodyBytes);
+                Assert.Null(result.Data);
+                Assert.Null(result.Culture);
+            }
+        }
+
+        Assert.Equal(expected, observer.Items.Length);
+        subscription.Dispose();
+        results.Dispose();
+        await results.Ended.OrHang("the stream end");
+    }
+
+    [Fact]
+    public async Task AnAcceptedEventRecoveryPublishesTheTokenAsItCame()
+    {
+        await using var api = await FakeRestServer.StartAsync().OrHang("the fake server");
+        var settings = RestTestSupport.Settings(api.ApiHost);
+        using var transport = Transport(settings);
+        using var results = new ApiResults(NullLoggerFactory.Instance);
+        var client = Client(transport, settings, results);
+        var observer = new ResultObserver();
+        var subscription = client.SubscribeForClass<IRequestResult<object>>().Subscribe(observer);
+        (string Path, Func<ApiClient, Task<HttpStatusCode>> Call)[] members =
+        [
+            ("/v1/pre/odds/events/od:match:1/initiate_request",
+                c => c.PostEventRecoveryRequest("pre", Match, 1, 7)),
+            ("/v1/live/stateful_messages/events/od:match:1/initiate_request",
+                c => c.PostEventStatefulRecoveryRequest("live", Match, 2, 7)),
+        ];
+        var expected = 0;
+
+        foreach (var (path, call) in members)
+        {
+            foreach (var status in new[] { 200, 202, 299 })
+            {
+                var body = "<accepted>" + RestTestSupport.Token + "</accepted>";
+                api.Respond(path, new Reply(status, body));
+                Assert.Equal((HttpStatusCode)status, await call(client).OrHang("the recovery call"));
+                expected++;
+                await observer.WaitForCountAsync(expected).OrHang("the result of " + status);
+                var result = Assert.IsType<RequestResult<object>>(observer.Items[^1]);
+
+                Assert.Equal((HttpStatusCode)status, result.ResponseCode);
+                Assert.Equal(body, result.RawData);
+                Assert.Equal(System.Text.Encoding.UTF8.GetByteCount(body), result.BodyBytes);
+                Assert.Null(result.Data);
+                Assert.Null(result.Culture);
+            }
+        }
+
+        Assert.Equal(expected, observer.Items.Length);
+        subscription.Dispose();
+        results.Dispose();
+        await results.Ended.OrHang("the stream end");
+    }
+
+    [Theory]
+    [InlineData(199)]
+    [InlineData(200)]
+    [InlineData(299)]
+    [InlineData(300)]
+    public async Task TheTokenIsMaskedOnlyOutsideTheSuccessStatuses(int status)
+    {
+        var body = "<response>" + RestTestSupport.Token + "</response>";
+        var handler = new StubHandler((_, _) => Task.FromResult(
+            new HttpResponseMessage((HttpStatusCode)status)
+            {
+                Content = new StringContent(body, System.Text.Encoding.UTF8, "application/xml"),
+            }));
+        var settings = RestTestSupport.Settings("api.invalid");
+        using var transport = RestTestSupport.TransportWith(settings, handler);
+        using var results = new ApiResults(NullLoggerFactory.Instance);
+        var client = Client(transport, settings, results);
+        var observer = new ResultObserver();
+        var subscription = client.SubscribeForClass<IRequestResult<object>>().Subscribe(observer);
+
+        Assert.Equal(
+            (HttpStatusCode)status,
+            await client.PostEventRecoveryRequest("pre", Match, 1, 7).OrHang("the recovery call"));
+        await observer.WaitForCountAsync(1).OrHang("the result");
+        var result = Assert.IsType<RequestResult<object>>(observer.Items[^1]);
+
+        var expected = status is >= 200 and <= 299
+            ? body
+            : "<response>" + TokenMask.Token + "</response>";
+        Assert.Equal((HttpStatusCode)status, result.ResponseCode);
+        Assert.Equal(expected, result.RawData);
+        Assert.Equal(System.Text.Encoding.UTF8.GetByteCount(body), result.BodyBytes);
         subscription.Dispose();
         results.Dispose();
         await results.Ended.OrHang("the stream end");
@@ -160,7 +299,7 @@ public partial class ApiClientTests
         var failure = await Assert.ThrowsAsync<CommunicationException>(() => failed.OrHang("the failed recovery"));
         Assert.Equal((HttpStatusCode)0, failure.ResponseCode);
 
-        await client.PostEventRecoveryRequest("pre", Match, 2, 7);
+        await client.PostEventRecoveryRequest("pre", Match, 2, 7).OrHang("the recovery call");
         await observer.WaitForCountAsync(1).OrHang("the successful result");
         Assert.Equal(1, observer.Count);
         Assert.Equal(HttpStatusCode.Accepted, observer.Items[0].ResponseCode);
@@ -172,7 +311,7 @@ public partial class ApiClientTests
     [Fact]
     public async Task ACallThatThrowsPublishesNothing()
     {
-        await using var api = await FakeRestServer.StartAsync();
+        await using var api = await FakeRestServer.StartAsync().OrHang("the fake server");
         var settings = RestTestSupport.Settings(api.ApiHost);
         using var transport = Transport(settings);
         using var results = new ApiResults(NullLoggerFactory.Instance);
@@ -181,9 +320,10 @@ public partial class ApiClientTests
         var subscription = client.SubscribeForClass<IRequestResult<object>>().Subscribe(observer);
 
         api.Respond("/v1/descriptions/void_reasons", new Reply(404, Refused));
-        await Assert.ThrowsAsync<CommunicationException>(() => client.GetMarketVoidReasonsAsync());
+        await Assert.ThrowsAsync<CommunicationException>(
+            () => client.GetMarketVoidReasonsAsync().OrHang("the refused call"));
         api.Respond("/v1/descriptions/void_reasons", new Reply(200, NoVoidReasons));
-        await client.GetMarketVoidReasonsAsync();
+        await client.GetMarketVoidReasonsAsync().OrHang("the successful call");
         await observer.WaitForCountAsync(1).OrHang("the successful result");
         Assert.Equal(1, observer.Count);
         Assert.Equal(NoVoidReasons, observer.Items[0].RawData);
@@ -208,20 +348,20 @@ public partial class ApiClientTests
     [Fact]
     public async Task WithNoSubscriberNothingIsKeptAndNoThreadStarts()
     {
-        await using var api = await FakeRestServer.StartAsync();
+        await using var api = await FakeRestServer.StartAsync().OrHang("the fake server");
         var settings = RestTestSupport.Settings(api.ApiHost);
         using var transport = Transport(settings);
         using var results = new ApiResults(NullLoggerFactory.Instance);
         var client = Client(transport, settings, results);
 
-        await client.GetWhoAmIAsync(CancellationToken.None);
-        await client.PostReplayClear(7);
+        await client.GetWhoAmIAsync(CancellationToken.None).OrHang("GetWhoAmIAsync");
+        await client.PostReplayClear(7).OrHang("PostReplayClear");
         Assert.False(results.HasThread);
         Assert.Equal(0, results.Dropped);
 
         var observer = new ResultObserver();
         var subscription = client.SubscribeForClass<IRequestResult<object>>().Subscribe(observer);
-        await client.GetWhoAmIAsync(CancellationToken.None);
+        await client.GetWhoAmIAsync(CancellationToken.None).OrHang("GetWhoAmIAsync");
         await observer.WaitForCountAsync(1).OrHang("the result after subscribing");
         Assert.True(results.HasThread);
         Assert.Equal(1, observer.Count);
@@ -234,7 +374,7 @@ public partial class ApiClientTests
     [Fact]
     public async Task TheBodyBytesAreCountedAsTheyWereReadAndTheTextHasNoByteOrderMark()
     {
-        await using var api = await FakeRestServer.StartAsync();
+        await using var api = await FakeRestServer.StartAsync().OrHang("the fake server");
         const string body = "<void_reasons response_code=\"OK\">"
             + "<void_reason id=\"1\" name=\"NOT_PLAYED\" description=\"Mätch\"/></void_reasons>";
         api.Respond("/v1/descriptions/void_reasons", new Reply(200, "\uFEFF" + body));
@@ -245,7 +385,7 @@ public partial class ApiClientTests
         var observer = new ResultObserver();
         var subscription = client.SubscribeForClass<IRequestResult<object>>().Subscribe(observer);
 
-        await client.GetMarketVoidReasonsAsync();
+        await client.GetMarketVoidReasonsAsync().OrHang("GetMarketVoidReasonsAsync");
         await observer.WaitForCountAsync(1).OrHang("the result");
 
         var result = Assert.IsType<RequestResult<void_reasons>>(observer.Items[0]);
