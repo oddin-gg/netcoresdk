@@ -51,19 +51,27 @@ public class ProfileViewsTest
     {
         await using var world = await EntityWorld.StartAsync(sideLoadWorkers: 4);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        world.Api.Respond(
-            PlayerEn,
-            new Reply(200, Fixtures.Read("rest/player/player_profile.xml")).After(release.Task));
-        var competitor = world.Entities(ExceptionHandlingStrategy.THROW).Competitor(Competitor, [En]);
-        Assert.Equal("Team Alpha", competitor.GetName(En));
-        var players = Assert.IsType<List<IPlayer>>(competitor.GetPlayers());
-        Assert.False(release.Task.IsCompleted); // returned while the player's profile is still loading
-        Assert.Equal(new[] { Player }, players.Select(player => player.Id));
-        await world.Api.AwaitRequestAsync("GET", PlayerEn);
-        release.TrySetResult();
-        IPlayer player = players[0];
-        Assert.Equal("Player One", player.GetName(En));
-        Assert.Single(world.Requests("GET", PlayerEn)); // loaded already
+        try
+        {
+            world.Api.Respond(
+                PlayerEn,
+                new Reply(200, Fixtures.Read("rest/player/player_profile.xml")).After(release.Task));
+            var competitor = world.Entities(ExceptionHandlingStrategy.THROW).Competitor(Competitor, [En]);
+            Assert.Equal("Team Alpha", competitor.GetName(En));
+            var players = Assert.IsType<List<IPlayer>>(
+                await Task.Run(() => competitor.GetPlayers()).OrHang("the players"));
+            Assert.False(release.Task.IsCompleted); // returned while the player's profile is still loading
+            Assert.Equal(new[] { Player }, players.Select(player => player.Id));
+            await world.Api.AwaitRequestAsync("GET", PlayerEn);
+            release.TrySetResult();
+            IPlayer player = players[0];
+            Assert.Equal("Player One", player.GetName(En));
+            Assert.Single(world.Requests("GET", PlayerEn)); // loaded already
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
     }
 
     [Fact]
@@ -398,27 +406,35 @@ public class ProfileViewsTest
                 + " abbreviation=\"T1\" underage=\"0\"/></competitors></tournament>",
                 StringComparison.Ordinal));
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        world.Api.Respond(
-            "/v1/sports/en/competitors/od:competitor:2/profile",
-            new Reply(200, Profile.Replace("Team Alpha", "Two", StringComparison.Ordinal)).After(release.Task));
-        world.Api.Respond(
-            "/v1/sports/en/competitors/od:competitor:1/profile",
-            new Reply(200, Profile.Replace("Team Alpha", "One", StringComparison.Ordinal)).After(release.Task));
-        var tournament = world.Entities(ExceptionHandlingStrategy.THROW).Tournament(Tournament, Cs2, [En]);
-        Assert.Equal(Cs2, await tournament.GetSportIdAsync());
-        Assert.Equal(Cs2, (await tournament.GetSportAsync())!.Id);
-        Assert.Empty(world.Requests());
+        try
+        {
+            world.Api.Respond(
+                "/v1/sports/en/competitors/od:competitor:2/profile",
+                new Reply(200, Profile.Replace("Team Alpha", "Two", StringComparison.Ordinal)).After(release.Task));
+            world.Api.Respond(
+                "/v1/sports/en/competitors/od:competitor:1/profile",
+                new Reply(200, Profile.Replace("Team Alpha", "One", StringComparison.Ordinal)).After(release.Task));
+            var tournament = world.Entities(ExceptionHandlingStrategy.THROW).Tournament(Tournament, Cs2, [En]);
+            Assert.Equal(Cs2, await tournament.GetSportIdAsync());
+            Assert.Equal(Cs2, (await tournament.GetSportAsync())!.Id);
+            Assert.Empty(world.Requests());
 
-        var competitors = Assert.IsType<List<ICompetitor>>(tournament.GetCompetitors());
-        Assert.Equal(
-            new[] { new URN("od:competitor:2"), new URN("od:competitor:1") },
-            competitors.Select(competitor => competitor.Id));
-        await world.Api.AwaitRequestAsync("GET", "/v1/sports/en/competitors/od:competitor:2/profile");
-        await world.Api.AwaitRequestAsync("GET", "/v1/sports/en/competitors/od:competitor:1/profile");
-        Assert.Equal(2, world.Api.MostInFlight); // side by side
-        release.TrySetResult();
-        Assert.Equal("Two", competitors[0].GetName(En));
-        Assert.Equal(new[] { En }, competitors[0].Names.Keys);
+            var competitors = Assert.IsType<List<ICompetitor>>(
+                await Task.Run(() => tournament.GetCompetitors()).OrHang("the competitors"));
+            Assert.Equal(
+                new[] { new URN("od:competitor:2"), new URN("od:competitor:1") },
+                competitors.Select(competitor => competitor.Id));
+            await world.Api.AwaitRequestAsync("GET", "/v1/sports/en/competitors/od:competitor:2/profile");
+            await world.Api.AwaitRequestAsync("GET", "/v1/sports/en/competitors/od:competitor:1/profile");
+            Assert.Equal(2, world.Api.MostInFlight); // side by side
+            release.TrySetResult();
+            Assert.Equal("Two", competitors[0].GetName(En));
+            Assert.Equal(new[] { En }, competitors[0].Names.Keys);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
     }
 
     [Fact]
@@ -989,6 +1005,76 @@ public class ProfileViewsTest
         Assert.Equal(1, english.Get(PlayerUnderage, null)); // the English load finished first
         release.TrySetResult();
         Assert.Equal(UnderageStatus.No, await underage.OrHang("the player's underage"));
+    }
+
+    [Fact]
+    public async Task APlayersSharedReadKeepsWhatItLoadedWhenThePlayerWasCleared()
+    {
+        await using var world = await EntityWorld.StartAsync();
+        string profile = Fixtures.Read("rest/player/player_profile.xml");
+        string replacement = profile.Replace("underage=\"1\"", "underage=\"0\"", StringComparison.Ordinal);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        world.Api.Respond(PlayerEn, new Reply(200, profile), new Reply(200, replacement));
+        world.Api.Respond(PlayerDe, new Reply(200, replacement).After(release.Task));
+        var player = world.Entities(ExceptionHandlingStrategy.THROW, fanOutLimit: 1).Player(Player, [En, De]);
+        var underage = ((IAsyncPlayer)player).GetUnderageAsync(TestContext.Current.CancellationToken);
+        await world.Api.AwaitRequestAsync("GET", PlayerDe);
+        world.Profiles.ClearPlayer(Player);
+        Entry loaded = await world.Profiles.PlayerAsync(
+            Player,
+            En,
+            cancellation: TestContext.Current.CancellationToken);
+        Assert.Equal(0, loaded.Get(PlayerUnderage, null)); // the replacement
+        release.TrySetResult();
+        Assert.Equal(UnderageStatus.Yes, await underage.OrHang("the running getter")); // what it loaded
+        Assert.Equal(UnderageStatus.No, player.Underage); // the replacement
+    }
+
+    [Fact]
+    public async Task ACompetitorsSharedReadTakesTheCacheEntryOfNowWhenItHasTheSameGeneration()
+    {
+        await using var world = await EntityWorld.StartAsync();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        world.Api.Respond(ProfileEn, 200, Profile);
+        world.Api.Respond(
+            ProfileDe,
+            new Reply(
+                200,
+                German(Profile).Replace("underage=\"-1\"", "underage=\"1\"", StringComparison.Ordinal))
+                .After(release.Task));
+        var competitor = world.Entities(ExceptionHandlingStrategy.THROW, fanOutLimit: 1).Competitor(Competitor, [En, De]);
+        var underage = ((IAsyncCompetitor)competitor).GetUnderageAsync(TestContext.Current.CancellationToken);
+        await world.Api.AwaitRequestAsync("GET", ProfileDe);
+        Entry english = await world.Profiles.CompetitorAsync(
+            Competitor,
+            En,
+            cancellation: TestContext.Current.CancellationToken);
+        Assert.Equal(-1, english.Get(Underage, null)); // the English load finished first
+        release.TrySetResult();
+        Assert.Equal("1", await underage.OrHang("the competitor's underage"));
+    }
+
+    [Fact]
+    public async Task ATournamentsSharedReadTakesTheCacheEntryOfNowWhenItHasTheSameGeneration()
+    {
+        await using var world = await EntityWorld.StartAsync();
+        string info = Fixtures.Read("rest/tournament_info/tournament_info.xml");
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        world.Api.Respond(TournamentEn, 200, info);
+        world.Api.Respond(
+            TournamentDe,
+            new Reply(200, info.Replace("risk_tier=\"1\"", "risk_tier=\"2\"", StringComparison.Ordinal))
+                .After(release.Task));
+        var tournament = world.Entities(ExceptionHandlingStrategy.THROW, fanOutLimit: 1).Tournament(Tournament, Cs2, [En, De]);
+        var riskTier = ((IAsyncTournament)tournament).GetRiskTierAsync(TestContext.Current.CancellationToken);
+        await world.Api.AwaitRequestAsync("GET", TournamentDe);
+        Entry english = await world.Profiles.TournamentAsync(
+            Tournament,
+            En,
+            cancellation: TestContext.Current.CancellationToken);
+        Assert.Equal(1, english.Get(RiskTier, null)); // the English load finished first
+        release.TrySetResult();
+        Assert.Equal(2, await riskTier.OrHang("the tournament's risk tier"));
     }
 
     [Fact]

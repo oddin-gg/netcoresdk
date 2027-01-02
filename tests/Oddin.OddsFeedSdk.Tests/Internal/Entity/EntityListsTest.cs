@@ -257,6 +257,44 @@ public class EntityListsTest
     }
 
     [Fact]
+    public async Task AMatchAndATournamentWarmOneCompetitorOnce()
+    {
+        // one idle worker is held, so the warm-ups wait in its queue, which holds one
+        await using var world = await EntityWorld.WithSideLoadsAsync(1, 1);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var holding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            Assert.True(world.SideLoads.OfferWhenIdle(async (_, cancellation) =>
+            {
+                holding.TrySetResult();
+                await release.Task.WaitAsync(cancellation).ConfigureAwait(false);
+            }));
+            await holding.Task.OrHang("the held idle worker");
+            var competitor = new URN("od:competitor:1");
+            world.Api.Respond(TournamentEn, 200, TournamentListing(1));
+            world.Api.Respond(
+                "/v1/sports/en/sport_events/od:match:198314/summary",
+                200,
+                "<match_summary generated_at=\"2026-08-26T12:00:00\">"
+                + "<sport_event id=\"od:match:198314\" name=\"One\" scheduled=\"2026-08-26T18:00:00\" status=\"not_started\">"
+                + "<competitors>"
+                + "<competitor id=\"od:competitor:1\" name=\"One\" abbreviation=\"T1\" underage=\"0\" qualifier=\"home\"/>"
+                + "</competitors></sport_event></match_summary>");
+            var entities = world.Entities(ExceptionHandlingStrategy.THROW);
+            var tournament = entities.Tournament(Tournament, Cs2, [En]);
+            Assert.Equal(new[] { competitor }, tournament.GetCompetitors()!.Select(competitor => competitor.Id));
+            var match = entities.Match(new URN("od:match:198314"), [En]);
+            Assert.Equal(new[] { competitor }, match.Competitors.Select(competitor => competitor.Id));
+            Assert.Equal(0, world.SideLoads.Dropped); // the match's list queued no second warm-up of it
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+    }
+
+    [Fact]
     public async Task ABurstOfMemberWarmUpsLeavesRoomForAMessagesPreload()
     {
         await using var world = await EntityWorld.WarmAsync();

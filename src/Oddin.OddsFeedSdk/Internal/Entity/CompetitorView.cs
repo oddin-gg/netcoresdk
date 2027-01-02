@@ -279,7 +279,7 @@ internal class CompetitorView : ICompetitor, IAsyncCompetitor
     {
         IReadOnlyList<Entry> entries = await _entities.EachAsync(_locales, ProfileAsync, cancellation)
             .ConfigureAwait(false);
-        return entries[0];
+        return Entities.Newest(entries[0], _entities.Profiles.CachedCompetitor(_id));
     }
 
     private ValueTask<Entry?> SharedOrNullAsync(CancellationToken cancellation) =>

@@ -222,7 +222,7 @@ internal sealed class TournamentView : ITournament, IAsyncTournament
     {
         IReadOnlyList<Entry> entries = await _entities.EachAsync(_locales, InfoAsync, cancellation)
             .ConfigureAwait(false);
-        return entries[0];
+        return Entities.Newest(entries[0], _entities.Profiles.CachedTournament(_id));
     }
 
     private ValueTask<Entry?> SharedOrNullAsync(CancellationToken cancellation) =>
