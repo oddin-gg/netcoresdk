@@ -470,6 +470,28 @@ public class FanOutTest
     }
 
     [Fact]
+    public async Task ALoadThatEndsInsideTheCallersCancellationIsFollowedByNoOther()
+    {
+        var fanOut = new FanOut(1);
+        var first = new TaskCompletionSource<int>();
+        var started = 0;
+        using var caller = new CancellationTokenSource();
+        var task = fanOut.EachAsync(Three, (item, _) =>
+        {
+            started++;
+            return item == 0 ? new ValueTask<int>(first.Task) : new ValueTask<int>(item);
+        }, caller.Token).AsTask();
+
+        // Registered after the fan-out's own link to the token, so it runs before that link does. On a
+        // pool thread there is no synchronization context: what follows the load runs in SetResult.
+        using var registration = caller.Token.Register(() => first.SetResult(0));
+        await Task.Run(caller.Cancel, TestContext.Current.CancellationToken).OrHang("the cancellation");
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task.OrHang("the fan-out"));
+        Assert.Equal(1, started);
+    }
+
+    [Fact]
     public async Task AFailureAfterTheCallerLeftIsObserved()
     {
         var late = new InvalidOperationException("failed after the caller left");

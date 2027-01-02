@@ -74,7 +74,13 @@ internal sealed class FanOut
             {
                 for (var i = Interlocked.Increment(ref taken); i < results.Length; i = Interlocked.Increment(ref taken))
                 {
-                    stop.Token.ThrowIfCancellationRequested();
+                    // Not the linked token: it follows the failure and the caller's token, a moment later.
+                    if (whole.Task.IsCompleted)
+                    {
+                        return;
+                    }
+
+                    cancellation.ThrowIfCancellationRequested();
                     results[i] = await load(items[i], stop.Token).ConfigureAwait(false);
                 }
             }
