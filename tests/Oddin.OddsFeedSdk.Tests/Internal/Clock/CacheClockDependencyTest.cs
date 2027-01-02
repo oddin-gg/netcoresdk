@@ -23,15 +23,15 @@ public class CacheClockDependencyTest
     [
         Internal + "Cache",
         Internal + "Loader",
+        Internal + "Entity",
     ];
 
     private static readonly Type[] CheckedClasses = [typeof(FixtureChanges)];
 
-    // Java's list names catalog and entity too; their namespaces join the list with their first class.
+    // Java's list names catalog too; its namespace joins the list with its first class.
     private static readonly string[] LaterNamespaces =
     [
         Internal + "Catalog",
-        Internal + "Entity",
     ];
 
     private const string FeedClockType = Internal + "Clock.FeedClock";
@@ -94,6 +94,7 @@ public class CacheClockDependencyTest
         Assert.Contains(Internal + "Cache.Entry", result.Checked);
         Assert.Contains(Internal + "Loader.Loader`2", result.Checked);
         Assert.Contains(Internal + "Loader.SideLoads", result.Checked);
+        Assert.Contains(Internal + "Entity.EnumLookup", result.Checked);
         Assert.Contains(Internal + "Dispatch.FixtureChanges", result.Checked);
 
         var violations = new List<string>();

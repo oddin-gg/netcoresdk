@@ -73,11 +73,14 @@ internal sealed class ApiClient : IApiClient
         return decoded;
     }
 
-    public async Task<sportsEndpoint> GetSports(CultureInfo? culture = null)
+    public Task<sportsEndpoint> GetSports(CultureInfo? culture = null) =>
+        GetSportsAsync(culture, CancellationToken.None);
+
+    internal async Task<sportsEndpoint> GetSportsAsync(CultureInfo? culture, CancellationToken cancellation)
     {
         var language = Language(culture);
         var (result, decoded) = await _reader
-            .ReadWithResultAsync<sportsEndpoint>(Pool.Catalog, "/sports/" + language + "/sports", CancellationToken.None)
+            .ReadWithResultAsync<sportsEndpoint>(Pool.Catalog, "/sports/" + language + "/sports", cancellation)
             .ConfigureAwait(false);
         PublishLocalized(result, decoded, culture);
         return decoded;
@@ -85,7 +88,7 @@ internal sealed class ApiClient : IApiClient
 
 #pragma warning disable VSTHRD002 // Every await below uses ConfigureAwait(false), so no continuation waits for the caller's context.
     public sportTournaments GetTournaments(URN sportId, CultureInfo? culture = null) =>
-        GetTournamentsAsync(sportId, culture).GetAwaiter().GetResult();
+        GetTournamentsAsync(sportId, culture, CancellationToken.None).GetAwaiter().GetResult();
 
     public async Task<market_descriptions> GetMarketDescriptionsAsync(CultureInfo? culture = null)
     {
@@ -176,37 +179,37 @@ internal sealed class ApiClient : IApiClient
     }
 
     public tournamentInfo GetTournament(URN id, CultureInfo? culture = null) =>
-        GetTournamentAsync(id, culture).GetAwaiter().GetResult();
+        GetTournamentAsync(id, culture, CancellationToken.None).GetAwaiter().GetResult();
 
     public teamExtended GetCompetitorProfile(URN id, CultureInfo? culture) =>
         GetCompetitorProfileAsync(id, culture, CancellationToken.None).GetAwaiter().GetResult();
 
     public competitorProfileEndpoint GetCompetitorProfileWithPlayers(URN id, CultureInfo? culture) =>
-        GetCompetitorProfileWithPlayersAsync(id, culture).GetAwaiter().GetResult();
+        GetCompetitorProfileWithPlayersAsync(id, culture, CancellationToken.None).GetAwaiter().GetResult();
 
     public player GetPlayerProfile(URN id, CultureInfo? culture = null) =>
-        GetPlayerProfileAsync(id, culture).GetAwaiter().GetResult();
+        GetPlayerProfileAsync(id, culture, CancellationToken.None).GetAwaiter().GetResult();
 
     public matchSummaryEndpoint GetMatchSummary(URN sportEventId, CultureInfo? desiredCulture) =>
         GetMatchSummaryAsync(sportEventId, desiredCulture, CancellationToken.None).GetAwaiter().GetResult();
 
     public fixturesEndpoint GetFixture(URN id, CultureInfo? culture) =>
-        GetFixtureAsync(id, culture).GetAwaiter().GetResult();
+        GetFixtureAsync(id, culture, CancellationToken.None).GetAwaiter().GetResult();
 
     public match_status_descriptions GetMatchStatusDescriptions(CultureInfo? culture) =>
         GetMatchStatusDescriptionsAsync(culture).GetAwaiter().GetResult();
 
     public scheduleEndpoint GetLiveMatches(CultureInfo? culture) =>
-        GetLiveMatchesAsync(culture).GetAwaiter().GetResult();
+        GetLiveMatchesAsync(culture, CancellationToken.None).GetAwaiter().GetResult();
 
     public scheduleEndpoint GetMatches(DateTime dateToGet, CultureInfo? culture) =>
-        GetMatchesAsync(dateToGet, culture).GetAwaiter().GetResult();
+        GetMatchesAsync(dateToGet, culture, CancellationToken.None).GetAwaiter().GetResult();
 
     public scheduleEndpoint GetSchedule(int startIndex, int limit, CultureInfo? culture) =>
-        GetScheduleAsync(startIndex, limit, culture).GetAwaiter().GetResult();
+        GetScheduleAsync(startIndex, limit, culture, CancellationToken.None).GetAwaiter().GetResult();
 
     public fixtureChangesEndpoint GetFixtureChanges(CultureInfo? culture) =>
-        GetFixtureChangesAsync(culture).GetAwaiter().GetResult();
+        GetFixtureChangesAsync(culture, CancellationToken.None).GetAwaiter().GetResult();
 #pragma warning restore VSTHRD002
 
     public async Task<bool> PostReplayClear(int? nodeId)
@@ -297,25 +300,28 @@ internal sealed class ApiClient : IApiClient
 
     public IObservable<T> SubscribeForClass<T>() => _results.SubscribeForClass<T>();
 
-    private async Task<sportTournaments> GetTournamentsAsync(URN sportId, CultureInfo? culture)
+    internal async Task<sportTournaments> GetTournamentsAsync(
+        URN sportId,
+        CultureInfo? culture,
+        CancellationToken cancellation)
     {
         ArgumentNullException.ThrowIfNull(sportId);
         var language = Language(culture);
         var path = "/sports/" + language + "/sports/" + ApiPath.Segment(sportId.ToString()) + "/tournaments";
         var (result, decoded) = await _reader
-            .ReadWithResultAsync<sportTournaments>(Pool.Data, path, CancellationToken.None)
+            .ReadWithResultAsync<sportTournaments>(Pool.Data, path, cancellation)
             .ConfigureAwait(false);
         PublishLocalized(result, decoded, culture);
         return decoded;
     }
 
-    private async Task<tournamentInfo> GetTournamentAsync(URN id, CultureInfo? culture)
+    internal async Task<tournamentInfo> GetTournamentAsync(URN id, CultureInfo? culture, CancellationToken cancellation)
     {
         ArgumentNullException.ThrowIfNull(id);
         var language = Language(culture);
         var path = "/sports/" + language + "/tournaments/" + ApiPath.Segment(id.ToString()) + "/info";
         var (result, decoded) = await _reader
-            .ReadWithResultAsync<tournamentInfo>(Pool.Data, path, CancellationToken.None)
+            .ReadWithResultAsync<tournamentInfo>(Pool.Data, path, cancellation)
             .ConfigureAwait(false);
         PublishLocalized(result, decoded, culture);
         return decoded;
@@ -341,19 +347,22 @@ internal sealed class ApiClient : IApiClient
         return selected;
     }
 
-    private async Task<competitorProfileEndpoint> GetCompetitorProfileWithPlayersAsync(URN id, CultureInfo? culture)
+    internal async Task<competitorProfileEndpoint> GetCompetitorProfileWithPlayersAsync(
+        URN id,
+        CultureInfo? culture,
+        CancellationToken cancellation)
     {
         ArgumentNullException.ThrowIfNull(id);
         var language = Language(culture);
         var path = "/sports/" + language + "/competitors/" + ApiPath.Segment(id.ToString()) + "/profile";
         var (result, decoded) = await _reader
-            .ReadWithResultAsync<competitorProfileEndpoint>(Pool.Data, path, CancellationToken.None)
+            .ReadWithResultAsync<competitorProfileEndpoint>(Pool.Data, path, cancellation)
             .ConfigureAwait(false);
         PublishLocalized(result, decoded, culture);
         return decoded;
     }
 
-    private async Task<player> GetPlayerProfileAsync(URN id, CultureInfo? culture)
+    internal async Task<player> GetPlayerProfileAsync(URN id, CultureInfo? culture, CancellationToken cancellation)
     {
         ArgumentNullException.ThrowIfNull(id);
         var language = Language(culture);
@@ -364,19 +373,19 @@ internal sealed class ApiClient : IApiClient
                 path,
                 profile => profile.player,
                 "player",
-                CancellationToken.None)
+                cancellation)
             .ConfigureAwait(false);
         PublishLocalized(result, decoded, culture);
         return selected;
     }
 
-    private async Task<fixturesEndpoint> GetFixtureAsync(URN id, CultureInfo? culture)
+    internal async Task<fixturesEndpoint> GetFixtureAsync(URN id, CultureInfo? culture, CancellationToken cancellation)
     {
         ArgumentNullException.ThrowIfNull(id);
         var language = Language(culture);
         var path = "/sports/" + language + "/sport_events/" + ApiPath.Segment(id.ToString()) + "/fixture";
         var (result, decoded) = await _reader
-            .ReadWithResultAsync<fixturesEndpoint>(Pool.Data, path, CancellationToken.None)
+            .ReadWithResultAsync<fixturesEndpoint>(Pool.Data, path, cancellation)
             .ConfigureAwait(false);
         PublishLocalized(result, decoded, culture);
         return decoded;
@@ -391,45 +400,54 @@ internal sealed class ApiClient : IApiClient
         return decoded;
     }
 
-    private async Task<scheduleEndpoint> GetLiveMatchesAsync(CultureInfo? culture)
+    internal async Task<scheduleEndpoint> GetLiveMatchesAsync(CultureInfo? culture, CancellationToken cancellation)
     {
         var language = Language(culture);
         var (result, decoded) = await _reader.ReadWithResultAsync<scheduleEndpoint>(
-            Pool.Data, "/sports/" + language + "/schedules/live/schedule", CancellationToken.None)
+            Pool.Data, "/sports/" + language + "/schedules/live/schedule", cancellation)
             .ConfigureAwait(false);
         PublishLocalized(result, decoded, culture);
         return decoded;
     }
 
-    private async Task<scheduleEndpoint> GetMatchesAsync(DateTime dateToGet, CultureInfo? culture)
+    internal async Task<scheduleEndpoint> GetMatchesAsync(
+        DateTime dateToGet,
+        CultureInfo? culture,
+        CancellationToken cancellation)
     {
         var language = Language(culture);
         var date = dateToGet.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         var (result, decoded) = await _reader.ReadWithResultAsync<scheduleEndpoint>(
-            Pool.Data, "/sports/" + language + "/schedules/" + date + "/schedule", CancellationToken.None)
+            Pool.Data, "/sports/" + language + "/schedules/" + date + "/schedule", cancellation)
             .ConfigureAwait(false);
         PublishLocalized(result, decoded, culture);
         return decoded;
     }
 
-    private async Task<scheduleEndpoint> GetScheduleAsync(int startIndex, int limit, CultureInfo? culture)
+    internal async Task<scheduleEndpoint> GetScheduleAsync(
+        int startIndex,
+        int limit,
+        CultureInfo? culture,
+        CancellationToken cancellation)
     {
         var language = Language(culture);
         var query = ApiPath.Query(
             ("start", ApiPath.Number(startIndex)),
             ("limit", ApiPath.Number(limit)));
         var (result, decoded) = await _reader.ReadWithResultAsync<scheduleEndpoint>(
-            Pool.Data, "/sports/" + language + "/schedules/pre/schedule" + query, CancellationToken.None)
+            Pool.Data, "/sports/" + language + "/schedules/pre/schedule" + query, cancellation)
             .ConfigureAwait(false);
         PublishLocalized(result, decoded, culture);
         return decoded;
     }
 
-    private async Task<fixtureChangesEndpoint> GetFixtureChangesAsync(CultureInfo? culture)
+    internal async Task<fixtureChangesEndpoint> GetFixtureChangesAsync(
+        CultureInfo? culture,
+        CancellationToken cancellation)
     {
         var language = Language(culture);
         var (result, decoded) = await _reader.ReadWithResultAsync<fixtureChangesEndpoint>(
-            Pool.Data, "/sports/" + language + "/fixtures/changes", CancellationToken.None).ConfigureAwait(false);
+            Pool.Data, "/sports/" + language + "/fixtures/changes", cancellation).ConfigureAwait(false);
         PublishLocalized(result, decoded, culture);
         return decoded;
     }

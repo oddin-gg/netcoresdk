@@ -223,6 +223,60 @@ public partial class ApiClientTests
         Assert.Empty(api.Requests());
     }
 
+    [Theory]
+    [InlineData("GetSports")]
+    [InlineData("GetTournaments")]
+    [InlineData("GetTournament")]
+    [InlineData("GetCompetitorProfileWithPlayers")]
+    [InlineData("GetPlayerProfile")]
+    [InlineData("GetFixture")]
+    [InlineData("GetLiveMatches")]
+    [InlineData("GetMatches")]
+    [InlineData("GetSchedule")]
+    [InlineData("GetFixtureChanges")]
+    public async Task ACancelledInternalReadEndsAsCancelledWhileTheServerHoldsTheAnswer(string method)
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        var settings = RestTestSupport.Settings(api.ApiHost);
+        using var transport = Transport(settings);
+        var client = Client(transport, settings);
+        var (path, call) = InternalRead(method, client);
+        api.Respond(path, new Reply(200, string.Empty).NeverComes());
+        using var cancellation = new CancellationTokenSource();
+
+        var read = call(cancellation.Token);
+        await api.AwaitRequestAsync("GET", path);
+        await cancellation.CancelAsync();
+
+        var failure = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => read.OrHang(method));
+        Assert.Equal(cancellation.Token, failure.CancellationToken);
+    }
+
+    private static (string Path, Func<CancellationToken, Task> Call) InternalRead(string method, ApiClient client) =>
+        method switch
+        {
+            "GetSports" => ("/v1/sports/en/sports", token => client.GetSportsAsync(En, token)),
+            "GetTournaments" => ("/v1/sports/en/sports/od:sport:1/tournaments",
+                token => client.GetTournamentsAsync(new URN("od:sport:1"), En, token)),
+            "GetTournament" => ("/v1/sports/en/tournaments/od:tournament:2/info",
+                token => client.GetTournamentAsync(new URN("od:tournament:2"), En, token)),
+            "GetCompetitorProfileWithPlayers" => ("/v1/sports/en/competitors/od:competitor:3/profile",
+                token => client.GetCompetitorProfileWithPlayersAsync(new URN("od:competitor:3"), En, token)),
+            "GetPlayerProfile" => ("/v1/sports/en/players/od:player:4/profile",
+                token => client.GetPlayerProfileAsync(new URN("od:player:4"), En, token)),
+            "GetFixture" => ("/v1/sports/en/sport_events/od:match:1/fixture",
+                token => client.GetFixtureAsync(Match, En, token)),
+            "GetLiveMatches" => ("/v1/sports/en/schedules/live/schedule",
+                token => client.GetLiveMatchesAsync(En, token)),
+            "GetMatches" => ("/v1/sports/en/schedules/2026-09-30/schedule",
+                token => client.GetMatchesAsync(new DateTime(2026, 9, 30), En, token)),
+            "GetSchedule" => ("/v1/sports/en/schedules/pre/schedule",
+                token => client.GetScheduleAsync(0, 10, En, token)),
+            "GetFixtureChanges" => ("/v1/sports/en/fixtures/changes",
+                token => client.GetFixtureChangesAsync(En, token)),
+            _ => throw new ArgumentOutOfRangeException(nameof(method), method, "not an internal read"),
+        };
+
     [Fact]
     public async Task TheInternalMembersReadTheirPaths()
     {
