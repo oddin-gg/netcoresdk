@@ -280,6 +280,90 @@ public class DisabledPeriodTest
         Assert.False(feed.Producers.IsProducerDown(Harness.Live));
     }
 
+    /// <summary>
+    /// The session's checkpoint is past where the recovery in flight began, as it has taken a live message since. What
+    /// its dispatcher drops of that recovery, a message or only its marker, it tells the machine, so the one recovery
+    /// after the enable asks from where the first did, not from the checkpoint, whatever the first was asked for.
+    /// </summary>
+    [Theory]
+    [InlineData(AskedFor.Silent, false)]
+    [InlineData(AskedFor.Silent, true)]
+    [InlineData(AskedFor.Unsubscribed, false)]
+    [InlineData(AskedFor.Unsubscribed, true)]
+    [InlineData(AskedFor.ConnectionLost, false)]
+    [InlineData(AskedFor.ConnectionLost, true)]
+    public void ARecoveryDroppedByADisableIsAskedAgainOnceFromWhereItBeganNotFromTheCheckpoint(
+        AskedFor cause, bool markerDropped)
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        switch (cause)
+        {
+            case AskedFor.Silent:
+                feed.Advance(TimeSpan.FromSeconds(25));
+                feed.Alive(Harness.Live);
+                // the session takes it too: on time, with no late start of its own that reaches back
+                feed.SessionAlive(1, Harness.Live);
+                break;
+            case AskedFor.Unsubscribed:
+                feed.Unsubscribed(Harness.Live);
+                break;
+            case AskedFor.ConnectionLost:
+                feed.Machine.ConnectionDown();
+                feed.Advance(TimeSpan.FromSeconds(3));
+                feed.Machine.ConnectionUp();
+                feed.Alive(Harness.Live);
+                break;
+        }
+
+        var first = feed.LastSnapshot(Harness.Live);
+        Assert.Equal(first.RequestId, feed.Machine.InFlightRecovery(Harness.Live));
+        feed.Accept(first);
+        feed.Advance(TimeSpan.FromSeconds(5));
+        feed.Alive(Harness.Live);
+        feed.LiveMessage(1, Harness.Live, TimeSpan.Zero);
+        Assert.True(
+            feed.Machine.Checkpoint(1, Harness.Live) > first.After!.Value.ToUnixTimeMilliseconds(),
+            "the checkpoint is past where the recovery began");
+        int before = feed.Snapshots(Harness.Live).Count;
+
+        feed.Producers.SetProducerState(Harness.Live, false);
+        feed.Machine.RecoveryDiscarded(1, Harness.Live, first.RequestId);
+        if (markerDropped)
+        {
+            feed.Machine.SnapshotComplete(1, Harness.Live, first.RequestId);
+        }
+
+        feed.Advance(TimeSpan.FromSeconds(1));
+        feed.Producers.SetProducerState(Harness.Live, true);
+        feed.Advance(TimeSpan.FromSeconds(1));
+        feed.Alive(Harness.Live);
+        if (!markerDropped)
+        {
+            feed.Machine.SnapshotComplete(1, Harness.Live, first.RequestId);
+        }
+
+        Assert.True(feed.Producers.IsProducerDown(Harness.Live), "the dropped recovery brings nothing up");
+        Assert.True(feed.Snapshots(Harness.Live).Count == before + 1, "one recovery more");
+        var again = feed.LastSnapshot(Harness.Live);
+        Assert.True(again.After == first.After, "from where the dropped one began");
+
+        feed.Complete(again, 1);
+        Assert.False(feed.Producers.IsProducerDown(Harness.Live));
+        feed.RunWithAlives(TimeSpan.FromMinutes(5));
+        Assert.True(feed.Snapshots(Harness.Live).Count == before + 1, "and no other");
+    }
+
+    /// <summary>What the recovery in flight at the disable was asked for.</summary>
+    public enum AskedFor
+    {
+        Silent,
+        Unsubscribed,
+        ConnectionLost
+    }
+
     [Fact]
     public void EachSessionGetsAGapFromItsOwnDisabledStartAndTheRecoveryAsksFromTheEarliest()
     {
