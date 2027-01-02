@@ -217,7 +217,11 @@ public sealed class HeroesTest : IAsyncLifetime
         var list = await _heroes.AllAsync(cancellation: TestContext.Current.CancellationToken);
         var mutable = Assert.IsAssignableFrom<ICollection<IHero>>(list);
         Assert.Throws<NotSupportedException>(() => mutable.Clear());
-        Assert.Equal(3, (await _heroes.AllAsync(cancellation: TestContext.Current.CancellationToken)).Count);
+        var indexed = Assert.IsAssignableFrom<IList<IHero>>(list);
+        Assert.Throws<NotSupportedException>(() => indexed[0] = new ListedHero(99, "Replacement", "replacement", null));
+        var again = await _heroes.AllAsync(cancellation: TestContext.Current.CancellationToken);
+        Assert.Equal(3, again.Count);
+        Assert.Equal("Anti-Mage", again[0].Name);
     }
 
     [Fact]
