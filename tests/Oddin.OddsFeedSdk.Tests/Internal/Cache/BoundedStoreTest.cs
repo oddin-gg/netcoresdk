@@ -249,4 +249,112 @@ public class BoundedStoreTest
     {
         Assert.Throws<OverflowException>(() => new BoundedStore<string, string>(1, TimeSpan.MaxValue));
     }
+
+    [Fact]
+    public void AnAgeOfInfiniteMeansAnEntryNeverAges()
+    {
+        const long far = 1_000_000_000_000_000_000L;
+        var dropped = new List<(string Key, string Value, bool ForRoom)>();
+        var store = new BoundedStore<string, string>(
+            2,
+            Timeout.InfiniteTimeSpan,
+            (key, value, room) => dropped.Add((key, value, room)));
+        store.Set("a", "1", 0);
+        store.Set("b", "2", 0);
+
+        Assert.Equal("1", store.Peek("a", far));
+        Assert.Equal("2", store.Get("b", far));
+        Assert.Equal(2L, store.Count(far));
+        Assert.Equal(["b", "a"], store.Keys(far));
+        Assert.Empty(dropped);
+
+        store.Set("c", "3", far);
+        Assert.Null(store.Peek("a", far));
+        Assert.Equal([("a", "1", true)], dropped);
+    }
+
+    [Fact]
+    public void RemoveDropsTheKeyWithoutCallingDropped()
+    {
+        var dropped = new List<(string Key, string Value, bool ForRoom)>();
+        var store = new BoundedStore<string, string>(3, Age, (key, value, room) => dropped.Add((key, value, room)));
+        store.Set("a", "1", 0);
+        store.Set("b", "2", 0);
+        store.Set("c", "3", 0);
+
+        Assert.True(store.Remove("b"));
+        Assert.False(store.Remove("b"));
+        Assert.False(store.Remove("missing"));
+        Assert.Null(store.Peek("b", 0));
+        Assert.Equal(["c", "a"], store.Keys(0));
+        Assert.Equal(2L, store.Count(0));
+        Assert.Empty(dropped);
+
+        store.Set("d", "4", 0); // in the room b left
+        Assert.Empty(dropped);
+        store.Set("e", "5", 0); // full: drops a, the least recently used
+        Assert.Equal(["e", "d", "c"], store.Keys(0));
+        Assert.Equal([("a", "1", true)], dropped);
+    }
+
+    [Fact]
+    public void ClearDropsEverythingWithoutCallingDropped()
+    {
+        var dropped = new List<(string Key, string Value, bool ForRoom)>();
+        var store = new BoundedStore<string, string>(2, Age, (key, value, room) => dropped.Add((key, value, room)));
+        store.Set("a", "1", 0);
+        store.Set("b", "2", 0);
+
+        store.Clear();
+        Assert.Equal(0L, store.Count(0));
+        Assert.Empty(store.Keys(0));
+        Assert.Null(store.Peek("a", 0));
+        Assert.Empty(dropped);
+
+        store.Clear(); // nothing left to drop
+        store.Set("c", "3", 0);
+        store.Set("d", "4", 0);
+        store.Set("e", "5", 0); // full again: drops c for room
+        Assert.Null(store.Peek("c", 0));
+        Assert.Equal("4", store.Peek("d", 0));
+        Assert.Equal("5", store.Peek("e", 0));
+        Assert.Equal([("c", "3", true)], dropped);
+    }
+
+    [Fact]
+    public void RemoveUnlinksTheEntryFromBothLists()
+    {
+        var dropped = new List<(string Key, string Value, bool ForRoom)>();
+        var store = new BoundedStore<string, string>(3, Age, (key, value, room) => dropped.Add((key, value, room)));
+        store.Set("a", "1", 0);
+        store.Set("b", "2", 0);
+        store.Set("c", "3", 0);
+
+        Assert.True(store.Remove("b"));
+        Assert.Equal(["c", "a"], store.Keys(0));
+        Assert.Equal(2L, store.Count(0));
+
+        Assert.Null(store.Peek("a", AgeNanos));
+        Assert.Equal(0L, store.Count(AgeNanos));
+        Assert.Equal([("a", "1", false), ("c", "3", false)], dropped);
+    }
+
+    [Fact]
+    public void ClearResetsBothLists()
+    {
+        var dropped = new List<(string Key, string Value, bool ForRoom)>();
+        var store = new BoundedStore<string, string>(2, Age, (key, value, room) => dropped.Add((key, value, room)));
+        store.Set("a", "1", 0);
+        store.Set("b", "2", 0);
+        store.Clear();
+        Assert.Equal(0L, store.Count(AgeNanos));
+        Assert.Empty(dropped);
+
+        store.Set("c", "3", 0);
+        store.Set("d", "4", 0);
+        Assert.Equal(["d", "c"], store.Keys(0));
+        Assert.Null(store.Peek("c", AgeNanos));
+        Assert.Equal(0L, store.Count(AgeNanos));
+        Assert.Equal([("c", "3", false), ("d", "4", false)], dropped);
+    }
 }

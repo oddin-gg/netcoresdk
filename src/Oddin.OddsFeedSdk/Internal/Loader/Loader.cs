@@ -201,11 +201,14 @@ internal sealed class Loader<TKey, TValue>
 
     /// <summary>
     /// Every running flight whose key matches leaves the map and is abandoned. Callers that wait for
-    /// it still get its result; it writes nothing; the next caller starts a new fetch. Called after
-    /// the owner has invalidated its cache, never before, and with no lock held.
+    /// it still get its result; it writes nothing; the next caller starts a new fetch. With no
+    /// <paramref name="then"/> the owner has invalidated its cache before calling, never after; with
+    /// <paramref name="then"/> the owner invalidates its cache there, in one step with the forget. No
+    /// lock may be held by the caller.
     /// </summary>
     /// <param name="which">the keys whose flights are forgotten; asked under the loader's lock, so it must be quick and call nothing that waits</param>
-    internal void Forget(Func<TKey, bool> which)
+    /// <param name="then">runs under the loader's gate after the matching flights were abandoned, also when none matched</param>
+    internal void Forget(Func<TKey, bool> which, Action? then = null)
     {
         ArgumentNullException.ThrowIfNull(which);
         lock (_gate)
@@ -217,14 +220,16 @@ internal sealed class Loader<TKey, TValue>
                     (matching ??= []).Add(key);
             }
 
-            if (matching is null)
-                return;
-
-            foreach (var key in matching)
+            if (matching is not null)
             {
-                if (_flights.Remove(key, out var flight))
-                    flight.Abandon();
+                foreach (var key in matching)
+                {
+                    if (_flights.Remove(key, out var flight))
+                        flight.Abandon();
+                }
             }
+
+            then?.Invoke();
         }
     }
 
