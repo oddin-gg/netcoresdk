@@ -196,11 +196,12 @@ internal sealed partial class RecoveryMachine
     ///
     /// <para>A change of the delayed flag that no change of the producer's state carries is told at the cause level
     /// only, so 0.0.x's callback hears the same as before, and the status the client reads keeps the flag it was
-    /// told with.</para>
+    /// told with. Taking the producer down for the processing delay between ticks (<see cref="LateAgain"/>,
+    /// <see cref="BringUp"/>) tells whether a session is late now (<see cref="AnyLate"/>), not the flag of the last
+    /// tick.</para>
     /// </summary>
     private void CheckDelay(Track track, long mono)
     {
-        long limit = Millis(_settings.MaxInactivity);
         bool delayed = false;
         bool opened = false;
         bool held = false;
@@ -213,7 +214,7 @@ internal sealed partial class RecoveryMachine
             }
 
             bool quiet = Quiet(track, lane, mono);
-            bool late = (lane.Age != UnknownAge && lane.Age > limit && OffsetFresh(track, mono)) || quiet;
+            bool late = IsLate(track, lane, mono);
             if (late)
             {
                 SeenLate(track, lane, mono);
@@ -237,7 +238,7 @@ internal sealed partial class RecoveryMachine
                 }
                 else if (mono >= track.DelayNotBefore && (lane.LaneGap == null || !Covered(track, lane.LaneGap)))
                 {
-                    LateAgain(track, lane);
+                    LateAgain(track, lane, mono);
                     opened = true;
                 }
                 else
@@ -275,6 +276,29 @@ internal sealed partial class RecoveryMachine
             // the flag flipped with no change of the producer's state to carry it: told at the cause level
             Tell(track, new ProducerStatusChange(track.Id, track.Down, track.Delayed, track.Cause, Wall()), false);
         }
+    }
+
+    /// <summary>
+    /// Whether a session processes the producer late now: its last sample older than the maximum inactivity with the
+    /// offset fresh, or nothing taken for that long while alives say the producer sends.
+    /// </summary>
+    private bool IsLate(Track track, Lane lane, long mono)
+        => (lane.Age != UnknownAge && lane.Age > Millis(_settings.MaxInactivity) && OffsetFresh(track, mono))
+           || Quiet(track, lane, mono);
+
+    /// <summary>Whether any session's lane of the producer is late now.</summary>
+    private bool AnyLate(Track track, long mono)
+    {
+        foreach (SessionState session in _sessions.Values)
+        {
+            Lane? lane = session.Lanes.GetValueOrDefault(track.Id);
+            if (lane != null && IsLate(track, lane, mono))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -439,9 +463,10 @@ internal sealed partial class RecoveryMachine
     /// opened only when the producer's last delay recovery went out the interval ago or more and no recovery in flight
     /// covers the lane's open gap (<see cref="CheckDelay"/>), or when a recovery goes out for another reason and covers it
     /// (<see cref="Request(Track, long)"/>). A gap the safety net opened for its reset starts at the lane's start already, the late start
-    /// with it: joined, it stays the net's, or the net's own request would cancel the reset.
+    /// with it: joined, it stays the net's, or the net's own request would cancel the reset. An up producer goes down
+    /// for the processing delay, the status saying whether any session is late now.
     /// </summary>
-    private void LateAgain(Track track, Lane lane)
+    private void LateAgain(Track track, Lane lane, long mono)
     {
         Gap? open = lane.LaneGap;
         bool alone = open == null || open.OnlyLate;
@@ -462,7 +487,7 @@ internal sealed partial class RecoveryMachine
         _log.OnTimeAgain(track.Id);
         if (!track.Down)
         {
-            MarkDown(track, StatusCause.ProcessingDelay);
+            MarkDown(track, StatusCause.ProcessingDelay, AnyLate(track, mono));
         }
     }
 
