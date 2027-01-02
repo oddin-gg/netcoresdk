@@ -8,6 +8,10 @@ namespace Oddin.OddsFeedSdk.Managers.Abstractions;
 /// object the SDK returns as <see cref="IMarketDescriptionManager"/> can be cast to it. When a value
 /// cannot be loaded, the member returns what <see cref="IMarketDescriptionManager"/> returns under the
 /// configured <see cref="Configuration.Abstractions.ExceptionHandlingStrategy"/>.
+/// <para>Cancelling ends the wait for a value that is being loaded, as an
+/// <see cref="OperationCanceledException"/> under either strategy; a value the client holds is given all
+/// the same. After the client is closed, a member that would have to load throws
+/// <see cref="ObjectDisposedException"/>.</para>
 /// </summary>
 public interface IAsyncMarketDescriptionManager
 {

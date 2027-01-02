@@ -6,6 +6,8 @@ namespace Oddin.OddsFeedSdk.API.Entities.Abstractions;
 /// An outcome of a market description. Its name and description are looked up in the culture they are
 /// asked in; both are null when the market or the outcome is not described there or cannot be loaded,
 /// under either <see cref="Configuration.Abstractions.ExceptionHandlingStrategy"/>.
+/// <para>After the client is closed, what it holds is still given, and a member that would have to load
+/// throws <see cref="ObjectDisposedException"/> under either strategy.</para>
 /// </summary>
 public interface IOutcomeDescription
 {

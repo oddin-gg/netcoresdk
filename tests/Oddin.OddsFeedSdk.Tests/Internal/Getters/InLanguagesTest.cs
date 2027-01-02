@@ -151,6 +151,28 @@ public sealed class InLanguagesTest
     }
 
     [Fact]
+    public async Task ThatTheCallerCancelledOrTheClientIsClosedComesBeforeAnotherLanguagesFailure()
+    {
+        var api = new InvalidOperationException("en failed");
+        foreach (Exception passing in new Exception[]
+                 {
+                     new OperationCanceledException("cancelled"), new ObjectDisposedException("the client"),
+                 })
+        {
+            foreach (var languages in new CultureInfo[][] { [En, De], [De, En], [En, De, Fr] })
+            {
+                var call = InLanguages.AllAsync(
+                    languages,
+                    language => language.Equals(De)
+                        ? ValueTask.FromException<string?>(passing)
+                        : ValueTask.FromException<string?>(api));
+                var thrown = await Assert.ThrowsAnyAsync<Exception>(() => call.AsTask());
+                Assert.Same(passing, thrown);
+            }
+        }
+    }
+
+    [Fact]
     public async Task AllCompletedGivesASynchronousResult()
     {
         var result = InLanguages.AllAsync(EnDe, language => new ValueTask<string?>(language.Name));

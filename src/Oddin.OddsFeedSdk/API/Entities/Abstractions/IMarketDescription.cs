@@ -10,6 +10,8 @@ namespace Oddin.OddsFeedSdk.API.Entities.Abstractions;
 /// it throws <see cref="Exceptions.ItemNotFoundException"/> under
 /// <see cref="ExceptionHandlingStrategy.THROW"/>; under <see cref="ExceptionHandlingStrategy.CATCH"/>
 /// the name and the specifiers are null and the outcomes and the groups are empty.
+/// <para>After the client is closed, what it holds is still given, and a member that would have to load
+/// throws <see cref="ObjectDisposedException"/> under either strategy.</para>
 /// </summary>
 public interface IMarketDescription
 {

@@ -14,7 +14,8 @@ internal static class InLanguages
     /// language afterwards; a language that is held completes synchronously. When a language fails,
     /// every language is still awaited and no failure stays unobserved, and the read fails with the
     /// failure of the first language that failed, in their order: never an answer from part of the
-    /// languages. When all have completed already, the result is there synchronously.
+    /// languages. That the caller cancelled or the client is closed comes before any other failure, so
+    /// that it reaches the caller whatever the strategy makes of the other. When all have completed already, the result is there synchronously.
     /// </summary>
     internal static async ValueTask<IReadOnlyList<T?>> AllAsync<T>(
         IReadOnlyList<CultureInfo> languages,
@@ -39,7 +40,8 @@ internal static class InLanguages
             }
             catch (Exception failed)
             {
-                firstFailure ??= failed;
+                if (firstFailure is null || (Strategy.Decides(firstFailure) && !Strategy.Decides(failed)))
+                    firstFailure = failed;
             }
         }
 

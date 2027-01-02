@@ -9,6 +9,10 @@ namespace Oddin.OddsFeedSdk.API.Entities.Abstractions;
 /// <see cref="Configuration.Abstractions.ExceptionHandlingStrategy.THROW"/>; under
 /// <see cref="Configuration.Abstractions.ExceptionHandlingStrategy.CATCH"/> the name and the specifiers
 /// are null and the outcomes and the groups are empty.
+/// <para>Cancelling ends the wait for a value that is being loaded, as an
+/// <see cref="OperationCanceledException"/> under either strategy; a value the client holds is given all
+/// the same. After the client is closed, a member that would have to load throws
+/// <see cref="ObjectDisposedException"/>.</para>
 /// </summary>
 public interface IAsyncMarketDescription
 {

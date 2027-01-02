@@ -9,6 +9,8 @@ namespace Oddin.OddsFeedSdk.Managers.Abstractions;
 /// <see cref="Configuration.Abstractions.ExceptionHandlingStrategy"/>; the void reasons throw the API's
 /// exception under <see cref="Configuration.Abstractions.ExceptionHandlingStrategy.THROW"/> and are null
 /// under <see cref="Configuration.Abstractions.ExceptionHandlingStrategy.CATCH"/>.
+/// <para>After the client is closed, what it holds is still given, and a member that would have to load
+/// throws <see cref="ObjectDisposedException"/> under either strategy.</para>
 /// </summary>
 public interface IMarketDescriptionManager
 {
@@ -21,7 +23,10 @@ public interface IMarketDescriptionManager
     /// </summary>
     IMarketDescription? GetMarketDescriptionByIdAndVariant(int marketId, string? variant);
 
-    /// <summary>Drops the market's description from the cache, so the next read fetches it again.</summary>
+    /// <summary>
+    /// Drops the market's description from the cache, so the next read of it by id and variant fetches it
+    /// again.
+    /// </summary>
     void DeleteVariantMarketDescriptionFromCache(int marketId, string variantValue);
 
     /// <summary>Every void reason, a new list each time, or null when they cannot be loaded under CATCH.</summary>

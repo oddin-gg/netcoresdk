@@ -111,7 +111,7 @@ internal sealed partial class Strategy
     /// Whether the strategy decides what becomes of <paramref name="failed"/>. That the client is
     /// closed, or that the caller cancelled, reaches the caller all three ways under either strategy.
     /// </summary>
-    private static bool Decides(Exception failed) =>
+    internal static bool Decides(Exception failed) =>
         failed is not ObjectDisposedException and not OperationCanceledException;
 
     private T? NotRead<T>(Exception failure, string what, object of)
