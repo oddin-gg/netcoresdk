@@ -469,8 +469,8 @@ internal sealed class OpenFeed
     /// session is closed all the same. A step that fails is logged, and the next still runs.
     /// </summary>
     /// <returns>
-    /// Whether every thread ended in time and the transport's loop ended; not that the broker answered the
-    /// connection's close.
+    /// Whether every thread but <paramref name="caller"/> ended in time and the transport's loop ended; not
+    /// that the broker answered the connection's close.
     /// </returns>
     internal async Task<bool> AwaitStopAsync(Deadline deadline, Thread caller)
     {
@@ -563,7 +563,8 @@ internal sealed class OpenFeed
     /// own callback threads while the close is under way returns a completed task with false at once,
     /// since waiting for the close there would wait for that thread, which the close waits for. The
     /// result says that the feed's threads and the transport's loop ended, not that the broker answered
-    /// the connection's close.
+    /// the connection's close. A close started from a callback does not count that callback's own thread,
+    /// also for a caller that joins it.
     /// </summary>
     internal Task<bool> CloseAsync()
     {
