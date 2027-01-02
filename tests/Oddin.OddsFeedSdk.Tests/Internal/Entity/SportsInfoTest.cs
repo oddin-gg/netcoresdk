@@ -274,7 +274,7 @@ public class SportsInfoTest
     }
 
     [Fact]
-    public async Task APageOfMatchesIsOneToAHundredFromZeroUnderEitherStrategy()
+    public async Task APageOfMatchesIsOneToAThousandFromZeroUnderEitherStrategy()
     {
         foreach (var strategy in new[] { ExceptionHandlingStrategy.THROW, ExceptionHandlingStrategy.CATCH })
         {
@@ -284,6 +284,10 @@ public class SportsInfoTest
             Assert.Throws<ArgumentException>(() => sportsInfo.GetListOfMatches(0, 0));
             Assert.Throws<ArgumentException>(() => sportsInfo.GetListOfMatches(0, 1001, En));
             Assert.Empty(world.Requests());
+            Assert.Equal(2, sportsInfo.GetListOfMatches(0, 1000, En)!.Count());
+            Assert.Equal(
+                "start=0&limit=1000",
+                Assert.Single(world.Requests("GET", "/v1/sports/en/schedules/pre/schedule")).Query);
         }
     }
 
@@ -353,7 +357,7 @@ public class SportsInfoTest
     }
 
     [Fact]
-    public async Task ASportByIdIsTheListsThoughATournamentNamedAnotherOne()
+    public async Task ASportOnlyATournamentNamedIsNullByIdUnderEitherStrategy()
     {
         var unlisted = new URN("od:sport:99");
         const string info = "/v1/sports/en/tournaments/od:tournament:1042/info";

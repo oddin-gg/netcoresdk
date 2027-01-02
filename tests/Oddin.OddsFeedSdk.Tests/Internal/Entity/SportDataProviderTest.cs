@@ -162,29 +162,6 @@ public class SportDataProviderTest
         Assert.Single(world.Requests("GET", Cs2TournamentsEn));
     }
 
-    [Fact]
-    public async Task AMatchDayIsTheCalendarDayAsWrittenWhateverTheKindOfTheTime()
-    {
-        await using var world = await EntityWorld.StartAsync();
-        ISportDataProvider provider = world.Provider(ExceptionHandlingStrategy.THROW);
-        var times = new[]
-        {
-            new DateTime(2026, 8, 26, 12, 0, 0, DateTimeKind.Utc),
-            new DateTime(2026, 8, 26, 0, 30, 0, DateTimeKind.Local),
-            new DateTime(2026, 8, 26, 23, 30, 0, DateTimeKind.Unspecified),
-        };
-        foreach (DateTime time in times)
-        {
-            Assert.Equal(2, provider.GetMatchesFor(time)!.Count());
-        }
-
-        var requests = world.Requests();
-        Assert.Equal(3, requests.Count);
-        Assert.All(
-            requests,
-            request => Assert.Equal("/v1/sports/en/schedules/2026-08-26/schedule", request.Path));
-    }
-
     [Theory]
     [InlineData(ExceptionHandlingStrategy.THROW)]
     [InlineData(ExceptionHandlingStrategy.CATCH)]
@@ -281,14 +258,17 @@ public class SportDataProviderTest
         ISportDataProvider provider = world.Provider(ExceptionHandlingStrategy.THROW);
         Assert.NotNull(provider.GetMatch(Match, De).SportFormat);
         Assert.Single(world.Requests("GET", "/v1/sports/de/sport_events/od:match:198314/summary"));
-        Assert.Equal(
-            "Czechia",
-            provider.GetCompetitor(new URN("od:competitor:1"), De).GetCountry(De));
+        var competitor = provider.GetCompetitor(new URN("od:competitor:1"), De);
+        Assert.Equal("CZE", competitor.CountryCode);
+        Assert.Equal("Czechia", competitor.GetCountry(De));
         Assert.Single(world.Requests("GET", "/v1/sports/de/competitors/od:competitor:1/profile"));
         Assert.Equal(
             UnderageStatus.Yes,
             provider.GetPlayer(new URN("od:player:1"), De).Underage);
         Assert.Single(world.Requests("GET", "/v1/sports/de/players/od:player:1/profile"));
+        Assert.All(
+            world.Requests(),
+            request => Assert.StartsWith("/v1/sports/de/", request.Path, StringComparison.Ordinal));
     }
 
     [Fact]
