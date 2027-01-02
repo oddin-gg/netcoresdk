@@ -18,7 +18,7 @@ namespace Oddin.OddsFeedSdk.Tests.Internal.Logging;
 /// </summary>
 internal static class TokenForms
 {
-    /// <summary>The start every token of the tests shares, so that a form that no list thought of is found too.</summary>
+    /// <summary>The part the tokens of the tests share, so that a form that no list thought of is found too.</summary>
     internal const string Prefix = "dummy-secret-7Qx9";
 
     private const string User = "!$&'()*+,;=:";
@@ -64,7 +64,7 @@ internal static class TokenForms
         return forms;
     }
 
-    /// <summary>The forms, and the shared start, that <paramref name="text"/> holds: what must be none.</summary>
+    /// <summary>The forms, and the shared part, that <paramref name="text"/> holds: what must be none.</summary>
     internal static IReadOnlyList<string> In(string text, string token)
     {
         var found = new List<string>();

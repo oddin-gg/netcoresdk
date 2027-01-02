@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using Oddin.OddsFeedSdk.Internal.Logging;
 using Xunit;
 
@@ -9,6 +10,9 @@ public class TokenMaskTest
     private const string Special = "dummy-secret-7Qx9\"'\\%2f+/@";
     private const string Plain = "dummy-secret-7Qx9";
     private static readonly string[] Repeated = { @"\", "%5C", "%", "%25", "25", @"\""", @"\'", "&#92;", "&#0", "&" };
+    private static readonly Regex BackslashUnit = new(
+        @"\G(?:\\|%(?:25)*5C|&#0*92;|&#x0*5C;)",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
     [Theory]
     [InlineData(Special)]
@@ -21,6 +25,10 @@ public class TokenMaskTest
     [InlineData("dummy-secret-7Qx9$=?^<\\")]
     [InlineData("dummy-secret-7Qx9%41%2541%5C%25x")]
     [InlineData("dummy-secret-7Qx9&<x>&")]
+    [InlineData("%dummy-secret-7Qx9")]
+    [InlineData("%%dummy-secret-7Qx9")]
+    [InlineData("%41dummy-secret-7Qx9")]
+    [InlineData("%5Cdummy-secret-7Qx9")]
     public void TextMasksEveryFormOfTheToken(string token)
     {
         var mask = new TokenMask(token);
@@ -30,6 +38,37 @@ public class TokenMaskTest
             string masked = mask.Text(text);
             Assert.Equal("before <access token> after", masked);
             Assert.Empty(TokenForms.In(masked, token));
+        }
+    }
+
+    [Theory]
+    [InlineData(@"\")]
+    [InlineData(@"\\")]
+    [InlineData(@"\\\")]
+    [InlineData(@"\%")]
+    public void TextMasksATokenThatStartsWithBackslashes(string start)
+    {
+        string token = start + Plain;
+        var mask = new TokenMask(token);
+        int k = token.TakeWhile(c => c == '\\').Count();
+        foreach (string form in TokenForms.Of(token))
+        {
+            var units = new List<string>();
+            Match match = BackslashUnit.Match(form);
+            while (match.Success)
+            {
+                units.Add(match.Value);
+                match = BackslashUnit.Match(form, match.Index + match.Length);
+            }
+
+            int n = units.Count;
+            Assert.True(n >= k, $"the form '{form}' has {n} backslash units, the token has {k}");
+            string expected = "before " + string.Concat(units.Take(n - k)) + "<access token> after";
+            string masked = mask.Text("before " + form + " after");
+            Assert.Equal(expected, masked);
+            Assert.Empty(TokenForms.In(masked, token));
+            if (form == token)
+                Assert.Equal(k, n);
         }
     }
 
@@ -157,6 +196,47 @@ public class TokenMaskTest
         var masked = Assert.IsType<MaskedException>(mask.Exception(original));
         Assert.Equal("trace <access token>", masked.StackTrace);
         Assert.Empty(TokenForms.In(masked.StackTrace!, Special));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ExceptionFindsATokenTwoLevelsDeep(bool percentEncoded)
+    {
+        string form = percentEncoded ? Uri.EscapeDataString(Special) : Special;
+        if (percentEncoded)
+            Assert.DoesNotContain(Special, form, StringComparison.Ordinal);
+
+        var mask = new TokenMask(Special);
+        var exception = new CleanToStringException(
+            "outer clean",
+            new CleanAggregateException(
+                new InvalidOperationException("clean child"),
+                new InvalidOperationException("child " + form)));
+        var masked = Assert.IsType<MaskedException>(mask.Exception(exception));
+        Assert.Equal("outer clean", masked.Message);
+        Assert.Equal("outer clean", masked.ToString());
+        Assert.Null(masked.InnerException);
+    }
+
+    [Fact]
+    public void AnExceptionWhoseStackTraceThrowsIsReplacedByItsTypeName()
+    {
+        var mask = new TokenMask(Special);
+        string name = typeof(ThrowingStackTraceException).FullName!;
+
+        var outside = Assert.IsType<MaskedException>(mask.Exception(new ThrowingStackTraceException()));
+        Assert.Equal(name, outside.Message);
+        Assert.Equal(name, outside.ToString());
+        Assert.Null(outside.StackTrace);
+        Assert.Null(outside.InnerException);
+
+        var inner = Assert.IsType<MaskedException>(
+            mask.Exception(new CleanToStringException("outer clean", new ThrowingStackTraceException())));
+        Assert.Equal(name, inner.Message);
+        Assert.Equal(name, inner.ToString());
+        Assert.Null(inner.StackTrace);
+        Assert.Null(inner.InnerException);
     }
 
     [Fact]
@@ -334,6 +414,15 @@ public class TokenMaskTest
     private sealed class ThrowingMessageException : Exception
     {
         public override string Message => throw new InvalidOperationException("no");
+
+        public override string ToString() => "clean";
+    }
+
+    private sealed class ThrowingStackTraceException : Exception
+    {
+        public override string? StackTrace => throw new InvalidOperationException("no");
+
+        public override string Message => "clean";
 
         public override string ToString() => "clean";
     }

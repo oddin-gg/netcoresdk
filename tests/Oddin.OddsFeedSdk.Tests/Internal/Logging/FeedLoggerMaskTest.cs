@@ -20,7 +20,7 @@ public class FeedLoggerMaskTest : IDisposable
     public async Task TheTextValuesAndTheExceptionAreMaskedBeforeTheClientGetsTheLine()
     {
         const string token = "dummy-secret-7Qx9\"'\\%2f+/@";
-        var factory = new FeedLoggerFactory(_clientFactory, new TokenMask(token), _clock);
+        var factory = Assert.IsType<FeedLoggerFactory>(FeedLoggerFactory.For(_clientFactory, token, _clock));
         ILogger logger = factory.CreateLogger("test");
         var state = new[]
         {
@@ -93,16 +93,27 @@ public class FeedLoggerMaskTest : IDisposable
     }
 
     [Fact]
-    public async Task AMaskThatThrowsCountsTheLineAsFailedAndSendsNothing()
+    public async Task AMaskThatThrowsCountsTheLineAsFailedAndTheNextOneStillArrives()
     {
-        var factory = new FeedLoggerFactory(_clientFactory, new TokenMask("dummy-secret-7Qx9"), _clock);
+        const string token = "dummy-secret-7Qx9";
+        var factory = new FeedLoggerFactory(_clientFactory, new TokenMask(token), _clock);
         ILogger logger = factory.CreateLogger("test");
+        // the log thread waits for a line only once it is done with the failed one
+        var failed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        factory.BeforeWait = () => failed.TrySetResult();
         logger.Log(LogLevel.Warning, new EventId(1), "state", null, (_, _) => null!);
+        await failed.Task.OrHang("the end of the failed line");
+        logger.Warning("value " + token);
+
+        ClientLine line = await _client.NextAsync("the line after the failed one");
+        Assert.Equal("value <access token>", line.Text);
+        Assert.Equal("value <access token>", line.StateText);
 
         await factory.CloseAsync(TimeSpan.FromSeconds(5)).OrHang("the close");
         Assert.Equal(1, factory.Failed);
         Assert.Equal(0, factory.Dropped);
-        Assert.Empty(_client.History);
+        Assert.Equal(1, _client.LogCalls);
+        Assert.Single(_client.History);
     }
 
     public void Dispose()
