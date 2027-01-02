@@ -16,6 +16,8 @@ namespace Oddin.OddsFeedSdk.Tests.Internal.Rest;
 /// <summary>The match summary the API client gives over its public method.</summary>
 public partial class ApiClientTests
 {
+    private static readonly CultureInfo De = CultureInfo.GetCultureInfo("de");
+
     [Fact]
     public async Task TheMatchSummaryIsReadFromItsPathInTheDefaultCulture()
     {
@@ -227,15 +229,15 @@ public partial class ApiClientTests
         var observer = new ResultObserver();
         var subscription = client.SubscribeForClass<IRequestResult<object>>().Subscribe(observer);
         api.Respond(
-            RestTestSupport.Route(Summary),
+            RestTestSupport.Route("/sports/de/sport_events/od:match:1/summary"),
             new Reply(200, Fixtures.Read("rest/match_summary/match_summary.xml")));
 
-        var summary = await client.GetMatchSummaryAsync(Match, En);
+        var summary = await client.GetMatchSummaryAsync(Match, De);
 
         Assert.Equal("Team Alpha vs Team Beta", summary.Name);
         await observer.WaitForCountAsync(1).OrHang("the successful result");
         Assert.Equal(1, observer.Count);
-        Assert.Equal(En, observer.Items[0].Culture);
+        Assert.Equal(De, observer.Items[0].Culture);
         Assert.True(last.AtMono > 0);
         subscription.Dispose();
         results.Dispose();

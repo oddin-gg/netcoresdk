@@ -327,7 +327,7 @@ public class SportsInfoTest
     }
 
     [Fact]
-    public async Task ASportATournamentOrAPlayerByIdLoadsNothingUntilReadAndThenItsOwn()
+    public async Task ASportByIdLoadsTheSportListAtOnceAndATournamentOrAPlayerNothingUntilRead()
     {
         await using var world = await EntityWorld.StartAsync();
         ISportDataProvider sportsInfo = world.Provider(ExceptionHandlingStrategy.THROW);

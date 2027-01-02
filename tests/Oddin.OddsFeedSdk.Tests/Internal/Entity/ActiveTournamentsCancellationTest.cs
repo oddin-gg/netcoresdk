@@ -61,7 +61,7 @@ public class ActiveTournamentsCancellationTest
                     culture: null,
                     cancellationToken: CancellationToken.None)
                 : async.GetActiveTournamentsAsync(culture: null, cancellationToken: CancellationToken.None);
-            var tournaments = (await again).ToList();
+            var tournaments = (await again.OrHang("the active tournaments again")).ToList();
             Assert.Equal(new[] { Tournament, SecondTournament }, tournaments.Select(tournament => tournament.Id));
             Assert.Single(world.Requests("GET", Cs2TournamentsEn));
             if (byName)
@@ -116,7 +116,7 @@ public class ActiveTournamentsCancellationTest
             release.TrySetResult();
             var tournaments = (await async.GetActiveTournamentsAsync(
                 culture: null,
-                cancellationToken: CancellationToken.None)).ToList();
+                cancellationToken: CancellationToken.None).OrHang("the active tournaments again")).ToList();
             Assert.Equal(new[] { Tournament, SecondTournament }, tournaments.Select(tournament => tournament.Id));
             Assert.Single(world.Requests("GET", LolTournamentsEn));
             Assert.Single(world.Requests("GET", Cs2TournamentsEn));
@@ -166,7 +166,7 @@ public class ActiveTournamentsCancellationTest
                     culture: null,
                     cancellationToken: CancellationToken.None)
                 : async.GetActiveTournamentsAsync(culture: null, cancellationToken: CancellationToken.None);
-            var tournaments = (await again).ToList();
+            var tournaments = (await again.OrHang("the active tournaments again")).ToList();
             Assert.Equal(new[] { Tournament, SecondTournament }, tournaments.Select(tournament => tournament.Id));
             Assert.Single(world.Requests("GET", SportsEn));
             Assert.Single(world.Requests("GET", Cs2TournamentsEn));
