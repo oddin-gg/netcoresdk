@@ -602,6 +602,35 @@ public class DelayRulesTests
     }
 
     /// <summary>
+    /// A recovery completes after the session's first late message and the session catches up, all before the next
+    /// tick: the producer was told delayed, which was true then, so that tick tells at the cause level that it is not
+    /// any more.
+    /// </summary>
+    [Fact]
+    public void ACatchUpAfterTheCompletionIsToldAtTheCauseLevel()
+    {
+        feed = Harness.UpWith(MessageInterest.AllMessages);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        feed.LiveMessage(1, Harness.Pre, LateBy);
+        feed.Unsubscribed(Harness.Pre);
+        var recovery = Last();
+        feed.Accept(recovery);
+        feed.Machine.SnapshotComplete(1, Harness.Pre, recovery.RequestId);
+        Assert.True(feed.LastStatus(Harness.Pre)!.Delayed);
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+        int publicBefore = Public(Harness.Pre).Count;
+        int causesBefore = feed.StatusesOf(Harness.Pre).Count;
+        feed.Machine.Tick();
+        Assert.Equal(publicBefore, Public(Harness.Pre).Count);
+        Assert.Equal(causesBefore + 1, feed.StatusesOf(Harness.Pre).Count);
+        var cause = feed.LastStatus(Harness.Pre)!;
+        Assert.True(cause.Down);
+        Assert.False(cause.Delayed);
+        Assert.Equal(StatusCause.ProcessingDelay, cause.Cause);
+    }
+
+    /// <summary>
     /// A tick sees the session late during a recovery, the session catches up and the recovery completes before the
     /// next tick: the public status is down for the delay and not delayed, and the next tick keeps it down and asks
     /// for a delay recovery.
