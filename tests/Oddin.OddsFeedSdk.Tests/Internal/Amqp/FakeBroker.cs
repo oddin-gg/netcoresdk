@@ -68,6 +68,14 @@ internal sealed class StepScript
     internal static StepScript Report(bool closeEnded, bool disposeEnded) =>
         new() { CloseEnded = closeEnded, DisposeEnded = disposeEnded };
 
+    internal static StepScript HoldThenReport(bool closeEnded, bool disposeEnded) =>
+        new()
+        {
+            Outcome = StepOutcome.Hold,
+            CloseEnded = closeEnded,
+            DisposeEnded = disposeEnded,
+        };
+
     internal static StepScript Never() => Hold(honorCancellation: false);
 
     internal StepScript Then(Loss loss, Failure kind = Failure.Network, int code = 0) =>

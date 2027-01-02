@@ -1,7 +1,10 @@
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Oddin.OddsFeedSdk.Exceptions;
+using Oddin.OddsFeedSdk.Internal.Amqp;
 using Oddin.OddsFeedSdk.Internal.Composition;
 using Oddin.OddsFeedSdk.Internal.Dispatch;
+using Oddin.OddsFeedSdk.Internal.Logging;
 using Oddin.OddsFeedSdk.Internal.Recovery;
 using Oddin.OddsFeedSdk.Sessions;
 using Oddin.OddsFeedSdk.TestFakes;
@@ -352,7 +355,74 @@ public class OpenFeedBehaviourTest
         ClientLine warning = Assert.Single(world.Client.History, line => line.Level == LogLevel.Warning);
         Assert.Equal(new EventId(1), warning.EventId);
         Assert.Equal(
-            "The broker connection did not end within its limit while the feed closed: the transport's loop, the library's close, the library's dispose",
+            "The broker connection did not end within its limit while the feed closed: the transport's loop",
+            warning.Text);
+    }
+
+    [Fact]
+    public async Task ACloseDuringAPauseAfterAReconnectThatDidNotEndLogsOnlyTheReconnectsWarning()
+    {
+        await using var world = new CompositionWorld();
+        world.Broker.Script(FakeBroker.CloseConnectionStep, StepScript.Report(closeEnded: false, disposeEnded: true));
+        OpenFeed open = world.BuildFeed();
+        await open.StartAsync(CancellationToken.None).OrHang("the start");
+        world.Broker.Connections[0].LoseConnection();
+        // told as the teardown of the lost connection ends; the clock stands, so the pause after it goes on
+        while (!(await world.Client.NextAsync("the reconnect's warning")).Text.Contains(
+            "While reconnecting, a connection did not end within its limit",
+            StringComparison.Ordinal))
+        {
+        }
+
+        Assert.True(await open.CloseAsync().OrHang("the close"));
+        await world.LoggerFactory.CloseAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(1, world.Broker.StepCount(FakeBroker.ConnectStep));
+        Assert.DoesNotContain(
+            world.Client.History,
+            line => line.Category == OpenFeedLog.Category && line.EventId == new EventId(1));
+    }
+
+    [Fact]
+    public async Task ACloseAtTheDeadlineNamesOnlyTheLoopWhenTheLibrarysDisposeHangs()
+    {
+        await using var world = new CompositionWorld(shutdownTimeoutSeconds: 2);
+        var fake = new FakeConnection { IsOpen = false };
+        var dispose = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var disposeCalled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fake.CloseAsync = (_, _, _, _, _) => Task.CompletedTask;
+        fake.DisposeAsync = () =>
+        {
+            disposeCalled.TrySetResult();
+            return dispose.Task;
+        };
+        OpenFeed open = world.BuildFeed(recovery: false, connector: new SingleConnectionConnector(world, fake));
+        await open.StartAsync(CancellationToken.None).OrHang("the start");
+        // the threads end first, so the only wait as long as the timeout is the connection's
+        open.Stop();
+        await open.Sessions[0].Ended.OrHang("the session dispatcher ended");
+
+        Task<bool> closing = open.CloseAsync();
+        try
+        {
+            await disposeCalled.Task.OrHang("the dispose to start");
+            await world.Time.WhenTimerDueAsync(TimeSpan.FromSeconds(2)).OrHang("the timer of the connection's close");
+            world.Time.Advance(TimeSpan.FromSeconds(2));
+
+            Assert.False(await closing.OrHang("the close at the deadline"));
+        }
+        finally
+        {
+            dispose.SetResult();
+        }
+
+        await open.Transport.LoopTask!.OrHang("the loop");
+        await world.LoggerFactory.CloseAsync(TimeSpan.FromSeconds(5));
+
+        ClientLine warning = Assert.Single(world.Client.History, line => line.Level == LogLevel.Warning);
+        Assert.Equal(new EventId(1), warning.EventId);
+        Assert.Equal(
+            "The broker connection did not end within its limit while the feed closed: the transport's loop",
             warning.Text);
     }
 
@@ -1165,4 +1235,34 @@ public class OpenFeedBehaviourTest
         Fact.Closing => "closing",
         _ => fact.GetType().Name,
     };
+
+    private sealed class SingleConnectionConnector : IBrokerConnector
+    {
+        private readonly CompositionWorld _world;
+        private readonly FakeConnection _fake;
+
+        internal SingleConnectionConnector(CompositionWorld world, FakeConnection fake)
+        {
+            _world = world;
+            _fake = fake;
+        }
+
+        public Task<IBrokerConnection> ConnectAsync(
+            string virtualHost,
+            IConnectionListener listener,
+            CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var mask = new TokenMask(CompositionWorld.Token);
+            var connection = new RabbitBrokerConnection(
+                _fake.Instance,
+                new SocketTracker(),
+                _world.Amqp,
+                mask,
+                _world.Time,
+                listener,
+                new BrokerCallbackHandler(NullLogger.Instance, mask));
+            return Task.FromResult<IBrokerConnection>(connection);
+        }
+    }
 }

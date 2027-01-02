@@ -273,10 +273,11 @@ internal sealed partial class BrokerTransport
 
     /// <summary>
     /// Sets the transport closed, closes the queues, cancels the loop's token and waits for the loop; at
-    /// its deadline it cuts the connection and returns the report of what did not end. The wait is
-    /// <see cref="CloseDeadline"/>, or <paramref name="limit"/> when that is smaller. The first call
-    /// sets the limit; a second call returns the same task. Called from inside an event listener, on the
-    /// loop that is running it, it does not wait for that loop: it returns at once with the close under way.
+    /// its deadline it cuts the connection and returns the report of what did not end, the library's close
+    /// and dispose not known then. The wait is <see cref="CloseDeadline"/>, or <paramref name="limit"/>
+    /// when that is smaller. The first call sets the limit; a second call returns the same task. Called
+    /// from inside an event listener, on the loop that is running it, it does not wait for that loop: it
+    /// returns at once with the close under way.
     /// </summary>
     internal Task<TransportCloseReport> CloseAsync(TimeSpan? limit = null)
     {

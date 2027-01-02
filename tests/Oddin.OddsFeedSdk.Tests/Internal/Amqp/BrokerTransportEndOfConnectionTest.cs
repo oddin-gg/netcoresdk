@@ -82,7 +82,7 @@ public class BrokerTransportEndOfConnectionTest
     [Theory]
     [InlineData(false, true)]
     [InlineData(true, false)]
-    public async Task ACloseDuringAPauseReportsHowTheLostConnectionEnded(bool closeEnded, bool disposeEnded)
+    public async Task ACloseDuringAPauseDoesNotRepeatHowTheLostConnectionEnded(bool closeEnded, bool disposeEnded)
     {
         BrokerTransport transport = Transport();
         _broker.Script(FakeBroker.CloseConnectionStep, StepScript.Report(closeEnded, disposeEnded));
@@ -92,8 +92,86 @@ public class BrokerTransportEndOfConnectionTest
 
         TransportCloseReport report = await transport.CloseAsync().OrHang("the close");
 
-        Assert.Equal(new TransportCloseReport(LoopEnded: true, closeEnded, disposeEnded), report);
+        Assert.Equal(TransportCloseReport.Ended, report);
         Assert.Equal(1, _broker.StepCount(FakeBroker.CloseConnectionStep));
+        string line = Assert.Single(_logger.Lines);
+        Assert.Contains(
+            "While reconnecting, a connection did not end within its limit",
+            line,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ACloseDuringAReconnectsTeardownReportsHowTheLostConnectionEnded()
+    {
+        BrokerTransport transport = Transport();
+        _broker.Script(
+            FakeBroker.CloseConnectionStep,
+            StepScript.HoldThenReport(closeEnded: false, disposeEnded: true));
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+        _broker.Connections[0].LoseConnection();
+        await _broker.WhenStepCountAsync(FakeBroker.CloseConnectionStep, 1).OrHang("the held close");
+
+        Task<TransportCloseReport> closing = transport.CloseAsync();
+        await Wait.UntilAsync(() => transport.IsClosed, "the transport closed");
+        _broker.Release(FakeBroker.CloseConnectionStep);
+
+        TransportCloseReport report = await closing.OrHang("the close");
+
+        Assert.Equal(new TransportCloseReport(LoopEnded: true, CloseEnded: false, DisposeEnded: true), report);
+        string line = Assert.Single(_logger.Lines);
+        Assert.Contains("While reconnecting, a connection did not end within its limit", line, StringComparison.Ordinal);
+        Assert.Contains("the library's close", line, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ACloseAfterAConnectThatFailedWhileReconnectingEnds()
+    {
+        BrokerTransport transport = Transport();
+        _broker.Script(FakeBroker.CloseConnectionStep, StepScript.Report(closeEnded: false, disposeEnded: true));
+        _broker.Script(FakeBroker.ConnectStep, StepScript.Pass, StepScript.Fail());
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+        _broker.Connections[0].LoseConnection();
+        await _time.WhenTimersAsync(1).OrHang("the first pause");
+        _time.Advance(TimeSpan.FromMilliseconds(1000));
+        await Wait.UntilAsync(
+            () => _connectionEvents.Events.Count(e => e == "recovering") == 2,
+            "the second recovering");
+        await _time.WhenTimersAsync(2).OrHang("the second pause");
+
+        TransportCloseReport report = await transport.CloseAsync().OrHang("the close");
+
+        Assert.Equal(TransportCloseReport.Ended, report);
+        string line = Assert.Single(_logger.Lines);
+        Assert.Contains("While reconnecting, a connection did not end within its limit", line, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ACloseAfterTheThirdRefusalEndedTheReconnectingEnds()
+    {
+        BrokerTransport transport = Transport(refusalWindow: TimeSpan.Zero);
+        BrokerException refused = FakeBroker.BrokerError("the login was refused", Failure.Refused);
+        _broker.Script(FakeBroker.CloseConnectionStep, StepScript.Report(closeEnded: false, disposeEnded: true));
+        _broker.Script(
+            FakeBroker.ConnectStep,
+            StepScript.Pass,
+            StepScript.Fail(refused),
+            StepScript.Fail(refused),
+            StepScript.Fail(refused));
+        await transport.OpenAsync("/vhost", TestContext.Current.CancellationToken).OrHang("the open");
+        _broker.Connections[0].LoseConnection();
+        for (int pause = 1; pause <= 3; pause++)
+        {
+            await _time.WhenTimersAsync(pause).OrHang($"the pause {pause}");
+            _time.Advance(TimeSpan.FromMinutes(1));
+        }
+
+        await Wait.UntilAsync(() => transport.HasFailed, "the failure");
+        TransportCloseReport report = await transport.CloseAsync().OrHang("the close");
+
+        Assert.Equal(TransportCloseReport.Ended, report);
+        string line = Assert.Single(_logger.Lines);
+        Assert.Contains("While reconnecting, a connection did not end within its limit", line, StringComparison.Ordinal);
     }
 
     [Fact]
