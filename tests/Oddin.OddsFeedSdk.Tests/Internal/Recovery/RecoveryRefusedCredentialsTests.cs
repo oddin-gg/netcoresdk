@@ -1415,6 +1415,39 @@ public class RecoveryRefusedCredentialsTests
     }
 
     [Fact]
+    public async Task ACheckStillRunningWhenTheNextIsDueIsNotStartedAgainAsTheActorCloses()
+    {
+        var clock = new HarnessClock(false);
+        await using var harness = new ActorHarness(ActorSettings(), clock: clock);
+        await RefusedByTheActorAsync(harness);
+
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Requests.OnCheck = _ => release.Task;
+        clock.Advance(TimeSpan.FromSeconds(30));
+        harness.Actor.Wake();
+        await harness.Requests.NextCheckAsync().OrHang("the first check");
+        Assert.Equal(1, harness.Requests.CheckCount);
+
+        try
+        {
+            clock.Advance(TimeSpan.FromSeconds(30));
+            harness.Actor.Wake();
+            await harness.Actor.Barrier().OrHang("the tick at the next cool-down");
+
+            Task closing = harness.Actor.Close();
+            release.TrySetResult();
+            await closing.OrHang("the actor's close");
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+
+        Assert.Equal(1, harness.Requests.CheckCount);
+        Assert.Equal(1, harness.Actor.Counters().Requested());
+    }
+
+    [Fact]
     public async Task ACheckDueAsTheActorClosesIsNotStarted()
     {
         var clock = new HarnessClock(false);

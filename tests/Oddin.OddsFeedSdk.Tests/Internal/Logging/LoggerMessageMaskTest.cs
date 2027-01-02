@@ -48,6 +48,9 @@ public class LoggerMessageMaskTest : IDisposable
                 Assert.Empty(TokenForms.In(line.StateText, token));
                 Assert.Empty(TokenForms.In(line.State.ToString() ?? string.Empty, token));
                 var received = Assert.IsAssignableFrom<IReadOnlyList<KeyValuePair<string, object?>>>(line.State);
+                // an exception goes only to its own place: in the text of a line nothing would shorten it
+                Assert.DoesNotContain("outer ", line.Text, StringComparison.Ordinal);
+                Assert.DoesNotContain(received, pair => pair.Value is Exception);
                 foreach (var pair in received)
                 {
                     string? rendered = pair.Value switch
