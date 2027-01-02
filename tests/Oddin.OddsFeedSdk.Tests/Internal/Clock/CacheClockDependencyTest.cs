@@ -24,17 +24,13 @@ public class CacheClockDependencyTest
         Internal + "Cache",
         Internal + "Loader",
         Internal + "Entity",
+        Internal + "Catalog",
     ];
 
     private static readonly Type[] CheckedClasses = [typeof(FixtureChanges)];
 
-    // Java's list names catalog too; its namespace joins the list with its first class.
-    private static readonly string[] LaterNamespaces =
-    [
-        Internal + "Catalog",
-    ];
-
     private const string FeedClockType = Internal + "Clock.FeedClock";
+    private const string CatalogType = Internal + "Catalog.Catalog";
     private const string LoaderType = Internal + "Loader.Loader";
     private const string SideLoadsType = Internal + "Loader.SideLoads";
 
@@ -81,15 +77,6 @@ public class CacheClockDependencyTest
     {
         var assembly = typeof(EntityCache<>).Assembly;
         var allTypes = assembly.GetTypes();
-        foreach (var later in LaterNamespaces)
-        {
-            var exists = allTypes.Any(type => type.Namespace == later
-                || type.Namespace?.StartsWith(later + ".", StringComparison.Ordinal) == true);
-            Assert.False(
-                exists && !CheckedNamespaces.Contains(later),
-                $"{later} exists now: add it to the checked namespaces");
-        }
-
         var roots = allTypes
             .Where(type => CheckedNamespaces.Any(ns =>
                 type.Namespace == ns || type.Namespace?.StartsWith(ns + ".", StringComparison.Ordinal) == true))
@@ -103,6 +90,7 @@ public class CacheClockDependencyTest
         Assert.Contains(Internal + "Loader.Loader`2", result.Checked);
         Assert.Contains(Internal + "Loader.SideLoads", result.Checked);
         Assert.Contains(Internal + "Entity.EnumLookup", result.Checked);
+        Assert.Contains(Internal + "Catalog.Catalog`2", result.Checked);
         Assert.Contains(Internal + "Dispatch.FixtureChanges", result.Checked);
 
         var violations = new List<string>();
@@ -195,6 +183,13 @@ public class CacheClockDependencyTest
             }
 
             if (type == FeedClockType && name == "Wall" && IsTimerOwner(member.Origin))
+            {
+                why = string.Empty;
+                return false;
+            }
+
+            // when a fetch failed, for the message of a read it refuses; no age is counted from it
+            if (type == FeedClockType && name == "WallMillis" && IsTypeOrNested(member.Origin, CatalogType))
             {
                 why = string.Empty;
                 return false;

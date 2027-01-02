@@ -2,10 +2,11 @@ namespace Oddin.OddsFeedSdk.Internal.Cache;
 
 /// <summary>
 /// A bounded store of values by key: at most <c>maximumSize</c> entries, each dropped <c>age</c> after
-/// it was last set, and the least recently used one dropped when a new key needs room. Not
-/// thread-safe; its owner's lock guards it. Every method takes the time on the monotonic clock and
-/// first drops what is aged out; no timer runs. It is built from one dictionary of nodes and two
-/// hand-linked lists, one by use and one by last set.
+/// it was last set - never, for an age of <see cref="Timeout.InfiniteTimeSpan"/> - and the least
+/// recently used one dropped when a new key needs room. Not thread-safe; its owner's lock guards it.
+/// Every method takes the time on the monotonic clock and first drops what is aged out; no timer
+/// runs. <c>Remove</c> and <c>Clear</c> drop entries without telling <c>dropped</c>. It
+/// is built from one dictionary of nodes and two hand-linked lists, one by use and one by last set.
 /// </summary>
 /// <typeparam name="TKey">the type of the key</typeparam>
 /// <typeparam name="TValue">the type of the value</typeparam>
@@ -13,6 +14,8 @@ internal sealed class BoundedStore<TKey, TValue>
     where TKey : notnull
     where TValue : class
 {
+    private const long NeverAges = -1;
+
     private readonly long _maximumSize;
     private readonly long _ageNanos;
     private readonly Action<TKey, TValue, bool>? _dropped;
@@ -31,9 +34,10 @@ internal sealed class BoundedStore<TKey, TValue>
     internal BoundedStore(long maximumSize, TimeSpan age, Action<TKey, TValue, bool>? dropped = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumSize);
-        ArgumentOutOfRangeException.ThrowIfLessThan(age, TimeSpan.Zero);
+        if (age != Timeout.InfiniteTimeSpan)
+            ArgumentOutOfRangeException.ThrowIfLessThan(age, TimeSpan.Zero);
         _maximumSize = maximumSize;
-        _ageNanos = checked(age.Ticks * 100L);
+        _ageNanos = age == Timeout.InfiniteTimeSpan ? NeverAges : checked(age.Ticks * 100L);
         _dropped = dropped;
     }
 
@@ -87,6 +91,29 @@ internal sealed class BoundedStore<TKey, TValue>
         PushFrontOfSet(node);
     }
 
+    /// <summary>Drops the key's entry without calling <c>dropped</c>; true when it was there.</summary>
+    internal bool Remove(TKey key)
+    {
+        if (!_nodes.TryGetValue(key, out Node? node))
+        {
+            return false;
+        }
+
+        Remove(node);
+        return true;
+    }
+
+    /// <summary>Drops every entry without calling <c>dropped</c>.</summary>
+    internal void Clear()
+    {
+        // the tail too, though the next Set replaces it: through it the dropped entries would stay in memory
+        _nodes.Clear();
+        _useHead = null;
+        _useTail = null;
+        _setHead = null;
+        _setTail = null;
+    }
+
     /// <summary>How many entries it holds now, after dropping what is aged out.</summary>
     internal long Count(long now)
     {
@@ -113,6 +140,11 @@ internal sealed class BoundedStore<TKey, TValue>
     /// <summary>Drops every entry that has reached its age, oldest set first; under the owner's lock.</summary>
     private void DropAged(long now)
     {
+        if (_ageNanos == NeverAges)
+        {
+            return;
+        }
+
         while (_setTail is not null && now - _setTail.SetAt >= _ageNanos)
         {
             Node expired = _setTail;

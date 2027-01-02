@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Oddin.OddsFeedSdk.Internal.Clock;
 
 /// <summary>
@@ -57,6 +59,11 @@ internal sealed class FeedClock
 
     /// <summary>Both readings, one right after the other.</summary>
     internal Stamp Stamp() => new(WallMillis(), MonoMillis());
+
+    /// <summary>A reading of <see cref="WallMillis"/> as text for a message, in UTC.</summary>
+    internal static string WallText(long wallMillis)
+        => DateTimeOffset.FromUnixTimeMilliseconds(wallMillis)
+            .ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
 
     private static long FloorDiv(long a, long b)
     {
