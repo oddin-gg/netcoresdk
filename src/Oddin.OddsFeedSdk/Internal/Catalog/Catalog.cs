@@ -624,10 +624,12 @@ internal sealed class Catalog<TKey, TValue>
 
     private CommunicationException BackingOff(TKey key, Failure failure)
         => new(
-            _name + " " + key + ": not fetched again before " + FeedClock.WallText(failure.RetryAtWall()) + ", "
+            KeyText(key) + ": not fetched again before " + FeedClock.WallText(failure.RetryAtWall()) + ", "
                 + failure.Attempts + " fetches in a row failed, the last at " + FeedClock.WallText(failure.WallAt),
             null,
             failure.Cause);
+
+    private string KeyText(TKey key) => _name + " " + Quoted.Short(key.ToString() ?? string.Empty);
 
     /// <summary>
     /// One fetch, as the loader runs it: the value written unless a clear or a newer fetch came
@@ -667,7 +669,7 @@ internal sealed class Catalog<TKey, TValue>
         {
             Exception cause = e is OperationCanceledException && scope.PastDeadline
                 ? new CommunicationException(
-                    _name + " " + key + " not loaded within " + _startingLimit,
+                    KeyText(key) + " not loaded within " + _startingLimit,
                     null,
                     new TimeoutException("the load did not finish in time", e))
                 : e;

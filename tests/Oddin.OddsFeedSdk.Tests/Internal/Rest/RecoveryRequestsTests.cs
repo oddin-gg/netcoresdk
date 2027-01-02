@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Oddin.OddsFeedSdk.Common;
 using Oddin.OddsFeedSdk.Exceptions;
+using Oddin.OddsFeedSdk.Internal;
 using Oddin.OddsFeedSdk.Internal.Logging;
 using Oddin.OddsFeedSdk.Internal.Recovery;
 using Oddin.OddsFeedSdk.Internal.Rest;
@@ -767,6 +768,63 @@ public class RecoveryRequestsTests
             Assert.DoesNotContain(token, failed.Message, StringComparison.Ordinal);
             Assert.Contains(TokenMask.Token, failed.Message, StringComparison.Ordinal);
         }
+    }
+
+    [Fact]
+    public async Task AnAddressOverTheLongestTextIsCutAndTheReasonAfterItStaysWhole()
+    {
+        const string host = "api.invalid";
+        string prefix = "https://" + host + "/v1/";
+        string suffix = "/recovery/initiate_request?request_id=1&node_id=7";
+        var settings = RestTestSupport.Settings(host);
+        var handler = new StubHandler((_, _) => Task.FromResult(Response(400, new ByteArrayContent([]))));
+        using var transport = RestTestSupport.TransportWith(settings, handler);
+        var requests = new RecoveryRequests(transport, settings, new LastSuccess(), NullLoggerFactory.Instance);
+
+        string exactProducer = new('p', Quoted.MaxTextLength - prefix.Length - suffix.Length);
+        string exact = prefix + exactProducer + suffix;
+        Assert.Equal(Quoted.MaxTextLength, exact.Length);
+        var unchanged = await requests.SendAsync(Snapshot(1, exactProducer), CancellationToken.None)
+            .OrHang("the exact request");
+        Assert.Equal(
+            "Failed to post data: POST " + exact + ": answered 400",
+            Assert.IsType<RequestOutcome.Failed>(unchanged).Message);
+
+        string longerProducer = exactProducer + "p";
+        string longer = prefix + longerProducer + suffix;
+        Assert.Equal(Quoted.MaxTextLength + 1, longer.Length);
+        var cut = await requests.SendAsync(Snapshot(1, longerProducer), CancellationToken.None)
+            .OrHang("the longer request");
+        var message = Assert.IsType<RequestOutcome.Failed>(cut).Message;
+        Assert.Equal(
+            "Failed to post data: POST " + Quoted.Short(longer, Quoted.MaxTextLength) + ": answered 400",
+            message);
+        Assert.EndsWith(": answered 400", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ATokenAcrossTheCutOfAnAddressLeavesNoPartOfItself()
+    {
+        const string host = "api.invalid";
+        const string token = "QzXwVuTrSqPoNmLkJiHg";
+        string prefix = "https://" + host + "/v1/";
+        string suffix = "/recovery/initiate_request?request_id=1&node_id=7";
+        string producer = new string('a', 497 - prefix.Length) + token + "tail";
+        string address = prefix + producer + suffix;
+        Assert.Equal(497, address.IndexOf(token, StringComparison.Ordinal));
+        Assert.True(address.Length > Quoted.MaxTextLength);
+        var settings = RestTestSupport.Settings(host, accessToken: token);
+        var handler = new StubHandler((_, _) => Task.FromResult(Response(400, new ByteArrayContent([]))));
+        using var transport = RestTestSupport.TransportWith(settings, handler);
+        var requests = new RecoveryRequests(transport, settings, new LastSuccess(), NullLoggerFactory.Instance);
+
+        var outcome = await requests.SendAsync(Snapshot(1, producer), CancellationToken.None)
+            .OrHang("the request");
+
+        var message = Assert.IsType<RequestOutcome.Failed>(outcome).Message;
+        Assert.Contains(TokenMask.Token, message, StringComparison.Ordinal);
+        Assert.DoesNotContain(token[..4], message, StringComparison.Ordinal);
+        Assert.EndsWith(": answered 400", message, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -314,8 +314,8 @@ internal sealed class MarketDescriptions
         if (described is null)
         {
             throw new CommunicationException(
-                "market descriptions: the answer for " + key + " does not describe market " + id
-                    + " with that variant or none",
+                "market descriptions: the answer for " + Quoted.Short(key.ToString())
+                    + " does not describe market " + id + " with that variant or none",
                 null,
                 null);
         }

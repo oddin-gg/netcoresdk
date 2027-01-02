@@ -4,6 +4,7 @@ using Oddin.OddsFeedSdk.AMQP.Enums;
 using Oddin.OddsFeedSdk.API.Entities.Abstractions;
 using Oddin.OddsFeedSdk.Configuration.Abstractions;
 using Oddin.OddsFeedSdk.Exceptions;
+using Oddin.OddsFeedSdk.Internal;
 using Oddin.OddsFeedSdk.Internal.Catalog;
 using Oddin.OddsFeedSdk.Internal.Clock;
 using Oddin.OddsFeedSdk.Internal.Descriptions;
@@ -736,6 +737,159 @@ public sealed class DescriptionManagerTest : IAsyncLifetime
         finally
         {
             release.TrySetResult();
+        }
+    }
+
+    [Theory]
+    [InlineData(ExceptionHandlingStrategy.THROW, "500")]
+    [InlineData(ExceptionHandlingStrategy.CATCH, "500")]
+    [InlineData(ExceptionHandlingStrategy.THROW, "backoff")]
+    [InlineData(ExceptionHandlingStrategy.CATCH, "backoff")]
+    [InlineData(ExceptionHandlingStrategy.THROW, "undescribed")]
+    [InlineData(ExceptionHandlingStrategy.CATCH, "undescribed")]
+    public async Task AControlCharacterInAVariantLeavesNoExceptionOrLogWithOne(
+        ExceptionHandlingStrategy strategy,
+        string scenario)
+    {
+        const string variant = "od:dynamic_outcomes:770\nx";
+        const string variantXml = "od:dynamic_outcomes:770&#10;x";
+        const string encodedVariant = "od:dynamic_outcomes:770%0Ax";
+        var logs = new RecordingLoggerFactory();
+        var manager = new DescriptionManager(
+            _markets, _voidReasons, En, strategy, logs.CreateLogger("descriptions"));
+        _api.RespondWith(request => MatchesVariant(request)
+            ? new Reply(200, List(Player(variantXml, "Player Two")))
+            : null);
+        var view = manager.GetMarketDescriptionByIdAndVariant(768, variant);
+        Assert.NotNull(view);
+        Assert.Equal(variant, view!.Variant);
+
+        if (string.Equals(scenario, "undescribed", StringComparison.Ordinal))
+        {
+            _api.RespondWith(request => MatchesVariant(request)
+                ? new Reply(200, List("<market id=\"7\" name=\"Other\"><outcomes/></market>"))
+                : null);
+        }
+        else
+        {
+            _api.RespondWith(request => MatchesVariant(request) ? new Reply(500, "") : null);
+        }
+
+        manager.DeleteVariantMarketDescriptionFromCache(768, variant);
+
+        Exception? thrown = null;
+        if (string.Equals(scenario, "500", StringComparison.Ordinal))
+        {
+            if (strategy == ExceptionHandlingStrategy.THROW)
+            {
+                thrown = await Assert.ThrowsAsync<ItemNotFoundException>(
+                    () => RunWithRetriesAsync(() => view.GetName(En), "the read"));
+            }
+            else
+            {
+                Assert.Null(await RunWithRetriesAsync(() => view.GetName(En), "the read"));
+            }
+        }
+        else if (string.Equals(scenario, "backoff", StringComparison.Ordinal))
+        {
+            if (strategy == ExceptionHandlingStrategy.THROW)
+            {
+                await Assert.ThrowsAsync<ItemNotFoundException>(
+                    () => RunWithRetriesAsync(() => view.GetName(En), "the first read"));
+                thrown = Assert.Throws<ItemNotFoundException>(() => { _ = view.GetName(En); });
+            }
+            else
+            {
+                Assert.Null(await RunWithRetriesAsync(() => view.GetName(En), "the first read"));
+                Assert.Null(view.GetName(En));
+            }
+        }
+        else
+        {
+            if (strategy == ExceptionHandlingStrategy.THROW)
+                thrown = Assert.Throws<ItemNotFoundException>(() => { _ = view.GetName(En); });
+            else
+                Assert.Null(view.GetName(En));
+        }
+
+        // the manager's own read, which logs under either strategy
+        Assert.Null(manager.GetMarketDescriptionByIdAndVariant(768, variant));
+
+        var requests = _api.Requests();
+        Assert.NotEmpty(requests);
+        Assert.All(requests, request =>
+        {
+            Assert.Contains(encodedVariant, request.RawTarget, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(request.RawTarget, c => char.IsControl(c));
+        });
+
+        var failure = thrown is not null
+            ? Assert.IsType<ItemNotFoundException>(thrown)
+            : logs.Lines.Select(line => line.Exception).OfType<ItemNotFoundException>().FirstOrDefault();
+        Assert.NotNull(failure);
+        Assert.Equal("768", failure!.Id);
+        Assert.Contains(
+            "description of the variant " + Quoted.Short(variant) + " of market 768",
+            failure.Message,
+            StringComparison.Ordinal);
+        AssertCleanChain(failure);
+
+        Assert.NotEmpty(logs.Lines);
+        foreach (RecordedLine line in logs.Lines)
+        {
+            Assert.DoesNotContain(line.Text, c => char.IsControl(c));
+            if (line.Exception is not null)
+                AssertCleanChain(line.Exception);
+        }
+
+        static bool MatchesVariant(Oddin.OddsFeedSdk.TestFakes.RecordedRequest request) =>
+            request.RawTarget.Contains("od:dynamic_outcomes:770%0Ax", StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AVariantInTheDescriptionTextIsQuotedAndCutWhileTheKeyStaysRaw(bool longVariant)
+    {
+        string variant = longVariant ? "od:dynamic_outcomes:" + new string('v', 150) : Dynamic;
+        string path = "/v1/descriptions/en/markets/768/variants/" + variant;
+        _api.Respond(path, 200, List(Player(variant, "Player Two")));
+        var view = _throwing.GetMarketDescriptionByIdAndVariant(768, variant);
+        Assert.NotNull(view);
+        Assert.Equal(variant, view!.Variant);
+        Assert.Equal("market description 768 " + variant + " in [en]", view.ToString());
+
+        _api.Respond(path, 200, List("<market id=\"7\" name=\"Other\"><outcomes/></market>"));
+        _throwing.DeleteVariantMarketDescriptionFromCache(768, variant);
+        var failure = Assert.Throws<ItemNotFoundException>(() => { _ = view.GetName(En); });
+
+        Assert.StartsWith(
+            "description of the variant " + Quoted.Short(variant) + " of market 768 could not be loaded: ",
+            failure.Message,
+            StringComparison.Ordinal);
+        Assert.Contains("does not describe market 768", failure.Message, StringComparison.Ordinal);
+        if (longVariant)
+            Assert.DoesNotContain(variant, failure.Message, StringComparison.Ordinal);
+    }
+
+    private static void AssertCleanChain(Exception exception)
+    {
+        var seen = new HashSet<Exception>(ReferenceEqualityComparer.Instance);
+        var queue = new Queue<Exception>();
+        queue.Enqueue(exception);
+        while (queue.Count > 0)
+        {
+            Exception next = queue.Dequeue();
+            if (!seen.Add(next))
+                continue;
+            Assert.DoesNotContain(next.Message, c => char.IsControl(c));
+            if (next.InnerException is { } inner)
+                queue.Enqueue(inner);
+            if (next is AggregateException aggregate)
+            {
+                foreach (Exception each in aggregate.InnerExceptions)
+                    queue.Enqueue(each);
+            }
         }
     }
 

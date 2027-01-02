@@ -80,7 +80,7 @@ internal sealed class ApiReader
             throw Failure(
                 result,
                 cancellation,
-                "Failed to get data: the answer to " + result.Uri.AbsoluteUri + " has no " + partName);
+                "Failed to get data: the answer to " + result.Address(_mask) + " has no " + partName);
         }
 
         _lastSuccess.Record(result.AtMono);
@@ -110,7 +110,7 @@ internal sealed class ApiReader
             throw Failure(
                 result,
                 cancellation,
-                "Failed to get data: the answer to " + result.Uri.AbsoluteUri + " could not be read",
+                "Failed to get data: the answer to " + result.Address(_mask) + " could not be read",
                 exception);
         }
 
@@ -181,7 +181,7 @@ internal sealed class ApiReader
         string? message = null,
         Exception? inner = null)
     {
-        var text = _mask.Text(message ?? result.FailureText());
+        var text = _mask.Text(message ?? result.FailureText(_mask));
         if (result.End == RestEnd.Cancelled)
             return new OperationCanceledException(text, cancellation);
         if (result.End == RestEnd.Closed)
