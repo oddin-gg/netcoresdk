@@ -232,12 +232,13 @@ internal sealed class MatchView : IMatch, IAsyncMatch
         }
 
         IReadOnlyList<MatchFields.CompetitorRef> refs = Refs(shared);
+        IReadOnlyList<URN> ids = refs.Select(reference => reference.Id).ToList();
         _entities.WarmEach(
-            refs,
+            ids,
             _locales,
-            (competitor, locale) => _entities.Profiles.CompetitorWarm(competitor.Id, locale),
+            (competitor, locale) => _entities.Profiles.CompetitorWarm(competitor, locale),
             (competitor, locale, deadline, token) =>
-                _entities.Profiles.CompetitorAsync(competitor.Id, locale, deadline, token).AsTask());
+                _entities.Profiles.CompetitorAsync(competitor, locale, deadline, token).AsTask());
         var competitors = new List<ITeamCompetitor>(refs.Count);
         foreach (MatchFields.CompetitorRef reference in refs)
         {
@@ -313,7 +314,7 @@ internal sealed class MatchView : IMatch, IAsyncMatch
     {
         IReadOnlyList<Entry> entries = await _entities.EachAsync(_locales, SummaryAsync, cancellation)
             .ConfigureAwait(false);
-        return entries[0];
+        return Entities.Newest(entries[0], _entities.Matches.CachedMatch(_id));
     }
 
     private ValueTask<Entry?> ReadSummaryAsync(CultureInfo locale, CancellationToken cancellation) =>

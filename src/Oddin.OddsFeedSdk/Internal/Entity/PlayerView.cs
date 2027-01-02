@@ -171,18 +171,12 @@ internal sealed class PlayerView : IPlayer, IAsyncPlayer
         return Entities.Found(entry, PlayerProfile, locale, this);
     }
 
-    /// <summary>
-    /// The player once its profile is loaded in every locale of the player, for its shared fields:
-    /// the cache's entry as it is now, which every one of those loads has written to, rather than
-    /// what one of them saw when it finished. The loaded one, if the player was invalidated since.
-    /// </summary>
+    /// <summary>The profile in every locale of the player, for its shared fields.</summary>
     private async ValueTask<Entry> SharedAsync(CancellationToken cancellation)
     {
         IReadOnlyList<Entry> entries = await _entities.EachAsync(_locales, ProfileAsync, cancellation)
             .ConfigureAwait(false);
-        Entry loaded = entries[0];
-        Entry? now = _entities.Profiles.CachedPlayer(_id);
-        return now is not null && now.Generation == loaded.Generation ? now : loaded;
+        return Entities.Newest(entries[0], _entities.Profiles.CachedPlayer(_id));
     }
 
     private ValueTask<Entry?> SharedOrNullAsync(CancellationToken cancellation) =>

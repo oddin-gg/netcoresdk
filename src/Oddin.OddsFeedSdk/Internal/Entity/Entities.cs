@@ -25,7 +25,9 @@ namespace Oddin.OddsFeedSdk.Internal.Entity;
 /// ItemNotFoundException, as 0.0.x threw for an entity it could not load, with the API's failure as
 /// its cause; CATCH logs it and returns null - a collection as a whole, never a part of it, except a
 /// match's competitors, which are none, as 0.0.x had them. Returned collections are the caller's
-/// own: a new mutable one on every call.</para>
+/// own: a new mutable one on every call. A getter of several locales reads each on its own, as the
+/// API answers them, so a clear of the entity meanwhile leaves each value as it was when its locale
+/// was read.</para>
 ///
 /// <para>Safe for concurrent use.</para>
 /// </summary>
@@ -170,6 +172,14 @@ internal sealed class Entities
 
         return values;
     }
+
+    /// <summary>
+    /// The entity once its profile is loaded in every locale of the entity, for its shared fields:
+    /// the cache's entry as it is now, which every one of those loads has written to, rather than
+    /// what one of them saw when it finished. The loaded one, if the entity was invalidated since.
+    /// </summary>
+    internal static Entry Newest(Entry loaded, Entry? now) =>
+        now is not null && now.Generation == loaded.Generation ? now : loaded;
 
     /// <summary>
     /// The entry, if <paramref name="endpoint"/> described the entity in <paramref name="locale"/>: an

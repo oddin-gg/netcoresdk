@@ -287,6 +287,8 @@ internal sealed class FakeTime : TimeProvider
 
     private readonly Lock _lock = new();
     private readonly List<FakeTimer> _timers = [];
+    private readonly List<TimeSpan> _dueTimes = [];
+    private readonly List<(int Wanted, TimeSpan ShorterThan, TaskCompletionSource Signal)> _shortTimers = [];
     private DateTimeOffset _now = new(2026, 8, 26, 17, 0, 0, TimeSpan.Zero);
     private Hook? _hook;
 
@@ -318,9 +320,53 @@ internal sealed class FakeTime : TimeProvider
                 ? long.MaxValue
                 : NowMonoLocked() + Math.Max(0, dueTime.Ticks * 100L);
             _timers.Add(timer);
+            _dueTimes.Add(dueTime == Timeout.InfiniteTimeSpan ? TimeSpan.MaxValue : dueTime);
+            for (int index = _shortTimers.Count - 1; index >= 0; index--)
+            {
+                if (ShortTimers(_shortTimers[index].ShorterThan) >= _shortTimers[index].Wanted)
+                {
+                    TaskCompletionSource signal = _shortTimers[index].Signal;
+                    _shortTimers.RemoveAt(index);
+                    signal.TrySetResult();
+                }
+            }
         }
 
         return timer;
+    }
+
+    /// <summary>
+    /// Waits until <paramref name="count"/> timers shorter than <paramref name="limit"/> have been
+    /// created, such as the backoff of a retry; the test then advances the clock past them.
+    /// </summary>
+    internal Task WaitForShortTimersAsync(int count, TimeSpan limit, string what)
+    {
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_lock)
+        {
+            if (ShortTimers(limit) >= count)
+            {
+                return Task.CompletedTask;
+            }
+
+            _shortTimers.Add((count, limit, reached));
+        }
+
+        return reached.Task.OrHang(what);
+    }
+
+    private int ShortTimers(TimeSpan limit)
+    {
+        var count = 0;
+        foreach (TimeSpan due in _dueTimes)
+        {
+            if (due < limit)
+            {
+                count++;
+            }
+        }
+
+        return count;
     }
 
     internal void Advance(TimeSpan by)

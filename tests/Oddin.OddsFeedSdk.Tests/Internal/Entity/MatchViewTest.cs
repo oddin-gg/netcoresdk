@@ -1,12 +1,17 @@
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Oddin.OddsFeedSdk.AMQP.Enums;
 using Oddin.OddsFeedSdk.API.Entities;
 using Oddin.OddsFeedSdk.API.Entities.Abstractions;
 using Oddin.OddsFeedSdk.Common;
 using Oddin.OddsFeedSdk.Configuration.Abstractions;
 using Oddin.OddsFeedSdk.Exceptions;
+using Oddin.OddsFeedSdk.Internal.Cache;
+using Oddin.OddsFeedSdk.Internal.Catalog;
+using Oddin.OddsFeedSdk.Internal.Descriptions;
 using Oddin.OddsFeedSdk.Internal.Entity;
+using Oddin.OddsFeedSdk.Internal.Getters;
 using Oddin.OddsFeedSdk.Internal.Loader;
 using Oddin.OddsFeedSdk.TestFakes;
 using Oddin.OddsFeedSdk.Tests.Internal.Rest;
@@ -27,6 +32,10 @@ public class MatchViewTest
     private const string FixtureEn = "/v1/sports/en/sport_events/od:match:198314/fixture";
     private const string HomeEn = "/v1/sports/en/competitors/od:competitor:47214/profile";
     private const string AwayEn = "/v1/sports/en/competitors/od:competitor:47215/profile";
+    private const string StatusesEn = "/v1/descriptions/en/match_status";
+    private const string StatusesEnded =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><match_status_descriptions response_code=\"OK\">"
+        + "<match_status id=\"1\" description=\"Ended\"/></match_status_descriptions>";
     private static readonly string Summary = Fixtures.Read("rest/match_summary/match_summary.xml");
     private static readonly string Fixture = Fixtures.Read("rest/fixtures_fixture/fixtures_fixture.xml");
     private static readonly Reply Refused = new(404, Fixtures.Read("rest/error/not_found.xml"));
@@ -67,6 +76,33 @@ public class MatchViewTest
         Assert.Equal(SportFormat.Classic, match.SportFormat); // none named: classic
         Assert.Equal(new URN("od:tournament:1042"), match.Tournament!.Id);
         Assert.Single(world.Requests("GET", SummaryEn)); // one summary for all of it
+    }
+
+    [Fact]
+    public async Task AMatchsSharedReadTakesTheCacheEntryOfNowWhenItHasTheSameGeneration()
+    {
+        await using var world = await EntityWorld.StartAsync();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        world.Api.Respond(SummaryEn, 200, Summary);
+        world.Api.Respond(
+            SummaryDe,
+            new Reply(
+                200,
+                Summary.Replace(
+                    "scheduled=\"2026-08-26T18:00:00\"",
+                    "scheduled=\"2026-08-27T18:00:00\"",
+                    StringComparison.Ordinal))
+                .After(release.Task));
+        var match = world.Entities(ExceptionHandlingStrategy.THROW, fanOutLimit: 1).Match(Match, [En, De]);
+        var scheduled = ((IAsyncMatch)match).GetScheduledTimeAsync(TestContext.Current.CancellationToken);
+        await world.Api.AwaitRequestAsync("GET", SummaryDe);
+        Entry english = await world.Matches.MatchAsync(
+            Match,
+            En,
+            cancellation: TestContext.Current.CancellationToken);
+        Assert.Equal(Utc(2026, 8, 26, 18, 0, 0), english.Get(MatchFields.Scheduled, null)); // the English load finished first
+        release.TrySetResult();
+        Assert.Equal(Utc(2026, 8, 27, 18, 0, 0), await scheduled.OrHang("the scheduled time"));
     }
 
     [Fact]
@@ -154,6 +190,24 @@ public class MatchViewTest
     }
 
     [Fact]
+    public async Task AMatchOfThreeCompetitorsHasNoHomeOrAway()
+    {
+        await using var world = await EntityWorld.StartAsync();
+        world.Api.Respond(
+            SummaryEn,
+            200,
+            Summary.Replace(
+                "</competitors>",
+                "<competitor id=\"od:competitor:47216\" name=\"Team Gamma\" abbreviation=\"TG\" underage=\"-1\"/>"
+                + "</competitors>",
+                StringComparison.Ordinal));
+        var match = world.Entities(ExceptionHandlingStrategy.THROW).Match(Match, [En]);
+        Assert.Equal(3, match.Competitors.Count());
+        Assert.Null(match.HomeCompetitor);
+        Assert.Null(match.AwayCompetitor);
+    }
+
+    [Fact]
     public async Task TheCompetitorsAreListedAtOnceAndTheirProfilesLoadSideBySideInTheBackground()
     {
         await using var world = await EntityWorld.WarmAsync();
@@ -168,7 +222,9 @@ public class MatchViewTest
                 new Reply(200, profile.Replace("Team Alpha", "Team Beta", StringComparison.Ordinal)).After(release.Task));
 
             var competitors = Assert.IsType<List<ITeamCompetitor>>(
-                world.Entities(ExceptionHandlingStrategy.THROW).Match(Match, [En]).Competitors);
+                await Task.Run(
+                    () => world.Entities(ExceptionHandlingStrategy.THROW).Match(Match, [En]).Competitors)
+                    .OrHang("the competitors"));
             Assert.Equal(
                 new[] { Away, Home },
                 competitors.Select(competitor => competitor.Id)); // the summary's order
@@ -234,6 +290,18 @@ public class MatchViewTest
         {
             release.TrySetResult();
         }
+    }
+
+    [Fact]
+    public async Task AnIdFromTheWireIsQuotedInTheTextOfAMatchStatusThatIsNotFound()
+    {
+        await using var world = await EntityWorld.StartAsync();
+        var id = new URN("od:ma\ntch:198314");
+        world.Api.RespondWith(_ => new Reply(200, "<match_summary generated_at=\"2026-08-26T12:00:00\"/>"));
+        var status = world.Entities(ExceptionHandlingStrategy.THROW).Match(id, [En]).Status;
+        var thrown = Assert.Throws<ItemNotFoundException>(() => { _ = status.HomeScore; });
+        Assert.Equal("status of match od:ma?tch:198314 not found", thrown.Message);
+        Assert.Equal("status of match " + id, thrown.Id); // as the feed sent it
     }
 
     [Fact]
@@ -388,6 +456,42 @@ public class MatchViewTest
     }
 
     [Fact]
+    public async Task AScoreboardFromTheFeedIsReadThroughTheStatus()
+    {
+        await using var world = await EntityWorld.StartAsync();
+        var status = world.Entities(ExceptionHandlingStrategy.THROW).Match(Match, [En]).Status;
+        Assert.Null(status.Scoreboard); // the summary has none
+
+        var live = new FeedStatus
+        {
+            status = (int)EventStatus.Live,
+            statusSpecified = true,
+            scoreboard = new Oddin.OddsFeedSdk.AMQP.Messages.scoreboard
+            {
+                home_goals = 2,
+                home_goalsSpecified = true,
+                away_goals = 1,
+                away_goalsSpecified = true,
+                current_round = 3,
+                current_roundSpecified = true,
+            },
+        };
+        world.Matches.OddsChange(Match, 1, 1_000, 0, world.Clock.MonoMillis(), true, live);
+
+        IScoreboard? scoreboard = status.Scoreboard;
+        Assert.NotNull(scoreboard);
+        Assert.Equal(2, scoreboard.HomeGoals);
+        Assert.Equal(1, scoreboard.AwayGoals);
+        Assert.Equal(3, scoreboard.CurrentRound);
+        var async = Assert.IsAssignableFrom<IAsyncMatchStatus>(status);
+        IScoreboard? again = await async.GetScoreboardAsync(TestContext.Current.CancellationToken);
+        Assert.NotNull(again);
+        Assert.Equal(2, again.HomeGoals);
+        Assert.Equal(1, again.AwayGoals);
+        Assert.Equal(3, again.CurrentRound);
+    }
+
+    [Fact]
     public async Task ASettlementRightAfterTheClosingOddsChangeReadsTheFeedsWinner()
     {
         await using var world = await EntityWorld.StartAsync();
@@ -469,6 +573,96 @@ public class MatchViewTest
             Assert.Null(status.MatchStatus);
             Assert.Null(status.GetMatchStatus(En));
         }
+    }
+
+    [Fact]
+    public async Task AMatchStatusDescriptionAsyncGetterEndsWithTheCallersCancellationWhileTheCatalogIsHeld()
+    {
+        await using var world = await EntityWorld.StartAsync();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            world.Api.Respond(StatusesEn, new Reply(200, StatusesEnded).After(release.Task));
+            var entities = WithRealStatuses(world, ExceptionHandlingStrategy.THROW);
+            var status = entities.Match(Match, [En]).Status;
+            Assert.Equal(1, status.MatchStatusId); // the live status is loaded
+            var async = Assert.IsAssignableFrom<IAsyncMatchStatus>(status);
+            using var cancellation = new CancellationTokenSource();
+            var describing = async.GetMatchStatusAsync(En, cancellation.Token);
+            await world.Api.AwaitRequestAsync("GET", StatusesEn).OrHang("the catalog's request");
+            await cancellation.CancelAsync();
+            var thrown = await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                () => describing.OrHang("the cancelled description"));
+            Assert.Equal(cancellation.Token, thrown.CancellationToken);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+    }
+
+    [Fact]
+    public async Task AMatchStatusDescriptionSyncGetterEndsOnceTheHeldCatalogAnswerIsReleased()
+    {
+        await using var world = await EntityWorld.StartAsync();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            world.Api.Respond(StatusesEn, new Reply(200, StatusesEnded).After(release.Task));
+            var entities = WithRealStatuses(world, ExceptionHandlingStrategy.THROW);
+            var status = entities.Match(Match, [En]).Status;
+            Assert.Equal(1, status.MatchStatusId); // the live status is loaded
+            var context = new NeverRunsContext();
+            Task<ILocalizedNamedValue?> reading = Task.Run(
+                () =>
+                {
+                    SynchronizationContext? previous = SynchronizationContext.Current;
+                    SynchronizationContext.SetSynchronizationContext(context);
+                    try
+                    {
+                        return status.MatchStatus;
+                    }
+                    finally
+                    {
+                        SynchronizationContext.SetSynchronizationContext(previous);
+                    }
+                },
+                TestContext.Current.CancellationToken);
+            await world.Api.AwaitRequestAsync("GET", StatusesEn).OrHang("the catalog's request");
+            Assert.False(reading.IsCompleted);
+            release.TrySetResult();
+            var described = await reading.OrHang("the description");
+            Assert.NotNull(described);
+            Assert.Equal("Ended", described.Description);
+            Assert.Equal(0, context.Posts);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+    }
+
+    [Theory]
+    [InlineData(ExceptionHandlingStrategy.THROW)]
+    [InlineData(ExceptionHandlingStrategy.CATCH)]
+    public async Task AMatchStatusDescriptionIsNullWhenTheCatalogAnswers500(ExceptionHandlingStrategy strategy)
+    {
+        await using var world = await EntityWorld.StartAsync();
+        world.Api.Respond(StatusesEn, 500, string.Empty);
+        var entities = WithRealStatuses(world, strategy);
+        var status = entities.Match(Match, [En]).Status;
+        Assert.Equal(1, status.MatchStatusId); // the live status is loaded
+        Task firstRetry = world.Time.WaitForShortTimersAsync(1, TimeSpan.FromSeconds(5), "the first retry's timer");
+        Task secondRetry = world.Time.WaitForShortTimersAsync(2, TimeSpan.FromSeconds(5), "the second retry's timer");
+        Task<ILocalizedNamedValue?> reading = Task.Run(
+            () => status.MatchStatus,
+            TestContext.Current.CancellationToken);
+        await firstRetry;
+        world.Time.Advance(TimeSpan.FromSeconds(2));
+        await secondRetry;
+        world.Time.Advance(TimeSpan.FromSeconds(2));
+        Assert.Null(await reading.OrHang("the description"));
+        Assert.Null(await ((IAsyncMatchStatus)status).GetMatchStatusAsync(En, TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -914,4 +1108,27 @@ public class MatchViewTest
             "</competitors>",
             "</competitors><extra_info><info key=\"sport_format\" value=\"" + format + "\"/></extra_info>",
             StringComparison.Ordinal);
+
+    private static Entities WithRealStatuses(EntityWorld world, ExceptionHandlingStrategy strategy)
+    {
+        var catalog = new MatchStatusDescriptions(world.Client, EntityWorld.Timeout, world.Clock);
+        var descriptions = new StatusDescriptions(catalog, new Strategy(strategy, NullLogger.Instance));
+        return new Entities(
+            world.Matches,
+            world.Profiles,
+            descriptions,
+            new Strategy(strategy, NullLogger.Instance),
+            16);
+    }
+
+    private sealed class NeverRunsContext : SynchronizationContext
+    {
+        private int _posts;
+
+        internal int Posts => Volatile.Read(ref _posts);
+
+        public override void Post(SendOrPostCallback d, object? state) => Interlocked.Increment(ref _posts);
+
+        public override void Send(SendOrPostCallback d, object? state) => Interlocked.Increment(ref _posts);
+    }
 }

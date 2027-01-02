@@ -569,7 +569,7 @@ public sealed class EveryGetterTest
         Assert.False(dispatch.HasFailure);
         Assert.Contains("competitor 2", read);
         Assert.Contains("player 2", read);
-        Assert.Contains(read, r => r.StartsWith("sport ", StringComparison.Ordinal));
+        Assert.Contains("sport 2", read);
     }
 
     // ---- helpers ----
