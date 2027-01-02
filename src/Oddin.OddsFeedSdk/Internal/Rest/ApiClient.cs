@@ -125,8 +125,8 @@ internal sealed class ApiClient : IApiClient
     }
 
     /// <summary>
-    /// The bookmaker id as the API sent it, or null with the reason it cannot be read. The same reading
-    /// and words for the public details and for whoami at startup.
+    /// The bookmaker id as the API sent it, or null with the reason it cannot be read. The public
+    /// details and whoami at startup read it the same way.
     /// </summary>
     internal static int? BookmakerIdOrProblem(string? text, out string? problem)
     {

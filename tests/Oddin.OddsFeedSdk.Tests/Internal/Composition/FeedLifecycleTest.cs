@@ -596,6 +596,27 @@ public class FeedLifecycleTest
     }
 
     [Fact]
+    public async Task ACloseFromAnEventsHandlerDoesNotWaitForItsOwnThread()
+    {
+        await using var api = await FakeRestServer.StartAsync();
+        var lifecycle = NewLifecycle(api, new StartupClock(Start));
+        FeedCoreParts core = await lifecycle.CoreAsync(TestContext.Current.CancellationToken).OrHang("the core");
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        lifecycle.Parts.GlobalEvents.Closed += (_, _) =>
+        {
+            lifecycle.Close();
+            closed.TrySetResult();
+        };
+        core.Core.EventsDispatcher.Start();
+
+        core.Core.EventsDispatcher.Down("lost");
+
+        await closed.Task.OrHang("the close from the event handler");
+        await core.Core.EventsDispatcher.AwaitStop(lifecycle.Parts.Clock.MonoMillis() + 5_000, Thread.CurrentThread)
+            .OrHang("the events thread's end");
+    }
+
+    [Fact]
     public async Task ABlockingClientLoggerGetsTwoHundredMillisecondsAfterTheDeadline()
     {
         await using var api = await FakeRestServer.StartAsync();
@@ -629,6 +650,7 @@ public class FeedLifecycleTest
         Task close = lifecycle.CloseAsync();
         time.Advance(shutdown);
         await logEntered.Task.OrHang("the blocked client logger");
+        await time.WaitForShortTimersAsync(1, TimeSpan.FromMilliseconds(201), "the wait for the logger");
         Assert.False(close.IsCompleted);
         time.Advance(TimeSpan.FromMilliseconds(199));
         Assert.False(close.IsCompleted);
