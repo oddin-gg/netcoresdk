@@ -600,20 +600,7 @@ internal sealed class Producers
         internal Entry(ProducerDescription description, ImmutableHashSet<ProducerScope> scopes)
         {
             Description = description;
-            State = new ProducerStateHolder(new ProducerState(
-                description,
-                scopes,
-                description.Active,
-                0,
-                0,
-                0,
-                true,
-                0,
-                0,
-                ProducerState.NoResumePoint,
-                0,
-                false,
-                null));
+            State = new ProducerStateHolder(ProducerState.First(description, scopes, description.Active));
             Told = new ToldHolder();
         }
 

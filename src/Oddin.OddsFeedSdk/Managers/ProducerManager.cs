@@ -210,19 +210,9 @@ internal sealed class ProducerManager : IProducerManager
             true,
             "live|prematch",
             SdkDefaults.StatefulRecoveryWindowInMinutes);
-        return new ProducerStateHolder(new ProducerState(
+        return new ProducerStateHolder(ProducerState.First(
             description,
             ProducersStore.Scopes(description.Scopes),
-            false,
-            0,
-            0,
-            0,
-            true,
-            0,
-            0,
-            ProducerState.NoResumePoint,
-            0,
-            false,
-            null));
+            false));
     }
 }

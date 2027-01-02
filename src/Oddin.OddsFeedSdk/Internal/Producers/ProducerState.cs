@@ -25,6 +25,26 @@ internal sealed record ProducerState(
     /// <summary>The resume point before the recovery actor has published one.</summary>
     internal const long NoResumePoint = -1;
 
+    /// <summary>The first state of a producer: down, no message yet, no resume point, no recovery.</summary>
+    internal static ProducerState First(
+        ProducerDescription description,
+        ImmutableHashSet<ProducerScope> scopes,
+        bool enabled) =>
+        new(
+            description,
+            scopes,
+            enabled,
+            0,
+            0,
+            0,
+            true,
+            0,
+            0,
+            NoResumePoint,
+            0,
+            false,
+            null);
+
     /// <summary>Enables or disables the producer and moves the three epochs in one write.</summary>
     internal ProducerState WithEnabled(bool value, long epoch)
     {
