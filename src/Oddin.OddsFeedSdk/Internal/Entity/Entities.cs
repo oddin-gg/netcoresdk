@@ -36,13 +36,20 @@ internal sealed class Entities
     /// <summary>The members a list queued for a warm-up, until their load ends: queued once at a time.</summary>
     private readonly ConcurrentDictionary<InLocale, byte> _warming = new();
 
-    internal Entities(MatchCaches matches, ProfileCaches profiles, Strategy strategy, int fanOutLimit)
+    internal Entities(
+        MatchCaches matches,
+        ProfileCaches profiles,
+        IMatchStatusDescriptions statuses,
+        Strategy strategy,
+        int fanOutLimit)
     {
         ArgumentNullException.ThrowIfNull(matches);
         ArgumentNullException.ThrowIfNull(profiles);
+        ArgumentNullException.ThrowIfNull(statuses);
         ArgumentNullException.ThrowIfNull(strategy);
         Matches = matches;
         Profiles = profiles;
+        Statuses = statuses;
         Strategy = strategy;
         _fanOut = new FanOut(fanOutLimit);
     }
@@ -51,7 +58,19 @@ internal sealed class Entities
 
     internal ProfileCaches Profiles { get; }
 
+    internal IMatchStatusDescriptions Statuses { get; }
+
     internal Strategy Strategy { get; }
+
+    /// <summary>The match, in <paramref name="locales"/>: the first is the one a getter without a locale reads.</summary>
+    internal IMatch Match(URN id, IReadOnlyList<CultureInfo> locales) => Match(id, null, locales);
+
+    /// <summary>
+    /// The match, with the sport a message named it with: its sport id is then read from there, as
+    /// 0.0.x read it, rather than loaded.
+    /// </summary>
+    internal IMatch Match(URN id, URN? sportId, IReadOnlyList<CultureInfo> locales) =>
+        new MatchView(this, id, sportId, Distinct(locales));
 
     internal ICompetitor Competitor(URN id, IReadOnlyList<CultureInfo> locales) =>
         new CompetitorView(this, id, Distinct(locales));

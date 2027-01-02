@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Reflection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Oddin.OddsFeedSdk.API.Entities.Abstractions;
 using Oddin.OddsFeedSdk.Common;
 using Oddin.OddsFeedSdk.Configuration.Abstractions;
 using Oddin.OddsFeedSdk.Internal.Cache;
@@ -68,6 +69,9 @@ internal sealed class EntityWorld : IAsyncDisposable
     internal ApiClient Client { get; }
 
     internal ProfileCaches Profiles { get; }
+
+    /// <summary>The match status catalog, as far as the tests need it: status 1 is "Ended", in German "Beendet".</summary>
+    internal IMatchStatusDescriptions Statuses { get; } = new FakeStatusDescriptions();
 
     internal SideLoads SideLoads => _sideLoads;
 
@@ -136,7 +140,7 @@ internal sealed class EntityWorld : IAsyncDisposable
 
     /// <summary>The entities over this world's caches, with the strategy and fan-out limit a test asks for.</summary>
     internal Entities Entities(ExceptionHandlingStrategy strategy, int fanOutLimit = 16) =>
-        new(Matches, Profiles, new Strategy(strategy, _loggers.CreateLogger("Entities")), fanOutLimit);
+        new(Matches, Profiles, Statuses, new Strategy(strategy, _loggers.CreateLogger("Entities")), fanOutLimit);
 
     /// <summary>Writes a competitor's entry as its profile would, for a field the API sends only one of.</summary>
     internal void WriteCompetitor(URN id, Write write) => WriteProfile("_competitors", id, write);
@@ -172,6 +176,70 @@ internal sealed class EntityWorld : IAsyncDisposable
         _transport.Dispose();
         _results.Dispose();
         await Api.DisposeAsync();
+    }
+
+    /// <summary>The match status catalog, answering from a dictionary, as far as the tests need it.</summary>
+    private sealed class FakeStatusDescriptions : IMatchStatusDescriptions
+    {
+        private static readonly Dictionary<long, IReadOnlyDictionary<CultureInfo, string>> Known =
+            new Dictionary<long, IReadOnlyDictionary<CultureInfo, string>>
+            {
+                [1] = new Dictionary<CultureInfo, string>
+                {
+                    [CultureInfo.GetCultureInfo("en")] = "Ended",
+                    [CultureInfo.GetCultureInfo("de")] = "Beendet",
+                },
+            };
+
+        public ValueTask<ILocalizedNamedValue?> DescribeAsync(
+            long id,
+            IReadOnlyList<CultureInfo> locales,
+            CancellationToken cancellation = default)
+        {
+            ArgumentNullException.ThrowIfNull(locales);
+            if (!Known.TryGetValue(id, out IReadOnlyDictionary<CultureInfo, string>? byLocale))
+            {
+                return new ValueTask<ILocalizedNamedValue?>((ILocalizedNamedValue?)null);
+            }
+
+            var descriptions = new Dictionary<CultureInfo, string>();
+            string? first = null;
+            foreach (CultureInfo locale in locales)
+            {
+                if (locale is not null && byLocale.TryGetValue(locale, out string? description))
+                {
+                    first ??= description;
+                    descriptions[locale] = description;
+                }
+            }
+
+            return new ValueTask<ILocalizedNamedValue?>(
+                first is null ? null : new DescribedStatus(id, first, descriptions));
+        }
+
+        private sealed class DescribedStatus : ILocalizedNamedValue
+        {
+            private readonly string _description;
+
+            internal DescribedStatus(long id, string description, IReadOnlyDictionary<CultureInfo, string> descriptions)
+            {
+                Id = id;
+                _description = description;
+                Descriptions = descriptions;
+            }
+
+            public long Id { get; }
+
+            public string? Description => _description;
+
+            public IReadOnlyDictionary<CultureInfo, string> Descriptions { get; }
+
+            public string? GetDescription(CultureInfo culture)
+            {
+                ArgumentNullException.ThrowIfNull(culture);
+                return Descriptions.GetValueOrDefault(culture);
+            }
+        }
     }
 }
 

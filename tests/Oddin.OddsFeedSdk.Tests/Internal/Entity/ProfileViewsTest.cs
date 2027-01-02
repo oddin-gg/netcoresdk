@@ -712,9 +712,14 @@ public class ProfileViewsTest
         Assert.Throws<ArgumentNullException>(() => entities.ListedSport(Lol, null!));
         Assert.Throws<ArgumentOutOfRangeException>(() => world.Entities(ExceptionHandlingStrategy.THROW, 0));
         var strategy = new Strategy(ExceptionHandlingStrategy.THROW, NullLogger.Instance);
-        Assert.Throws<ArgumentNullException>(() => new Entities(null!, world.Profiles, strategy, 1));
-        Assert.Throws<ArgumentNullException>(() => new Entities(world.Matches, null!, strategy, 1));
-        Assert.Throws<ArgumentNullException>(() => new Entities(world.Matches, world.Profiles, null!, 1));
+        Assert.Throws<ArgumentNullException>(() => new Entities(null!, world.Profiles, world.Statuses, strategy, 1));
+        Assert.Throws<ArgumentNullException>(() => new Entities(world.Matches, null!, world.Statuses, strategy, 1));
+        Assert.Throws<ArgumentNullException>(() => new Entities(world.Matches, world.Profiles, null!, strategy, 1));
+        Assert.Throws<ArgumentNullException>(() => new Entities(world.Matches, world.Profiles, world.Statuses, null!, 1));
+        var match = new URN("od:match:198314");
+        Assert.Throws<ArgumentException>(() => entities.Match(match, []));
+        Assert.Throws<ArgumentNullException>(() => entities.Match(match, null!));
+        Assert.Throws<ArgumentNullException>(() => entities.Match(match, [null!]));
     }
 
     [Fact]
