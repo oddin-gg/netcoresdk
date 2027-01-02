@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Reflection;
 using System.Threading.Channels;
 using Oddin.OddsFeedSdk.Common;
 using Oddin.OddsFeedSdk.Internal.Amqp;
@@ -186,6 +187,9 @@ internal sealed class FakeTransport : ISessionTransport
     /// <summary>Returns an exception to throw for a look at the named member ("Epoch", "Dropped", "IsOpen"); null for none.</summary>
     internal Func<string, Exception?>? FailLook { get; set; }
 
+    /// <summary>Called by each look that finds the channel open, before it says so; null for nothing.</summary>
+    internal Action? SeenOpen { get; set; }
+
     public void Reset()
     {
         Interlocked.Increment(ref _resetAttempts);
@@ -214,8 +218,14 @@ internal sealed class FakeTransport : ISessionTransport
 
     public bool IsOpen()
     {
+        bool open = _open;
         Look(nameof(IsOpen));
-        return _open;
+        if (open)
+        {
+            SeenOpen?.Invoke();
+        }
+
+        return open;
     }
 
     public long Epoch()
@@ -395,6 +405,13 @@ internal sealed class ActorHarness : IAsyncDisposable
     internal readonly Told Told = new();
     internal readonly CapturingLogger Log = new();
     internal readonly RecoveryActor Actor;
+
+    private RecoveryMachine? _machine;
+
+    /// <summary>The machine the actor drives, for a test that reads its state.</summary>
+    internal RecoveryMachine Machine => _machine ??= (RecoveryMachine)typeof(RecoveryActor)
+        .GetField("_machine", BindingFlags.NonPublic | BindingFlags.Instance)!
+        .GetValue(Actor)!;
 
     internal ActorHarness(
         RecoverySettings? settings = null,

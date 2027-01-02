@@ -2593,6 +2593,49 @@ public class DelayGapTest
         Assert.Equal(At(Math.Max(from, clamped)), Last().After);
     }
 
+    [Theory]
+    [InlineData(52)]
+    [InlineData(63)]
+    public void ALateStartNearTheWindowsEdgeAsksAgainAfterTheResetIsReportedDone(int lateMinutes)
+    {
+        feed = new Harness(Harness.Settings(), false, 60);
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        // on time for ten minutes, then late, by less than the net's limit, for lateMinutes
+        for (int second = 1; second <= 600; second++)
+        {
+            Second(TimeSpan.FromSeconds(1));
+        }
+
+        long from = feed.Machine.Checkpoint(1, Harness.Pre);
+        for (int second = 1; second <= lateMinutes * 60; second++)
+        {
+            Second(LateBy);
+        }
+
+        Assert.Equal(from, LateFrom(1));
+        int before = feed.Calls.Count;
+        for (int second = 1; second <= 300 && feed.Calls.Count == before; second++)
+        {
+            Second(TimeSpan.FromMinutes(3));
+        }
+
+        Assert.True(feed.Calls.Count == before + 2, "the net asked");
+        var preflight = Last();
+        feed.Accept(preflight);
+        feed.Accept(feed.LastSnapshot(Harness.Live));
+        Assert.Equal(new List<int> { 1 }, feed.Resets);
+        int asked = Snapshots();
+        feed.ResetDone();
+        var again = Last();
+        Assert.True(Snapshots() == asked + 1, "asked for again once the reset is done");
+        Assert.NotEqual(preflight.RequestId, again.RequestId);
+        long windowStart = feed.Now() - (long)TimeSpan.FromMinutes(60).TotalMilliseconds;
+        long clamped = windowStart + RecoveryMachine.Edge((long)TimeSpan.FromMinutes(60).TotalMilliseconds);
+        Assert.Equal(At(Math.Max(from, clamped)), again.After);
+    }
+
     /// <summary>One second: producer 1's message <paramref name="agedBy"/> old, producer 2's on time, and the alives every ten.</summary>
     private void Second(TimeSpan agedBy)
     {
@@ -2639,6 +2682,26 @@ public class DelayGapTest
         feed.Accept(preflight);
         feed.Accept(feed.LastSnapshot(Harness.Live));
         Assert.Equal(new List<int> { 1 }, feed.Resets);
+    }
+
+    [Fact]
+    public void ALateStartFoldedIntoTheNetsGapIsAskedForAgainAfterTheResetIsReportedDone()
+    {
+        long from = NetTakesInTheLateStart();
+        var preflight = Last();
+        Assert.Equal(At(from), preflight.After);
+        feed.Accept(preflight);
+        feed.Accept(feed.LastSnapshot(Harness.Live));
+        Assert.Equal(new List<int> { 1 }, feed.Resets);
+        int asked = Snapshots();
+        feed.ResetDone();
+        var again = Last();
+        Assert.True(Snapshots() == asked + 1, "asked for again once the reset is done");
+        Assert.NotEqual(preflight.RequestId, again.RequestId);
+        Assert.Equal(At(from), again.After);
+        Assert.True(Down(), "down until the recovery after the reset completes");
+        feed.Complete(again, 1);
+        Assert.False(Down());
     }
 
     /// <summary>A reset not made gives the genuine late start it took in back to the lane, which asks for it once on time.</summary>

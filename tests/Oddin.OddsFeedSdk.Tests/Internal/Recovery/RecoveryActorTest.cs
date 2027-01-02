@@ -2390,6 +2390,53 @@ public partial class RecoveryActorTest
     }
 
     [Fact]
+    public async Task TheProducerAndCheckpointTakeThePostedStampsOfQueuedSessionFactsNotTheHandlingClock()
+    {
+        var clock = new HarnessClock(true);
+        await using var harness = new ActorHarness(Settings(), clock: clock, split: true);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages, true);
+        harness.StartUp();
+        await harness.Actor.Barrier().OrHang("the session opened");
+
+        long posted = harness.Now();
+        Stamp processedTaken = harness.FeedClock.Stamp();
+        long processedGenerated = posted - 5_000;
+        Stamp aliveTaken = harness.FeedClock.Stamp();
+        long aliveGenerated = posted - 3_000;
+        // ahead of the SDK's clock when it was taken, so the checkpoint stops at that reading
+        long aheadGenerated = posted + 2_000;
+        ProducerView producer = harness.Producers.GetProducer(Harness.Pre)!;
+        long checkpointAfterProcessed = -1;
+        long generatedAfterProcessed = -1;
+        long messageAfterProcessed = -1;
+        harness.Actor.BeforeHandle = fact =>
+        {
+            if (fact is Fact.SessionAlive { ProducerId: Harness.Pre })
+            {
+                checkpointAfterProcessed = harness.Machine.Checkpoint(1, Harness.Pre);
+                generatedAfterProcessed = producer.GetLastProcessedMessageGenTimestamp();
+                messageAfterProcessed = producer.GetLastMessageTimestamp();
+            }
+        };
+
+        await harness.PostedTogetherAsync(() =>
+        {
+            session.Processed(Harness.Pre, processedGenerated, processedTaken, 0);
+            session.Alive(Harness.Pre, aliveGenerated, aliveTaken, true);
+            session.Alive(Harness.Live, aheadGenerated, aliveTaken, true);
+            clock.Advance(TimeSpan.FromHours(1));
+        });
+
+        Assert.Equal(processedTaken.Wall, messageAfterProcessed);
+        Assert.Equal(processedGenerated, generatedAfterProcessed);
+        Assert.Equal(processedGenerated, checkpointAfterProcessed);
+        Assert.Equal(processedTaken.Wall, producer.GetLastMessageTimestamp());
+        Assert.Equal(aliveGenerated, producer.GetLastProcessedMessageGenTimestamp());
+        Assert.Equal(aliveGenerated, harness.Machine.Checkpoint(1, Harness.Pre));
+        Assert.Equal(aliveTaken.Wall, harness.Machine.Checkpoint(1, Harness.Live));
+    }
+
+    [Fact]
     public async Task AnAliveIsHandledWithTheStampItWasPostedWithNotOneReadWhenHandled()
     {
         var clock = new HarnessClock(true);

@@ -117,8 +117,11 @@ public class RecoveryClockRulesTests
         feed.Advance(TimeSpan.FromMilliseconds(10));
         feed.StepWall(TimeSpan.FromMilliseconds(step));
         feed.Advance(TimeSpan.FromSeconds(1));
-        feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+        long onTime = feed.Now() - step;
+        feed.Machine.Processed(
+            1, Harness.Pre, onTime - 1_000, onTime - 1_000, feed.FeedClock.Stamp(), 0);
         feed.Advance(TimeSpan.FromMilliseconds(10));
+        Assert.False(feed.Machine.Delayed(Harness.Pre), "judged on time again");
         Assert.NotNull(feed.Machine.LateFrom(1, Harness.Pre));
         Assert.False(feed.Machine.DelayGapOnly(1, Harness.Pre));
 

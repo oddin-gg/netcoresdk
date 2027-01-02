@@ -130,6 +130,145 @@ public partial class SafetyNetTest
     }
 
     [Fact]
+    public void ASnapshotCompleteWhileTheResetIsUnderWayLeavesTheRecoveryInFlightAndTheCheckpointAsTheyWere()
+    {
+        var feed = new Harness();
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Open(2, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1, 2);
+        int before = feed.Calls.Count;
+        Stale(feed, 1, Old, TimeSpan.FromMinutes(5), () => feed.Calls.Count > before);
+        var pre = feed.LastSnapshot(Harness.Pre);
+        var live = feed.LastSnapshot(Harness.Live);
+        feed.Accept(pre);
+        feed.Accept(live);
+        Assert.Equal(new List<int> { 1 }, feed.Resets);
+        long inFlight = feed.Machine.InFlightRecovery(Harness.Pre);
+        long completed = feed.Counters.Completed();
+        long unknown = feed.Counters.UnknownCompletions();
+        long checkpoint = feed.Machine.Checkpoint(1, Harness.Pre);
+        Assert.Equal(pre.RequestId, inFlight);
+
+        // the transport has not replaced the channel yet: these come from the old queue
+        feed.Machine.SnapshotComplete(1, Harness.Pre, pre.RequestId);
+        feed.Machine.SnapshotComplete(2, Harness.Pre, pre.RequestId);
+
+        Assert.Equal(inFlight, feed.Machine.InFlightRecovery(Harness.Pre));
+        Assert.Equal(completed, feed.Counters.Completed());
+        Assert.Equal(unknown, feed.Counters.UnknownCompletions());
+        Assert.Equal(checkpoint, feed.Machine.Checkpoint(1, Harness.Pre));
+    }
+
+    [Fact]
+    public void ARecoveryTheResetAskedForThatIsRefusedIsAskedAgainFromTheSameStartAndCompletesTheProducer()
+    {
+        var feed = new Harness();
+        feed.Open(1, MessageInterest.PrematchMessagesOnly);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+        int before = feed.Calls.Count;
+        Stale(feed, 1, Old, TimeSpan.FromMinutes(5), () => feed.Calls.Count > before);
+        var pre = feed.LastSnapshot(Harness.Pre);
+        feed.Accept(pre);
+        Assert.Equal(new List<int> { 1 }, feed.Resets);
+        feed.ResetDone();
+        var afterReset = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(pre.RequestId, afterReset.RequestId);
+        Assert.Equal(pre.After, afterReset.After);
+        long gap = feed.Machine.GapFrom(1, Harness.Pre);
+        Assert.NotEqual(-1, gap);
+        long backoff = feed.Machine.ResetBackoffLeft(1);
+
+        feed.Refuse(afterReset);
+        Assert.True(feed.Producers.IsProducerDown(Harness.Pre), "down after the refusal");
+        Assert.Equal(StatusCause.SafetyNetReset, feed.LastStatus(Harness.Pre)!.Cause);
+        Assert.Equal(gap, feed.Machine.GapFrom(1, Harness.Pre));
+        Assert.Equal(1, feed.Counters.Failed());
+        Assert.Equal(0, feed.Counters.TimedOut());
+        Assert.Equal(backoff, feed.Machine.ResetBackoffLeft(1));
+
+        int asked = feed.Snapshots(Harness.Pre).Count;
+        feed.RunWithAlives(TimeSpan.FromSeconds(4));
+        Assert.True(feed.Snapshots(Harness.Pre).Count == asked, "before the backoff of 5 s");
+        feed.RunWithAlives(TimeSpan.FromSeconds(5));
+        Assert.True(feed.Snapshots(Harness.Pre).Count == asked + 1, "after the backoff");
+        var retry = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(afterReset.RequestId, retry.RequestId);
+        Assert.Equal(afterReset.After, retry.After);
+        Assert.True(feed.Producers.IsProducerDown(Harness.Pre), "down until the recovery completes");
+        feed.Complete(retry, 1);
+        Assert.False(feed.Producers.IsProducerDown(Harness.Pre));
+        Assert.Equal(StatusCause.RecoveryCompleted, feed.LastStatus(Harness.Pre)!.Cause);
+    }
+
+    [Fact]
+    public void ARecoveryTheResetAskedForThatTimesOutIsAskedAgainFromTheSameStartAndCompletesTheProducer()
+    {
+        var feed = new Harness();
+        feed.Open(1, MessageInterest.PrematchMessagesOnly);
+        feed.Start();
+        feed.Alive(Harness.Pre);
+        feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+        int before = feed.Calls.Count;
+        Stale(feed, 1, Old, TimeSpan.FromMinutes(5), () => feed.Calls.Count > before);
+        var pre = feed.LastSnapshot(Harness.Pre);
+        feed.Accept(pre);
+        Assert.Equal(new List<int> { 1 }, feed.Resets);
+        feed.ResetDone();
+        var afterReset = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(pre.RequestId, afterReset.RequestId);
+        Assert.Equal(pre.After, afterReset.After);
+        long gap = feed.Machine.GapFrom(1, Harness.Pre);
+        Assert.NotEqual(-1, gap);
+
+        feed.RunWithAlives(TimeSpan.FromSeconds(301));
+        Assert.Equal(1, feed.Counters.TimedOut());
+        Assert.Equal(1, feed.Counters.Failed());
+        Assert.Equal(0, feed.Machine.InFlightRecovery(Harness.Pre));
+        Assert.True(feed.Producers.IsProducerDown(Harness.Pre), "down after the timeout");
+        Assert.Equal(StatusCause.SafetyNetReset, feed.LastStatus(Harness.Pre)!.Cause);
+        Assert.Equal(gap, feed.Machine.GapFrom(1, Harness.Pre));
+        Assert.Equal(0, feed.Machine.ResetBackoffLeft(1));
+
+        int asked = feed.Snapshots(Harness.Pre).Count;
+        feed.RunWithAlives(TimeSpan.FromSeconds(5));
+        Assert.True(feed.Snapshots(Harness.Pre).Count == asked + 1, "after the backoff");
+        var retry = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(afterReset.RequestId, retry.RequestId);
+        Assert.Equal(afterReset.After, retry.After);
+        Assert.True(feed.Producers.IsProducerDown(Harness.Pre), "down until the recovery completes");
+        feed.Complete(retry, 1);
+        Assert.False(feed.Producers.IsProducerDown(Harness.Pre));
+        Assert.Equal(StatusCause.RecoveryCompleted, feed.LastStatus(Harness.Pre)!.Cause);
+    }
+
+    [Fact]
+    public void AResetDoneBeforeTheChannelIsReopenedAsksNothingUntilItIsAndThenFromWhatWasLost()
+    {
+        Harness feed = ResetUnderWay();
+        long preLostFrom = feed.Machine.Checkpoint(1, Harness.Pre);
+        long liveLostFrom = feed.Machine.Checkpoint(1, Harness.Live);
+        int before = feed.Calls.Count;
+        feed.Machine.ChannelLost(1, 1);
+        Assert.True(feed.Calls.Count == before, "nothing asked while the channel is lost");
+        Assert.Equal(0, feed.Machine.InFlightRecovery(Harness.Pre));
+        feed.Machine.ResetDone(1, feed.ResetNumbers[^1], true, 1, 2);
+        Assert.True(feed.Calls.Count == before, "nothing asked with a queue epoch not open yet");
+        Assert.Equal(0, feed.Machine.InFlightRecovery(Harness.Pre));
+
+        feed.Machine.ChannelReopened(1, 2);
+        Assert.True(feed.Calls.Count == before + 2, "a recovery for each producer once the channel is bound");
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(preLostFrom),
+            feed.LastSnapshot(Harness.Pre).After);
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeMilliseconds(liveLostFrom),
+            feed.LastSnapshot(Harness.Live).After);
+    }
+
+    [Fact]
     public void TheNetWaitsWhileAnotherProducerOfTheSessionHasARecoveryInFlight()
     {
         Harness feed = Harness.UpWith(MessageInterest.AllMessages);
