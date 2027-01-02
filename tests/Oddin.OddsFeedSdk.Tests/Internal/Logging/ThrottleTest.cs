@@ -89,4 +89,43 @@ public class ThrottleTest
         Assert.True(second.DueEvery(0, Minute));
         Assert.False(first.DueEvery(1, Minute));
     }
+
+    [Fact]
+    public async Task OfManyThreadsAtTheSameMomentExactlyOneLogs()
+    {
+        const int threads = 8;
+        const int rounds = 3_000;
+        const long start = 5_000_000L;
+        var cancellation = TestContext.Current.CancellationToken;
+        using var barrier = new Barrier(threads);
+        var firsts = new int[rounds];
+        var seconds = new int[rounds];
+        Throttle[] throttles = Enumerable.Range(0, rounds).Select(_ => new Throttle()).ToArray();
+        Task[] work = Enumerable.Range(0, threads)
+            .Select(_ => Task.Factory.StartNew(
+                () =>
+                {
+                    for (int round = 0; round < rounds; round++)
+                    {
+                        Throttle throttle = throttles[round];
+                        barrier.SignalAndWait(cancellation);
+                        if (throttle.DueEvery(start, Minute))
+                            Interlocked.Increment(ref firsts[round]);
+                        barrier.SignalAndWait(cancellation);
+                        if (throttle.DueEvery(start + 60_000, Minute))
+                            Interlocked.Increment(ref seconds[round]);
+                    }
+                },
+                cancellation,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default))
+            .ToArray();
+
+        await Task.WhenAll(work);
+        for (int round = 0; round < rounds; round++)
+        {
+            Assert.Equal(1, firsts[round]);
+            Assert.Equal(1, seconds[round]);
+        }
+    }
 }
