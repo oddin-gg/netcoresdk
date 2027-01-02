@@ -147,10 +147,11 @@ public partial class DelayGapInvariantTest
         ///       start's); the edge margin applies to a gap that began before the window alone;</item>
         ///   <item>rule 15, no skip of a lost replay: the start lies after no start inside the window of a recovery whose
         ///       replay a session lost with its queue, or was sent while the session's queue was not bound, that no
-        ///       completed recovery has reached the session since, and that lies at or after the start of the session's
-        ///       gap the request covers: the machine must have kept that start for the gap, whatever path lost the replay.
-        ///       One that started before the gap repeated what the session had taken live then (the model's replays carry
-        ///       no messages of their own: a session's live messages are what rule 1 counts).</item>
+        ///       completed recovery has reached the session since (one the session discarded a part of does not count),
+        ///       and that lies at or after the start of the session's gap the request covers: the machine must have kept
+        ///       that start for the gap, whatever path lost the replay. One that started before the gap repeated what the
+        ///       session had taken live then (the model's replays carry no messages of their own: a session's live
+        ///       messages are what rule 1 counts).</item>
         /// </list>
         ///
         /// <para>The replay a queue loses includes one its length limit drops after it waited longer than the maximum
@@ -239,6 +240,14 @@ public partial class DelayGapInvariantTest
                 }
             }
 
+            CheckLostReplay(p, what, after, low, margin, covers);
+
+            return request;
+        }
+
+        /// <summary>Rule 15 for one request: the start skips no lost replay of a session it waits for.</summary>
+        private void CheckLostReplay(long p, string what, long after, long low, long margin, long covers)
+        {
             HashSet<int> awaited = _peek.Awaited(p);
             foreach (Sess s in _sessions)
             {
@@ -279,8 +288,6 @@ public partial class DelayGapInvariantTest
                     }
                 }
             }
-
-            return request;
         }
 
         /// <summary>Rule 14 for one gap: the request, which covers the gaps numbered up to <c>covers</c>, skips none of it.</summary>

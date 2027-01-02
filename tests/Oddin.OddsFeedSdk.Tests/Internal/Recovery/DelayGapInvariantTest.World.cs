@@ -175,7 +175,8 @@ public partial class DelayGapInvariantTest
 
         /// <summary>
         /// By session, the recoveries whose replay, all of it or a part, went with a lost queue or was sent while the
-        /// session's queue was not bound, by request id: the session misses what they sent from their start (rule 14).
+        /// session's queue was not bound, by request id: the session misses what they sent from their start (rule 15).
+        /// A completed recovery that reached the session clears them, unless the session discarded a part of it.
         /// </summary>
         private readonly Dictionary<Sess, Dictionary<long, Request>> _lostReplays = new();
 
@@ -568,16 +569,20 @@ public partial class DelayGapInvariantTest
                             if (s.Reached.Contains(id))
                             {
                                 Cover(s, r, false);
-                                // what the session lost of the producer's replays is asked for again by this one
-                                Dictionary<long, Request>? lost = _lostReplays.GetValueOrDefault(s);
-                                if (lost != null)
+                                if (!s.Discarded.Contains(r.Id))
                                 {
-                                    foreach (long key in lost
-                                                 .Where(entry => entry.Value.Producer == r.Producer)
-                                                 .Select(entry => entry.Key)
-                                                 .ToList())
+                                    // what the session lost of the producer's replays is asked for again by this one;
+                                    // a recovery the session discarded a part of covers nothing of what it dropped
+                                    Dictionary<long, Request>? lost = _lostReplays.GetValueOrDefault(s);
+                                    if (lost != null)
                                     {
-                                        lost.Remove(key);
+                                        foreach (long key in lost
+                                                     .Where(entry => entry.Value.Producer == r.Producer)
+                                                     .Select(entry => entry.Key)
+                                                     .ToList())
+                                        {
+                                            lost.Remove(key);
+                                        }
                                     }
                                 }
                             }
