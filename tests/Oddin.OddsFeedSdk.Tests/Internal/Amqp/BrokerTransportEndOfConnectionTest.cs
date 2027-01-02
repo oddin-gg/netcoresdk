@@ -193,6 +193,10 @@ public class BrokerTransportEndOfConnectionTest
 
         Assert.Equal(new TransportCloseReport(LoopEnded: true, CloseEnded: false, DisposeEnded: true), report);
         Assert.Equal(0, _broker.OpenConnections);
+        string line = Assert.Single(_logger.Lines);
+        Assert.Contains("While reconnecting, a connection did not end within its limit", line, StringComparison.Ordinal);
+        Assert.Contains("the library's close", line, StringComparison.Ordinal);
+        Assert.Equal([LogLevel.Warning], _logger.Levels);
     }
 
     [Fact]

@@ -56,6 +56,12 @@ public class AmqpSettingsTest
         Assert.Equal((ushort)1, factory.ConsumerDispatchConcurrency);
         Assert.Equal((uint)(101L << 20), factory.MaxInboundMessageBodySize);
         Assert.Equal("of-sdk-53-1", factory.ClientProvidedName);
+        Assert.Equal(TimeSpan.FromSeconds(10), factory.RequestedHeartbeat);
+        Assert.Equal(TimeSpan.FromSeconds(45), factory.RequestedConnectionTimeout);
+        Assert.Equal(TimeSpan.FromSeconds(45), factory.HandshakeContinuationTimeout);
+        Assert.Equal(TimeSpan.FromSeconds(45), factory.ContinuationTimeout);
+        Assert.True(factory.Ssl.Enabled);
+        Assert.Equal("mq.example.invalid", factory.Ssl.ServerName);
         Assert.Equal("net", factory.ClientProperties["SDK"]);
         Assert.Equal(SdkVersion.Version, factory.ClientProperties["SDK_version"]);
     }

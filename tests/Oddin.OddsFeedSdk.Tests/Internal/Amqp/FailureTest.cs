@@ -269,6 +269,31 @@ public class FailureTest
     }
 
     [Fact]
+    public void ASocketThatTimedOutIsATimeoutByItself()
+    {
+        var timedOut = new SocketException((int)SocketError.TimedOut);
+        var neverReceived = new IOException(
+            "connection.start was never received, likely due to a network timeout",
+            timedOut);
+        Assert.True(Failures.IsTimeout(timedOut, CancellationToken.None));
+        Assert.True(Failures.IsTimeout(neverReceived, CancellationToken.None));
+        Assert.True(Failures.IsTimeout(new BrokerUnreachableException(neverReceived), CancellationToken.None));
+        Assert.True(Failures.IsTimeout(
+            new AggregateException(
+                new IOException("outer"),
+                new IOException("connection.start was never received, likely due to a network timeout", timedOut)),
+            CancellationToken.None));
+        Assert.False(Failures.IsTimeout(
+            new IOException(
+                "connection.start was never received, likely due to a network timeout",
+                new SocketException((int)SocketError.ConnectionReset)),
+            CancellationToken.None));
+        Assert.False(Failures.IsTimeout(
+            new SocketException((int)SocketError.ConnectionRefused),
+            CancellationToken.None));
+    }
+
+    [Fact]
     public void TheSettingsDoNotPrintTheToken()
     {
         var settings = new AmqpSettings(
