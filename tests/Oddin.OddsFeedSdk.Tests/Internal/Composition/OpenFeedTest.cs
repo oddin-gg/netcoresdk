@@ -48,13 +48,13 @@ public class OpenFeedTest
         Assert.Same(world.EventsDispatcher, live.ToldOfTheRecovery[0]);
         Assert.True(await live.CloseAsync().OrHang("the live close"));
 
-        OpenFeed replay = world.BuildFeed(plan, recovery: false);
-        Assert.Null(replay.Actor);
-        Assert.Null(replay.Alives);
-        Assert.Single(replay.ToldOfTheConnection);
-        Assert.Same(world.EventsDispatcher, replay.ToldOfTheConnection[0]);
-        Assert.Empty(replay.ToldOfTheRecovery);
-        Assert.True(await replay.CloseAsync().OrHang("the replay close"));
+        OpenFeed withoutRecovery = world.BuildFeed(plan, recovery: false);
+        Assert.Null(withoutRecovery.Actor);
+        Assert.Null(withoutRecovery.Alives);
+        Assert.Single(withoutRecovery.ToldOfTheConnection);
+        Assert.Same(world.EventsDispatcher, withoutRecovery.ToldOfTheConnection[0]);
+        Assert.Empty(withoutRecovery.ToldOfTheRecovery);
+        Assert.True(await withoutRecovery.CloseAsync().OrHang("the close without recovery"));
     }
 
     [Fact]

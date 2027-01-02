@@ -6,8 +6,9 @@ namespace Oddin.OddsFeedSdk.Internal.Composition;
 
 /// <summary>
 /// The transport's one connection listener, telling each of the feed's in turn: the recovery actor
-/// first, so a producer's state follows the connection before the client hears of it, then the
-/// events dispatcher. One that throws is logged, and the next is told all the same.
+/// first, then the events dispatcher. Each listener takes its event in its own thread, so being told
+/// first does not mean the actor's state is seen by a client's handler: a handler can still read the
+/// producer's former state. One that throws is logged, and the next is told all the same.
 /// </summary>
 internal sealed class ConnectionTee : IConnectionEvents
 {
