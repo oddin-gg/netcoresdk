@@ -1,4 +1,3 @@
-odds-feed:com.oddin.oddsfeedsdk.internal.entity	part	feed-7
 odds-feed:com.oddin.oddsfeedsdk.internal.entity.EntityDeadlockTest#theMatchCompetitorAndPlayerCachesLoadedAtOnceDoNotDeadlock	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.entity.EntityDeadlockTest#theMatchFixtureAndLiveStateLoadedAndWrittenAtOnceDoNotDeadlock	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.entity.EntityDeadlockTest#theSportAndTournamentCachesLoadedAtOnceDoNotDeadlock	twin	=
