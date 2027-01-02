@@ -1,4 +1,7 @@
 odds-feed:com.oddin.oddsfeedsdk.internal.entity	part	feed-7
+odds-feed:com.oddin.oddsfeedsdk.internal.entity.EntityDeadlockTest#theMatchCompetitorAndPlayerCachesLoadedAtOnceDoNotDeadlock	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.entity.EntityDeadlockTest#theMatchFixtureAndLiveStateLoadedAndWrittenAtOnceDoNotDeadlock	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.entity.EntityDeadlockTest#theSportAndTournamentCachesLoadedAtOnceDoNotDeadlock	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.entity.FanOutTest#aLoadThatHoldsTheLastPermitPastTheLongestLoadFailsTheWholeAndStartsNoMore	difference	every load has its own deadline here, so the whole needs no time limit of its own
 odds-feed:com.oddin.oddsfeedsdk.internal.entity.FanOutTest#aLoadThatOutlastsTheLongestLoadFailsTheWhole	difference	every load has its own deadline here, so the whole needs no time limit of its own
 odds-feed:com.oddin.oddsfeedsdk.internal.entity.FanOutTest#aSingleItemIsLoadedOnTheCallersThread	twin	=
@@ -38,6 +41,32 @@ odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchCachesTest#readersAtOnceSha
 odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchCachesTest#theFeedOwnsTheLiveStatusFromKickOffUntilItGoesQuiet	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchCachesTest#theFeedsWinnerIsTakenAtOnceAndTheSummaryRetractsItOnceTheFeedIsQuiet	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchCachesTest#theMatchesAndFixturesHeldAreWhatTheirOptionsSetAndTheLiveStateFollowsTheMatches	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchViewTest#aBurstOfPreloadsOfOneMatchQueuesOneLoadPerLocale	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchViewTest#aCompetitorWhoseProfileCannotLoadIsStillListedAndFailsOnItsOwn	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchViewTest#aFixtureWithoutExtraInfoOrChannelsHasNoneAndAFailedOneFollowsTheStrategy	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchViewTest#aMatchListsItsCompetitorsWithoutWaitingForProfilesThatHang	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchViewTest#aMatchNamedWithItsSportReadsItWithoutLoading	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchViewTest#aMatchOfTwoLocalesLoadsThemSideBySideAndFailsAsAWhole	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchViewTest#aMatchReadsItsSummary	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchViewTest#aMatchTheApiDoesNotDescribeIsNotFound	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchViewTest#aPreloadOfTwoLocalesOfOneLanguageWarmsEach	difference	a locale with a region, such as en-US, is refused as in 1.1.39: only Feed.AvailableLanguages() are asked for
+odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchViewTest#aPreloadQueuesAndReturnsWhileTheApiIsSlow	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchViewTest#aPreloadThatFailsIsLoggedAndCountedAndLoadedAgainNextTime	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchViewTest#aPreloadTheCloseCutsShortIsNeitherCountedNorLogged	twin	MatchCachesPreloadTest.APreloadTheClosingClientCutsShortIsNeitherLoggedNorCounted
+odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchViewTest#aPreloadTheFullQueueRefusesIsDroppedCountedAndQueuedAgainNextTime	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchViewTest#aRaceOrAMatchWithoutBothQualifiersHasNoHomeOrAway	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchViewTest#aSettlementRightAfterTheClosingOddsChangeReadsTheFeedsWinner	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchViewTest#aStatusNeverSentReadsAs0xDidAndAFailedOneFollowsTheStrategy	twin	MatchViewTest.AStatusThatCouldNotLoadFollowsTheStrategy
+odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchViewTest#anEagerPreloadLoadsTheMatchInEachLocaleAndItsCompetitors	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchViewTest#anEsportsMatchHasAnUnknownFormatAndStillItsHomeAndAway	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchViewTest#failedPreloadsAreLoggedTheFirstAndEveryThousandth	twin	MatchCachesPreloadTest.TheFirstFailedPreloadAndEveryThousandthIsLogged
+odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchViewTest#homeAndAwayComeFromTheQualifiersNotThePositions	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchViewTest#liveOddsTheSummarySaysAreNotAvailableAreNot	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchViewTest#theCompetitorsAreANewListTheCallerCanChange	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchViewTest#theCompetitorsAreListedAtOnceAndTheirProfilesLoadSideBySideInTheBackground	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchViewTest#theExtraInfoIsANewMapTheCallerCanChange	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchViewTest#theFixtureIsLoadedOnceInTheDefaultLocale	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchViewTest#theStatusReadsTheSummaryUntilTheFeedWritesIt	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchWritesTest#aCricketSummaryAndLiveMessageCarryTheSameScoreboard	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchWritesTest#aFixtureWritesItsOwnFieldsAndFillsTheMatch	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.entity.MatchWritesTest#aLiveMessageSaysWhetherTheClockRuns	twin	=
