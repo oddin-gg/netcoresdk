@@ -9,7 +9,7 @@ feed-3	finished	decoding of feed messages and the public message types
 feed-4	finished	connection, channels and reconnect
 feed-5	finished	sessions, dispatch and global events
 feed-6	finished	bounded caches with single-flight loads
-feed-7	open	sports data: matches, tournaments, competitors, players
+feed-7	finished	sports data: matches, tournaments, competitors, players
 feed-8	finished	market descriptions, names, void reasons and match statuses
 feed-9	open	open, close and dispose of the whole feed
 in-feed	open	recovery in the feed
