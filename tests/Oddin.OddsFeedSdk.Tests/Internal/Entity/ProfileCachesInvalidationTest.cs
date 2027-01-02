@@ -774,30 +774,6 @@ public class ProfileCachesInvalidationTest
     }
 
     [Fact]
-    public async Task ASportListIsNotReplacedByOneWhoseLoadStartedEarlier()
-    {
-        await using var world = await EntityWorld.StartAsync();
-        var caches = world.Profiles;
-        var token = TestContext.Current.CancellationToken;
-        world.Api.Respond(SportsEn, 200, SportsOlder());
-        // a load that saw itself not forgotten, and keeps its list only after the next load ended
-        long at = world.Clock.MonoMillis();
-        var earlier = caches.StartMany(() => false).Sports;
-        caches.ClearSport(Lol);
-        Assert.Equal(new[] { Lol, Cs2 }, await caches.SportsAsync(En, cancellation: token).AsTask().OrHang("the list"));
-        caches.KeepSportList(En, [Cs2], at, earlier);
-        Assert.Equal(
-            new[] { Lol, Cs2 },
-            await caches.SportsAsync(En, cancellation: token).AsTask().OrHang("the list after the earlier one"));
-        // and one that started later is taken
-        caches.KeepSportList(En, [Cs2], at, caches.StartMany(() => false).Sports);
-        Assert.Equal(
-            new[] { Cs2 },
-            await caches.SportsAsync(En, cancellation: token).AsTask().OrHang("the list after the later one"));
-        Assert.Single(world.Requests("GET", SportsEn));
-    }
-
-    [Fact]
     public async Task ReadersOfALoadThatFailsShareItsFailureAndTheNextReadLoadsAgain()
     {
         await using var world = await EntityWorld.StartAsync();

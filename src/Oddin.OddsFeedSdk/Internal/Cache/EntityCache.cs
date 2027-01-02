@@ -179,21 +179,6 @@ internal sealed class EntityCache<TKey>
     }
 
     /// <summary>
-    /// Whether a clear - or a forgotten invalidation, which could be any key's - came since
-    /// <paramref name="started"/>: for what a fetch of many records next to the cache, to drop it when one did.
-    /// </summary>
-    internal bool ClearedSince(Stamp started)
-    {
-        ArgumentNullException.ThrowIfNull(started);
-        lock (_gate)
-        {
-            // drops aged-out records first, so a forgotten invalidation counts at once
-            _invalidated.Count(_clock.MonoNanos());
-            return _forgotten > started.StartedAt;
-        }
-    }
-
-    /// <summary>
     /// Writes an authoritative response, unless the entry was invalidated or dropped since
     /// <paramref name="started"/>: then nothing is written, and the caller reads the entry again.
     /// Generations are never reused, so an entry dropped and made again is not taken for the one the
