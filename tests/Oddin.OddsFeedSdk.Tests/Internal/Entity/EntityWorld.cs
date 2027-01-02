@@ -1,8 +1,13 @@
 using System.Globalization;
+using System.Reflection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Oddin.OddsFeedSdk.Common;
+using Oddin.OddsFeedSdk.Configuration.Abstractions;
+using Oddin.OddsFeedSdk.Internal.Cache;
 using Oddin.OddsFeedSdk.Internal.Clock;
 using Oddin.OddsFeedSdk.Internal.Entity;
+using Oddin.OddsFeedSdk.Internal.Getters;
 using Oddin.OddsFeedSdk.Internal.Loader;
 using Oddin.OddsFeedSdk.Internal.Rest;
 using Oddin.OddsFeedSdk.TestFakes;
@@ -77,7 +82,11 @@ internal sealed class EntityWorld : IAsyncDisposable
         Clock,
         _loggers);
 
-    internal static async Task<EntityWorld> StartAsync(TimeSpan? timeout = null, CacheSizes? sizes = null)
+    internal static async Task<EntityWorld> StartAsync(
+        TimeSpan? timeout = null,
+        CacheSizes? sizes = null,
+        int sideLoadCapacity = 100,
+        int sideLoadWorkers = 2)
     {
         var api = await FakeRestServer.StartAsync();
         RestTransport? transport = null;
@@ -94,7 +103,7 @@ internal sealed class EntityWorld : IAsyncDisposable
             results = new ApiResults(NullLoggerFactory.Instance);
             var client = new ApiClient(new ApiReader(transport, settings, new LastSuccess()), settings, results);
             var profiles = new ProfileCaches(client, cacheSizes, budget, clock);
-            sideLoads = new SideLoads(100, 2, budget, clock);
+            sideLoads = new SideLoads(sideLoadCapacity, sideLoadWorkers, budget, clock);
             return new EntityWorld(
                 api,
                 time,
@@ -116,6 +125,24 @@ internal sealed class EntityWorld : IAsyncDisposable
             await api.DisposeAsync();
             throw;
         }
+    }
+
+    /// <summary>The entities over this world's caches, with the strategy and fan-out limit a test asks for.</summary>
+    internal Entities Entities(ExceptionHandlingStrategy strategy, int fanOutLimit = 16) =>
+        new(Matches, Profiles, new Strategy(strategy, _loggers.CreateLogger("Entities")), fanOutLimit);
+
+    /// <summary>Writes a competitor's entry as its profile would, for a field the API sends only one of.</summary>
+    internal void WriteCompetitor(URN id, Write write) => WriteProfile("_competitors", id, write);
+
+    /// <summary>Writes a sport's entry as the sport list would, for a field the API sends only one of.</summary>
+    internal void WriteSport(URN id, Write write) => WriteProfile("_sports", id, write);
+
+    private void WriteProfile(string cacheField, URN id, Write write)
+    {
+        var cache = (EntityCache<URN>)typeof(ProfileCaches)
+            .GetField(cacheField, BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(Profiles)!;
+        cache.WriteAuthoritative(id, write, cache.Stamp(id));
     }
 
     internal IReadOnlyList<RecordedRequest> Requests(string method, string path)
