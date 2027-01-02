@@ -162,12 +162,17 @@ public class FeedStartTest
             () => world.Start.GetAsync(CancellationToken.None).OrHang("the first start"));
         Assert.Equal("Failed to init odds feed: the API refused the access token (401)", first.Message);
         Assert.Equal(0, world.BuildCalls);
+        await world.Time.WhenNoTimersAsync().OrHang("the timers of the first start to end");
+        int timersOfTheFirst = world.Time.CreatedTimers;
+        world.Time.Advance(TimeSpan.FromSeconds(10));
 
         var core = await world.Start.GetAsync(CancellationToken.None).OrHang("the second start");
         Assert.NotNull(core);
         Assert.Equal(1, world.BuildCalls);
         Assert.Equal(2, world.Api.Requests().Count(r => r.Path == WhoamiRoute));
-        await world.Time.WaitForTimerAsync(1).OrHang("the second deadline");
+        Assert.Equal(
+            TimeSpan.FromSeconds(10 + 30),
+            await world.Time.WaitForTimerAsync(timersOfTheFirst).OrHang("the second deadline"));
     }
 
     [Fact]
@@ -285,7 +290,19 @@ public class FeedStartTest
     }
 
     [Fact]
-    public async Task AStartThatLosesAgainstStopAsTheProducerListArrivedNeverRunsTheBuild()
+    public async Task AStartupTimeoutLongerThanATimerCanBeIsTheLongestTimer()
+    {
+        await using var world = await NewWorldAsync(startupTimeout: TimeSpan.MaxValue);
+
+        Assert.NotNull(await world.Start.GetAsync(CancellationToken.None).OrHang("the start"));
+
+        Assert.Equal(
+            TimeSpan.FromMilliseconds(int.MaxValue),
+            await world.Time.WaitForTimerAsync(0).OrHang("the deadline"));
+    }
+
+    [Fact]
+    public async Task AStopBeforeTheProducerListIsAnsweredNeverRunsTheBuild()
     {
         await using var world = await NewWorldAsync();
         world.Api.RespondWith(request =>
@@ -611,9 +628,13 @@ public class FeedStartTest
     public async Task AFailureWithNoCallerLeftDoesNotBecomeAnUnobservedTaskException()
     {
         var unobserved = 0;
+        string host = "no world yet";
         EventHandler<UnobservedTaskExceptionEventArgs> handler = (_, args) =>
         {
-            if (args.Exception.InnerExceptions.Any(e => e.Message.Contains("Failed to init odds feed", StringComparison.Ordinal)))
+            // the event is the process's: only what this test's server answered counts
+            if (args.Exception.InnerExceptions.Any(e => e.ToString().Contains(Volatile.Read(ref host), StringComparison.Ordinal)
+                || e is CommunicationException failure
+                    && failure.Url?.ToString().Contains(Volatile.Read(ref host), StringComparison.Ordinal) == true))
             {
                 Interlocked.Increment(ref unobserved);
                 args.SetObserved();
@@ -623,6 +644,7 @@ public class FeedStartTest
         try
         {
             await using var world = await NewWorldAsync();
+            Volatile.Write(ref host, world.Api.ApiHost);
             var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             world.Api.Respond(WhoamiRoute, new Reply(401, Refused).After(release.Task));
             using var cancellation = new CancellationTokenSource();
@@ -631,6 +653,7 @@ public class FeedStartTest
             await cancellation.CancelAsync();
             await leaving.OrHang("the leaving caller");
             release.TrySetResult();
+            await world.Time.WhenNoTimersAsync().OrHang("the failure");
             world.Start.Stop();
             await world.Start.Ended.OrHang("the end");
 

@@ -28,9 +28,6 @@ internal static class Blocking
     internal static void Wait(Task task)
     {
         ArgumentNullException.ThrowIfNull(task);
-        if (task.IsCompleted)
-            return;
-
 #pragma warning disable VSTHRD002 // The synchronous member blocks, as in 1.1.39; every await uses ConfigureAwait(false).
         task.GetAwaiter().GetResult();
 #pragma warning restore VSTHRD002

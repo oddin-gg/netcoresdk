@@ -31,6 +31,9 @@ internal sealed class FeedStart<TCore>
     /// <summary>The pause between rounds, so a round that failed at once does not hammer the API.</summary>
     private static readonly TimeSpan Pause = TimeSpan.FromSeconds(1);
 
+    /// <summary>The longest deadline, as long as a timer can be; a longer startup timeout counts as this, about 24 days.</summary>
+    private static readonly TimeSpan LongestTimeout = TimeSpan.FromMilliseconds(int.MaxValue);
+
     private readonly ApiClient _api;
     private readonly TimeSpan _timeout;
     private readonly FeedClock _clock;
@@ -56,7 +59,7 @@ internal sealed class FeedStart<TCore>
         ArgumentNullException.ThrowIfNull(loggerFactory);
         ArgumentNullException.ThrowIfNull(build);
         _api = api;
-        _timeout = timeout;
+        _timeout = timeout < LongestTimeout ? timeout : LongestTimeout;
         _clock = clock;
         _loggerFactory = loggerFactory;
         _build = build;

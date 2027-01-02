@@ -1,4 +1,3 @@
-using Oddin.OddsFeedSdk.Configuration.Abstractions;
 using Oddin.OddsFeedSdk.Internal.Events;
 using Oddin.OddsFeedSdk.Internal.Getters;
 
@@ -34,11 +33,9 @@ internal sealed class FeedLifecycle
         ArgumentNullException.ThrowIfNull(parts);
         _parts = parts;
         _log = new FeedLog(parts.LoggerFactory.CreateLogger(FeedLog.Category));
-        TimeSpan startupTimeout = parts.Settings.Options.StartupTimeout
-            ?? TimeSpan.FromTicks(parts.Settings.HttpClientTimeout.Ticks * FeedOptionDefaults.StartupTimeouts);
         _start = new FeedStart<FeedCoreParts>(
             parts.Client,
-            startupTimeout,
+            parts.Settings.Options.StartupTimeout!.Value, // the settings fill it in
             parts.Clock,
             parts.LoggerFactory,
             parts.Core);
