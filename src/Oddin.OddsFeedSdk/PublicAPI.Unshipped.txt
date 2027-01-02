@@ -2068,3 +2068,48 @@ override Oddin.OddsFeedSdk.API.Entities.SportFormat.ToString() -> string!
 static Oddin.OddsFeedSdk.API.Entities.SportFormat.Classic.get -> Oddin.OddsFeedSdk.API.Entities.SportFormat!
 static Oddin.OddsFeedSdk.API.Entities.SportFormat.Race.get -> Oddin.OddsFeedSdk.API.Entities.SportFormat!
 static Oddin.OddsFeedSdk.API.Entities.SportFormat.Unknown.get -> Oddin.OddsFeedSdk.API.Entities.SportFormat!
+Oddin.OddsFeedSdk.API.Entities.Abstractions.IAsyncLocalizedNamedValue
+Oddin.OddsFeedSdk.API.Entities.Abstractions.IAsyncLocalizedNamedValue.GetDescriptionAsync(System.Globalization.CultureInfo! culture, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<string?>!
+Oddin.OddsFeedSdk.API.Entities.Abstractions.IAsyncMarketDescription
+Oddin.OddsFeedSdk.API.Entities.Abstractions.IAsyncMarketDescription.GetGroupsAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IEnumerable<string!>!>!
+Oddin.OddsFeedSdk.API.Entities.Abstractions.IAsyncMarketDescription.GetNameAsync(System.Globalization.CultureInfo! culture, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<string?>!
+Oddin.OddsFeedSdk.API.Entities.Abstractions.IAsyncMarketDescription.GetOutcomesAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.IOutcomeDescription!>!>!
+Oddin.OddsFeedSdk.API.Entities.Abstractions.IAsyncMarketDescription.GetSpecifiersAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.ISpecifier!>?>!
+Oddin.OddsFeedSdk.API.Entities.Abstractions.IAsyncOutcomeDescription
+Oddin.OddsFeedSdk.API.Entities.Abstractions.IAsyncOutcomeDescription.GetDescriptionAsync(System.Globalization.CultureInfo! culture, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<string?>!
+Oddin.OddsFeedSdk.API.Entities.Abstractions.IAsyncOutcomeDescription.GetNameAsync(System.Globalization.CultureInfo! culture, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<string?>!
+Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketDescription
+Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketDescription.GetName(System.Globalization.CultureInfo! culture) -> string?
+Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketDescription.Groups.get -> System.Collections.Generic.IEnumerable<string!>!
+Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketDescription.Id.get -> int
+Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketDescription.IncludesOutcomesOfType.get -> string?
+Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketDescription.OutcomeType.get -> Oddin.OddsFeedSdk.AMQP.Enums.OutcomeType?
+Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketDescription.Outcomes.get -> System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.IOutcomeDescription!>!
+Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketDescription.RefId.get -> int?
+Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketDescription.Specifiers.get -> System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.ISpecifier!>?
+Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketDescription.Variant.get -> string?
+Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketVoidReason
+Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketVoidReason.Description.get -> string!
+Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketVoidReason.Id.get -> int
+Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketVoidReason.Name.get -> string!
+Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketVoidReason.Params.get -> System.Collections.Generic.IEnumerable<string!>!
+Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketVoidReason.Template.get -> string?
+Oddin.OddsFeedSdk.API.Entities.Abstractions.IOutcomeDescription
+Oddin.OddsFeedSdk.API.Entities.Abstractions.IOutcomeDescription.GetDescription(System.Globalization.CultureInfo! culture) -> string?
+Oddin.OddsFeedSdk.API.Entities.Abstractions.IOutcomeDescription.GetName(System.Globalization.CultureInfo! culture) -> string?
+Oddin.OddsFeedSdk.API.Entities.Abstractions.IOutcomeDescription.Id.get -> string!
+Oddin.OddsFeedSdk.API.Entities.Abstractions.IOutcomeDescription.RefId.get -> long?
+Oddin.OddsFeedSdk.API.Entities.Abstractions.ISpecifier
+Oddin.OddsFeedSdk.API.Entities.Abstractions.ISpecifier.Name.get -> string!
+Oddin.OddsFeedSdk.API.Entities.Abstractions.ISpecifier.Type.get -> string!
+Oddin.OddsFeedSdk.Common.MarketDescriptionGroups
+const Oddin.OddsFeedSdk.Common.MarketDescriptionGroups.PlayerProps = "player_props" -> string!
+Oddin.OddsFeedSdk.Managers.Abstractions.IAsyncMarketDescriptionManager
+Oddin.OddsFeedSdk.Managers.Abstractions.IAsyncMarketDescriptionManager.GetMarketDescriptionByIdAndVariantAsync(int marketId, string? variant, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketDescription?>!
+Oddin.OddsFeedSdk.Managers.Abstractions.IAsyncMarketDescriptionManager.GetMarketDescriptionsAsync(System.Globalization.CultureInfo? culture = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketDescription!>!>!
+Oddin.OddsFeedSdk.Managers.Abstractions.IAsyncMarketDescriptionManager.GetMarketVoidReasonsAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketVoidReason!>?>!
+Oddin.OddsFeedSdk.Managers.Abstractions.IMarketDescriptionManager
+Oddin.OddsFeedSdk.Managers.Abstractions.IMarketDescriptionManager.DeleteVariantMarketDescriptionFromCache(int marketId, string! variantValue) -> void
+Oddin.OddsFeedSdk.Managers.Abstractions.IMarketDescriptionManager.GetMarketDescriptionByIdAndVariant(int marketId, string? variant) -> Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketDescription?
+Oddin.OddsFeedSdk.Managers.Abstractions.IMarketDescriptionManager.GetMarketDescriptions(System.Globalization.CultureInfo? culture = null) -> System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketDescription!>!
+Oddin.OddsFeedSdk.Managers.Abstractions.IMarketDescriptionManager.GetMarketVoidReasons() -> System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketVoidReason!>?
