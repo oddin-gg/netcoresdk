@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using Oddin.OddsFeedSdk.Exceptions;
 using Oddin.OddsFeedSdk.Internal.Catalog;
@@ -495,6 +496,502 @@ public partial class CatalogTest
         Assert.Equal(2, _fetches.Value); // the reload's fetch, no other
     }
 
+    [Fact]
+    public async Task TheDailyBatchOfMoreThanEightKeysRefreshesEveryKeyOnceAndNeverMoreThanEightAtOnce()
+    {
+        const int keys = 20;
+        var fetches = new ConcurrentDictionary<string, int>();
+        var inFlight = 0;
+        var mostInFlight = 0;
+        var maxLock = new Lock();
+        var refreshing = new Counter();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tasks = new List<Task>();
+        var tasksLock = new Lock();
+        var catalog = new Catalog<string, string>(
+            "test catalog",
+            keys,
+            RefreshAge,
+            async (key, _, _) =>
+            {
+                _fetches.Increment();
+                var fetch = fetches.AddOrUpdate(key, 1, (_, count) => count + 1);
+                var running = Interlocked.Increment(ref inFlight);
+                lock (maxLock)
+                    mostInFlight = Math.Max(mostInFlight, running);
+                try
+                {
+                    if (fetch == 1)
+                        return "v1";
+                    refreshing.Increment();
+                    await release.Task;
+                    return "v2";
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref inFlight);
+                }
+            },
+            TimeSpan.FromSeconds(10),
+            _clock,
+            () => _apiClosed);
+        catalog.RunRefresh = refresh =>
+        {
+            lock (tasksLock)
+                tasks.Add(Task.Run(refresh));
+        };
+
+        for (var i = 0; i < keys; i++)
+            Assert.Equal("v1", await catalog.GetAsync("k" + i, cancellation: TestContext.Current.CancellationToken));
+        _time.Advance(TimeSpan.FromDays(1));
+
+        for (var i = 0; i < keys; i++)
+            Assert.Equal("v1", await catalog.GetAsync("k" + i, cancellation: TestContext.Current.CancellationToken));
+
+        await refreshing.WaitAsync(Catalog<string, string>.MaximumRefreshes).OrHang("the eight refreshes");
+        Assert.Equal(Catalog<string, string>.MaximumRefreshes, mostInFlight);
+        release.TrySetResult();
+        Task[] runningRefreshes;
+        lock (tasksLock)
+            runningRefreshes = [.. tasks];
+        await Task.WhenAll(runningRefreshes).OrHang("the refreshes");
+
+        for (var i = 0; i < keys; i++)
+        {
+            var key = "k" + i;
+            Assert.Equal("v2", catalog.Peek(key)); // refreshed
+            Assert.Equal(2, fetches[key]); // the cold read and one refresh
+        }
+        Assert.Equal(keys * 2, _fetches.Value);
+        Assert.Equal(Catalog<string, string>.MaximumRefreshes, mostInFlight); // never more than eight at once
+    }
+
+    [Fact]
+    public async Task WaitingRefreshesRunInTheOrderTheyWereRead()
+    {
+        var counts = new Dictionary<string, int>();
+        var order = new List<string>();
+        var catalog = new Catalog<string, string>(
+            "test catalog",
+            20,
+            RefreshAge,
+            (key, _, _) =>
+            {
+                _fetches.Increment();
+                counts[key] = counts.GetValueOrDefault(key) + 1;
+                if (counts[key] > 1)
+                    order.Add(key);
+                return _answer();
+            },
+            TimeSpan.FromSeconds(10),
+            _clock,
+            () => _apiClosed);
+        catalog.RunRefresh = AddRefresh;
+        string[] keys = ["k0", "k1", "k2", "k3", "k4", "k5", "k6", "k7", "c", "a", "b"];
+        foreach (var key in keys)
+            await catalog.GetAsync(key, cancellation: TestContext.Current.CancellationToken);
+        _time.Advance(RefreshAge + Tick);
+        foreach (var key in keys)
+            await catalog.GetAsync(key, cancellation: TestContext.Current.CancellationToken);
+        Assert.Equal(8, QueuedRefreshCount); // the first eight run; c, a and b wait
+
+        await RunRefreshes();
+        string[] expected = ["k0", "c", "a", "b", "k1", "k2", "k3", "k4", "k5", "k6", "k7"];
+        Assert.Equal(expected, order);
+        foreach (var key in keys)
+            Assert.Equal(2, counts[key]);
+    }
+
+    [Fact]
+    public async Task AKeyReadTwiceWhileItWaitsIsRefreshedOnce()
+    {
+        for (var i = 0; i < 9; i++)
+            await Get("k" + i);
+        _time.Advance(RefreshAge + Tick);
+        for (var i = 0; i < 8; i++)
+            await Get("k" + i);
+        Assert.Equal(8, QueuedRefreshCount);
+        Assert.Equal("v1", await Get("k8"));
+        Assert.Equal("v1", await Get("k8")); // read again while it waits
+        Assert.Equal(8, QueuedRefreshCount);
+        await RunRefreshes();
+        Assert.Equal(18, _fetches.Value); // the nine cold reads and one refresh of each
+
+        _time.Advance(RefreshAge + Tick);
+        for (var i = 0; i < 8; i++)
+            await Get("k" + i);
+        Assert.Equal(8, QueuedRefreshCount);
+        Assert.Equal("v1", await Get("k8")); // it waits again
+        await RunRefreshes();
+        Assert.Equal(27, _fetches.Value); // each key refreshed once more
+    }
+
+    [Fact]
+    public async Task AKeyReadTwiceWhileItWaitsIsTakenOnce()
+    {
+        var counts = new Dictionary<string, int>();
+        var k8Started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var k8Release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var k9Release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var catalog = new Catalog<string, string>(
+            "test catalog",
+            20,
+            RefreshAge,
+            async (key, _, _) =>
+            {
+                _fetches.Increment();
+                int fetch;
+                lock (counts)
+                {
+                    counts[key] = counts.GetValueOrDefault(key) + 1;
+                    fetch = counts[key];
+                }
+
+                if (fetch == 1)
+                    return "v1";
+                if (key == "k8")
+                {
+                    k8Started.TrySetResult();
+                    await k8Release.Task;
+                }
+                else if (key == "k9")
+                {
+                    await k9Release.Task;
+                }
+
+                return "v2";
+            },
+            TimeSpan.FromSeconds(10),
+            _clock,
+            () => _apiClosed);
+        catalog.RunRefresh = AddRefresh;
+        var joined = new ConcurrentQueue<string>();
+        var joins = new Counter();
+        for (var i = 0; i < 10; i++)
+            await catalog.GetAsync("k" + i, cancellation: TestContext.Current.CancellationToken);
+        catalog.Joined = key =>
+        {
+            joined.Enqueue(key);
+            joins.Increment();
+        };
+        _time.Advance(RefreshAge + Tick);
+        for (var i = 0; i < 8; i++)
+            await catalog.GetAsync("k" + i, cancellation: TestContext.Current.CancellationToken);
+        Assert.Equal("v1", await catalog.GetAsync("k8", cancellation: TestContext.Current.CancellationToken));
+        Assert.Equal("v1", await catalog.GetAsync("k8", cancellation: TestContext.Current.CancellationToken));
+        Assert.Equal("v1", await catalog.GetAsync("k9", cancellation: TestContext.Current.CancellationToken));
+
+        var first = Task.Run(TakeRefresh(), TestContext.Current.CancellationToken);
+        await joins.WaitAsync(2).OrHang("k0 and k8 joined");
+        await k8Started.Task.OrHang("k8's refresh started");
+        var second = Task.Run(TakeRefresh(), TestContext.Current.CancellationToken);
+        await joins.WaitAsync(4).OrHang("the second refresh's next key");
+        string[] expected = ["k0", "k8", "k1", "k9"];
+        Assert.Equal(expected, joined.ToArray()); // k8 was taken once, then k9
+
+        k8Release.TrySetResult();
+        k9Release.TrySetResult();
+        await Task.WhenAll(first, second).OrHang("the two refreshes");
+        await RunRefreshes();
+        for (var i = 0; i < 10; i++)
+            Assert.Equal("v2", catalog.Peek("k" + i));
+        Assert.Equal(20, _fetches.Value); // the ten cold reads and one refresh of each
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AWaitingKeyWhoseValueWasClearedIsDropped(bool everything)
+    {
+        for (var i = 0; i < 9; i++)
+            await Get("k" + i);
+        _time.Advance(RefreshAge + Tick);
+        for (var i = 0; i < 8; i++)
+            await Get("k" + i);
+        Assert.Equal("v1", await Get("k8")); // waits
+        if (everything)
+            _catalog.Clear();
+        else
+            _catalog.Clear(key => key == "k8");
+        await RunRefreshes();
+        Assert.Equal(17, _fetches.Value); // the nine cold reads and the eight refreshes; k8 not fetched
+        Assert.Null(_catalog.Peek("k8"));
+    }
+
+    [Fact]
+    public async Task AWaitingKeyWhoseValueWasEvictedIsDropped()
+    {
+        _catalog = NewCatalog(9, _clock);
+        for (var i = 0; i < 9; i++)
+            await Get("k" + i);
+        _time.Advance(RefreshAge + Tick);
+        for (var i = 0; i < 8; i++)
+            await Get("k" + i);
+        Assert.Equal("v1", await Get("k8")); // waits
+        for (var i = 0; i < 8; i++)
+            await Get("k" + i); // k8 is now the least recently used
+        await Get("new"); // evicts k8
+        Assert.Null(_catalog.Peek("k8"));
+        Assert.Equal(1L, _catalog.Health().EvictedForRoom);
+        await RunRefreshes();
+        Assert.Equal(18, _fetches.Value); // the nine cold reads, the new key and the eight refreshes; k8 not fetched
+    }
+
+    [Fact]
+    public async Task AWaitingKeyWhoseValueWasReplacedIsDropped()
+    {
+        for (var i = 0; i < 9; i++)
+            await Get("k" + i);
+        _time.Advance(RefreshAge + Tick);
+        for (var i = 0; i < 8; i++)
+            await Get("k" + i);
+        Assert.Equal("v1", await Get("k8")); // waits
+        _answer = () => Task.FromResult("v2");
+        Assert.Equal("v2", await Reload("k8")); // replaces the value it waited with
+        await RunRefreshes();
+        Assert.Equal(18, _fetches.Value); // the nine cold reads, the reload and the eight refreshes; k8 not fetched again
+        Assert.Equal("v2", await Get("k8")); // fresh, no refresh
+    }
+
+    [Fact]
+    public async Task AWaitingKeyThatBacksOffIsDropped()
+    {
+        for (var i = 0; i < 9; i++)
+            await Get("k" + i);
+        _time.Advance(RefreshAge + Tick);
+        for (var i = 0; i < 8; i++)
+            await Get("k" + i);
+        Assert.Equal("v1", await Get("k8")); // waits
+        _answer = () => throw new CommunicationException("down");
+        await Assert.ThrowsAsync<CommunicationException>(() => Reload("k8")); // the key backs off
+        _answer = () => Task.FromResult("v2");
+        Assert.Equal(1L, _catalog.Health().Failing);
+        var fetched = new ConcurrentQueue<string>();
+        _catalog.BeforeFetch = key =>
+        {
+            fetched.Enqueue(key);
+            return Task.CompletedTask;
+        };
+        await RunRefreshes();
+        Assert.DoesNotContain("k8", fetched); // dropped: no fetch started for it
+        Assert.Equal(18, _fetches.Value); // the nine cold reads, the failed reload and the eight refreshes
+
+        // the backoff is over: it can wait again
+        _time.Advance(RefreshAge + Tick);
+        for (var i = 0; i < 8; i++)
+            await Get("k" + i);
+        Assert.Equal("v1", await Get("k8"));
+        Assert.Equal(8, QueuedRefreshCount);
+        await RunRefreshes();
+        Assert.Equal("v2", _catalog.Peek("k8"));
+        Assert.Equal(27, _fetches.Value); // one more refresh of each of the nine
+    }
+
+    [Fact]
+    public async Task AWaitingKeyIsNotRefreshedAfterTheClientIsClosed()
+    {
+        for (var i = 0; i < 9; i++)
+            await Get("k" + i);
+        _time.Advance(RefreshAge + Tick);
+        for (var i = 0; i < 8; i++)
+            await Get("k" + i);
+        Assert.Equal("v1", await Get("k8")); // waits
+        _apiClosed = true;
+        await RunRefreshes();
+        Assert.Equal(17, _fetches.Value); // the nine cold reads and the eight refreshes; k8 not fetched
+        Assert.Equal("v1", await Get("k8")); // still served
+    }
+
+    [Fact]
+    public async Task AFailedRefreshPassesItsSlotToTheNextWaitingKey()
+    {
+        for (var i = 0; i < 9; i++)
+            await Get("k" + i);
+        _time.Advance(RefreshAge + Tick);
+        for (var i = 0; i < 8; i++)
+            await Get("k" + i);
+        Assert.Equal("v1", await Get("k8")); // waits
+        var calls = 0;
+        _answer = () =>
+        {
+            if (Interlocked.Increment(ref calls) == 1)
+                throw new CommunicationException("down");
+            return Task.FromResult("v2");
+        };
+        await RunOneRefresh(); // k0's refresh fails; the slot goes to k8
+        Assert.Equal("v2", _catalog.Peek("k8"));
+        Assert.Equal(1L, _catalog.Health().FailedFetches);
+        Assert.Equal(11, _fetches.Value); // the nine cold reads, the failed refresh and k8's
+    }
+
+    [Fact]
+    public async Task ASlotTakenByAWaitingKeyIsNotFreeForAnotherStaleRead()
+    {
+        for (var i = 0; i < 10; i++)
+            await Get("k" + i);
+        _time.Advance(RefreshAge + Tick);
+        for (var i = 0; i < 8; i++)
+            await Get("k" + i);
+        Assert.Equal("v1", await Get("k8")); // waits
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _catalog.BeforeFetch = async key =>
+        {
+            if (key == "k8")
+            {
+                started.TrySetResult();
+                await release.Task;
+            }
+        };
+        var first = Task.Run(TakeRefresh(), TestContext.Current.CancellationToken);
+        await started.Task.OrHang("k8's refresh started");
+        Assert.Equal("v1", await Get("k9")); // waits: the slot k8 took is not free
+        Assert.Equal(7, QueuedRefreshCount); // k1 to k7 are queued; k8 took the slot and k9 waits
+        release.TrySetResult();
+        await first.OrHang("the refresh");
+        await RunRefreshes();
+        Assert.Equal(20, _fetches.Value); // the ten cold reads and one refresh of each
+    }
+
+    [Fact]
+    public async Task AFetchIsGivenWhatIsHeldAsItsPreviousValue()
+    {
+        var previous = new List<string?>();
+        var catalog = new Catalog<string, string>(
+            "test catalog",
+            10,
+            RefreshAge,
+            (key, prev, _) =>
+            {
+                _fetches.Increment();
+                previous.Add(prev);
+                return _answer();
+            },
+            TimeSpan.FromSeconds(10),
+            _clock,
+            () => _apiClosed);
+        catalog.RunRefresh = AddRefresh;
+
+        _answer = () => Task.FromResult("v1");
+        Assert.Equal("v1", await catalog.GetAsync("k", cancellation: TestContext.Current.CancellationToken)); // cold read
+        Assert.Null(previous[0]);
+
+        _answer = () => Task.FromResult("v2");
+        _time.Advance(RefreshAge + Tick);
+        Assert.Equal("v1", await catalog.GetAsync("k", cancellation: TestContext.Current.CancellationToken)); // stale refresh
+        await RunRefreshes();
+        Assert.Equal("v1", previous[1]);
+
+        _answer = () => Task.FromResult("v3");
+        Assert.Equal("v3", await catalog.ReloadAsync("k", TestContext.Current.CancellationToken)); // reload
+        Assert.Equal("v2", previous[2]);
+
+        _answer = () => Task.FromResult("a,b");
+        Assert.Equal("a,b", await catalog.ReloadAsync("k", TestContext.Current.CancellationToken));
+        _answer = () => Task.FromResult("a,b,c");
+        _time.Advance(Catalog<string, string>.MissInterval + Tick);
+        Assert.Equal(
+            "c",
+            await catalog.FindAsync(
+                "k",
+                "c",
+                (value, wanted) => value.Split(',').Contains(wanted, StringComparer.Ordinal) ? wanted : null,
+                cancellation: TestContext.Current.CancellationToken)); // refetch for a missing item
+        Assert.Equal("a,b", previous[4]);
+
+        catalog.Clear();
+        _answer = () => Task.FromResult("fresh");
+        Assert.Equal("fresh", await catalog.GetAsync("k", cancellation: TestContext.Current.CancellationToken)); // after a clear
+        Assert.Null(previous[5]);
+    }
+
+    [Fact]
+    public async Task AFetchThatRefusesAnEmptyAnswerLeavesTheOldValueServed()
+    {
+        var catalog = new Catalog<string, string>(
+            "test catalog",
+            10,
+            RefreshAge,
+            async (key, previous, _) =>
+            {
+                _fetches.Increment();
+                string value = await _answer();
+                if (previous is not null && value.Length == 0)
+                    throw new CommunicationException("empty");
+                return value;
+            },
+            TimeSpan.FromSeconds(10),
+            _clock,
+            () => _apiClosed);
+        catalog.RunRefresh = AddRefresh;
+        _answer = () => Task.FromResult("v1");
+        Assert.Equal("v1", await catalog.GetAsync("k", cancellation: TestContext.Current.CancellationToken));
+
+        _answer = () => Task.FromResult("");
+        await Assert.ThrowsAsync<CommunicationException>(() => catalog.ReloadAsync("k", TestContext.Current.CancellationToken));
+        Assert.Equal("v1", catalog.Peek("k")); // the old value stays
+
+        _time.Advance(Catalog<string, string>.FirstBackoff + Tick);
+        _time.Advance(RefreshAge + Tick);
+        Assert.Equal("v1", await catalog.GetAsync("k", cancellation: TestContext.Current.CancellationToken)); // stale: a refresh starts
+        await RunRefreshes(); // it refuses the empty answer too
+        Assert.Equal("v1", catalog.Peek("k"));
+        Assert.Equal("v1", await catalog.GetAsync("k", cancellation: TestContext.Current.CancellationToken)); // still served
+    }
+
+    [Fact]
+    public async Task AReadProtectsItsValueFromEviction()
+    {
+        _catalog = NewCatalog(2, _clock);
+        Assert.Equal("v1", await Get("a"));
+        Assert.Equal("v1", await Get("b"));
+        Assert.Equal("v1", await Get("a")); // a is held, so the read counts as a use
+        Assert.Equal("v1", await Get("c"));
+        Assert.Equal("v1", _catalog.Peek("a"));
+        Assert.Null(_catalog.Peek("b"));
+        Assert.Equal("v1", _catalog.Peek("c"));
+        Assert.Equal(1L, _catalog.Health().EvictedForRoom);
+    }
+
+    [Fact]
+    public async Task APreloadOfAnAbsentKeyHoldsTheValueAndTheNextReadFetchesNothing()
+    {
+        Assert.Null(_catalog.Peek("k"));
+        await Preload("k");
+        Assert.Equal("v1", _catalog.Peek("k"));
+        Assert.Equal("v1", await Get("k"));
+        Assert.Equal(1, _fetches.Value);
+    }
+
+    [Fact]
+    public async Task AFindOfAnItemTheOldValueLacksJoinsTheBackgroundRefreshUnderWay()
+    {
+        _answer = () => Task.FromResult("a,b");
+        await Get("k");
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task? refresh = null;
+        _catalog.RunRefresh = r => refresh = Task.Run(r);
+        _answer = async () =>
+        {
+            started.TrySetResult();
+            await release.Task;
+            return "a,b,c";
+        };
+        _time.Advance(RefreshAge + Tick);
+        Assert.Equal("a,b", await Get("k")); // starts the refresh, served stale
+        await started.Task.OrHang("the refresh started");
+        var joins = new Counter();
+        _catalog.Joined = _ => joins.Increment();
+        var find = Task.Run(() => Find("c"));
+        await joins.WaitAsync(1).OrHang("the find joined");
+        release.TrySetResult();
+        Assert.Equal("c", await find.OrHang("the find"));
+        await refresh!.OrHang("the refresh");
+        Assert.Equal(2, _fetches.Value); // the first fetch and the refresh, no other
+        Assert.Equal("a,b,c", await Get("k"));
+    }
+
     /// <summary>The two clears, of everything and of the one key <c>k</c>.</summary>
     private enum Clear
     {
@@ -596,5 +1093,20 @@ public partial class CatalogTest
 
         foreach (var refresh in queued)
             await refresh().OrHang("a queued refresh");
+    }
+
+    private Func<Task> TakeRefresh()
+    {
+        lock (_refreshLock)
+        {
+            var refresh = _queuedRefreshes[0];
+            _queuedRefreshes.RemoveAt(0);
+            return refresh;
+        }
+    }
+
+    private async Task RunOneRefresh()
+    {
+        await TakeRefresh()().OrHang("a queued refresh");
     }
 }

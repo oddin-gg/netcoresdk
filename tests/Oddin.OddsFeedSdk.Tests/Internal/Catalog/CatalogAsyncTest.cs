@@ -224,10 +224,11 @@ public class CatalogAsyncTest
     }
 
     [Fact]
-    public async Task WhileEightRefreshesRunAStaleReadOfANinthKeyIsServedAndStartsNone()
+    public async Task WhileEightRefreshesRunAStaleReadOfANinthKeyWaitsAndIsRefreshedByTheOneThatEnds()
     {
         for (var i = 0; i < 9; i++)
             await Get("k" + i);
+        _answer = _ => Task.FromResult("v2");
         _time.Advance(RefreshAge + Tick);
         for (var i = 0; i < 8; i++)
         {
@@ -235,13 +236,62 @@ public class CatalogAsyncTest
             Assert.Equal(i + 1, QueuedRefreshCount);
         }
 
-        Assert.Equal("v1", await Get("k8")); // served
+        Assert.Equal("v1", await Get("k8")); // served, and waits its turn
         Assert.Equal(8, QueuedRefreshCount); // no ninth refresh while eight run
 
-        await RunOneRefresh(); // one ends
-        Assert.Equal("v1", await Get("k8")); // the next stale read starts it
-        Assert.Equal(8, QueuedRefreshCount);
-        Assert.Equal(10, _fetches.Value); // the nine reads and the one refresh that ran
+        await RunOneRefresh(); // one ends and refreshes the ninth
+        Assert.Equal("v2", await Get("k8")); // refreshed by the one that ended
+        Assert.Equal(7, QueuedRefreshCount);
+        Assert.Equal(11, _fetches.Value); // the nine cold reads and the two refreshes that ran
+    }
+
+    [Fact]
+    public async Task AFindOfAMissingItemWithAPassedDeadlineReturnsNullAndStartsNoFetch()
+    {
+        _answer = _ => Task.FromResult("a,b");
+        await Get("k");
+        _time.Advance(Catalog<string, string>.MissInterval + Tick);
+        var deadline = Deadline.In(TimeSpan.FromSeconds(1), _clock.MonoNanos);
+        _time.Advance(TimeSpan.FromSeconds(2));
+        Assert.Null(await _catalog.FindAsync(
+            "k",
+            "c",
+            (value, wanted) => value.Split(',').Contains(wanted, StringComparer.Ordinal) ? wanted : null,
+            within: deadline,
+            cancellation: TestContext.Current.CancellationToken));
+        Assert.Equal(1, _fetches.Value);
+    }
+
+    [Fact]
+    public async Task AClearOfOneKeyIsOneStepWithTheLoadersForget()
+    {
+        _answer = _ => Task.FromResult("v1");
+        await Get("k");
+        LoadScope? scope = null;
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _answer = async s =>
+        {
+            scope = s;
+            started.TrySetResult();
+            await release.Task;
+            return "old";
+        };
+        var reload = Task.Run(() => _catalog.ReloadAsync("k", TestContext.Current.CancellationToken));
+        await WaitFor(started.Task, reload, "the reload started");
+        var abandoned = new List<bool>();
+        _catalog.Clear(key =>
+        {
+            abandoned.Add(scope!.Abandoned());
+            return key == "k";
+        });
+        // asked under the loader's gate before the abandon, then under the catalog's lock after it
+        bool[] expected = [false, true];
+        Assert.Equal(expected, abandoned);
+        Assert.True(scope!.Abandoned());
+        release.TrySetResult();
+        Assert.Equal("old", await reload.OrHang("the reload"));
+        Assert.Null(_catalog.Peek("k")); // the old fetch wrote nothing
     }
 
     [Fact]

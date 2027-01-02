@@ -14,10 +14,13 @@ namespace Oddin.OddsFeedSdk.Internal.Catalog;
 ///
 /// <list type="bullet">
 /// <item><description>A value younger than the refresh age is served as it is.</description></item>
-/// <item><description>An older one is served still, and a refresh starts in the background; it is
-/// served while the refresh runs and for as long as refreshes fail, however old it gets, as 0.0.x
-/// served what it had. Its health says how long it has been served stale. A value goes only when a
-/// fetch replaces it, a clear drops it, or the size bound evicts it.</description></item>
+/// <item><description>An older one is served still, and a refresh starts in the background, at most
+/// <see cref="MaximumRefreshes"/> at once: a stale read over that waits its turn in the order it
+/// was read, and a slot that ends is taken by the next waiting key that still needs it, so a slot
+/// is free only when no key waits. It is served while the refresh runs and for as long as refreshes
+/// fail, however old it gets, as 0.0.x served what it had. Its health says how long it has been
+/// served stale. A value goes only when a fetch replaces it, a clear drops it, or the size bound
+/// evicts it.</description></item>
 /// <item><description>A read with nothing to serve fetches and waits, and fails when the fetch
 /// does.</description></item>
 /// <item><description>A failed fetch backs off its key, from a second doubling to a minute: until
@@ -65,7 +68,12 @@ internal sealed class Catalog<TKey, TValue>
     /// <summary>How much longer than its deadline a reader waits for a fetch.</summary>
     internal static readonly TimeSpan Margin = TimeSpan.FromSeconds(1);
 
-    /// <summary>At most this many background refreshes of a catalog run at once.</summary>
+    /// <summary>
+    /// At most this many background refreshes of a catalog run at once. A stale read over that waits
+    /// its turn in the order it was read, and a slot that ends is taken by the next waiting key that
+    /// still needs its refresh, so a slot is free only when no key waits. A waiting key is dropped
+    /// when its value is gone or replaced, when the key backs off, or when the client is closed.
+    /// </summary>
     internal const int MaximumRefreshes = 8;
 
     /// <summary>A reading that was never taken: the feed's monotonic clock reads 1 or more.</summary>
@@ -93,6 +101,15 @@ internal sealed class Catalog<TKey, TValue>
 
     /// <summary>The keys a background refresh was started for and has not ended.</summary>
     private readonly HashSet<TKey> _refreshing = [];
+
+    /// <summary>
+    /// The stale keys a background refresh was asked for while the most ran, in the order they were
+    /// read, each with the <see cref="HeldValue.StartedAs"/> of the value it was read at.
+    /// </summary>
+    private readonly Queue<(TKey Key, long StartedAs)> _waiting = new();
+
+    /// <summary>The keys in <see cref="_waiting"/>: a key waits once.</summary>
+    private readonly HashSet<TKey> _waitingKeys = [];
 
     private long _servedStale;
     private long _failedFetches;
@@ -256,7 +273,9 @@ internal sealed class Catalog<TKey, TValue>
     /// Drops the values of the keys <paramref name="which"/> accepts, and their backoff, so the next
     /// read fetches them; a fetch of one of them asked for before, running or still waiting to run,
     /// then writes nothing, neither a value nor a failure. The other keys and their fetches are left
-    /// alone.
+    /// alone. <paramref name="which"/> is asked under the locks of the loader and of the catalog and
+    /// may be asked twice for a key, so it only compares keys: quick, the same answer each time,
+    /// nothing that waits.
     /// </summary>
     internal void Clear(Func<TKey, bool> which)
     {
@@ -284,19 +303,7 @@ internal sealed class Catalog<TKey, TValue>
     }
 
     /// <summary>Drops every value; every fetch under way then writes nothing.</summary>
-    internal void Clear()
-    {
-        _loader.Forget(
-            _ => true,
-            () =>
-            {
-                lock (_lock)
-                {
-                    _held.Clear();
-                    _failures.Clear();
-                }
-            });
-    }
+    internal void Clear() => Clear(static _ => true);
 
     /// <summary>What the catalog reports about stale serving and its fetches.</summary>
     internal CatalogHealth Health()
@@ -514,9 +521,12 @@ internal sealed class Catalog<TKey, TValue>
     {
         lock (_lock)
         {
-            if (_closed() || BackingOff(key, now) is not null || _refreshing.Contains(key)
-                || _refreshing.Count >= MaximumRefreshes)
+            if (_closed() || BackingOff(key, now) is not null || _refreshing.Contains(key))
+                return;
+            if (_refreshing.Count >= MaximumRefreshes)
             {
+                if (_waitingKeys.Add(key))
+                    _waiting.Enqueue((key, seen.StartedAs));
                 return;
             }
 
@@ -535,21 +545,56 @@ internal sealed class Catalog<TKey, TValue>
 
     private async Task RefreshAsync(TKey key, HeldValue seen)
     {
-        try
+        while (true)
         {
-            await _loader.LoadAsync(
-                new LoaderKey(key, LoadKind.Read),
-                held: HeldNewerThan(key, seen)).ConfigureAwait(false);
-        }
-        catch (Exception)
-        {
-            // counted where it failed; the stale value is served until the next try
-        }
-        finally
-        {
+            try
+            {
+                await _loader.LoadAsync(
+                    new LoaderKey(key, LoadKind.Read),
+                    held: HeldNewerThan(key, seen)).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // counted where it failed; the stale value is served until the next try
+            }
+
             lock (_lock)
+            {
                 _refreshing.Remove(key);
+                // a slot is free only when no key waits: the next waiting key that still needs it
+                // takes the slot in the same hold of the lock, so no stale read starts another
+                if (_closed() || !TakeWaiting(out key, out seen))
+                    return;
+                _refreshing.Add(key);
+            }
         }
+    }
+
+    /// <summary>
+    /// Takes the next waiting key that still needs its refresh, under the lock: its value is still
+    /// held as it was when it waited, and the key does not back off. False when none does.
+    /// </summary>
+    private bool TakeWaiting(out TKey key, out HeldValue seen)
+    {
+        long now = _clock.MonoMillis();
+        long nanos = _clock.MonoNanos();
+        while (_waiting.Count > 0)
+        {
+            (TKey waiting, long startedAs) = _waiting.Dequeue();
+            _waitingKeys.Remove(waiting);
+            if (BackingOff(waiting, now) is not null)
+                continue;
+            HeldValue? held = _held.Peek(waiting, nanos);
+            if (held is null || held.StartedAs != startedAs)
+                continue;
+            key = waiting;
+            seen = held;
+            return true;
+        }
+
+        key = default!;
+        seen = null!;
+        return false;
     }
 
     /// <summary>The key's last failure while it still backs the key off, else null.</summary>
