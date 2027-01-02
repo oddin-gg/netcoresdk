@@ -45,10 +45,23 @@ public class RecoveryScenariosTest : ScenarioTest
                 release.Wait(TestContext.Current.CancellationToken);
             }
         };
+        var lostPosted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Action<Fact> afterPost = actor.AfterPostWrite;
+        actor.AfterPostWrite = fact =>
+        {
+            afterPost(fact);
+            if (fact is Fact.ChannelLost lost && lost.Session == 1)
+            {
+                lostPosted.TrySetResult();
+            }
+        };
         long lastStamp;
+        long firstStamp;
         try
         {
-            await scenario.PublishLiveOddsChangeAsync(RecoveryScenario.PrematchProducer, "od:match:1");
+            // clear of the first recovery's completion, so the message is taken in a later millisecond than it
+            Clock.Advance(TimeSpan.FromSeconds(1));
+            firstStamp = await scenario.PublishLiveOddsChangeAsync(RecoveryScenario.PrematchProducer, "od:match:1");
             await entered.Task.OrHang("the actor took the first message and is held");
             lastStamp = 0;
             for (int i = 2; i <= Messages; i++)
@@ -63,13 +76,20 @@ public class RecoveryScenariosTest : ScenarioTest
             await scenario.WaitForMessageAsync(1, "od:match:" + Messages.ToString(System.Globalization.CultureInfo.InvariantCulture))
                 .OrHang("the last message delivered to the handler");
             Assert.True(actor.Counters().FactsDropped() > 0, "the full samples queue dropped a sample");
+            // the loss comes after the last message's stamp, so the producer's clock has passed it
+            Clock.Advance(TimeSpan.FromSeconds(1));
             string queue = await scenario.SessionQueueAsync(0);
             await Broker.CloseChannelAsync(queue).OrHang("closing the session's channel");
+
+            // the loss is in the actor's queue while the actor is still held, so the lost queue and the full
+            // samples queue are of the same moment
+            await lostPosted.Task.OrHang("the channel loss posted to the actor");
         }
         finally
         {
             release.Set();
             actor.BeforeHandle = recorded;
+            actor.AfterPostWrite = afterPost;
         }
 
         await scenario.WaitForStatusAsync(RecoveryScenario.PrematchProducer, down: true)
@@ -80,29 +100,39 @@ public class RecoveryScenariosTest : ScenarioTest
         long secondId = RecoveryScenario.RequestId(second);
         Assert.NotEqual(firstRequest, secondId);
 
-        // the checkpoint the recovery starts from is the last message the actor took in before the loss
         IReadOnlyList<Fact> facts = scenario.Facts.Items;
-        int lost = IndexOf(facts, 0, fact => fact is Fact.ChannelLost);
+        Fact.ChannelLost loss = Assert.Single(facts.OfType<Fact.ChannelLost>(), lostFact => lostFact.Session == 1);
+        int lost = IndexOf(facts, 0, fact => ReferenceEquals(fact, loss));
         Assert.True(lost >= 0, "the actor handled the lost channel");
-        int reopened = IndexOf(facts, lost + 1, fact => fact is Fact.ChannelReopened { Session: 1 });
-        Assert.True(reopened > lost, "the actor handled the reopened channel");
+        int reopened = IndexOf(
+            facts,
+            lost + 1,
+            fact => fact is Fact.ChannelReopened reopenedFact && reopenedFact.Session == 1);
+        Assert.True(reopened > lost, "the actor handled the reopened channel after the loss");
+        Assert.DoesNotContain(
+            facts.Skip(reopened + 1),
+            fact => fact is Fact.ChannelReopened reopenedFact && reopenedFact.Session == 1);
+
+        // The loss opens the lane's gap at the checkpoint the actor had when it handled the loss; samples of
+        // the dead queue handled after it still move the checkpoint, but the gap keeps its start, so the
+        // recovery asks again from there for what the lost queue held.
         long lastTaken = 0;
-        for (int i = reopened - 1; i >= 0; i--)
+        for (int i = lost - 1; i >= 0; i--)
         {
-            if (facts[i] is Fact.Processed processed)
+            if (facts[i] is Fact.Processed processed
+                && processed.Session == 1
+                && processed.ProducerId == RecoveryScenario.PrematchProducer)
             {
                 lastTaken = processed.GeneratedAt;
                 break;
             }
         }
 
-        Assert.True(lastTaken > 0, "the actor took a message in before the channel was lost");
+        Assert.Equal(firstStamp, lastTaken);
         Assert.True(lastStamp > lastTaken, "the dropped messages lie after the last message taken in");
         long? after = RecoveryScenario.After(second);
         Assert.NotNull(after);
-        Assert.True(
-            after <= lastTaken,
-            $"the recovery starts at {after}, later than the last message taken in {lastTaken}");
+        Assert.Equal(lastTaken, after);
 
         await scenario.PublishSnapshotCompleteAsync(RecoveryScenario.PrematchProducer, secondId);
         await scenario.WaitForStatusAsync(RecoveryScenario.PrematchProducer, down: false, count: 2)
@@ -114,8 +144,7 @@ public class RecoveryScenariosTest : ScenarioTest
     public async Task A401HoldsUntilALaterSuccessOfAnyCallReleasesIt()
     {
         int recoveryPosts = 0;
-        long refusedAt = 0;
-        long requestAt = 0;
+        long secondSentAt = 0;
         await using RecoveryScenario scenario = await StartFeedAsync();
         Rest.RespondWith(request =>
         {
@@ -133,7 +162,7 @@ public class RecoveryScenariosTest : ScenarioTest
                     return new Reply(401, Unauthorized());
                 }
 
-                Volatile.Write(ref requestAt, scenario.Clock.MonoMillis());
+                Volatile.Write(ref secondSentAt, scenario.Clock.MonoMillis());
                 return new Reply(202, string.Empty);
             }
 
@@ -141,12 +170,19 @@ public class RecoveryScenariosTest : ScenarioTest
         });
         RecoveryActor actor = scenario.Open.Actor!;
         Action<Fact> recorded = actor.BeforeHandle;
+        var handled = new List<(Fact Fact, long Requested)>();
+        long refusedAt = 0;
         actor.BeforeHandle = fact =>
         {
             recorded(fact);
-            if (fact is Fact.Answered answered && answered.ProducerId == RecoveryScenario.PrematchProducer)
+            lock (handled)
             {
-                Volatile.Write(ref refusedAt, scenario.Clock.MonoMillis());
+                handled.Add((fact, actor.Counters().Requested()));
+            }
+
+            if (fact is Fact.Answered { Outcome: RequestOutcome.CredentialsRejected rejected })
+            {
+                Volatile.Write(ref refusedAt, rejected.AtMono);
             }
         };
 
@@ -189,22 +225,81 @@ public class RecoveryScenariosTest : ScenarioTest
         Assert.Equal(1, scenario.RecoveryCount(RecoveryScenario.PrematchProducer));
         Assert.True(scenario.Producers.IsProducerDown(RecoveryScenario.PrematchProducer));
 
-        // a successful read of another call, through the same last success, releases the request
-        await scenario.Reader.GetAsync<sportsEndpoint>(Pool.Catalog, SportsPath, TestContext.Current.CancellationToken);
-        long readAt = scenario.LastSuccess.AtMono;
-        Assert.True(readAt > refused, "the read succeeded after the refusal");
+        // the success comes after the backoff has passed, while the actor is held at a message it took in
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim(false);
+        int held = 0;
+        Action<Fact> observed = actor.BeforeHandle;
+        actor.BeforeHandle = fact =>
+        {
+            observed(fact);
+            if (fact is Fact.Processed processed
+                && processed.ProducerId == RecoveryScenario.PrematchProducer
+                && Interlocked.Exchange(ref held, 1) == 0)
+            {
+                entered.TrySetResult();
+                release.Wait(TestContext.Current.CancellationToken);
+            }
+        };
+        long successAt;
+        try
+        {
+            await scenario.PublishLiveOddsChangeAsync(RecoveryScenario.PrematchProducer, "od:match:1");
+            await entered.Task.OrHang("the actor held at the message");
+            Clock.Advance(TimeSpan.FromSeconds(1));
+            await scenario.Reader.GetAsync<sportsEndpoint>(
+                Pool.Catalog, SportsPath, TestContext.Current.CancellationToken);
+            successAt = scenario.LastSuccess.AtMono;
+            Assert.True(successAt > refused, "the read succeeded after the refusal");
+            Assert.True(successAt >= backoffAt, $"the success at {successAt} came before the backoff end {backoffAt}");
+        }
+        finally
+        {
+            release.Set();
+            actor.BeforeHandle = observed;
+        }
 
         RecordedRequest second = await scenario
             .WaitForRecoveryAsync(RecoveryScenario.PrematchProducer, 2)
             .OrHang("the recovery request after the successful read");
         long secondId = RecoveryScenario.RequestId(second);
-        long sent = Volatile.Read(ref requestAt);
-        Assert.True(sent >= backoffAt, $"the request went out at {sent}, before the backoff {backoffAt}");
-        Assert.True(sent >= readAt, $"the request went out at {sent}, before the read at {readAt}");
-        Fact.Tick tick = Assert.Single(
-            scenario.Facts.Items.OfType<Fact.Tick>().Where(each => each.At >= readAt).Take(1));
-        Assert.True(tick.At >= backoffAt, $"the tick was at {tick.At}, before the backoff {backoffAt}");
-        Assert.True(sent >= tick.At, $"the request went out at {sent}, before the tick at {tick.At}");
+        await actor.Barrier().OrHang("the tick that issued the request handled");
+
+        List<(Fact Fact, long Requested)> snapshot;
+        lock (handled)
+        {
+            snapshot = [.. handled];
+        }
+
+        actor.BeforeHandle = recorded;
+        long finalRequested = actor.Counters().Requested();
+        Assert.Equal(2, finalRequested);
+        var ticks = new List<(long At, long Issued)>();
+        long issuedOutsideTicks = 0;
+        for (int i = 0; i < snapshot.Count; i++)
+        {
+            // the counter seen at the next fact says what the actor did while handling this one
+            long next = i + 1 < snapshot.Count ? snapshot[i + 1].Requested : finalRequested;
+            long issued = next - snapshot[i].Requested;
+            if (snapshot[i].Fact is Fact.Tick tick)
+            {
+                ticks.Add((tick.At, issued));
+            }
+            else if (issued > 0 && snapshot[i].Fact is not Fact.Alives)
+            {
+                issuedOutsideTicks += issued;
+            }
+        }
+
+        Assert.Equal(0, issuedOutsideTicks);
+        Assert.NotEmpty(ticks);
+        Assert.All(ticks.Where(tick => tick.At < successAt), tick => Assert.Equal(0, tick.Issued));
+        List<(long At, long Issued)> afterSuccess = ticks.Where(tick => tick.At >= successAt).ToList();
+        Assert.NotEmpty(afterSuccess);
+        (long firstAt, long firstIssued) = afterSuccess[0];
+        Assert.Equal(1, firstIssued);
+        Assert.Equal(1, ticks.Count(tick => tick.Issued > 0));
+        Assert.True(Volatile.Read(ref secondSentAt) >= firstAt, "the request went out before its tick");
 
         await scenario.PublishSnapshotCompleteAsync(RecoveryScenario.PrematchProducer, secondId);
         await scenario.WaitForStatusAsync(RecoveryScenario.PrematchProducer, down: false)
