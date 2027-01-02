@@ -96,6 +96,7 @@ public class OpenFeedBehaviourTest
             () => open.StartAsync(CancellationToken.None).OrHang("the start"));
         Assert.StartsWith("Failed to open the feed: the broker", thrown.Message, StringComparison.Ordinal);
         CompositionWorld.AssertNothingRuns(world, open);
+        Assert.All(open.Sessions, dispatcher => Assert.False(dispatcher.Started));
         Assert.True(open.Transport.IsClosed);
         Assert.False(open.Stop());
         Assert.True(await open.CloseAsync().OrHang("the close"));
@@ -117,6 +118,7 @@ public class OpenFeedBehaviourTest
             () => open.StartAsync(CancellationToken.None).OrHang("the start"));
         Assert.Equal(3, world.Broker.StepCount(FakeBroker.OpenChannelStep));
         CompositionWorld.AssertNothingRuns(world, open);
+        Assert.All(open.Sessions, dispatcher => Assert.False(dispatcher.Started));
         Assert.True(open.Transport.IsClosed);
     }
 
@@ -664,26 +666,22 @@ public class OpenFeedBehaviourTest
         OpenFeed open = world.BuildFeed(
             world.Plan(MessageInterest.LiveMessagesOnly, MessageInterest.PrematchMessagesOnly));
         RecoveryActor actor = open.Actor!;
-        var facts = new List<string>();
-        Fact?[] postedClosing = [null];
+        var handled = new List<Fact>();
+        var posted = new List<Fact>();
         actor.AfterPostWrite = fact =>
         {
             if (fact is Fact.Closing)
             {
-                Volatile.Write(ref postedClosing[0], fact);
+                lock (posted)
+                    posted.Add(fact);
             }
         };
         actor.BeforeHandle = fact =>
         {
-            if (fact is Fact.Closing && ReferenceEquals(fact, Volatile.Read(ref postedClosing[0])))
+            if (fact is Fact.Closing or Fact.Closed)
             {
-                lock (facts)
-                    facts.Add("closing");
-            }
-            else if (fact is Fact.Closed closed)
-            {
-                lock (facts)
-                    facts.Add("closed " + closed.Session);
+                lock (handled)
+                    handled.Add(fact);
             }
         };
         Task starting = open.StartAsync(CancellationToken.None);
@@ -716,15 +714,27 @@ public class OpenFeedBehaviourTest
         Assert.Equal("Failed to open the feed: the feed was closed as it opened", thrown.Message);
         Assert.True(await closing.OrHang("the close"));
 
-        lock (facts)
+        Fact closingPosted;
+        lock (posted)
         {
-            Assert.Equal(1, facts.Count(fact => fact == "closing"));
-            Assert.Equal(1, facts.Count(fact => fact == "closed 1"));
-            Assert.Equal(1, facts.Count(fact => fact == "closed 2"));
-            int closingAt = facts.IndexOf("closing");
-            Assert.True(closingAt >= 0, "the actor was told the feed is closing");
-            Assert.True(facts.IndexOf("closed 1") > closingAt, "session 1 closed before the closing was handled");
-            Assert.True(facts.IndexOf("closed 2") > closingAt, "session 2 closed before the closing was handled");
+            closingPosted = Assert.Single(posted);
+        }
+
+        List<Fact> seen;
+        lock (handled)
+        {
+            seen = [.. handled];
+        }
+
+        int closingAt = seen.FindIndex(fact => ReferenceEquals(fact, closingPosted));
+        Assert.True(closingAt >= 0, "the actor was told the feed is closing");
+        Assert.Equal(1, seen.Count(fact => ReferenceEquals(fact, closingPosted)));
+        Assert.Equal(2, seen.Count(fact => fact is Fact.Closed));
+        foreach (int session in new[] { 1, 2 })
+        {
+            int at = seen.FindIndex(fact => fact is Fact.Closed closed && closed.Session == session);
+            Assert.True(at > closingAt, $"session {session} closed before the closing was handled");
+            Assert.Equal(1, seen.Count(fact => fact is Fact.Closed closed && closed.Session == session));
         }
 
         CompositionWorld.AssertNothingRuns(world, open);
@@ -881,6 +891,7 @@ public class OpenFeedBehaviourTest
         RecoveryActor actor = open.Actor!;
         int sends = 0;
         long secondSentAt = 0;
+        var secondSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         world.Requests.OnSend = (_, _) =>
         {
             if (Interlocked.Increment(ref sends) == 1)
@@ -891,6 +902,7 @@ public class OpenFeedBehaviourTest
             }
 
             Volatile.Write(ref secondSentAt, world.Clock.MonoMillis());
+            secondSent.TrySetResult();
             return Task.FromResult<RequestOutcome>(new RequestOutcome.Accepted(null));
         };
         var handled = new List<(Fact Fact, long Requested)>();
@@ -971,8 +983,156 @@ public class OpenFeedBehaviourTest
         Assert.Equal(backoffEnd, firstAt);
         Assert.Equal(1, firstIssued);
         Assert.Equal(1, ticks.Count(tick => tick.Issued > 0));
+        await secondSent.Task.OrHang("the second request sent");
         Assert.Equal(backoffEnd, Volatile.Read(ref secondSentAt));
         Assert.True(await open.CloseAsync().OrHang("the close"));
+    }
+
+    [Fact]
+    public async Task ACloseReturnsFalseWhenTheActorDoesNotEnd()
+    {
+        await using var world = new CompositionWorld(shutdownTimeoutSeconds: 2);
+        OpenFeed open = world.BuildFeed();
+        RecoveryActor actor = open.Actor!;
+        await open.StartAsync(CancellationToken.None).OrHang("the start");
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var closedOn = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim(false);
+        actor.BeforeMachineClose = () =>
+        {
+            closedOn.TrySetResult(Thread.CurrentThread.Name);
+            entered.TrySetResult();
+            release.Wait(TestContext.Current.CancellationToken);
+        };
+        // stop first and let the other threads end, so the actor's wait is the close's only one
+        Assert.True(open.Stop());
+        await open.Alives!.Ended.OrHang("the alives ended");
+        foreach (SessionDispatcher dispatcher in open.Sessions)
+        {
+            await dispatcher.Ended.OrHang("the session dispatcher ended");
+        }
+
+        Task<bool> closing = open.CloseAsync();
+        await entered.Task.OrHang("the actor held at its machine's close");
+        await world.Time.WhenTimerDueAsync(TimeSpan.FromSeconds(2)).OrHang("the timer of the actor's wait");
+        world.Time.Advance(TimeSpan.FromSeconds(2));
+        try
+        {
+            Assert.False(await closing.OrHang("the close at the deadline"));
+            Assert.Equal("oddsfeed-recovery", await closedOn.Task.OrHang("the thread that closed the machine"));
+            // everything else ended, so only the held actor thread can be the cause
+            Assert.True(open.Alives.Ended.IsCompleted);
+            Assert.All(open.Sessions, dispatcher => Assert.True(dispatcher.Ended.IsCompleted));
+            Assert.Equal(0, world.Broker.OpenConnections);
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        Assert.True(await actor.Close().OrHang("the actor's end"));
+    }
+
+    [Fact]
+    public async Task ACloseReturnsFalseWhenTheAliveThreadDoesNotEnd()
+    {
+        await using var world = new CompositionWorld(shutdownTimeoutSeconds: 2);
+        OpenFeed open = world.BuildFeed();
+        RecoveryActor actor = open.Actor!;
+        await open.StartAsync(CancellationToken.None).OrHang("the start");
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim(false);
+        Thread aliveThread = open.Alives!.Thread;
+        actor.BeforeEssentialOffer = () =>
+        {
+            if (ReferenceEquals(Thread.CurrentThread, aliveThread))
+            {
+                entered.TrySetResult();
+                release.Wait(TestContext.Current.CancellationToken);
+            }
+        };
+        world.DeliverAlives(1, world.Now(), producer: 1);
+        await entered.Task.OrHang("the alive thread held");
+
+        Task<bool> closing = open.CloseAsync();
+        await world.Time.WhenTimerDueAsync(TimeSpan.FromSeconds(2)).OrHang("the timer of the alive thread's wait");
+        foreach (SessionDispatcher dispatcher in open.Sessions)
+        {
+            await dispatcher.Ended.OrHang("the session dispatcher ended");
+        }
+
+        world.Time.Advance(TimeSpan.FromSeconds(2));
+        try
+        {
+            Assert.False(await closing.OrHang("the close at the deadline"));
+            // everything else ended, so only the held alive thread can be the cause
+            Assert.False(actor.Running());
+            Assert.All(open.Sessions, dispatcher => Assert.True(dispatcher.Ended.IsCompleted));
+            Assert.Equal(0, world.Broker.OpenConnections);
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        await open.Alives.Ended.OrHang("the alive dispatcher ended");
+    }
+
+    [Fact]
+    public async Task ACloseWhileTheSessionsStartSucceedsAndThenCloses()
+    {
+        await using var world = new CompositionWorld();
+        OpenFeed open = world.BuildFeed(
+            world.Plan(MessageInterest.LiveMessagesOnly, MessageInterest.PrematchMessagesOnly));
+        var closed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        open.StartDispatcher = dispatcher =>
+        {
+            if (dispatcher.Id == 2)
+            {
+                var closer = new Thread(() =>
+                {
+#pragma warning disable VSTHRD002 // The closer thread waits for the close; it is not one of the feed's threads.
+                    closed.TrySetResult(open.CloseAsync().GetAwaiter().GetResult());
+#pragma warning restore VSTHRD002
+                })
+                {
+                    IsBackground = true,
+                };
+                closer.Start();
+                SpinWait.SpinUntil(
+                    () => (closer.ThreadState & (ThreadState.WaitSleepJoin | ThreadState.Stopped)) != 0);
+                Assert.True(
+                    (closer.ThreadState & ThreadState.WaitSleepJoin) != 0,
+                    "the close waits for the feed's lock while the sessions start");
+            }
+
+            dispatcher.Start();
+        };
+
+        await open.StartAsync(CancellationToken.None).OrHang("the start");
+
+        Assert.True(await closed.Task.OrHang("the close"));
+        Assert.All(open.Sessions, dispatcher =>
+        {
+            Assert.True(dispatcher.Started);
+            Assert.True(dispatcher.Ended.IsCompleted);
+        });
+        CompositionWorld.AssertNothingRuns(world, open);
+    }
+
+    [Fact]
+    public async Task AWorldDisposesAStartedFeedTheTestDidNotClose()
+    {
+        OpenFeed open;
+        await using (var world = new CompositionWorld())
+        {
+            open = world.BuildFeed();
+            await open.StartAsync(CancellationToken.None).OrHang("the start");
+        }
+
+        Assert.False(open.Actor!.Running());
+        Assert.True(open.Alives!.Ended.IsCompleted);
+        Assert.All(open.Sessions, dispatcher => Assert.True(dispatcher.Ended.IsCompleted));
     }
 
     private static string Describe(Fact fact) => fact switch

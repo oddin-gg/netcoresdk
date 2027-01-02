@@ -982,6 +982,44 @@ public class ProducerManagerTest
         Assert.Equal(Now.AddHours(-1).ToUnixTimeMilliseconds(), last.Manager.Get(1).TimestampForRecovery);
     }
 
+    [Fact]
+    public void AnOpenChecksAndOpensInOneStepWhileADisableWaits()
+    {
+        var world = Make(new[]
+        {
+            new ProducerDescription(Pre, "pre", "Prematch feed", "https://api.example.invalid/v1/pre", true, "prematch", 60)
+        });
+        Exception? disableFailure = null;
+        var disable = new Thread(() =>
+        {
+            try
+            {
+                world.Manager.DisableProducer(1);
+            }
+            catch (Exception exception)
+            {
+                disableFailure = exception;
+            }
+        })
+        { IsBackground = true };
+        world.Producers.AfterOpenChecked = () =>
+        {
+            disable.Start();
+            SpinWait.SpinUntil(
+                () => (disable.ThreadState & (ThreadState.WaitSleepJoin | ThreadState.Stopped)) != 0);
+            Assert.True(
+                (disable.ThreadState & ThreadState.WaitSleepJoin) != 0,
+                "the disable waits for the open under way");
+        };
+
+        ((IProducerManager)world.Manager).Lock();
+        disable.Join();
+
+        var thrown = Assert.IsType<InvalidOperationException>(disableFailure);
+        Assert.Equal("Producers cannot be changed after the feed was opened!", thrown.Message);
+        Assert.False(world.Manager.Get(1).IsDisabled);
+    }
+
     private static World Make(
         ProducerDescription[]? descriptions = null,
         TimeZoneInfo? zone = null,

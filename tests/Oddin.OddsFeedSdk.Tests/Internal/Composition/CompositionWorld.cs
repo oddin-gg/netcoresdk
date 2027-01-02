@@ -230,10 +230,33 @@ internal sealed class CompositionWorld : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        List<Exception> hung = [];
+        foreach (OpenFeed open in _feeds)
+        {
+            Task<bool> closing = open.CloseAsync();
+            try
+            {
+                await closing.OrHang("the close of a feed at the world's dispose").ConfigureAwait(false);
+            }
+            catch (Exception failure) when (!closing.IsCompleted)
+            {
+                hung.Add(failure);
+            }
+            catch (Exception)
+            {
+                // what the close itself throws is the test's business
+            }
+        }
+
         EventsDispatcher.Stop();
         await EventsDispatcher.AwaitStop(Clock.MonoMillis() + 10_000, Thread.CurrentThread);
         await LoggerFactory.CloseAsync(TimeSpan.FromSeconds(5));
         _clientFactory.Dispose();
+
+        if (hung.Count > 0)
+        {
+            throw new AggregateException(hung);
+        }
     }
 
     private static ProducerDescription[] ProducerList() =>
