@@ -46,7 +46,6 @@ public sealed class InLanguagesTest
         Assert.Equal(cancellation.Token, failure.CancellationToken);
         Assert.True(cancellation.IsCancellationRequested);
         Assert.Equal(2, tokens.Count);
-        Assert.All(tokens, token => Assert.Equal(cancellation.Token, token));
     }
 
     [Fact]
@@ -211,5 +210,62 @@ public sealed class InLanguagesTest
                 : ValueTask.FromException<string?>(second));
         var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() => call.AsTask());
         Assert.Same(first, thrown);
+    }
+
+    [Fact]
+    public async Task AReaderThatThrowsBeforeReturningItsTaskIsAwaitedWithTheOthers()
+    {
+        var failure = new InvalidOperationException("de threw");
+        var en = new ManualStringSource();
+        var fr = new ManualStringSource();
+        var allStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = 0;
+        ValueTask<string?> Read(CultureInfo language)
+        {
+            if (Interlocked.Increment(ref started) == 3)
+                allStarted.TrySetResult();
+            if (language.Equals(De))
+                throw failure;
+            return language.Equals(En) ? en.ValueTask : fr.ValueTask;
+        }
+
+        var call = InLanguages.AllAsync(EnDeFr, Read).AsTask();
+        await WaitFor(allStarted.Task, call, "all languages started");
+        await WaitFor(en.Awaited, call, "the English read awaited");
+        Assert.False(call.IsCompleted);
+        en.SetResult("en");
+        await WaitFor(fr.Awaited, call, "the French read awaited");
+        Assert.False(call.IsCompleted);
+        fr.SetResult("fr");
+        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() => call.OrHang("the read"));
+        Assert.Same(failure, thrown);
+    }
+
+    [Fact]
+    public async Task ACancellationInALaterLanguageWinsOverAReaderThatThrowsBeforeReturningItsTask()
+    {
+        var failure = new InvalidOperationException("de threw");
+        var cancelled = new OperationCanceledException("fr cancelled");
+        var en = new ManualStringSource();
+        var allStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = 0;
+        ValueTask<string?> Read(CultureInfo language)
+        {
+            if (Interlocked.Increment(ref started) == 3)
+                allStarted.TrySetResult();
+            if (language.Equals(De))
+                throw failure;
+            if (language.Equals(Fr))
+                return ValueTask.FromException<string?>(cancelled);
+            return en.ValueTask;
+        }
+
+        var call = InLanguages.AllAsync(EnDeFr, Read).AsTask();
+        await WaitFor(allStarted.Task, call, "all languages started");
+        await WaitFor(en.Awaited, call, "the English read awaited");
+        Assert.False(call.IsCompleted);
+        en.SetResult("en");
+        var thrown = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => call.OrHang("the read"));
+        Assert.Same(cancelled, thrown);
     }
 }

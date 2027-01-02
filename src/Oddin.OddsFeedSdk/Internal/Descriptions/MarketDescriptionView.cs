@@ -26,6 +26,7 @@ internal sealed class MarketDescriptionView : IMarketDescription, IAsyncMarketDe
 
     private readonly MarketReads _reads;
     private readonly MarketKey _key;
+    private readonly string _what;
     private readonly string? _includesOutcomesOfType;
     private readonly Oddin.OddsFeedSdk.AMQP.Enums.OutcomeType? _outcomeType;
     private readonly IReadOnlyList<CultureInfo> _languages;
@@ -47,6 +48,9 @@ internal sealed class MarketDescriptionView : IMarketDescription, IAsyncMarketDe
         _reads = reads;
         _listed = listed;
         _key = described.Key;
+        _what = described.Key.Variant is null
+            ? What
+            : "description of the variant " + described.Key.Variant + " of market";
         _includesOutcomesOfType = described.IncludesOutcomesOfType;
         _outcomeType = described.Type;
         _languages = languages;
@@ -123,10 +127,10 @@ internal sealed class MarketDescriptionView : IMarketDescription, IAsyncMarketDe
             {
                 LocalizedMarket? found = await _reads.FirstAsync(
                     _key.Id, _key.Variant, languages, _listed, cancellation).ConfigureAwait(false);
-                return _reads.Strategy.Found(found, What, _key, LanguagesText(languages));
+                return _reads.Strategy.Found(found, _what, _key.Id, LanguagesText(languages));
             },
-            What,
-            _key);
+            _what,
+            _key.Id);
     }
 
     private async ValueTask<string?> NameCoreAsync(CultureInfo culture, CancellationToken cancellation) =>

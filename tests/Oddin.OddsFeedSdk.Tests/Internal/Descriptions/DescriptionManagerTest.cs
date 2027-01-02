@@ -540,6 +540,205 @@ public sealed class DescriptionManagerTest : IAsyncLifetime
         Assert.Null(_catching.GetMarketVoidReasons());
     }
 
+    [Theory]
+    [InlineData("listed", "gone")]
+    [InlineData("variant", "gone")]
+    [InlineData("listed", "api failed")]
+    [InlineData("variant", "api failed")]
+    public async Task ADescriptionNotFoundNamesItsMarketAndIdAndTheVariant(string kind, string how)
+    {
+        bool variant = string.Equals(kind, "variant", StringComparison.Ordinal);
+        _api.Respond(VariantEn, 200, List(Player(Dynamic, "Player Two")));
+        _api.Respond(ListEn, 200, List(Winner("Winner", "Team Alpha", "Team Beta")));
+        var thrown = variant
+            ? _throwing.GetMarketDescriptionByIdAndVariant(768, Dynamic)
+            : _throwing.GetMarketDescriptionByIdAndVariant(1, null);
+        Assert.NotNull(thrown);
+        if (string.Equals(how, "gone", StringComparison.Ordinal))
+        {
+            if (variant)
+                _api.Respond(VariantEn, 404, Fixtures.Read("rest/error/not_found.xml"));
+            else
+                _api.Respond(ListEn, 200, List("<market id=\"2\" name=\"Total\"><outcomes/></market>"));
+        }
+        else
+        {
+            if (variant)
+                _api.Respond(VariantEn, 500, "");
+            else
+                _api.Respond(ListEn, 500, "");
+        }
+
+        if (variant)
+            _throwing.DeleteVariantMarketDescriptionFromCache(768, Dynamic);
+        else
+            _throwing.DeleteVariantMarketDescriptionFromCache(1, null!);
+
+        ItemNotFoundException failure;
+        if (string.Equals(how, "gone", StringComparison.Ordinal))
+        {
+            failure = Assert.Throws<ItemNotFoundException>(() => { _ = thrown.GetName(En); });
+            Assert.Null(failure.InnerException);
+        }
+        else
+        {
+            failure = await Assert.ThrowsAsync<ItemNotFoundException>(
+                () => RunWithRetriesAsync(() => thrown.GetName(En), "the read"));
+            Assert.IsType<CommunicationException>(failure.InnerException);
+        }
+
+        if (variant)
+        {
+            Assert.Equal("768", failure.Id);
+            Assert.Contains(
+                "description of the variant " + Dynamic + " of market 768",
+                failure.Message,
+                StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Equal("1", failure.Id);
+            Assert.Contains("market description 1", failure.Message, StringComparison.Ordinal);
+        }
+
+        if (string.Equals(how, "gone", StringComparison.Ordinal))
+            Assert.Contains("not found in [en]", failure.Message, StringComparison.Ordinal);
+        else
+            Assert.Contains("could not be loaded", failure.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("THROW", "cancelled")]
+    [InlineData("CATCH", "cancelled")]
+    [InlineData("THROW", "closed")]
+    [InlineData("CATCH", "closed")]
+    public async Task ACancellationOrAClosedClientWinsOverTheFirstLanguagesApiFailure(
+        string strategyName,
+        string kind)
+    {
+        var releaseEn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseDe = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            _api.Respond(ListEn, new Reply(400, Fixtures.Read("rest/error/not_found.xml")).After(releaseEn.Task));
+            _api.Respond(ListDe, new Reply(200, List(Winner("Sieger", "Team Alpha", "Team Beta"))).After(releaseDe.Task));
+            var manager = string.Equals(strategyName, "THROW", StringComparison.Ordinal) ? _throwing : _catching;
+            var direct = _markets.MarketAsync(1, null, En, cancellation: TestContext.Current.CancellationToken).AsTask();
+            await _api.AwaitRequestsAsync("GET", ListEn, 1).OrHang("the English request");
+            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+            var call = manager.GetMarketDescriptionAsync(1, null, [En, De], cancellation.Token).AsTask();
+            await _api.AwaitRequestsAsync("GET", ListDe, 1).OrHang("the German request");
+            releaseEn.TrySetResult();
+            await Assert.ThrowsAsync<CommunicationException>(() => direct.OrHang("the English read"));
+            if (string.Equals(kind, "cancelled", StringComparison.Ordinal))
+            {
+                await cancellation.CancelAsync();
+                var failure = await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                    () => call.OrHang("the cancelled read"));
+                Assert.Equal(cancellation.Token, failure.CancellationToken);
+            }
+            else
+            {
+                _transport.Dispose();
+                await Assert.ThrowsAsync<ObjectDisposedException>(() => call.OrHang("the closed read"));
+            }
+        }
+        finally
+        {
+            releaseEn.TrySetResult();
+            releaseDe.TrySetResult();
+        }
+    }
+
+    [Fact]
+    public async Task AManagerWithGermanAsItsDefaultCultureReadsOnlyTheGermanList()
+    {
+        _api.Respond(ListEn, 200, List(Winner("Winner", "Team Alpha", "Team Beta")));
+        _api.Respond(ListDe, 200, List(GermanWinner()));
+        var german = new DescriptionManager(
+            _markets, _voidReasons, De, ExceptionHandlingStrategy.THROW, NullLogger.Instance);
+
+        var listed = german.GetMarketDescriptions();
+        Assert.Equal([2], listed.Select(d => d.Id).ToArray());
+        Assert.Equal("Sieger", listed.Single().GetName(De));
+        Assert.Equal(["alle", "regulaer"], listed.Single().Groups);
+
+        var listedAsync = await german.GetMarketDescriptionsAsync(
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal([2], listedAsync.Select(d => d.Id).ToArray());
+        Assert.Equal("Sieger", listedAsync.Single().GetName(De));
+        Assert.Equal(["alle", "regulaer"], listedAsync.Single().Groups);
+
+        var byId = german.GetMarketDescriptionByIdAndVariant(2, null);
+        Assert.NotNull(byId);
+        Assert.Equal(2, byId.Id);
+        Assert.Equal("Sieger", byId.GetName(De));
+        Assert.Equal(["alle", "regulaer"], byId.Groups);
+
+        var byLanguages = await german.GetMarketDescriptionAsync(
+            2, null, [], TestContext.Current.CancellationToken);
+        Assert.NotNull(byLanguages);
+        Assert.Equal(2, byLanguages.Id);
+        Assert.Equal("Sieger", byLanguages.GetName(De));
+        Assert.Equal(["alle", "regulaer"], byLanguages.Groups);
+
+        Assert.Equal(1, Requests("GET", ListDe));
+        Assert.Equal(0, Requests("GET", ListEn));
+    }
+
+    [Fact]
+    public async Task AListingInGermanFromAnEnglishManagerGivesTheGermanIdsAndGroups()
+    {
+        _api.Respond(ListEn, 200, List(Winner("Winner", "Team Alpha", "Team Beta")));
+        _api.Respond(ListDe, 200, List(GermanWinner()));
+
+        var german = _throwing.GetMarketDescriptions(De);
+        Assert.Equal([2], german.Select(d => d.Id).ToArray());
+        Assert.Equal(["alle", "regulaer"], german.Single().Groups);
+        var germanAsync = await _throwing.GetMarketDescriptionsAsync(De, TestContext.Current.CancellationToken);
+        Assert.Equal([2], germanAsync.Select(d => d.Id).ToArray());
+        Assert.Equal(["alle", "regulaer"], germanAsync.Single().Groups);
+        Assert.Equal(1, Requests("GET", ListDe));
+        Assert.Equal(0, Requests("GET", ListEn));
+
+        var english = _throwing.GetMarketDescriptions();
+        Assert.Equal([1], english.Select(d => d.Id).ToArray());
+        Assert.Equal(["all", "regular_play"], english.Single().Groups);
+        var englishAsync = await _throwing.GetMarketDescriptionsAsync(
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal([1], englishAsync.Select(d => d.Id).ToArray());
+        Assert.Equal(["all", "regular_play"], englishAsync.Single().Groups);
+        Assert.Equal(1, Requests("GET", ListEn));
+    }
+
+    [Fact]
+    public async Task TheCallersListCanChangeWhileTheDescriptionLoads()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            _api.Respond(
+                ListEn,
+                new Reply(200, List(Winner("Winner", "Team Alpha", "Team Beta"))).After(release.Task));
+            _api.Respond(ListDe, 200, List("<market id=\"1\" name=\"Sieger\" groups=\"alle\"><outcomes/></market>"));
+            CultureInfo[] languages = [En];
+            var call = _throwing.GetMarketDescriptionAsync(
+                1, null, languages, TestContext.Current.CancellationToken).AsTask();
+            await WaitFor(_api.AwaitRequestsAsync("GET", ListEn, 1), call, "the English list request");
+            languages[0] = De;
+            release.TrySetResult();
+            var winner = await call.OrHang("the read");
+            Assert.NotNull(winner);
+            Assert.Equal(["all", "regular_play"], winner.Groups);
+            Assert.Equal("Winner", winner.GetName(En));
+            Assert.Equal(0, Requests("GET", ListDe));
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+    }
+
     private int Requests(string method, string path) =>
         _api.Requests().Count(request =>
             string.Equals(request.Method, method, StringComparison.Ordinal)
@@ -590,6 +789,10 @@ public sealed class DescriptionManagerTest : IAsyncLifetime
         + "<outcome id=\"1\" name=\"" + first + "\" description=\"the first\"/>"
         + "<outcome id=\"2\" name=\"" + second + "\"/></outcomes>"
         + "<specifiers><specifier name=\"variant\" type=\"variable_text\"/></specifiers></market>";
+
+    private static string GermanWinner() =>
+        "<market id=\"2\" name=\"Sieger\" groups=\"alle|regulaer\"><outcomes>"
+        + "<outcome id=\"1\" name=\"Mannschaft Eins\"/></outcomes></market>";
 
     private static string Player(string variant, string player) =>
         "<market id=\"768\" name=\"Player to Score\" variant=\"" + variant + "\""
