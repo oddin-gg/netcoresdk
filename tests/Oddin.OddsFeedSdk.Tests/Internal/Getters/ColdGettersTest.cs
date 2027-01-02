@@ -27,6 +27,7 @@ public sealed class ColdGettersTest : IAsyncLifetime
 {
     private static readonly CultureInfo En = CultureInfo.GetCultureInfo("en");
     private static readonly URN MatchId = new("od:match:198314");
+    private static readonly URN OtherMatchId = new("od:match:198315");
     private static readonly URN TournamentId = new("od:tournament:1042");
     private static readonly URN CompetitorId = new("od:competitor:47214");
     private static readonly URN PlayerId = new("od:player:9001");
@@ -197,10 +198,22 @@ public sealed class ColdGettersTest : IAsyncLifetime
     public async Task DEveryMemberOfAnotherEntityEndsInsideAnOddsChangeHandler(string name)
     {
         Entry entry = EntryOf(name);
-        _dispatch = new SessionDispatchWorld();
+        _dispatch = new SessionDispatchWorld(entities: _world);
+        _dispatch.Matches!.Clear();
         Clear();
-        object view = entry.Build(_world);
-        int before = Requests(entry.RequestPath);
+        var entities = new Entities(
+            _dispatch.Matches,
+            _world.Profiles,
+            _world.Statuses,
+            new Strategy(ExceptionHandlingStrategy.THROW, NullLogger.Instance),
+            16);
+        bool isMatch = entry.View is "Match" or "MatchStatus" or "Fixture";
+        URN matchId = isMatch ? OtherMatchId : MatchId;
+        string path = isMatch
+            ? entry.RequestPath.Replace(MatchId.ToString(), OtherMatchId.ToString(), StringComparison.Ordinal)
+            : entry.RequestPath;
+        object view = BuildView(entry, entities, _world, matchId);
+        int before = Requests(path);
         Exception? failure = null;
         _dispatch.Listener.OnOdds = _ =>
         {
@@ -219,8 +232,23 @@ public sealed class ColdGettersTest : IAsyncLifetime
             .OrHang("the odds change handler reading " + entry.Key + " of another entity");
         Assert.Null(failure);
         Assert.Single(_dispatch.Listener.Messages);
-        Assert.Equal(before + 1, Requests(entry.RequestPath));
+        Assert.Equal(before + 1, Requests(path));
     }
+
+    private static object BuildView(Entry entry, Entities entities, EntityWorld world, URN matchId) =>
+        entry.View switch
+        {
+            "Match" => entities.Match(matchId, [En]),
+            "MatchStatus" => entities.Match(matchId, [En]).Status,
+            "Fixture" => entities.Match(matchId, [En]).Fixture,
+            "Tournament" => entities.Tournament(TournamentId, null, [En]),
+            "Competitor" => entities.Competitor(CompetitorId, [En]),
+            "TeamCompetitor" => new TeamCompetitorView(entities, CompetitorId, "home", [En]),
+            "Player" => entities.Player(PlayerId, [En]),
+            "Sport" => entities.Sport(SportId, [En]),
+            "Provider" => new SportDataProvider(entities, world.Client, En, NullLogger.Instance),
+            _ => throw new ArgumentOutOfRangeException(nameof(entry), entry.View, "no such view"),
+        };
 
     [Fact]
     public void TheTableAndTheNeverLoadsCoverEverySynchronousMemberOfTheInterfaces()

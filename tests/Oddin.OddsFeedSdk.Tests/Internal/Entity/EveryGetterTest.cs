@@ -28,7 +28,22 @@ public sealed class EveryGetterTest
     private static readonly URN Match = new("od:match:198314");
     private static readonly URN SportOne = new("od:sport:1");
 
-    private static readonly string[] NeverLoads = ["Id", "RefId", "Status", "Fixture", "Qualifier", "ShortName"];
+    private static readonly IReadOnlyList<NeverLoad> NeverLoads =
+    [
+        new("Match", "Id", "the id the view was built with"),
+        new("Match", "RefId", "always null"),
+        new("Match", "Status", "builds a status view; its own getters load"),
+        new("Match", "Fixture", "builds a fixture view; its own getters load"),
+        new("Fixture", "Id", "the id the view was built with"),
+        new("Tournament", "Id", "the id the view was built with"),
+        new("Tournament", "RefId", "always null"),
+        new("Competitor", "Id", "the id the view was built with"),
+        new("Competitor", "RefId", "always null"),
+        new("Competitor", "ShortName", "always null"),
+        new("Player", "Id", "the id the view was built with"),
+        new("Sport", "Id", "the id the view was built with"),
+        new("Sport", "RefId", "always null"),
+    ];
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
@@ -528,6 +543,19 @@ public sealed class EveryGetterTest
         }
     }
 
+    // ---- The sweep includes the status of a match status ----
+
+    [Fact]
+    public async Task TheSweepReadsTheStatusOfAMatchStatusAndSkipsOnlyTheMatchsOwnStatus()
+    {
+        await using var world = await EntityWorld.StartAsync();
+        var keys = SyncMembers(world.Entities(ExceptionHandlingStrategy.THROW), [En])
+            .Select(member => member.Key)
+            .ToArray();
+        Assert.Contains("MatchStatus.Status", keys);
+        Assert.DoesNotContain("Match.Status", keys);
+    }
+
     // ---- A handler that reads a cold match ----
 
     [Theory]
@@ -598,7 +626,7 @@ public sealed class EveryGetterTest
             {
                 foreach (PropertyInfo property in type.GetProperties())
                 {
-                    if (!NeverLoads.Contains(property.Name))
+                    if (!NeverLoads.Any(never => never.View == name && never.Name == property.Name))
                     {
                         yield return (name + "." + property.Name,
                             () => property.GetValue(view, BindingFlags.DoNotWrapExceptions, null, null, null));
@@ -679,4 +707,6 @@ public sealed class EveryGetterTest
             long id, IReadOnlyList<CultureInfo> locales, CancellationToken cancellation = default) =>
             new((ILocalizedNamedValue?)null);
     }
+
+    private sealed record NeverLoad(string View, string Name, string Reason);
 }

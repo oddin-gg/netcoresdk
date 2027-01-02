@@ -75,6 +75,19 @@ public class ProfileViewsTest
     }
 
     [Fact]
+    public async Task ACompetitorsPlayersLoadInTheBackgroundInEveryLocale()
+    {
+        await using var world = await EntityWorld.StartAsync(sideLoadWorkers: 4);
+        world.Api.Respond(ProfileEn, 200, Profile);
+        world.Api.Respond(ProfileDe, 200, German(Profile));
+        var competitor = world.Entities(ExceptionHandlingStrategy.THROW).Competitor(Competitor, [En, De]);
+        var players = Assert.IsType<List<IPlayer>>(
+            await Task.Run(() => competitor.GetPlayers()).OrHang("the players"));
+        Assert.Equal(new[] { Player }, players.Select(player => player.Id));
+        await world.Api.AwaitRequestAsync("GET", PlayerDe).OrHang("the German player profile warm-up");
+    }
+
+    [Fact]
     public async Task ACompetitorWithoutPlayersHasNoneAndIsNotLoadedAgainForThem()
     {
         await using var world = await EntityWorld.StartAsync();
@@ -435,6 +448,20 @@ public class ProfileViewsTest
         {
             release.TrySetResult();
         }
+    }
+
+    [Fact]
+    public async Task ATournamentsCompetitorsLoadInTheBackgroundInEveryLocale()
+    {
+        await using var world = await EntityWorld.StartAsync(sideLoadWorkers: 4);
+        world.Api.Respond(TournamentEn, 200, TournamentListing(2));
+        world.Api.Respond(TournamentDe, 200, TournamentListing(2));
+        var tournament = world.Entities(ExceptionHandlingStrategy.THROW).Tournament(Tournament, Cs2, [En, De]);
+        var competitors = Assert.IsType<List<ICompetitor>>(
+            await Task.Run(() => tournament.GetCompetitors()).OrHang("the competitors"));
+        Assert.Equal(2, competitors.Count);
+        await world.Api.AwaitRequestAsync("GET", "/v1/sports/de/competitors/od:competitor:1/profile")
+            .OrHang("the German competitor profile warm-up");
     }
 
     [Fact]

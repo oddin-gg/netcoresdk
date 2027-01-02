@@ -293,12 +293,7 @@ internal sealed class MatchView : IMatch, IAsyncMatch
     private async ValueTask<IDictionary<string, string>?> ExtraInfoCoreAsync(CancellationToken cancellation)
     {
         Entry? shared = await SharedOrNullAsync(cancellation).ConfigureAwait(false);
-        if (shared is null)
-        {
-            return new Dictionary<string, string>();
-        }
-
-        IReadOnlyDictionary<string, string>? info = shared.Get(MatchFields.ExtraInfo, null);
+        IReadOnlyDictionary<string, string>? info = shared?.Get(MatchFields.ExtraInfo, null);
         return info is null ? null : new Dictionary<string, string>(info);
     }
 
