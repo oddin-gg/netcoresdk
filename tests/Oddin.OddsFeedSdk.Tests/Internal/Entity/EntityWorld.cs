@@ -13,6 +13,7 @@ using Oddin.OddsFeedSdk.Internal.Loader;
 using Oddin.OddsFeedSdk.Internal.Rest;
 using Oddin.OddsFeedSdk.TestFakes;
 using Oddin.OddsFeedSdk.Tests.Internal.Rest;
+using Xunit;
 
 namespace Oddin.OddsFeedSdk.Tests.Internal.Entity;
 
@@ -22,6 +23,8 @@ namespace Oddin.OddsFeedSdk.Tests.Internal.Entity;
 /// </summary>
 internal sealed class EntityWorld : IAsyncDisposable
 {
+    private const int WarmWorkers = 4;
+
     internal static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
 
     private static readonly CultureInfo DefaultLocale = CultureInfo.GetCultureInfo("en");
@@ -132,11 +135,42 @@ internal sealed class EntityWorld : IAsyncDisposable
     }
 
     /// <summary>With the side-loads a summary starts: four workers and room for a long list of warm-ups.</summary>
-    internal static Task<EntityWorld> WarmAsync() => StartAsync(sideLoadCapacity: 1000, sideLoadWorkers: 4);
+    internal static Task<EntityWorld> WarmAsync() => StartAsync(sideLoadCapacity: 1000, sideLoadWorkers: WarmWorkers);
 
     /// <summary>With side-loads of this capacity and these workers, for a test of what they take and drop.</summary>
     internal static Task<EntityWorld> WithSideLoadsAsync(int capacity, int workers) =>
         StartAsync(sideLoadCapacity: capacity, sideLoadWorkers: workers);
+
+    /// <summary>
+    /// Waits until every side-load queued so far has ended, and every warm-up those queued; for a world
+    /// of <see cref="WarmAsync"/>. As many loads as there are places run at once only when all before
+    /// them have ended.
+    /// </summary>
+    internal async Task SideLoadsEndAsync()
+    {
+        await TakeEveryPlaceAsync(WarmWorkers, SideLoads.Offer);
+        await TakeEveryPlaceAsync(WarmWorkers / 2, SideLoads.OfferWhenIdle);
+    }
+
+    private static async Task TakeEveryPlaceAsync(int places, Func<SideLoad, bool> offer)
+    {
+        var left = places;
+        var all = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        for (var place = 0; place < places; place++)
+        {
+            Assert.True(offer((_, _) =>
+            {
+                if (Interlocked.Decrement(ref left) == 0)
+                {
+                    all.TrySetResult();
+                }
+
+                return all.Task;
+            }));
+        }
+
+        await all.Task.OrHang("every place of the side-loads free");
+    }
 
     /// <summary>The entities over this world's caches, with the strategy and fan-out limit a test asks for.</summary>
     internal Entities Entities(ExceptionHandlingStrategy strategy, int fanOutLimit = 16) =>
