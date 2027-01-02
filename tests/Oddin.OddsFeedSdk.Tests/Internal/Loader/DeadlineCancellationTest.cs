@@ -26,6 +26,41 @@ public class DeadlineCancellationTest
     }
 
     [Fact]
+    public async Task ACallbackThatBlocksAtTheDeadlineDoesNotHoldTheTimersThread()
+    {
+        var time = new RecordingClock { Keep = true };
+        var source = new DeadlineCancellation();
+        source.CancelAfter(Budget, time);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        source.Token.Register(() =>
+        {
+            entered.TrySetResult();
+            // no limit of its own: with one it could run out together with the test's wait, and a
+            // timer's thread that was held would pass
+#pragma warning disable VSTHRD002 // The callback blocks the thread it runs on until the test releases it in its finally.
+            release.Task.GetAwaiter().GetResult();
+#pragma warning restore VSTHRD002
+        });
+        try
+        {
+            var fired = Task.Factory.StartNew(
+                time.FireKept,
+                CancellationToken.None,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default);
+            await fired.OrHang("the timer's thread");
+            Assert.True(source.Token.IsCancellationRequested);
+            await entered.Task.OrHang("the callback at the deadline");
+        }
+        finally
+        {
+            release.TrySetResult();
+            source.Dispose();
+        }
+    }
+
+    [Fact]
     public void TheTimerIsMadeWithTheFlowSuppressedEvenWhenItAlreadyIs()
     {
         var time = new RecordingClock();

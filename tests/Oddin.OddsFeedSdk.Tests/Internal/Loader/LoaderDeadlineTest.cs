@@ -374,6 +374,36 @@ public class LoaderDeadlineTest
     }
 
     [Fact]
+    public async Task AFetchCancelledByATimerThatIsAheadOfTheClockGivesATimeout()
+    {
+        var time = new SilentClock();
+        var clock = FeedClock.Of(time);
+        var thrown = new OperationCanceledException("the fetch's own cancellation");
+        var cancelled = false;
+        var passed = true;
+        var loader = new Loader<string, string>(
+            "match",
+            (key, scope) =>
+            {
+                // a system timer can fire slightly before the monotonic clock reaches the deadline;
+                // the due time picks the fetch's timer, not the caller's wait (deadline plus margin)
+                time.Fire(DeadlineBudget);
+                cancelled = scope.Token.IsCancellationRequested;
+                passed = scope.Deadline.Passed;
+                throw thrown;
+            },
+            DeadlineBudget,
+            Margin,
+            clock);
+        var failure = await Assert.ThrowsAsync<CommunicationException>(
+            () => loader.LoadAsync("m1", cancellation: TestContext.Current.CancellationToken));
+        var timeout = Assert.IsType<TimeoutException>(failure.InnerException);
+        Assert.Same(thrown, timeout.InnerException);
+        Assert.True(cancelled);
+        Assert.False(passed);
+    }
+
+    [Fact]
     public async Task AFetchThatEndsWithACancellationBeforeItsDeadlineKeepsItBare()
     {
         var time = new SilentClock();
