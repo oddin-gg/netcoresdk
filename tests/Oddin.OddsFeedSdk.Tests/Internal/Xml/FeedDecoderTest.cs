@@ -4,6 +4,7 @@ using System.Text;
 using System.Xml.Schema;
 using System.Xml.Serialization;
 using Oddin.OddsFeedSdk.AMQP.Messages;
+using Oddin.OddsFeedSdk.Internal;
 using Oddin.OddsFeedSdk.Internal.Xml;
 using Oddin.OddsFeedSdk.TestFakes;
 using Oddin.OddsFeedSdk.Tests.Xml;
@@ -167,7 +168,7 @@ public class FeedDecoderTest
 
         var refused = Assert.Throws<DecodeException>(() => FeedDecoder.Decode(body));
 
-        Assert.Equal(FeedDecoder.MaxReasonLength, refused.Message.Length);
+        Assert.Equal(Quoted.MaxTextLength, refused.Message.Length);
         Assert.EndsWith("…", refused.Message, StringComparison.Ordinal);
         Assert.InRange(refused.ToString().Length, 1, 10_000);
     }
@@ -179,7 +180,7 @@ public class FeedDecoderTest
         string Reason(string root)
             => Assert.Throws<DecodeException>(() => FeedDecoder.Decode(Bytes("<" + root + "/>"))).Message;
 
-        var fits = new string('a', FeedDecoder.MaxReasonLength - text.Length);
+        var fits = new string('a', Quoted.MaxTextLength - text.Length);
         Assert.Equal("root element " + fits + " is not a feed message", Reason(fits));
         Assert.Equal("root element " + fits + "a is not a feed messa…", Reason(fits + "a"));
 
@@ -188,7 +189,7 @@ public class FeedDecoderTest
         {
             var body = Bytes("<alive product=\"" + start + string.Concat(Enumerable.Repeat("\U0001D49C", 400)) + "\"/>");
             var refused = Assert.Throws<DecodeException>(() => FeedDecoder.Decode(body));
-            Assert.InRange(refused.Message.Length, FeedDecoder.MaxReasonLength - 1, FeedDecoder.MaxReasonLength);
+            Assert.InRange(refused.Message.Length, Quoted.MaxTextLength - 1, Quoted.MaxTextLength);
             new UTF8Encoding(false, throwOnInvalidBytes: true).GetBytes(refused.Message);
         }
     }
@@ -200,6 +201,29 @@ public class FeedDecoderTest
 
         Assert.Contains("'one'", refused.Message, StringComparison.Ordinal);
         Assert.NotNull(refused.InnerException);
+        Exception innermost = refused;
+        while (innermost.InnerException is not null)
+            innermost = innermost.InnerException;
+        Assert.Equal("message is not a well-formed feed message: " + innermost.Message, refused.Message);
+    }
+
+    [Theory]
+    [InlineData("<alive xmlns=\"urn:&#10;x\" product=\"1\" timestamp=\"1\" subscribed=\"1\"/>", "urn:?x")]
+    [InlineData("<alive product=\"1&#10;2\" timestamp=\"1\" subscribed=\"1\"/>", "1?2")]
+    [InlineData("<alive product=\"1&#13;2\" timestamp=\"1\" subscribed=\"1\"/>", "1?2")]
+    [InlineData("<alive product=\"1&#x2028;2\" timestamp=\"1\" subscribed=\"1\"/>", "1?2")]
+    public void AShortReasonQuotesNoControlCharacter(string xml, string quoted)
+    {
+        var refused = Assert.Throws<DecodeException>(() => FeedDecoder.Decode(Bytes(xml)));
+
+        Assert.Contains(quoted, refused.Message, StringComparison.Ordinal);
+        Assert.True(refused.Message.Length < Quoted.MaxTextLength);
+        for (Exception? each = refused; each is not null; each = each.InnerException)
+        {
+            Assert.All(each.Message, c => Assert.False(
+                char.IsControl(c) || c == '\u2028' || c == '\u2029',
+                $"U+{(int)c:X4} in {each.GetType().Name}: {each.Message}"));
+        }
     }
 
     [Fact]
