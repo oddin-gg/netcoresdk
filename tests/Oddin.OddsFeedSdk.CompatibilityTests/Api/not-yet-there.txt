@@ -2,10 +2,6 @@
 # When you add a public type or member, delete its lines here.
 # A line whose member exists in 2.0 in another shape belongs in accepted-differences.txt as a changed line.
 Oddin.OddsFeedSdk.API.Abstractions.IApiClient method abstract System.Threading.Tasks.Task<Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatchSummary> GetMatchSummaryAsync(Oddin.OddsFeedSdk.Common.URN sportEventId, System.Globalization.CultureInfo culture = null)
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IHero property abstract System.Int64 Id get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IHero property abstract System.String IconPath get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IHero property abstract System.String Key get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IHero property abstract System.String Name get
 Oddin.OddsFeedSdk.Abstractions.IOddsFeed property abstract Oddin.OddsFeedSdk.API.Entities.Abstractions.IBookmakerDetails BookmakerDetails get
 Oddin.OddsFeedSdk.Abstractions.IOddsFeed property abstract Oddin.OddsFeedSdk.Managers.Abstractions.IMarketDescriptionManager MarketDescriptionManager get
 Oddin.OddsFeedSdk.Abstractions.IOddsFeed property abstract Oddin.OddsFeedSdk.Managers.Abstractions.IProducerManager ProducerManager get
@@ -34,8 +30,6 @@ Oddin.OddsFeedSdk.Feed property Oddin.OddsFeedSdk.Managers.Abstractions.IMarketD
 Oddin.OddsFeedSdk.Feed property Oddin.OddsFeedSdk.Managers.Abstractions.IProducerManager ProducerManager get
 Oddin.OddsFeedSdk.Feed property Oddin.OddsFeedSdk.Managers.Abstractions.IRecoveryManager RecoveryManager get
 Oddin.OddsFeedSdk.Feed property Oddin.OddsFeedSdk.Managers.Abstractions.ISportDataProvider SportDataProvider get
-Oddin.OddsFeedSdk.Managers.Abstractions.IHeroManager method abstract Oddin.OddsFeedSdk.API.Entities.Abstractions.IHero GetHeroByKey(System.String key)
-Oddin.OddsFeedSdk.Managers.Abstractions.IHeroManager method abstract System.Collections.Generic.IReadOnlyCollection<Oddin.OddsFeedSdk.API.Entities.Abstractions.IHero> GetHeroes()
 Oddin.OddsFeedSdk.Managers.Abstractions.IReplayManager method abstract System.Threading.Tasks.Task<System.Boolean> AddMessagesToReplayQueue(Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent sportEvent)
 Oddin.OddsFeedSdk.Managers.Abstractions.IReplayManager method abstract System.Threading.Tasks.Task<System.Boolean> AddMessagesToReplayQueue(Oddin.OddsFeedSdk.Common.URN eventId)
 Oddin.OddsFeedSdk.Managers.Abstractions.IReplayManager method abstract System.Threading.Tasks.Task<System.Boolean> RemoveEventFromReplayQueue(Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent sportEvent)
@@ -62,7 +56,5 @@ Oddin.OddsFeedSdk.ReplayFeed property Oddin.OddsFeedSdk.Managers.Abstractions.IR
 type class Oddin.OddsFeedSdk.ReplayFeed
 type enum Oddin.OddsFeedSdk.Managers.Recovery.ProducerDownReason : System.Int32
 type enum Oddin.OddsFeedSdk.Managers.Recovery.ProducerUpReason : System.Int32
-type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.IHero
 type interface Oddin.OddsFeedSdk.Abstractions.IReplayOddsFeed
-type interface Oddin.OddsFeedSdk.Managers.Abstractions.IHeroManager
 type interface Oddin.OddsFeedSdk.Managers.Abstractions.IReplayManager

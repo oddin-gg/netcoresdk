@@ -22,7 +22,12 @@ odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.DescriptionManagerTest#cle
 odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.DescriptionManagerTest#everyListADescriptionGivesIsANewOneTheCallerCanChange	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.DescriptionManagerTest#theListingIsEveryMarketOfTheLocaleInANewListEachTime	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.DescriptionManagerTest#theVoidReasonsReadAsTheApiDescribesThemInANewListEachTime	twin	=
-odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.HeroManagerTest	part	feed-7
+odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.HeroManagerTest#aHeroIsFoundByItsKeyAndAnUnknownKeyIsNullUnderEitherStrategy	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.HeroManagerTest#aListAnsweredWithACodeThatIsNotOkFailsTheColdReadUnderEitherStrategy	difference	the heroes never throw, as 1.1.39 documents: an empty list or null under either strategy; that is tested
+odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.HeroManagerTest#afterClearHeroesAFailedFetchFollowsTheStrategy	difference	the heroes never throw, as 1.1.39 documents: an empty list or null under either strategy; that is tested
+odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.HeroManagerTest#afterClearHeroesTheNextReadAsksTheApiAgainAndReturnsTheNewList	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.HeroManagerTest#theHeroesFollowTheStrategyWhenTheListCannotBeFetched	difference	the heroes never throw, as 1.1.39 documents: an empty list or null under either strategy; that is tested
+odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.HeroManagerTest#theHeroesReadAsTheApiDescribesThemInANewListEachTime	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.InLocalesTest#anInterruptedCallerStopsWaitingAtOnceKeepsTheInterruptAndFails	twin	InLanguagesTest.AnInterruptedCallerStopsWaitingAtOnceKeepsTheInterruptAndFails
 odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.StatusDescriptionsTest#aLocaleThatFailsMakesTheStatusNull	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.descriptions.StatusDescriptionsTest#aStatusInNoLocaleIsRefused	twin	=
