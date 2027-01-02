@@ -1944,6 +1944,11 @@ Oddin.OddsFeedSdk.API.Entities.Abstractions.IFixture.TvChannels.get -> System.Co
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IFixtureChange
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IFixtureChange.SportEventId.get -> Oddin.OddsFeedSdk.Common.URN!
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IFixtureChange.UpdateTime.get -> System.DateTime
+Oddin.OddsFeedSdk.API.Entities.Abstractions.IHero
+Oddin.OddsFeedSdk.API.Entities.Abstractions.IHero.IconPath.get -> string?
+Oddin.OddsFeedSdk.API.Entities.Abstractions.IHero.Id.get -> long
+Oddin.OddsFeedSdk.API.Entities.Abstractions.IHero.Key.get -> string!
+Oddin.OddsFeedSdk.API.Entities.Abstractions.IHero.Name.get -> string!
 Oddin.OddsFeedSdk.API.Entities.Abstractions.ILocalizedNamedValue
 Oddin.OddsFeedSdk.API.Entities.Abstractions.ILocalizedNamedValue.Descriptions.get -> System.Collections.Generic.IReadOnlyDictionary<System.Globalization.CultureInfo!, string!>!
 Oddin.OddsFeedSdk.API.Entities.Abstractions.ILocalizedNamedValue.GetDescription(System.Globalization.CultureInfo! culture) -> string?
@@ -2047,6 +2052,9 @@ Oddin.OddsFeedSdk.API.Entities.SportFormat.IsClassic() -> bool
 Oddin.OddsFeedSdk.API.Entities.SportFormat.IsRace() -> bool
 Oddin.OddsFeedSdk.API.Entities.SportFormat.IsUnknown() -> bool
 Oddin.OddsFeedSdk.API.Entities.SportFormat.Value.get -> string!
+Oddin.OddsFeedSdk.Managers.Abstractions.IAsyncHeroManager
+Oddin.OddsFeedSdk.Managers.Abstractions.IAsyncHeroManager.GetHeroByKeyAsync(string! key, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Oddin.OddsFeedSdk.API.Entities.Abstractions.IHero?>!
+Oddin.OddsFeedSdk.Managers.Abstractions.IAsyncHeroManager.GetHeroesAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyCollection<Oddin.OddsFeedSdk.API.Entities.Abstractions.IHero!>!>!
 Oddin.OddsFeedSdk.Managers.Abstractions.IAsyncSportDataProvider
 Oddin.OddsFeedSdk.Managers.Abstractions.IAsyncSportDataProvider.GetActiveTournamentsAsync(System.Globalization.CultureInfo? culture = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.ITournament!>!>!
 Oddin.OddsFeedSdk.Managers.Abstractions.IAsyncSportDataProvider.GetActiveTournamentsAsync(string! name, System.Globalization.CultureInfo? culture = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.ITournament!>!>!
@@ -2057,6 +2065,9 @@ Oddin.OddsFeedSdk.Managers.Abstractions.IAsyncSportDataProvider.GetLiveMatchesAs
 Oddin.OddsFeedSdk.Managers.Abstractions.IAsyncSportDataProvider.GetMatchesForAsync(System.DateTime dateTime, System.Globalization.CultureInfo? culture = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.IMatch!>?>!
 Oddin.OddsFeedSdk.Managers.Abstractions.IAsyncSportDataProvider.GetSportAsync(Oddin.OddsFeedSdk.Common.URN! id, System.Globalization.CultureInfo? culture = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Oddin.OddsFeedSdk.API.Entities.Abstractions.ISport?>!
 Oddin.OddsFeedSdk.Managers.Abstractions.IAsyncSportDataProvider.GetSportsAsync(System.Globalization.CultureInfo? culture = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.ISport!>!>!
+Oddin.OddsFeedSdk.Managers.Abstractions.IHeroManager
+Oddin.OddsFeedSdk.Managers.Abstractions.IHeroManager.GetHeroByKey(string! key) -> Oddin.OddsFeedSdk.API.Entities.Abstractions.IHero?
+Oddin.OddsFeedSdk.Managers.Abstractions.IHeroManager.GetHeroes() -> System.Collections.Generic.IReadOnlyCollection<Oddin.OddsFeedSdk.API.Entities.Abstractions.IHero!>!
 Oddin.OddsFeedSdk.Managers.Abstractions.ISportDataProvider
 Oddin.OddsFeedSdk.Managers.Abstractions.ISportDataProvider.DeleteCompetitorFromCache(Oddin.OddsFeedSdk.Common.URN! id) -> void
 Oddin.OddsFeedSdk.Managers.Abstractions.ISportDataProvider.DeleteMatchFromCache(Oddin.OddsFeedSdk.Common.URN! id) -> void
