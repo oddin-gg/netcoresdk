@@ -127,6 +127,13 @@ internal sealed class EntityWorld : IAsyncDisposable
         }
     }
 
+    /// <summary>With the side-loads a summary starts: four workers and room for a long list of warm-ups.</summary>
+    internal static Task<EntityWorld> WarmAsync() => StartAsync(sideLoadCapacity: 1000, sideLoadWorkers: 4);
+
+    /// <summary>With side-loads of this capacity and these workers, for a test of what they take and drop.</summary>
+    internal static Task<EntityWorld> WithSideLoadsAsync(int capacity, int workers) =>
+        StartAsync(sideLoadCapacity: capacity, sideLoadWorkers: workers);
+
     /// <summary>The entities over this world's caches, with the strategy and fan-out limit a test asks for.</summary>
     internal Entities Entities(ExceptionHandlingStrategy strategy, int fanOutLimit = 16) =>
         new(Matches, Profiles, new Strategy(strategy, _loggers.CreateLogger("Entities")), fanOutLimit);

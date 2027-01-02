@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Oddin.OddsFeedSdk.API.Entities.Abstractions;
@@ -12,6 +11,7 @@ using Oddin.OddsFeedSdk.Internal.Getters;
 using Oddin.OddsFeedSdk.TestFakes;
 using Xunit;
 using static Oddin.OddsFeedSdk.Internal.Entity.ProfileFields;
+using static Oddin.OddsFeedSdk.Tests.Internal.Entity.EntityTestData;
 using SportModel = Oddin.OddsFeedSdk.API.Models.sport;
 
 namespace Oddin.OddsFeedSdk.Tests.Internal.Entity;
@@ -19,26 +19,6 @@ namespace Oddin.OddsFeedSdk.Tests.Internal.Entity;
 /// <summary>Competitors, players, tournaments and sports as the client reads them, over the caches and the fake API.</summary>
 public class ProfileViewsTest
 {
-    private static readonly CultureInfo En = CultureInfo.GetCultureInfo("en");
-    private static readonly CultureInfo De = CultureInfo.GetCultureInfo("de");
-    private static readonly CultureInfo Fr = CultureInfo.GetCultureInfo("fr");
-    private static readonly URN Competitor = new("od:competitor:47214");
-    private static readonly URN Player = new("od:player:9001");
-    private static readonly URN Tournament = new("od:tournament:1042");
-    private static readonly URN Lol = new("od:sport:1");
-    private static readonly URN Cs2 = new("od:sport:2");
-    private static readonly string Profile = Fixtures.Read("rest/competitor/competitor_profile.xml");
-    private const string ProfileEn = "/v1/sports/en/competitors/od:competitor:47214/profile";
-    private const string ProfileDe = "/v1/sports/de/competitors/od:competitor:47214/profile";
-    private const string PlayerEn = "/v1/sports/en/players/od:player:9001/profile";
-    private const string PlayerDe = "/v1/sports/de/players/od:player:9001/profile";
-    private const string PlayerFr = "/v1/sports/fr/players/od:player:9001/profile";
-    private const string TournamentEn = "/v1/sports/en/tournaments/od:tournament:1042/info";
-    private const string TournamentDe = "/v1/sports/de/tournaments/od:tournament:1042/info";
-    private const string SportsEn = "/v1/sports/en/sports";
-    private const string SportsDe = "/v1/sports/de/sports";
-    private const string Cs2TournamentsEn = "/v1/sports/en/sports/od:sport:2/tournaments";
-    private const string Cs2TournamentsDe = "/v1/sports/de/sports/od:sport:2/tournaments";
 
     [Fact]
     public async Task ACompetitorReadsItsProfileInEachOfItsLocales()
@@ -1174,47 +1154,5 @@ public class ProfileViewsTest
         Assert.Throws<ObjectDisposedException>(() => competitor.GetName(En));
     }
 
-    private static string German(string profile) => profile
-        .Replace("Team Alpha", "Mannschaft Alpha", StringComparison.Ordinal)
-        .Replace("Czechia", "Tschechien", StringComparison.Ordinal);
-
-    private static string WithLength(string info) => info.Replace(
-        "<sport id=\"od:sport:1\"",
-        "<tournament_length start_date=\"2026-08-16\" end_date=\"2026-09-05\"/>\n        <sport id=\"od:sport:1\"",
-        StringComparison.Ordinal);
-
-    private static string TournamentListing(int count)
-    {
-        var competitors = new StringBuilder();
-        for (var i = 1; i <= count; i++)
-        {
-            competitors.Append(
-                CultureInfo.InvariantCulture,
-                $"<competitor id=\"od:competitor:{i}\" name=\"Team {i}\" abbreviation=\"T{i}\" underage=\"0\"/>");
-        }
-
-        return Fixtures.Read("rest/tournament_info/tournament_info.xml").Replace(
-            "</tournament>",
-            $"<competitors>{competitors}</competitors></tournament>",
-            StringComparison.Ordinal);
-    }
-
-    private static string CompetitorProfileUrl(int id) => $"/v1/sports/en/competitors/od:competitor:{id}/profile";
-
     private static void Discard<T>(ValueTask<T> valueTask) => _ = valueTask.IsCompleted;
-
-    private static DateTime Utc(int year, int month, int day, int hour, int minute, int second) =>
-        new(year, month, day, hour, minute, second, DateTimeKind.Utc);
-
-    private static void AssertMap<T>(IEnumerable<(CultureInfo Locale, T Value)> expected, IReadOnlyDictionary<CultureInfo, T> actual)
-    {
-        Assert.Equal(
-            expected.Select(entry => new KeyValuePair<CultureInfo, T>(entry.Locale, entry.Value)),
-            actual);
-    }
-
-    private static void AssertMap<T>(IReadOnlyDictionary<CultureInfo, T> expected, IReadOnlyDictionary<CultureInfo, T> actual)
-    {
-        Assert.Equal(expected.ToArray(), actual.ToArray());
-    }
 }
