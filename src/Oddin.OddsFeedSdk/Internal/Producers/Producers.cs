@@ -477,6 +477,11 @@ internal sealed class Producers
     /// <summary>
     /// Opens the producers when at least one is both available and enabled: from now on no recovery
     /// start or disable lands. The check and the opening are one step. Calling it again is fine.
+    /// In 1.1.39, <c>ProducerManager.Lock</c> also refused to open when a producer's nonzero
+    /// <c>LastProcessedMessageGenTimestamp</c> was older than its recovery window. That happened only
+    /// when a closed feed was opened again. In 2.0 a feed opens once and only a message of a running
+    /// session sets the value, so it is 0 here, provided that the feed calls this before it starts its
+    /// sessions.
     /// </summary>
     internal void Open()
     {

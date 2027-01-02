@@ -178,10 +178,6 @@ internal sealed class OpenFeed
         }
 
         var log = new OpenFeedLog(core.LoggerFactory.CreateLogger(OpenFeedLog.Category));
-        if (!core.Settings.UseSsl)
-        {
-            log.AccessTokenUnencrypted();
-        }
 
         var pipeline = new Pipeline(
             core.MessageMapper,
@@ -540,6 +536,11 @@ internal sealed class OpenFeed
             }
 
             TransportCloseReport report = await _transport.CloseAsync(remaining).ConfigureAwait(false);
+            if (report.NotEnded is { } notEnded)
+            {
+                _log.ConnectionDidNotEndWhileClosing(notEnded);
+            }
+
             stopped &= report.LoopEnded;
         }
         catch (Exception exception)
@@ -675,8 +676,8 @@ internal sealed partial class OpenFeedLog
 
     internal OpenFeedLog(ILogger logger) => _logger = logger;
 
-    [LoggerMessage(EventId = 1, Level = LogLevel.Warning, Message = "The broker connection is not encrypted; the access token travels unencrypted")]
-    internal partial void AccessTokenUnencrypted();
+    [LoggerMessage(EventId = 1, Level = LogLevel.Warning, Message = "The broker connection did not end within its limit while the feed closed: {NotEnded}")]
+    internal partial void ConnectionDidNotEndWhileClosing(string notEnded);
 
     [LoggerMessage(EventId = 2, Level = LogLevel.Warning, Message = "Cancelling the open of the feed failed")]
     internal partial void CancelFailed(Exception? exception);

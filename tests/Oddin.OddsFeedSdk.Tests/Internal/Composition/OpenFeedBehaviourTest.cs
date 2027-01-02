@@ -73,25 +73,16 @@ public class OpenFeedBehaviourTest
     }
 
     [Fact]
-    public async Task WithoutTlsTheBuildLogsOneWarningThatTheAccessTokenTravelsUnencrypted()
+    public async Task WithoutTlsAFeedThatIsBuiltStartedAndClosedLogsNoWarning()
     {
         await using var world = new CompositionWorld(useSsl: false);
         OpenFeed open = world.BuildFeed();
-
-        ClientLine line = await world.Client.NextAsync("the warning");
-        Assert.Equal(LogLevel.Warning, line.Level);
-        Assert.Contains("access token travels unencrypted", line.Text, StringComparison.Ordinal);
+        await open.StartAsync(CancellationToken.None).OrHang("the start");
         Assert.True(await open.CloseAsync().OrHang("the close"));
-    }
+        // the log thread delivers every queued line before the close returns
+        await world.LoggerFactory.CloseAsync(TimeSpan.FromSeconds(5));
 
-    [Fact]
-    public async Task WithTlsTheBuildLogsNoWarning()
-    {
-        await using var world = new CompositionWorld(useSsl: true);
-        OpenFeed open = world.BuildFeed();
-
-        Assert.Equal(0, world.Client.LogCalls);
-        Assert.True(await open.CloseAsync().OrHang("the close"));
+        Assert.DoesNotContain(world.Client.History, line => line.Level >= LogLevel.Warning);
     }
 
     [Fact]
@@ -355,6 +346,31 @@ public class OpenFeedBehaviourTest
         Assert.Equal(0, world.Broker.OpenConnections);
         world.Broker.Release(FakeBroker.CloseConnectionStep);
         await open.Transport.LoopTask!.OrHang("the loop");
+        await world.LoggerFactory.CloseAsync(TimeSpan.FromSeconds(5));
+
+        ClientLine warning = Assert.Single(world.Client.History, line => line.Level == LogLevel.Warning);
+        Assert.Equal(new EventId(1), warning.EventId);
+        Assert.Equal(
+            "The broker connection did not end within its limit while the feed closed: the transport's loop, the library's close, the library's dispose",
+            warning.Text);
+    }
+
+    [Fact]
+    public async Task ACloseWhoseLibraryDidNotEndReturnsTrueAndLogsWhatDidNotEnd()
+    {
+        await using var world = new CompositionWorld();
+        world.Broker.Script(FakeBroker.CloseConnectionStep, StepScript.Report(closeEnded: false, disposeEnded: true));
+        OpenFeed open = world.BuildFeed();
+        await open.StartAsync(CancellationToken.None).OrHang("the start");
+
+        // every thread and the transport's loop ended, so the result alone does not tell
+        Assert.True(await open.CloseAsync().OrHang("the close"));
+        await world.LoggerFactory.CloseAsync(TimeSpan.FromSeconds(5));
+
+        ClientLine warning = Assert.Single(world.Client.History, line => line.Level >= LogLevel.Warning);
+        Assert.Equal(
+            "The broker connection did not end within its limit while the feed closed: the library's close",
+            warning.Text);
     }
 
     [Fact]
