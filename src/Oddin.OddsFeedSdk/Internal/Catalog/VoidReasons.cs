@@ -118,10 +118,12 @@ internal sealed class VoidReasons
                 names));
         }
 
+        // what is held now: a preload or a reload may have filled it since this fetch began
+        int held = (_list.Peek(whole) ?? previous)?.Reasons.Count ?? 0;
         CatalogFetch.RefuseEmpty(
             reasons.Count,
-            previous?.Reasons.Count ?? 0,
-            "void reasons: an empty list does not replace one of " + (previous?.Reasons.Count ?? 0));
+            held,
+            "void reasons: an empty list does not replace one of " + held);
         // two with one id stay in the order they were sent, as Java's sort leaves them
         VoidReason[] sorted = [.. reasons.OrderBy(static reason => reason.Id)];
         var byId = new Dictionary<int, VoidReason>();

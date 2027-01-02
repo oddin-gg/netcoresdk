@@ -169,7 +169,7 @@ public sealed class DescriptionCatalogsAsyncTest : IAsyncLifetime
     [InlineData("status")]
     public async Task AReadWaitsNoLongerThanTheDeadlineItWasGivenAndTheFetchGoesOn(string read)
     {
-        var (path, call) = await HeldUp(read);
+        var (path, call, release) = await HeldUp(read);
         var given = TimeSpan.FromSeconds(1);
         var waiting = call(Deadline.In(given, _clock.MonoNanos), TestContext.Current.CancellationToken);
         await _api.AwaitRequestsAsync("GET", path, 1).OrHang("the request");
@@ -178,9 +178,10 @@ public sealed class DescriptionCatalogsAsyncTest : IAsyncLifetime
         _time.Advance(TimeSpan.FromTicks(1));
         await Assert.ThrowsAsync<CommunicationException>(() => waiting.OrHang("the read whose deadline passed"));
 
-        // the fetch has its own, longer deadline: another read joins it
-        var joined = call(null, TestContext.Current.CancellationToken);
-        Assert.False(joined.IsCompleted);
+        // the fetch has its own, longer deadline: another read is served from it
+        var another = call(null, TestContext.Current.CancellationToken);
+        release.SetResult();
+        await another.OrHang("the other read");
         Assert.Equal(1, Requests("GET", path));
     }
 
@@ -197,7 +198,7 @@ public sealed class DescriptionCatalogsAsyncTest : IAsyncLifetime
     [InlineData("status")]
     public async Task AReadThatIsCancelledStopsWaitingAndTheFetchGoesOn(string read)
     {
-        var (path, call) = await HeldUp(read);
+        var (path, call, release) = await HeldUp(read);
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         var waiting = call(null, cancellation.Token);
         await _api.AwaitRequestsAsync("GET", path, 1).OrHang("the request");
@@ -207,8 +208,9 @@ public sealed class DescriptionCatalogsAsyncTest : IAsyncLifetime
             () => waiting.OrHang("the cancelled read"));
         Assert.Equal(cancellation.Token, failure.CancellationToken);
 
-        var joined = call(null, TestContext.Current.CancellationToken);
-        Assert.False(joined.IsCompleted);
+        var another = call(null, TestContext.Current.CancellationToken);
+        release.SetResult();
+        await another.OrHang("the other read");
         Assert.Equal(1, Requests("GET", path));
     }
 
@@ -423,10 +425,8 @@ public sealed class DescriptionCatalogsAsyncTest : IAsyncLifetime
         AssertImmutable(reasons[0].Params, "x");
 
         var list = MarketList.Of(DecodeMarkets("<market id=\"1\" name=\"Winner\"/>"));
-        if (list.ByKey is IDictionary<MarketKey, LocalizedMarket> mutable)
-            Assert.Throws<NotSupportedException>(() => mutable.Add(MarketKey.Of(2, null), market));
-        else
-            Assert.False(list.ByKey is Dictionary<MarketKey, LocalizedMarket>);
+        var byKey = Assert.IsAssignableFrom<IDictionary<MarketKey, LocalizedMarket>>(list.ByKey);
+        Assert.Throws<NotSupportedException>(() => byKey.Add(MarketKey.Of(2, null), market));
 
         var source = new List<string> { "minutes" };
         var reason = new VoidReason(4, "LATE_START", "Match started late", "Late by {minutes} minutes", source);
@@ -603,6 +603,83 @@ public sealed class DescriptionCatalogsAsyncTest : IAsyncLifetime
         Assert.Equal(0L, _statuses.Health().FailedFetches);
     }
 
+    [Theory]
+    [InlineData("list")]
+    [InlineData("void reasons")]
+    [InlineData("match status")]
+    public async Task AnEmptyAnswerToAReadDoesNotReplaceTheListAPreloadFilledMeanwhile(string fetch)
+    {
+        var (path, read) = Fetch(fetch);
+        var (full, empty, preload, health) = fetch switch
+        {
+            "list" => (
+                List(Market(1, "Winner")),
+                List(),
+                (Func<Task>)(() => _markets.PreloadAsync(En, TestContext.Current.CancellationToken)),
+                (Func<CatalogHealth>)(() => _markets.Health()[0])),
+            "void reasons" => (
+                Fixtures.Read("rest/void_reasons/void_reasons.xml"),
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><void_reasons response_code=\"OK\"></void_reasons>",
+                () => _voidReasons.PreloadAsync(TestContext.Current.CancellationToken),
+                () => _voidReasons.Health()),
+            _ => (
+                Fixtures.Read("rest/match_status/match_status_descriptions.xml"),
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><match_status_descriptions response_code=\"OK\"></match_status_descriptions>",
+                () => _statuses.PreloadAsync(En, TestContext.Current.CancellationToken),
+                () => _statuses.Health()),
+        };
+        var fill = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var drain = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _api.Respond(path, new Reply(200, full).After(fill.Task), new Reply(200, empty).After(drain.Task));
+        // both begin with nothing held, the read after the preload
+        var preloading = preload();
+        await _api.AwaitRequestsAsync("GET", path, 1).OrHang("the preload's request");
+        var reading = read();
+        await _api.AwaitRequestsAsync("GET", path, 2).OrHang("the read's request");
+
+        fill.SetResult();
+        await preloading.OrHang("the preload");
+        drain.SetResult();
+        var refused = await Assert.ThrowsAsync<CommunicationException>(() => reading.OrHang("the read"));
+        Assert.Contains("an empty list does not replace", refused.Message, StringComparison.Ordinal);
+
+        await read().OrHang("the read of what the preload filled");
+        Assert.Equal(1L, health().FailedFetches);
+        Assert.Equal(2, Requests("GET", path));
+    }
+
+    [Theory]
+    [InlineData("list")]
+    [InlineData("void reasons")]
+    [InlineData("match status")]
+    public async Task AnEmptyAnswerToARefreshIsRefusedThoughTheListWasClearedMeanwhile(string fetch)
+    {
+        var (path, read) = Fetch(fetch);
+        var (empty, clear, health) = fetch switch
+        {
+            "list" => (List(), (Action)_markets.Clear, (Func<CatalogHealth>)(() => _markets.Health()[0])),
+            "void reasons" => (
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><void_reasons response_code=\"OK\"></void_reasons>",
+                _voidReasons.Clear,
+                () => _voidReasons.Health()),
+            _ => (
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><match_status_descriptions response_code=\"OK\"></match_status_descriptions>",
+                _statuses.Clear,
+                () => _statuses.Health()),
+        };
+        await read().OrHang("the first read");
+        _time.Advance(PastRefresh);
+        await read().OrHang("the stale read");
+        var drain = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _api.Respond(path, new Reply(200, empty).After(drain.Task));
+        var refreshing = TakeRefresh()();
+        await _api.AwaitRequestsAsync("GET", path, 2).OrHang("the refresh request");
+        clear();
+        drain.SetResult();
+        await refreshing.OrHang("the refresh");
+        Assert.Equal(1L, health().FailedFetches);
+    }
+
     [Fact]
     public async Task PreloadFetchesWhatIsNotHeldForEachCatalog()
     {
@@ -613,10 +690,12 @@ public sealed class DescriptionCatalogsAsyncTest : IAsyncLifetime
         Assert.Equal(1, Requests("GET", ListEn));
 
         await _voidReasons.PreloadAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(1, Requests("GET", VoidReasonsPath));
         Assert.NotEmpty(await _voidReasons.AllAsync(cancellation: TestContext.Current.CancellationToken));
         Assert.Equal(1, Requests("GET", VoidReasonsPath));
 
         await _statuses.PreloadAsync(En, TestContext.Current.CancellationToken);
+        Assert.Equal(1, Requests("GET", StatusesEn));
         Assert.True(_statuses.Holds(En));
         Assert.Equal(
             "Not started",
@@ -697,10 +776,10 @@ public sealed class DescriptionCatalogsAsyncTest : IAsyncLifetime
 
     private static void AssertImmutable<T>(IReadOnlyList<T> list, T item)
     {
-        if (list is IList<T> mutable)
-            Assert.Throws<NotSupportedException>(() => mutable.Add(item));
-        else
-            Assert.False(list is List<T>);
+        // an array refuses only the first of the two
+        var mutable = Assert.IsAssignableFrom<IList<T>>(list);
+        Assert.Throws<NotSupportedException>(() => mutable.Add(item));
+        Assert.Throws<NotSupportedException>(() => mutable[0] = item);
     }
 
     private (string Path, Func<Task> Read) Fetch(string fetch) => fetch switch
@@ -712,10 +791,11 @@ public sealed class DescriptionCatalogsAsyncTest : IAsyncLifetime
         _ => throw new ArgumentOutOfRangeException(nameof(fetch), fetch, null),
     };
 
-    /// <summary>A read that waits for a request the API never answers, and that request's path.</summary>
-    private async Task<(string Path, Func<Deadline?, CancellationToken, Task> Call)> HeldUp(string read)
+    /// <summary>A read that waits for a request, that request's path, and what lets the API answer it.</summary>
+    private async Task<(string Path, Func<Deadline?, CancellationToken, Task> Call, TaskCompletionSource Release)> HeldUp(
+        string read)
     {
-        var never = new Reply(200, string.Empty).NeverComes();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         bool itself = read.StartsWith("listed variant, itself", StringComparison.Ordinal);
         string path = read switch
         {
@@ -724,7 +804,14 @@ public sealed class DescriptionCatalogsAsyncTest : IAsyncLifetime
             "status" => StatusesEn,
             _ => itself ? VariantEn : ListEn,
         };
-        _api.Respond(path, never);
+        string body = path switch
+        {
+            VariantEn => Variant(Dynamic, "Player Two"),
+            VoidReasonsPath => Fixtures.Read("rest/void_reasons/void_reasons.xml"),
+            StatusesEn => Fixtures.Read("rest/match_status/match_status_descriptions.xml"),
+            _ => List(Market(1, "Winner"), "<market id=\"768\" name=\"Player\" variant=\"" + Dynamic + "\"/>"),
+        };
+        _api.Respond(path, new Reply(200, body).After(release.Task));
         if (itself)
             _api.Respond(ListEn, 200, List(Market(1, "Winner")));
         if (read == "listed variant, itself with the list held")
@@ -739,7 +826,7 @@ public sealed class DescriptionCatalogsAsyncTest : IAsyncLifetime
             "void reason" => (within, token) => _voidReasons.ReasonAsync(1, within, token).AsTask(),
             "status" => (within, token) => _statuses.DescriptionAsync(0, En, within, token).AsTask(),
             _ => (within, token) => _markets.ListedAsync(768, Dynamic, En, within, token).AsTask(),
-        });
+        }, release);
     }
 
     private Func<Task> Call(string read, CultureInfo culture) => read switch

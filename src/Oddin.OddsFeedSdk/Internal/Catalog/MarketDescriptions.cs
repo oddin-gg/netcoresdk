@@ -270,11 +270,13 @@ internal sealed class MarketDescriptions
             token => _client.GetMarketDescriptionsCoreAsync(locale, token),
             scope.Token).ConfigureAwait(false);
         MarketList list = MarketList.Of(answer.market);
+        // what is held now: a preload or a reload may have filled it since this fetch began
+        int held = (_lists.Peek(locale) ?? previous)?.Size ?? 0;
         CatalogFetch.RefuseEmpty(
             list.Size,
-            previous?.Size ?? 0,
+            held,
             "market descriptions in " + locale.Name + ": an empty list does not replace one of "
-                + (previous?.Size ?? 0) + " markets");
+                + held + " markets");
         return list;
     }
 
