@@ -519,6 +519,7 @@ internal sealed class FailingTimeProvider : TimeProvider
 {
     private readonly TimeProvider _inner;
     private int _armedThreadId = -1;
+    private int _served;
 
     internal FailingTimeProvider(TimeProvider inner) => _inner = inner;
 
@@ -527,8 +528,14 @@ internal sealed class FailingTimeProvider : TimeProvider
     internal TaskCompletionSource Thrown { get; } =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    internal void FailNextOnCurrentThread()
-        => Volatile.Write(ref _armedThreadId, Environment.CurrentManagedThreadId);
+    internal void FailNextOnCurrentThread() => FailAfterOnCurrentThread(0);
+
+    /// <summary>The read after <paramref name="served"/> more readings of the current thread fails once.</summary>
+    internal void FailAfterOnCurrentThread(int served)
+    {
+        _served = served;
+        Volatile.Write(ref _armedThreadId, Environment.CurrentManagedThreadId);
+    }
 
     public override DateTimeOffset GetUtcNow()
     {
@@ -539,10 +546,16 @@ internal sealed class FailingTimeProvider : TimeProvider
         }
 
         int armed = Volatile.Read(ref _armedThreadId);
-        if (armed == Environment.CurrentManagedThreadId
-            && Interlocked.CompareExchange(ref _armedThreadId, -1, armed) == armed)
+        if (armed == Environment.CurrentManagedThreadId)
         {
-            throw new InvalidOperationException("a clock that fails once");
+            if (_served > 0)
+            {
+                _served--;
+            }
+            else if (Interlocked.CompareExchange(ref _armedThreadId, -1, armed) == armed)
+            {
+                throw new InvalidOperationException("a clock that fails once");
+            }
         }
 
         return _inner.GetUtcNow();
