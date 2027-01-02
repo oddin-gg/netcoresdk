@@ -32,7 +32,14 @@ public class MatchCachesTest
         " winner_id=\"od:competitor:47214\"",
         string.Empty,
         StringComparison.Ordinal);
+    private static readonly string WithoutCompetitors = Summary.Remove(
+        Summary.IndexOf("<competitors>", StringComparison.Ordinal),
+        Summary.IndexOf("</competitors>", StringComparison.Ordinal) + "</competitors>".Length
+        - Summary.IndexOf("<competitors>", StringComparison.Ordinal));
     private static readonly string Fixture = Fixtures.Read("rest/fixtures_fixture/fixtures_fixture.xml");
+
+    /// <summary>The API's refusal: not a 500 as in Java, which would be sent again after a pause on the test's clock.</summary>
+    private static readonly Reply Refused = new(404, "<error/>");
 
     [Fact]
     public async Task AMatchIsLoadedOncePerLocaleWithItsSharedFieldsWrittenByEach()
@@ -299,7 +306,7 @@ public class MatchCachesTest
         var caches = world.Matches;
         var token = TestContext.Current.CancellationToken;
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        world.Api.Respond(SummaryEn, new Reply(200, Summary).After(release.Task), new Reply(500, "<error/>"));
+        world.Api.Respond(SummaryEn, new Reply(200, Summary).After(release.Task), Refused);
         var live = new FeedStatus { status = (int)EventStatus.Live, statusSpecified = true };
         caches.OddsChange(Match, 1, 1_000, 0, world.Clock.MonoMillis(), true, live);
         var reading = caches.MatchAsync(Match, En, cancellation: token).AsTask();
@@ -401,7 +408,7 @@ public class MatchCachesTest
         var caches = world.Matches;
         var token = TestContext.Current.CancellationToken;
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        world.Api.Respond(SummaryEn, new Reply(200, Summary).After(release.Task), new Reply(500, "<error/>"));
+        world.Api.Respond(SummaryEn, new Reply(200, Summary).After(release.Task), Refused);
         var reading = caches.MatchAsync(Match, En, cancellation: token).AsTask();
         await world.Api.AwaitRequestAsync("GET", SummaryEn).OrHang("the summary request");
         caches.MatchFixtureChange(Match);
@@ -467,7 +474,7 @@ public class MatchCachesTest
         var caches = world.Matches;
         var token = TestContext.Current.CancellationToken;
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        world.Api.Respond(FixtureEn, new Reply(200, Fixture).After(release.Task), new Reply(500, "<error/>"));
+        world.Api.Respond(FixtureEn, new Reply(200, Fixture).After(release.Task), Refused);
         var reading = caches.FixtureAsync(Match, cancellation: token).AsTask();
         await world.Api.AwaitRequestAsync("GET", FixtureEn).OrHang("the fixture request");
         caches.MatchFixtureChange(Match);
@@ -490,7 +497,7 @@ public class MatchCachesTest
         world.Api.Respond(
             SummaryEn,
             new Reply(200, Summary).StallingMidBody(),
-            new Reply(500, "<error/>"));
+            Refused);
         var reading = caches.MatchAsync(Match, En, cancellation: token).AsTask();
         try
         {
@@ -925,8 +932,9 @@ public class MatchCachesTest
             release.TrySetResult();
             await secondRan.Task.OrHang("the queued side-load");
 
-            // the queue is free again: the same preload is queued and loads the match
-            world.Api.Respond(SummaryEn, 200, Summary);
+            // the queue is free again: the same preload is queued and loads the match, which has no
+            // competitors to side-load, so the sentinel finds the one place free
+            world.Api.Respond(SummaryEn, 200, WithoutCompetitors);
             caches.Preload(Match, new[] { En });
             await world.Api.AwaitRequestAsync("GET", SummaryEn).OrHang("the preloaded summary request");
             var sentinel = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

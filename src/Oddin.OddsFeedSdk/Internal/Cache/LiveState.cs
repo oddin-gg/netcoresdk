@@ -8,8 +8,8 @@ namespace Oddin.OddsFeedSdk.Internal.Cache;
 /// has gone quiet on the entity; while it is live, REST only fills what the feed has not sent. They
 /// are not in an <see cref="EntityCache{TKey}"/>: there one endpoint owns each field, and these have two
 /// writers whose order only the watermarks know. A value and its watermark change in one step, so neither
-/// writer can put an older value over a newer one, and nothing else is waited for: a write here
-/// never waits for an entity cache, or its clear.
+/// writer can put an older value over a newer one. A feed message's write never waits for a load: only a
+/// summary's write looks into an entity cache, to ask in the same step whether it is outdated.
 ///
 /// <para>The watermark is the timestamp of the last live message that wrote, per entity and producer,
 /// with when the SDK received it. A message older than the watermark of its producer does not write;

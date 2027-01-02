@@ -93,7 +93,7 @@ internal sealed class ProfileCaches
         CultureInfo locale,
         Deadline? within = null,
         CancellationToken cancellation = default) =>
-        ReadAsync(_competitors, id, CompetitorProfile, locale, _competitorLoads, within, cancellation);
+        ReadAsync(_competitors, id, CompetitorProfile, locale, _competitorLoads, new Key(id, locale), _clock, within, cancellation);
 
     /// <summary>The player as its profile in <paramref name="locale"/> describes it, loaded when missing or out of date.</summary>
     internal ValueTask<Entry> PlayerAsync(
@@ -101,7 +101,7 @@ internal sealed class ProfileCaches
         CultureInfo locale,
         Deadline? within = null,
         CancellationToken cancellation = default) =>
-        ReadAsync(_players, id, PlayerProfile, locale, _playerLoads, within, cancellation);
+        ReadAsync(_players, id, PlayerProfile, locale, _playerLoads, new Key(id, locale), _clock, within, cancellation);
 
     /// <summary>The tournament as its info in <paramref name="locale"/> describes it, loaded when missing or out of date.</summary>
     internal ValueTask<Entry> TournamentAsync(
@@ -109,7 +109,7 @@ internal sealed class ProfileCaches
         CultureInfo locale,
         Deadline? within = null,
         CancellationToken cancellation = default) =>
-        ReadAsync(_tournaments, id, ProfileFields.TournamentInfo, locale, _tournamentLoads, within, cancellation);
+        ReadAsync(_tournaments, id, ProfileFields.TournamentInfo, locale, _tournamentLoads, new Key(id, locale), _clock, within, cancellation);
 
     /// <summary>
     /// The sport as the sport list in <paramref name="locale"/> describes it, the list loaded when out of date -
@@ -165,7 +165,7 @@ internal sealed class ProfileCaches
         CultureInfo locale,
         Deadline? within = null,
         CancellationToken cancellation = default) =>
-        ReadAsync(_sports, sportId, SportTournamentList, locale, _sportTournamentLoads, within, cancellation);
+        ReadAsync(_sports, sportId, SportTournamentList, locale, _sportTournamentLoads, new Key(sportId, locale), _clock, within, cancellation);
 
     /// <summary>Whether the competitor's profile in <paramref name="locale"/> needs no load: fresh, or a load of it under way.</summary>
     internal bool CompetitorWarm(URN id, CultureInfo locale) =>
@@ -305,24 +305,27 @@ internal sealed class ProfileCaches
     /// wrote since the read looked is not repeated, and one that a clear made stale is, since the
     /// entry is then not fresh.
     /// </summary>
-    private async ValueTask<Entry> ReadAsync(
+    internal static async ValueTask<Entry> ReadAsync<TKey>(
         EntityCache<URN> cache,
         URN id,
         Endpoint endpoint,
         CultureInfo locale,
-        Loader<Key, bool> loads,
+        Loader<TKey, bool> loads,
+        TKey key,
+        FeedClock clock,
         Deadline? within,
         CancellationToken cancellation)
+        where TKey : notnull
     {
         Entry entry = EntryOf(cache, id);
-        for (int tries = 0; tries < 2 && !entry.IsFresh(endpoint, locale, _clock.MonoNanos(), cache.Age); tries++)
+        for (int tries = 0; tries < 2 && !entry.IsFresh(endpoint, locale, clock.MonoNanos(), cache.Age); tries++)
         {
             Held<bool> fresh = (out bool value) =>
             {
                 value = true;
-                return EntryOf(cache, id).IsFresh(endpoint, locale, _clock.MonoNanos(), cache.Age);
+                return EntryOf(cache, id).IsFresh(endpoint, locale, clock.MonoNanos(), cache.Age);
             };
-            await loads.LoadAsync(new Key(id, locale), within, fresh, cancellation).ConfigureAwait(false);
+            await loads.LoadAsync(key, within, fresh, cancellation).ConfigureAwait(false);
             entry = EntryOf(cache, id);
         }
 
