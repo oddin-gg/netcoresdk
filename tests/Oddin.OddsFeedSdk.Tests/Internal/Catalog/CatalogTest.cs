@@ -754,6 +754,25 @@ public partial class CatalogTest
     }
 
     [Fact]
+    public async Task AWaitingKeyWhoseNewValueIsOldAgainWhenItsTurnComesIsRefreshed()
+    {
+        for (var i = 0; i < 9; i++)
+            await Get("k" + i);
+        _time.Advance(RefreshAge + Tick);
+        for (var i = 0; i < 8; i++)
+            await Get("k" + i);
+        Assert.Equal("v1", await Get("k8")); // waits
+        _answer = () => Task.FromResult("v2");
+        Assert.Equal("v2", await Reload("k8"));
+        _time.Advance(RefreshAge + Tick);
+        Assert.Equal("v2", await Get("k8")); // old again, and waits still
+        _answer = () => Task.FromResult("v3");
+        await RunRefreshes();
+        Assert.Equal("v3", _catalog.Peek("k8"));
+        Assert.Equal(19, _fetches.Value); // the nine cold reads, the reload and nine refreshes
+    }
+
+    [Fact]
     public async Task AWaitingKeyThatBacksOffIsDropped()
     {
         for (var i = 0; i < 9; i++)
@@ -934,7 +953,9 @@ public partial class CatalogTest
         _time.Advance(Catalog<string, string>.FirstBackoff + Tick);
         _time.Advance(RefreshAge + Tick);
         Assert.Equal("v1", await catalog.GetAsync("k", cancellation: TestContext.Current.CancellationToken)); // stale: a refresh starts
+        Assert.Equal(1, QueuedRefreshCount);
         await RunRefreshes(); // it refuses the empty answer too
+        Assert.Equal(2L, catalog.Health().FailedFetches);
         Assert.Equal("v1", catalog.Peek("k"));
         Assert.Equal("v1", await catalog.GetAsync("k", cancellation: TestContext.Current.CancellationToken)); // still served
     }
@@ -972,6 +993,8 @@ public partial class CatalogTest
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Task? refresh = null;
         _catalog.RunRefresh = r => refresh = Task.Run(r);
+        var joins = new Counter();
+        _catalog.Joined = _ => joins.Increment();
         _answer = async () =>
         {
             started.TrySetResult();
@@ -981,10 +1004,9 @@ public partial class CatalogTest
         _time.Advance(RefreshAge + Tick);
         Assert.Equal("a,b", await Get("k")); // starts the refresh, served stale
         await started.Task.OrHang("the refresh started");
-        var joins = new Counter();
-        _catalog.Joined = _ => joins.Increment();
+        await joins.WaitAsync(1).OrHang("the refresh itself");
         var find = Task.Run(() => Find("c"));
-        await joins.WaitAsync(1).OrHang("the find joined");
+        await joins.WaitAsync(2).OrHang("the find joined");
         release.TrySetResult();
         Assert.Equal("c", await find.OrHang("the find"));
         await refresh!.OrHang("the refresh");

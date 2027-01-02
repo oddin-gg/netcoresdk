@@ -104,9 +104,9 @@ internal sealed class Catalog<TKey, TValue>
 
     /// <summary>
     /// The stale keys a background refresh was asked for while the most ran, in the order they were
-    /// read, each with the <see cref="HeldValue.StartedAs"/> of the value it was read at.
+    /// read.
     /// </summary>
-    private readonly Queue<(TKey Key, long StartedAs)> _waiting = new();
+    private readonly Queue<TKey> _waiting = new();
 
     /// <summary>The keys in <see cref="_waiting"/>: a key waits once.</summary>
     private readonly HashSet<TKey> _waitingKeys = [];
@@ -526,7 +526,7 @@ internal sealed class Catalog<TKey, TValue>
             if (_refreshing.Count >= MaximumRefreshes)
             {
                 if (_waitingKeys.Add(key))
-                    _waiting.Enqueue((key, seen.StartedAs));
+                    _waiting.Enqueue(key);
                 return;
             }
 
@@ -571,8 +571,8 @@ internal sealed class Catalog<TKey, TValue>
     }
 
     /// <summary>
-    /// Takes the next waiting key that still needs its refresh, under the lock: its value is still
-    /// held as it was when it waited, and the key does not back off. False when none does.
+    /// Takes the next waiting key that still needs its refresh, under the lock: a value past the
+    /// refresh age is held for it, and the key does not back off. False when none does.
     /// </summary>
     private bool TakeWaiting(out TKey key, out HeldValue seen)
     {
@@ -580,12 +580,12 @@ internal sealed class Catalog<TKey, TValue>
         long nanos = _clock.MonoNanos();
         while (_waiting.Count > 0)
         {
-            (TKey waiting, long startedAs) = _waiting.Dequeue();
+            TKey waiting = _waiting.Dequeue();
             _waitingKeys.Remove(waiting);
             if (BackingOff(waiting, now) is not null)
                 continue;
             HeldValue? held = _held.Peek(waiting, nanos);
-            if (held is null || held.StartedAs != startedAs)
+            if (held is null || now - held.FetchedAt <= _refreshAgeMillis)
                 continue;
             key = waiting;
             seen = held;
