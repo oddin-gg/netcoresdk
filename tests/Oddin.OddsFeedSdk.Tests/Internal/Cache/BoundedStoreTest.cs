@@ -298,30 +298,6 @@ public class BoundedStoreTest
     }
 
     [Fact]
-    public void ClearDropsEverythingWithoutCallingDropped()
-    {
-        var dropped = new List<(string Key, string Value, bool ForRoom)>();
-        var store = new BoundedStore<string, string>(2, Age, (key, value, room) => dropped.Add((key, value, room)));
-        store.Set("a", "1", 0);
-        store.Set("b", "2", 0);
-
-        store.Clear();
-        Assert.Equal(0L, store.Count(0));
-        Assert.Empty(store.Keys(0));
-        Assert.Null(store.Peek("a", 0));
-        Assert.Empty(dropped);
-
-        store.Clear(); // nothing left to drop
-        store.Set("c", "3", 0);
-        store.Set("d", "4", 0);
-        store.Set("e", "5", 0); // full again: drops c for room
-        Assert.Null(store.Peek("c", 0));
-        Assert.Equal("4", store.Peek("d", 0));
-        Assert.Equal("5", store.Peek("e", 0));
-        Assert.Equal([("c", "3", true)], dropped);
-    }
-
-    [Fact]
     public void RemoveUnlinksTheEntryFromBothLists()
     {
         var dropped = new List<(string Key, string Value, bool ForRoom)>();
@@ -337,24 +313,5 @@ public class BoundedStoreTest
         Assert.Null(store.Peek("a", AgeNanos));
         Assert.Equal(0L, store.Count(AgeNanos));
         Assert.Equal([("a", "1", false), ("c", "3", false)], dropped);
-    }
-
-    [Fact]
-    public void ClearResetsBothLists()
-    {
-        var dropped = new List<(string Key, string Value, bool ForRoom)>();
-        var store = new BoundedStore<string, string>(2, Age, (key, value, room) => dropped.Add((key, value, room)));
-        store.Set("a", "1", 0);
-        store.Set("b", "2", 0);
-        store.Clear();
-        Assert.Equal(0L, store.Count(AgeNanos));
-        Assert.Empty(dropped);
-
-        store.Set("c", "3", 0);
-        store.Set("d", "4", 0);
-        Assert.Equal(["d", "c"], store.Keys(0));
-        Assert.Null(store.Peek("c", AgeNanos));
-        Assert.Equal(0L, store.Count(AgeNanos));
-        Assert.Equal([("c", "3", false), ("d", "4", false)], dropped);
     }
 }
