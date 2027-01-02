@@ -36,18 +36,34 @@ public class SportsInfoTest
     [Fact]
     public async Task TheActiveTournamentsAreEverySportsLoadedSideBySide()
     {
-        await using var world = await EntityWorld.StartAsync();
-        ISportDataProvider sportsInfo = world.Provider(ExceptionHandlingStrategy.THROW);
-        var tournaments = sportsInfo.GetActiveTournaments().ToList();
-        // 1.1.39: each tournament id once, the first sport's.
-        Assert.Equal(new[] { Tournament, SecondTournament }, tournaments.Select(tournament => tournament.Id));
-        foreach (ITournament tournament in tournaments)
+        await using var world = await EntityWorld.WarmAsync();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
         {
-            Assert.Equal(Lol, await tournament.GetSportIdAsync());
-        }
+            string list = Fixtures.Read("rest/sport_tournaments/sport_tournaments.xml");
+            world.Api.Respond(LolTournaments, new Reply(200, list).After(release.Task));
+            world.Api.Respond(Cs2TournamentsEn, new Reply(200, list).After(release.Task));
+            ISportDataProvider sportsInfo = world.Provider(ExceptionHandlingStrategy.THROW);
+            var active = Task.Run(() => sportsInfo.GetActiveTournaments().ToList());
+            await world.Api.AwaitRequestAsync("GET", LolTournaments).OrHang("the first sport's list");
+            await world.Api.AwaitRequestAsync("GET", Cs2TournamentsEn).OrHang("the second sport's list");
+            Assert.Equal(2, world.Api.MostInFlight); // both at once
+            release.TrySetResult();
+            var tournaments = await active.OrHang("the active tournaments");
+            // 1.1.39: each tournament id once, the first sport's.
+            Assert.Equal(new[] { Tournament, SecondTournament }, tournaments.Select(tournament => tournament.Id));
+            foreach (ITournament tournament in tournaments)
+            {
+                Assert.Equal(Lol, await tournament.GetSportIdAsync());
+            }
 
-        Assert.Single(world.Requests("GET", LolTournaments));
-        Assert.Single(world.Requests("GET", Cs2TournamentsEn));
+            Assert.Single(world.Requests("GET", LolTournaments));
+            Assert.Single(world.Requests("GET", Cs2TournamentsEn));
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
     }
 
     [Fact]
@@ -370,7 +386,7 @@ public class SportsInfoTest
     }
 
     [Fact]
-    public async Task ASportTheListDoesNotHaveFailsItsGettersByTheStrategy()
+    public async Task ASportTheListDoesNotHaveIsNullUnderEitherStrategy()
     {
         var unknown = new URN("od:sport:99");
         await using (var world = await EntityWorld.StartAsync())

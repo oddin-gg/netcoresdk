@@ -155,7 +155,7 @@ odds-feed:com.oddin.oddsfeedsdk.internal.entity.SportsInfoTest#aPageOfMatchesIsO
 odds-feed:com.oddin.oddsfeedsdk.internal.entity.SportsInfoTest#aScheduleThatCannotLoadFollowsTheStrategy	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.entity.SportsInfoTest#aSportATournamentOrAPlayerByIdLoadsNothingUntilReadAndThenItsOwn	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.entity.SportsInfoTest#aSportByIdIsTheListsThoughATournamentNamedAnotherOne	twin	=
-odds-feed:com.oddin.oddsfeedsdk.internal.entity.SportsInfoTest#aSportTheListDoesNotHaveFailsItsGettersByTheStrategy	twin	=
+odds-feed:com.oddin.oddsfeedsdk.internal.entity.SportsInfoTest#aSportTheListDoesNotHaveFailsItsGettersByTheStrategy	difference	a sport by id is null when the list does not name it, as in 1.1.39; SportsInfoTest.ASportTheListDoesNotHaveIsNullUnderEitherStrategy tests that
 odds-feed:com.oddin.oddsfeedsdk.internal.entity.SportsInfoTest#aSportWhoseTournamentsCannotLoadFailsTheActiveTournamentsUnderThrowAndIsLeftOutUnderCatch	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.entity.SportsInfoTest#aSportsTournamentsAreThoseOfItsFirstLocaleAndEachNamesItselfInEveryLocale	twin	=
 odds-feed:com.oddin.oddsfeedsdk.internal.entity.SportsInfoTest#anEntityByIdLoadsNothingUntilRead	twin	=
