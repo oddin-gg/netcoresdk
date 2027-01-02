@@ -691,6 +691,8 @@ public class OpenFeedBehaviourTest
         };
         Task starting = open.StartAsync(CancellationToken.None);
         await world.Broker.WhenStepCountAsync(FakeBroker.ConnectStep, 1).OrHang("the connect under way");
+        // the actor's loop runs, so it handles the closing facts instead of skipping them at its end
+        await started.Task.OrHang("the actor handled the start");
 
         var closeHeld = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var joined = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -701,8 +703,6 @@ public class OpenFeedBehaviourTest
             release.Wait(TestContext.Current.CancellationToken);
         };
         open.AfterJoiningClose = () => joined.TrySetResult();
-        // the actor's loop runs, so it handles the closing facts instead of skipping them at its end
-        await started.Task.OrHang("the actor handled the start");
         Task<bool> closing = Task.Run(() => open.CloseAsync(), TestContext.Current.CancellationToken);
         try
         {
@@ -770,20 +770,27 @@ public class OpenFeedBehaviourTest
             second.TrySetResult(open.CloseAsync().GetAwaiter().GetResult());
 #pragma warning restore VSTHRD002
         };
-        await open.StartAsync(CancellationToken.None).OrHang("the start");
-        world.Deliver(world.SessionChannel(), world.StampedOddsChange());
-        await entered.Task.OrHang("the handler running");
-        long before = world.Clock.MonoMillis();
+        try
+        {
+            await open.StartAsync(CancellationToken.None).OrHang("the start");
+            world.Deliver(world.SessionChannel(), world.StampedOddsChange());
+            await entered.Task.OrHang("the handler running");
+            long before = world.Clock.MonoMillis();
 
-        Task<bool> closing = open.CloseAsync();
-        proceed.TrySetResult();
+            Task<bool> closing = open.CloseAsync();
+            proceed.TrySetResult();
 
-        Assert.False(await second.Task.OrHang("the later close from the handler"));
-        Assert.True(await closing.OrHang("the close"));
-        Assert.Equal(before, world.Clock.MonoMillis());
-        Assert.False(actor.Running());
-        Assert.Equal(0, world.Broker.OpenConnections);
-        await open.Sessions[0].Ended.OrHang("the session dispatcher ended");
+            Assert.False(await second.Task.OrHang("the later close from the handler"));
+            Assert.True(await closing.OrHang("the close"));
+            Assert.Equal(before, world.Clock.MonoMillis());
+            Assert.False(actor.Running());
+            Assert.Equal(0, world.Broker.OpenConnections);
+            await open.Sessions[0].Ended.OrHang("the session dispatcher ended");
+        }
+        finally
+        {
+            proceed.TrySetResult();
+        }
     }
 
     [Fact]
@@ -798,27 +805,34 @@ public class OpenFeedBehaviourTest
             entered.TrySetResult();
             release.Wait(TestContext.Current.CancellationToken);
         };
-        await open.StartAsync(CancellationToken.None).OrHang("the start");
-        world.Deliver(world.SessionChannel(), world.StampedOddsChange());
-        await entered.Task.OrHang("the handler entered");
-        world.Broker.Script(FakeBroker.CloseConnectionStep, StepScript.Never());
+        try
+        {
+            await open.StartAsync(CancellationToken.None).OrHang("the start");
+            world.Deliver(world.SessionChannel(), world.StampedOddsChange());
+            await entered.Task.OrHang("the handler entered");
+            world.Broker.Script(FakeBroker.CloseConnectionStep, StepScript.Never());
 
-        Task<bool> closing = open.CloseAsync();
-        await world.Time.WhenTimerDueAsync(TimeSpan.FromSeconds(3)).OrHang("the timer of the session's wait");
-        world.Time.Advance(TimeSpan.FromSeconds(1));
-        release.Set();
+            Task<bool> closing = open.CloseAsync();
+            await world.Time.WhenTimerDueAsync(TimeSpan.FromSeconds(3)).OrHang("the timer of the session's wait");
+            world.Time.Advance(TimeSpan.FromSeconds(1));
+            release.Set();
 
-        await world.Broker.WhenStepCountAsync(FakeBroker.CloseConnectionStep, 1).OrHang("the held connection close");
-        await world.Time.WhenTimerDueAsync(TimeSpan.FromSeconds(2)).OrHang("the timer of the connection's close");
-        Assert.False(closing.IsCompleted);
+            await world.Broker.WhenStepCountAsync(FakeBroker.CloseConnectionStep, 1).OrHang("the held connection close");
+            await world.Time.WhenTimerDueAsync(TimeSpan.FromSeconds(2)).OrHang("the timer of the connection's close");
+            Assert.False(closing.IsCompleted);
 
-        world.Time.Advance(TimeSpan.FromSeconds(2));
+            world.Time.Advance(TimeSpan.FromSeconds(2));
 
-        Assert.False(await closing.OrHang("the close at the deadline"));
-        Assert.Contains(world.Broker.Steps, step => step.Name == FakeBroker.CutStep);
-        Assert.Equal(0, world.Broker.OpenConnections);
-        world.Broker.Release(FakeBroker.CloseConnectionStep);
-        await open.Transport.LoopTask!.OrHang("the loop");
+            Assert.False(await closing.OrHang("the close at the deadline"));
+            Assert.Contains(world.Broker.Steps, step => step.Name == FakeBroker.CutStep);
+            Assert.Equal(0, world.Broker.OpenConnections);
+            world.Broker.Release(FakeBroker.CloseConnectionStep);
+            await open.Transport.LoopTask!.OrHang("the loop");
+        }
+        finally
+        {
+            release.Set();
+        }
     }
 
     [Theory]
@@ -881,7 +895,7 @@ public class OpenFeedBehaviourTest
             if (dispatcher.Id == 2)
             {
 #pragma warning disable VSTHRD002 // The start waits for the handler to enter; the handler's thread sets it, not this one.
-                calling.Task.GetAwaiter().GetResult();
+                calling.Task.OrHang("the handler entered", TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
 #pragma warning restore VSTHRD002
                 throw new InvalidOperationException("no thread for the session");
             }
@@ -1143,8 +1157,10 @@ public class OpenFeedBehaviourTest
     public async Task AWorldDisposesAStartedFeedTheTestDidNotClose()
     {
         OpenFeed open;
+        FakeBroker broker;
         await using (var world = new CompositionWorld())
         {
+            broker = world.Broker;
             open = world.BuildFeed();
             await open.StartAsync(CancellationToken.None).OrHang("the start");
         }
@@ -1152,6 +1168,9 @@ public class OpenFeedBehaviourTest
         Assert.False(open.Actor!.Running());
         Assert.True(open.Alives!.Ended.IsCompleted);
         Assert.All(open.Sessions, dispatcher => Assert.True(dispatcher.Ended.IsCompleted));
+        Assert.True(open.Transport.LoopTask!.IsCompleted);
+        Assert.Equal(0, broker.OpenConnections);
+        Assert.Equal(0, broker.OpenChannels);
     }
 
     private static string Describe(Fact fact) => fact switch
