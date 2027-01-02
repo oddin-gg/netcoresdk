@@ -152,6 +152,16 @@ public class SessionDispatcherTimingTest
             Assert.Equal(
                 Offer.Queued,
                 deliveriesB.Offer(Delivery(odds, receipt)));
+            // a dispatcher that does not wait for the acknowledgement counts the delivery and
+            // sleeps over its queue instead
+            Assert.True(
+                SpinWait.SpinUntil(
+                    () => dispatcherB.Handled > 0
+                          || (dispatcherB.Thread.ThreadState & ThreadState.WaitSleepJoin) != 0,
+                    Limit),
+                "the dispatcher waiting for the acknowledgement");
+            Assert.Equal(0, dispatcherB.Handled);
+            Assert.False(enteredBSecond.IsSet);
             // this thread, not a pool thread, completes the pending acknowledgement while the pool is held
             deliveriesB.CompleteFirstAck();
             Assert.True(enteredBSecond.Wait(Limit), "the next delivery's callback");
@@ -180,6 +190,7 @@ public class SessionDispatcherTimingTest
             releaseA.Set();
             dispatcherA.Stop();
             dispatcherB.Stop();
+            deliveriesB.CompleteFirstAck();
             alive.Stop();
             events.Stop();
             release.Set();

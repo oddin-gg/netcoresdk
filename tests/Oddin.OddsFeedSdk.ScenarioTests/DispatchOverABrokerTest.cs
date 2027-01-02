@@ -61,8 +61,8 @@ public class DispatchOverABrokerTest : ScenarioTest
 
             await entered.Task.OrHang("the first handler entered");
             await WaitUntilAsync(
-                async () => await Broker.UnacknowledgedAsync().OrHang("the unacknowledged count") >= 1,
-                "the first message unacknowledged on the broker");
+                async () => await Broker.UnacknowledgedAsync().OrHang("the unacknowledged count") == 5,
+                "the five messages unacknowledged on the broker");
         }
         finally
         {
@@ -87,10 +87,12 @@ public class DispatchOverABrokerTest : ScenarioTest
         await WaitUntilAsync(
             async () => await Broker.UnacknowledgedAsync().OrHang("the unacknowledged count") == 0,
             "the messages acknowledged on the broker");
+        await WaitUntilAsync(
+            () => run.Dispatcher.Handled >= 5,
+            "the five messages handled");
         Assert.Equal(epoch, run.Session.Epoch());
         Assert.True(run.Session.IsOpen());
         Assert.Equal(0, run.Session.SkippedAcks);
-        Assert.True(run.Dispatcher.Handled >= 5);
     }
 
     [Fact]
@@ -157,6 +159,7 @@ public class DispatchOverABrokerTest : ScenarioTest
             await WaitUntilAsync(
                 () => run.Session.IsOpen() && run.Session.Epoch() > epochBefore,
                 "the session's new channel");
+            long epoch = run.Session.Epoch();
 
             string nextChannel = BrokerClient.EventMessage("od:match:3");
             await Broker.PublishAsync(nextChannel).OrHang("publishing the first message of the new channel");
@@ -170,6 +173,14 @@ public class DispatchOverABrokerTest : ScenarioTest
             await WaitUntilAsync(
                 () => run.Dispatcher.Handled >= 3 && run.Session.Queue.Size == 0,
                 "the three messages handled");
+            await WaitUntilAsync(
+                async () => await Broker.UnacknowledgedAsync().OrHang("the unacknowledged count") == 0,
+                "the messages acknowledged on the broker");
+            Assert.Equal(epoch, run.Session.Epoch());
+            Assert.True(run.Session.IsOpen());
+            // the one skipped acknowledgement is that of the message handled on the replaced
+            // channel; the one queued there is dropped without one
+            Assert.Equal(1, run.Session.SkippedAcks);
             Assert.Equal(["od:match:1", "od:match:3", "od:match:4"], run.EventIds);
             Assert.Equal(1, run.MaxConcurrentCallbacks);
         }

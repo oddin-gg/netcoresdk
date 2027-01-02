@@ -826,6 +826,14 @@ public class SessionDispatcherTest : IAsyncLifetime
 
         Assert.Empty(_world.Caches.Calls);
         Assert.Single(_world.Deliveries.Acked);
+        var received = Assert.Single(_world.Listener.Messages);
+        Assert.Equal("OnOddsChange", received.Callback);
+        Assert.Equal(
+            new URN("od:tournament:7"),
+            ((IEventMessage<ISportEvent>)received.Message!).Event.Id);
+        Assert.Empty(_world.Listener.Unparsable);
+        Assert.Equal(0, dispatcher.Unparsable);
+        Assert.Equal(0, dispatcher.SdkFailures);
     }
 
     [Fact]
