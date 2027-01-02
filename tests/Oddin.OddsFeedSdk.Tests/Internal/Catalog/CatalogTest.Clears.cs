@@ -97,6 +97,28 @@ public partial class CatalogTest
     }
 
     [Fact]
+    public async Task ARefreshAMissingItemAskedForWaitsItsTurnAndIsMade()
+    {
+        for (var i = 0; i < 8; i++)
+            await Get("k" + i);
+        _time.Advance(RefreshAge + Tick);
+        _answer = () => Task.FromResult("a,b");
+        await Get("k"); // a young value: only the missing item asks for its refresh
+        _answer = () => throw new CommunicationException("down");
+        _time.Advance(Catalog<string, string>.MissInterval + Tick);
+        Assert.Null(await Find("c")); // fails: from now on a missing item is asked for in the background
+        _time.Advance(Catalog<string, string>.LongestBackoff + Tick);
+        for (var i = 0; i < 8; i++)
+            await Get("k" + i); // every slot is taken
+        _answer = () => Task.FromResult("a,b,c");
+        Assert.Null(await Find("c"));
+        Assert.Equal(8, QueuedRefreshCount); // it waits
+        await RunRefreshes();
+        Assert.Equal("c", await Find("c"));
+        Assert.Equal(19, _fetches.Value); // nine cold reads, the failed search and nine refreshes
+    }
+
+    [Fact]
     public async Task AMissingItemIsFoundInWhatAFetchWroteSinceTheReadLooked()
     {
         _answer = () => Task.FromResult("a,b");
