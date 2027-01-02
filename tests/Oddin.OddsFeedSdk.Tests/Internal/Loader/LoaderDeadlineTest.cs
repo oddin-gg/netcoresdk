@@ -312,6 +312,88 @@ public class LoaderDeadlineTest
     }
 
     [Fact]
+    public async Task ARegistrationThatThrowsAtTheDeadlineIsObservedAndTheFetchEnds()
+    {
+        var time = new HarnessClock(split: true);
+        var clock = FeedClock.Of(time);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var threw = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fetches = new Counter();
+        var loader = new Loader<string, string>(
+            "match",
+            async (key, scope) =>
+            {
+                if (fetches.Increment() == 1)
+                {
+                    scope.Token.Register(() =>
+                    {
+                        threw.TrySetResult();
+                        throw new InvalidOperationException("at the deadline");
+                    });
+                    started.TrySetResult();
+                    await new TaskCompletionSource().Task.WaitAsync(scope.Token);
+                    return "never";
+                }
+
+                return "fresh";
+            },
+            DeadlineBudget,
+            Margin,
+            clock);
+        var joins = CountJoins(loader);
+        var first = Task.Run(() => loader.LoadAsync("m1", cancellation: TestContext.Current.CancellationToken));
+        await joins.WaitAsync(1).OrHang("the join");
+        await started.Task.OrHang("the fetch started");
+        Assert.Null(Record.Exception(() => time.AdvanceMono(DeadlineBudget)));
+        await threw.Task.OrHang("the callback at the deadline");
+        var failure = await Assert.ThrowsAsync<CommunicationException>(() => first.OrHang("the first caller"));
+        Assert.IsType<TimeoutException>(failure.InnerException);
+        Assert.Equal("fresh", await loader.LoadAsync("m1", cancellation: TestContext.Current.CancellationToken));
+        Assert.Equal(2, fetches.Value);
+    }
+
+    [Fact]
+    public async Task AFetchThatEndsWithACancellationAtItsDeadlineWithoutATimerGivesATimeout()
+    {
+        var time = new SilentClock();
+        var clock = FeedClock.Of(time);
+        var loader = new Loader<string, string>(
+            "match",
+            (key, scope) =>
+            {
+                time.Advance(DeadlineBudget); // exactly at the deadline
+                throw new OperationCanceledException();
+            },
+            DeadlineBudget,
+            Margin,
+            clock);
+        var failure = await Assert.ThrowsAsync<CommunicationException>(
+            () => loader.LoadAsync("m1", cancellation: TestContext.Current.CancellationToken));
+        Assert.IsType<TimeoutException>(failure.InnerException);
+    }
+
+    [Fact]
+    public async Task AFetchThatEndsWithACancellationBeforeItsDeadlineKeepsItBare()
+    {
+        var time = new SilentClock();
+        var clock = FeedClock.Of(time);
+        var thrown = new OperationCanceledException("the fetch's own cancellation");
+        var loader = new Loader<string, string>(
+            "match",
+            (key, scope) =>
+            {
+                time.Advance(DeadlineBudget - TimeSpan.FromTicks(1)); // one tick before the deadline
+                throw thrown;
+            },
+            DeadlineBudget,
+            Margin,
+            clock);
+        var failure = await Assert.ThrowsAsync<OperationCanceledException>(
+            () => loader.LoadAsync("m1", cancellation: TestContext.Current.CancellationToken));
+        Assert.Same(thrown, failure);
+    }
+
+    [Fact]
     public void ADeadlineOrAMarginTooLongToCountIsRefusedWhenTheLoaderIsMade()
     {
         var clock = FeedClock.Of(new HarnessClock(split: true));

@@ -317,7 +317,7 @@ internal sealed class Loader<TKey, TValue>
 
                 outcome = FetchResult.Success(await fetching.ConfigureAwait(false));
             }
-            catch (OperationCanceledException e) when (flight.Scope.Token.IsCancellationRequested)
+            catch (OperationCanceledException e) when (flight.Scope.PastDeadline)
             {
                 // the exception may carry another token: one the fetch linked to its own
                 outcome = FetchResult.Deadline(e);
@@ -350,14 +350,15 @@ internal sealed class Loader<TKey, TValue>
         internal Flight(Deadline deadline, long expiresAt, TimeSpan margin, TimeProvider wall)
         {
             ExpiresAt = expiresAt;
-            Cancellation = new CancellationTokenSource(deadline.Budget, wall);
+            Cancellation = new DeadlineCancellation();
+            Cancellation.CancelAfter(deadline.Budget, wall);
             Scope = new LoadScope(deadline, margin, Cancellation.Token);
             Result = new TaskCompletionSource<FetchResult>();
         }
 
         internal long ExpiresAt { get; }
 
-        internal CancellationTokenSource Cancellation { get; }
+        internal DeadlineCancellation Cancellation { get; }
 
         internal LoadScope Scope { get; }
 

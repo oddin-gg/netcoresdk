@@ -665,7 +665,7 @@ internal sealed class Catalog<TKey, TValue>
         }
         catch (Exception e)
         {
-            Exception cause = e is OperationCanceledException && scope.Token.IsCancellationRequested
+            Exception cause = e is OperationCanceledException && scope.PastDeadline
                 ? new CommunicationException(
                     _name + " " + key + " not loaded within " + _startingLimit,
                     null,

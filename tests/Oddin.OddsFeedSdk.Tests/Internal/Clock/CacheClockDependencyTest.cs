@@ -58,6 +58,7 @@ public class CacheClockDependencyTest
         ("System.Environment", "get_TickCount"),
         ("System.Environment", "get_TickCount64"),
         ("System.Guid", "CreateVersion7"),
+        ("Oddin.OddsFeedSdk.Common.Timestamp", "Now"),
         // a clock made by a class that extends it, whose timers are the system's
         ("System.TimeProvider", ".ctor"),
         ("System.TimeProvider", "get_System"),
@@ -123,6 +124,7 @@ public class CacheClockDependencyTest
             (typeof(OffendingTimeProviderGetElapsedTime), "System.TimeProvider::GetElapsedTime"),
             (typeof(OffendingTimeProviderOfItsOwn), "System.TimeProvider::.ctor"),
             (typeof(OffendingGuid), "System.Guid::CreateVersion7"),
+            (typeof(OffendingTimestampNow), "Oddin.OddsFeedSdk.Common.Timestamp::Now"),
             (typeof(OffendingPeriodicTimer), "System.Threading.PeriodicTimer::.ctor"),
             (typeof(OffendingTimer), "System.Threading.Timer::.ctor"),
             (typeof(OffendingCancellationSourceTimeSpan), "System.Threading.CancellationTokenSource::.ctor"),
@@ -304,6 +306,11 @@ public class CacheClockDependencyTest
     private static class OffendingGuid
     {
         internal static Guid Read() => Guid.CreateVersion7();
+    }
+
+    private static class OffendingTimestampNow
+    {
+        internal static long Read() => Oddin.OddsFeedSdk.Common.Timestamp.Now();
     }
 
     private static class OffendingPeriodicTimer
