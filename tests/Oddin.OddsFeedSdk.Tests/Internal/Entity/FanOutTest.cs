@@ -1,3 +1,4 @@
+using System.Threading.Tasks.Sources;
 using Oddin.OddsFeedSdk.Exceptions;
 using Oddin.OddsFeedSdk.Internal.Entity;
 using Oddin.OddsFeedSdk.TestFakes;
@@ -418,14 +419,14 @@ public class FanOutTest
     {
         var fanOut = new FanOut(2);
         var items = new[] { 0, 1 };
-        var abandoned = new TaskCompletionSource<int>();
+        var abandoned = new HeldLoad();
         CancellationToken token = default;
         var task = fanOut.EachAsync(items, (item, loadToken) =>
         {
             if (item == 0)
             {
                 token = loadToken;
-                return new ValueTask<int>(abandoned.Task);
+                return abandoned.Value;
             }
 
             return ValueTask.FromException<int>(new SdkException("failed"));
@@ -436,7 +437,8 @@ public class FanOutTest
         // A load may still wait on the token it was given: its source is there until the load ends.
         Assert.NotNull(token.WaitHandle);
 
-        abandoned.SetResult(0);
+        // The signal comes after the lane's continuation and its finally have returned.
+        await abandoned.SetResultAsync(0);
         Assert.Throws<ObjectDisposedException>(() => token.WaitHandle);
     }
 
@@ -549,16 +551,16 @@ public class FanOutTest
     {
         var fanOut = new FanOut(2);
         var started = 0;
-        var slow = new TaskCompletionSource<int>();
+        var slow = new HeldLoad();
         var task = fanOut.EachAsync(Three, (item, _) =>
         {
             started++;
-            return item == 0 ? new ValueTask<int>(slow.Task) : throw new SdkException("item 1 failed");
+            return item == 0 ? slow.Value : throw new SdkException("item 1 failed");
         }, TestContext.Current.CancellationToken).AsTask();
         await Assert.ThrowsAsync<SdkException>(() => task.OrHang("the fan-out"));
 
-        // what follows the load runs inside this call
-        slow.SetResult(0);
+        // the signal comes after the lane's continuation and its finally have returned
+        await slow.SetResultAsync(0);
         Assert.Equal(2, started);
     }
 
@@ -642,6 +644,45 @@ public class FanOutTest
             TestContext.Current.CancellationToken).AsTask();
         await Assert.ThrowsAsync<SdkException>(() => task.OrHang("the fan-out"));
         abandoned.SetException(siblingFailure);
+    }
+
+    /// <summary>
+    /// A load the test ends itself: the signal completes after the awaiting lane's continuation has
+    /// returned, so what follows the load is done when the signal is seen.
+    /// </summary>
+    private sealed class HeldLoad : IValueTaskSource<int>
+    {
+        private readonly TaskCompletionSource _ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private Action? _continuation;
+        private bool _done;
+        private int _result;
+
+        internal ValueTask<int> Value => new(this, 0);
+
+        internal async Task SetResultAsync(int result)
+        {
+            _result = result;
+            _done = true;
+            Action? continuation = Interlocked.Exchange(ref _continuation, null);
+            continuation?.Invoke();
+            await _ended.Task.OrHang("the lane to end");
+        }
+
+        public int GetResult(short token) => _result;
+
+        public ValueTaskSourceStatus GetStatus(short token) =>
+            _done ? ValueTaskSourceStatus.Succeeded : ValueTaskSourceStatus.Pending;
+
+        public void OnCompleted(
+            Action<object?> continuation,
+            object? state,
+            short token,
+            ValueTaskSourceOnCompletedFlags flags) =>
+            _continuation = () =>
+            {
+                continuation(state);
+                _ended.TrySetResult();
+            };
     }
 
     private sealed class CountingSynchronizationContext : SynchronizationContext

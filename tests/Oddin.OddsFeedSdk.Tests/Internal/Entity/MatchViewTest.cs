@@ -33,9 +33,14 @@ public class MatchViewTest
     private const string HomeEn = "/v1/sports/en/competitors/od:competitor:47214/profile";
     private const string AwayEn = "/v1/sports/en/competitors/od:competitor:47215/profile";
     private const string StatusesEn = "/v1/descriptions/en/match_status";
+    private const string StatusesDe = "/v1/descriptions/de/match_status";
+    private const string TournamentEn = "/v1/sports/en/tournaments/od:tournament:1042/info";
     private const string StatusesEnded =
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?><match_status_descriptions response_code=\"OK\">"
         + "<match_status id=\"1\" description=\"Ended\"/></match_status_descriptions>";
+    private const string StatusesEndedDe =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><match_status_descriptions response_code=\"OK\">"
+        + "<match_status id=\"1\" description=\"Beendet\"/></match_status_descriptions>";
     private static readonly string Summary = Fixtures.Read("rest/match_summary/match_summary.xml");
     private static readonly string Fixture = Fixtures.Read("rest/fixtures_fixture/fixtures_fixture.xml");
     private static readonly Reply Refused = new(404, Fixtures.Read("rest/error/not_found.xml"));
@@ -79,6 +84,26 @@ public class MatchViewTest
     }
 
     [Fact]
+    public async Task AMatchsOwnScheduledEndIsReadAsUtcAndNotTheTournaments()
+    {
+        await using var world = await EntityWorld.StartAsync();
+        world.Api.Respond(
+            SummaryEn,
+            200,
+            Summary.Replace(
+                "scheduled=\"2026-08-26T18:00:00\" status=\"closed\"",
+                "scheduled=\"2026-08-26T18:00:00\" scheduled_end=\"2026-08-26T19:30:00\" status=\"closed\"",
+                StringComparison.Ordinal));
+        var match = world.Entities(ExceptionHandlingStrategy.THROW).Match(Match, [En]);
+        DateTime? sync = await ((ISportEvent)match).GetScheduledEndTimeAsync();
+        Assert.Equal(Utc(2026, 8, 26, 19, 30, 0), sync);
+        Assert.Equal(DateTimeKind.Utc, sync!.Value.Kind);
+        DateTime? asyncEnd = await ((IAsyncMatch)match).GetScheduledEndTimeAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(Utc(2026, 8, 26, 19, 30, 0), asyncEnd);
+        Assert.Equal(DateTimeKind.Utc, asyncEnd!.Value.Kind);
+    }
+
+    [Fact]
     public async Task AMatchsSharedReadTakesTheCacheEntryOfNowWhenItHasTheSameGeneration()
     {
         await using var world = await EntityWorld.StartAsync();
@@ -115,6 +140,16 @@ public class MatchViewTest
         Assert.Equal(
             new URN("od:sport:1"),
             await match.Tournament!.GetSportIdAsync()); // the tournament has the match's sport
+    }
+
+    [Fact]
+    public async Task ATournamentOfAMatchBuiltWithoutASportHasTheSummarysSport()
+    {
+        await using var world = await EntityWorld.StartAsync();
+        var match = world.Entities(ExceptionHandlingStrategy.THROW).Match(Match, [En]);
+        ITournament tournament = match.Tournament!;
+        Assert.Equal(new URN("od:sport:23"), await tournament.GetSportIdAsync());
+        Assert.Empty(world.Requests("GET", TournamentEn)); // the tournament's info is not loaded for it
     }
 
     [Fact]
@@ -379,11 +414,27 @@ public class MatchViewTest
 
         await using (var world = await EntityWorld.StartAsync())
         {
-            world.Api.Respond(SummaryDe, Refused);
-            var match = world.Entities(ExceptionHandlingStrategy.THROW).Match(Match, [En, De]);
-            var thrown = await Assert.ThrowsAsync<ItemNotFoundException>(() => match.GetScheduledTimeAsync());
-            Assert.IsType<CommunicationException>(thrown.InnerException);
-            Assert.NotNull(await match.GetNameAsync(En)); // a getter of one locale loads only it
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            try
+            {
+                world.Api.Respond(SummaryEn, new Reply(200, Summary).After(release.Task));
+                world.Api.Respond(SummaryDe, Refused);
+                var match = world.Entities(ExceptionHandlingStrategy.THROW).Match(Match, [En, De]);
+                var scheduled = match.GetScheduledTimeAsync();
+                await world.Api.AwaitRequestAsync("GET", SummaryEn).OrHang("the English summary");
+                await world.Api.AwaitRequestAsync("GET", SummaryDe).OrHang("the German summary");
+                var thrown = await Assert.ThrowsAsync<ItemNotFoundException>(
+                    () => scheduled.OrHang("the scheduled time"));
+                Assert.IsType<CommunicationException>(thrown.InnerException);
+                Assert.False(release.Task.IsCompleted); // the English answer is still held
+                release.TrySetResult();
+                Assert.NotNull(await match.GetNameAsync(En)); // another reader of English loads it once
+                Assert.Single(world.Requests("GET", SummaryEn));
+            }
+            finally
+            {
+                release.TrySetResult();
+            }
         }
 
         await using (var world = await EntityWorld.StartAsync())
@@ -666,6 +717,29 @@ public class MatchViewTest
     }
 
     [Fact]
+    public async Task AMatchStatusIsDescribedInTheAskedLocaleOnly()
+    {
+        await using var world = await EntityWorld.StartAsync();
+        world.Api.Respond(StatusesDe, 200, StatusesEndedDe);
+        world.Api.Respond(StatusesEn, 200, StatusesEnded);
+        var entities = WithRealStatuses(world, ExceptionHandlingStrategy.THROW);
+        var status = entities.Match(Match, [En, De]).Status;
+        Assert.Equal(1, status.MatchStatusId); // the live status is loaded
+        ILocalizedNamedValue? german = status.GetMatchStatus(De);
+        Assert.NotNull(german);
+        Assert.Equal("Beendet", german.Description);
+        Assert.Equal(new[] { De }, german.Descriptions.Keys);
+        var async = Assert.IsAssignableFrom<IAsyncMatchStatus>(status);
+        ILocalizedNamedValue? germanAsync =
+            await async.GetMatchStatusAsync(De, TestContext.Current.CancellationToken);
+        Assert.NotNull(germanAsync);
+        Assert.Equal("Beendet", germanAsync.Description);
+        Assert.Equal(new[] { De }, germanAsync.Descriptions.Keys);
+        Assert.Empty(world.Requests("GET", StatusesEn));
+        Assert.Single(world.Requests("GET", StatusesDe));
+    }
+
+    [Fact]
     public async Task AMatchAndItsFixtureUnderCatchAfterAFailedLoad()
     {
         await using var world = await EntityWorld.StartAsync();
@@ -682,8 +756,7 @@ public class MatchViewTest
         Assert.Null(match.HomeCompetitor);
         Assert.Null(match.AwayCompetitor);
         Assert.Null((await match.GetSportAsync())?.Id);
-        Assert.NotNull(match.ExtraInfo);
-        Assert.Empty(match.ExtraInfo);
+        Assert.Null(match.ExtraInfo);
         Assert.NotNull(match.Competitors);
         Assert.Empty(match.Competitors);
         var fixture = match.Fixture;
