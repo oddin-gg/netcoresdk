@@ -11,6 +11,7 @@ using Oddin.OddsFeedSdk.Internal.Entity;
 using Oddin.OddsFeedSdk.Internal.Getters;
 using Oddin.OddsFeedSdk.Internal.Loader;
 using Oddin.OddsFeedSdk.Internal.Rest;
+using Oddin.OddsFeedSdk.Managers.Abstractions;
 using Oddin.OddsFeedSdk.TestFakes;
 using Oddin.OddsFeedSdk.Tests.Internal.Rest;
 using Xunit;
@@ -175,6 +176,14 @@ internal sealed class EntityWorld : IAsyncDisposable
     /// <summary>The entities over this world's caches, with the strategy and fan-out limit a test asks for.</summary>
     internal Entities Entities(ExceptionHandlingStrategy strategy, int fanOutLimit = 16) =>
         new(Matches, Profiles, Statuses, new Strategy(strategy, _loggers.CreateLogger("Entities")), fanOutLimit);
+
+    /// <summary>The sport data provider over this world's caches, with the strategy a test asks for.</summary>
+    internal ISportDataProvider Provider(ExceptionHandlingStrategy strategy) =>
+        Provider(strategy, _loggers.CreateLogger("SportDataProvider"));
+
+    /// <summary>The sport data provider over this world's caches, logging where a test asks it to.</summary>
+    internal ISportDataProvider Provider(ExceptionHandlingStrategy strategy, ILogger logger) =>
+        new SportDataProvider(Entities(strategy), Client, DefaultLocale, logger);
 
     /// <summary>Writes a competitor's entry as its profile would, for a field the API sends only one of.</summary>
     internal void WriteCompetitor(URN id, Write write) => WriteProfile("_competitors", id, write);
