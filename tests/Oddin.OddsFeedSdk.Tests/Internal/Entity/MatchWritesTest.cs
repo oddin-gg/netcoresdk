@@ -291,12 +291,38 @@ public class MatchWritesTest
     public void ALiveMessageWithoutScoresKeepsThose()
     {
         var message = new Oddin.OddsFeedSdk.AMQP.Messages.sportEventStatus { status = 1, statusSpecified = true };
-        _live.RestWriteIfQuiet(Match, LiveWrite.Of().Put(HomeScore, 1.0).Put(AwayScore, 0.0), () => false);
+        _live.RestWriteIfQuiet(
+            Match,
+            LiveWrite.Of().Put(HomeScore, 1.0).Put(AwayScore, 2.0).Put(ScoreboardAvailable, true),
+            () => false);
         _live.FeedWriteIfNewer(Match, 1, 1, 0, _clock.MonoMillis(), MatchWrites.Live(message));
         var values = _live.Get(Match)!;
         Assert.Equal(EventStatus.Live, values.Get(Status));
         Assert.Equal(1.0, values.Get(HomeScore));
+        Assert.Equal(2.0, values.Get(AwayScore));
+        Assert.Equal(true, values.Get(ScoreboardAvailable));
         Assert.Null(values.Get(PeriodScores));
+    }
+
+    [Fact]
+    public void ASummaryWithoutOptionalValuesKeepsThose()
+    {
+        _live.RestWriteIfQuiet(
+            Match,
+            LiveWrite.Of()
+                .Put(MatchStatusId, 51)
+                .Put(HomeScore, 1.0)
+                .Put(AwayScore, 2.0)
+                .Put(ScoreboardAvailable, true),
+            () => false);
+        var status = new Oddin.OddsFeedSdk.API.Models.sportEventStatus { status = "live" };
+        _live.RestWriteIfQuiet(Match, MatchWrites.Live(status), () => false);
+        var values = _live.Get(Match)!;
+        Assert.Equal(EventStatus.Live, values.Get(Status));
+        Assert.Equal(51, values.Get(MatchStatusId));
+        Assert.Equal(1.0, values.Get(HomeScore));
+        Assert.Equal(2.0, values.Get(AwayScore));
+        Assert.Equal(true, values.Get(ScoreboardAvailable));
     }
 
     [Fact]
