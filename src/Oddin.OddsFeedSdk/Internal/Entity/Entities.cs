@@ -84,6 +84,25 @@ internal sealed class Entities
     internal ITournament Tournament(URN id, URN? sportId, IReadOnlyList<CultureInfo> locales) =>
         new TournamentView(this, id, sportId, Distinct(locales));
 
+    /// <summary>
+    /// The event a message names: a match or a tournament, with the sport its routing key gave. A
+    /// tournament needs one; any other type is refused.
+    /// </summary>
+    /// <exception cref="ArgumentNullException">When <paramref name="id"/> is null.</exception>
+    /// <exception cref="ArgumentException">When it names a tournament without a sport, or another type.</exception>
+    internal ISportEvent Event(URN id, URN? sportId, IReadOnlyList<CultureInfo> locales)
+    {
+        ArgumentNullException.ThrowIfNull(id);
+        return id.Type switch
+        {
+            URN.TypeMatch => Match(id, sportId, locales),
+            URN.TypeTournament => sportId is null
+                ? throw new ArgumentException($"tournament message {id} without sport in routing key", nameof(sportId))
+                : Tournament(id, sportId, locales),
+            _ => throw new ArgumentException($"Unsupported SportEvent type: {id.Type}", nameof(id)),
+        };
+    }
+
     internal ISport Sport(URN id, IReadOnlyList<CultureInfo> locales) =>
         new SportView(this, id, Distinct(locales));
 
