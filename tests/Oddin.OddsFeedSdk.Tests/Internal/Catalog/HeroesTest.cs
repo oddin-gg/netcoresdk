@@ -3,6 +3,7 @@ using Oddin.OddsFeedSdk.API.Entities.Abstractions;
 using Oddin.OddsFeedSdk.Exceptions;
 using Oddin.OddsFeedSdk.Internal.Catalog;
 using Oddin.OddsFeedSdk.Internal.Clock;
+using Oddin.OddsFeedSdk.Internal.Loader;
 using Oddin.OddsFeedSdk.Internal.Rest;
 using Oddin.OddsFeedSdk.TestFakes;
 using Oddin.OddsFeedSdk.Tests.Internal.Recovery;
@@ -271,6 +272,78 @@ public sealed class HeroesTest : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ARefreshOfOnlyHeroesWithoutAKeyDoesNotReplaceTheListAndCountsAsFailed()
+    {
+        _api.Respond(HeroesPath, 200, HeroesXml(Hero(1, "Axe", "axe", null)));
+        await _heroes.AllAsync(cancellation: TestContext.Current.CancellationToken);
+        _api.Respond(
+            HeroesPath,
+            200,
+            HeroesXml("<hero id=\"2\" name=\"No key\"/>", "<hero id=\"3\" name=\"Empty key\" key=\"\"/>"));
+        _time.Advance(Heroes.RefreshAge + TimeSpan.FromSeconds(1));
+        await _heroes.AllAsync(cancellation: TestContext.Current.CancellationToken);
+        await RunRefreshes();
+        var all = await _heroes.AllAsync(cancellation: TestContext.Current.CancellationToken);
+        Assert.Equal(["axe"], all.Select(hero => hero.Key));
+        Assert.Equal(1L, _heroes.Health().FailedFetches);
+    }
+
+    [Fact]
+    public async Task AnEmptyAnswerToARefreshIsRefusedThoughTheListWasClearedMeanwhile()
+    {
+        _api.Respond(HeroesPath, 200, HeroesXml(Hero(1, "Axe", "axe", null)));
+        await _heroes.AllAsync(cancellation: TestContext.Current.CancellationToken);
+        _time.Advance(Heroes.RefreshAge + TimeSpan.FromSeconds(1));
+        await _heroes.AllAsync(cancellation: TestContext.Current.CancellationToken);
+        var drain = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _api.Respond(HeroesPath, new Reply(200, HeroesXml()).After(drain.Task));
+        var refreshing = TakeRefresh()();
+        await _api.AwaitRequestsAsync("GET", HeroesPath, 2).OrHang("the refresh request");
+        _heroes.Clear();
+        drain.SetResult();
+        await refreshing.OrHang("the refresh");
+        Assert.Equal(1L, _heroes.Health().FailedFetches);
+    }
+
+    [Theory]
+    [InlineData("all")]
+    [InlineData("hero")]
+    public async Task AReadWaitsNoLongerThanTheDeadlineItWasGivenAndTheFetchGoesOn(string read)
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _api.Respond(
+            HeroesPath,
+            new Reply(200, HeroesXml(Hero(1, "Axe", "axe", null))).After(release.Task));
+        var given = TimeSpan.FromSeconds(1);
+        Task waiting = read == "all"
+            ? _heroes.AllAsync(Deadline.In(given, _clock.MonoNanos), TestContext.Current.CancellationToken).AsTask()
+            : _heroes.HeroAsync("axe", Deadline.In(given, _clock.MonoNanos), TestContext.Current.CancellationToken).AsTask();
+        await _api.AwaitRequestsAsync("GET", HeroesPath, 1).OrHang("the request");
+        _time.Advance(given - TimeSpan.FromTicks(1));
+        Assert.False(waiting.IsCompleted);
+        _time.Advance(TimeSpan.FromTicks(1));
+        await Assert.ThrowsAsync<CommunicationException>(() => waiting.OrHang("the read whose deadline passed"));
+
+        // the fetch has its own, longer deadline: another read is served from it
+        if (read == "all")
+        {
+            var another = _heroes.AllAsync(cancellation: TestContext.Current.CancellationToken).AsTask();
+            release.SetResult();
+            Assert.Equal(["axe"], (await another.OrHang("the other read")).Select(hero => hero.Key));
+        }
+        else
+        {
+            var another = _heroes.HeroAsync("axe", cancellation: TestContext.Current.CancellationToken).AsTask();
+            release.SetResult();
+            var axe = await another.OrHang("the other read");
+            Assert.NotNull(axe);
+            Assert.Equal("axe", axe.Key);
+        }
+
+        Assert.Equal(1, Requests("GET", HeroesPath));
+    }
+
+    [Fact]
     public async Task AHeroWithoutAKeyCannotBeNamedAndIsLeftOutAndOneWithoutANameHasAnEmptyOne()
     {
         _api.Respond(
@@ -359,6 +432,16 @@ public sealed class HeroesTest : IAsyncLifetime
         {
             lock (_refreshLock)
                 return _queuedRefreshes.Count;
+        }
+    }
+
+    private Func<Task> TakeRefresh()
+    {
+        lock (_refreshLock)
+        {
+            var refresh = _queuedRefreshes[0];
+            _queuedRefreshes.RemoveAt(0);
+            return refresh;
         }
     }
 

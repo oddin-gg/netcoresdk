@@ -107,6 +107,21 @@ public sealed class HeroManagerTest : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AHeroWithAnEmptyKeyIsLeftOutAndCannotBeFoundByAnEmptyKey()
+    {
+        _api.Respond(
+            HeroesPath,
+            200,
+            HeroesXml("<hero id=\"5\" key=\"\"/>", Hero(1, "Axe", "axe", null)));
+        Assert.Equal(["axe"], _manager.GetHeroes().Select(hero => hero.Key));
+        Assert.Null(_manager.GetHeroByKey(""));
+        Assert.Equal(
+            ["axe"],
+            (await _manager.GetHeroesAsync(TestContext.Current.CancellationToken)).Select(hero => hero.Key));
+        Assert.Null(await _manager.GetHeroByKeyAsync("", TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
     public async Task TheHeroesAreEmptyAndNullWhenTheListCannotBeFetched()
     {
         _api.Respond(HeroesPath, 400, Fixtures.Read("rest/error/not_found.xml"));
@@ -210,6 +225,8 @@ public sealed class HeroManagerTest : IAsyncLifetime
         Assert.Null(_manager.GetHeroByKey("axe"));
         Assert.Empty(await _manager.GetHeroesAsync(TestContext.Current.CancellationToken));
         Assert.Null(await _manager.GetHeroByKeyAsync("axe", TestContext.Current.CancellationToken));
+        Assert.Equal(0L, _heroes.Health().FailedFetches);
+        Assert.Equal(0L, _heroes.Health().Failing);
     }
 
     [Fact]

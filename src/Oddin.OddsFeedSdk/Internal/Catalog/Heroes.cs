@@ -112,8 +112,9 @@ internal sealed class Heroes
         var items = new List<ListedHero>();
         foreach (var hero in answer.hero)
         {
-            // the key is what a hero is found by: one without it cannot be named
-            if (hero.key is not null)
+            // the key is what a hero is found by: one without it or with an empty one cannot be named,
+            // as 1.1.39 left it out of its lookup by key
+            if (!string.IsNullOrEmpty(hero.key))
             {
                 items.Add(new ListedHero(
                     hero.id,
