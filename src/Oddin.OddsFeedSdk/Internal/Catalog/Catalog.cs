@@ -72,7 +72,9 @@ internal sealed class Catalog<TKey, TValue>
     /// At most this many background refreshes of a catalog run at once. A stale read over that waits
     /// its turn in the order it was read, and a slot that ends is taken by the next waiting key that
     /// still needs its refresh, so a slot is free only when no key waits. A waiting key is dropped
-    /// when its value is gone or replaced, when the key backs off, or when the client is closed.
+    /// when no value past the refresh age is held for it, when the key backs off, or when the client
+    /// is closed. So a find that missed in a younger value and had to wait starts no fetch: a later
+    /// find asks again.
     /// </summary>
     internal const int MaximumRefreshes = 8;
 
