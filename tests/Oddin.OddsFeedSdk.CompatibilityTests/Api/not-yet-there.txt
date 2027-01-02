@@ -11,26 +11,6 @@ Oddin.OddsFeedSdk.API.Entities.Abstractions.IHero property abstract System.Int64
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IHero property abstract System.String IconPath get
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IHero property abstract System.String Key get
 Oddin.OddsFeedSdk.API.Entities.Abstractions.IHero property abstract System.String Name get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketDescription method abstract System.String GetName(System.Globalization.CultureInfo culture)
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketDescription property abstract System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.IOutcomeDescription> Outcomes get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketDescription property abstract System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.ISpecifier> Specifiers get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketDescription property abstract System.Collections.Generic.IEnumerable<System.String> Groups get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketDescription property abstract System.Int32 Id get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketDescription property abstract System.Nullable<Oddin.OddsFeedSdk.AMQP.Enums.OutcomeType> OutcomeType get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketDescription property abstract System.Nullable<System.Int32> RefId get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketDescription property abstract System.String IncludesOutcomesOfType get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketDescription property abstract System.String Variant get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketVoidReason property abstract System.Collections.Generic.IEnumerable<System.String> Params get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketVoidReason property abstract System.Int32 Id get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketVoidReason property abstract System.String Description get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketVoidReason property abstract System.String Name get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketVoidReason property abstract System.String Template get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IOutcomeDescription method abstract System.String GetDescription(System.Globalization.CultureInfo culture)
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IOutcomeDescription method abstract System.String GetName(System.Globalization.CultureInfo culture)
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IOutcomeDescription property abstract System.Nullable<System.Int64> RefId get [Obsolete]
-Oddin.OddsFeedSdk.API.Entities.Abstractions.IOutcomeDescription property abstract System.String Id get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ISpecifier property abstract System.String Name get
-Oddin.OddsFeedSdk.API.Entities.Abstractions.ISpecifier property abstract System.String Type get
 Oddin.OddsFeedSdk.Abstractions.IOddsFeed property abstract Oddin.OddsFeedSdk.API.Entities.Abstractions.IBookmakerDetails BookmakerDetails get
 Oddin.OddsFeedSdk.Abstractions.IOddsFeed property abstract Oddin.OddsFeedSdk.Managers.Abstractions.IMarketDescriptionManager MarketDescriptionManager get
 Oddin.OddsFeedSdk.Abstractions.IOddsFeed property abstract Oddin.OddsFeedSdk.Managers.Abstractions.IProducerManager ProducerManager get
@@ -38,7 +18,6 @@ Oddin.OddsFeedSdk.Abstractions.IOddsFeed property abstract Oddin.OddsFeedSdk.Man
 Oddin.OddsFeedSdk.Abstractions.IReplayOddsFeed : Oddin.OddsFeedSdk.Abstractions.IOddsFeed
 Oddin.OddsFeedSdk.Abstractions.IReplayOddsFeed : System.IDisposable
 Oddin.OddsFeedSdk.Abstractions.IReplayOddsFeed property abstract Oddin.OddsFeedSdk.Managers.Abstractions.IReplayManager ReplayManager get
-Oddin.OddsFeedSdk.Common.MarketDescriptionGroups field const System.String PlayerProps = "player_props"
 Oddin.OddsFeedSdk.Feed : Oddin.OddsFeedSdk.Abstractions.IOddsFeed
 Oddin.OddsFeedSdk.Feed : Oddin.OddsFeedSdk.Dispatch.DispatcherBase
 Oddin.OddsFeedSdk.Feed : System.IDisposable
@@ -62,10 +41,6 @@ Oddin.OddsFeedSdk.Feed property Oddin.OddsFeedSdk.Managers.Abstractions.IRecover
 Oddin.OddsFeedSdk.Feed property Oddin.OddsFeedSdk.Managers.Abstractions.ISportDataProvider SportDataProvider get
 Oddin.OddsFeedSdk.Managers.Abstractions.IHeroManager method abstract Oddin.OddsFeedSdk.API.Entities.Abstractions.IHero GetHeroByKey(System.String key)
 Oddin.OddsFeedSdk.Managers.Abstractions.IHeroManager method abstract System.Collections.Generic.IReadOnlyCollection<Oddin.OddsFeedSdk.API.Entities.Abstractions.IHero> GetHeroes()
-Oddin.OddsFeedSdk.Managers.Abstractions.IMarketDescriptionManager method abstract Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketDescription GetMarketDescriptionByIdAndVariant(System.Int32 marketId, System.String? variant)
-Oddin.OddsFeedSdk.Managers.Abstractions.IMarketDescriptionManager method abstract System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketDescription> GetMarketDescriptions(System.Globalization.CultureInfo culture = null)
-Oddin.OddsFeedSdk.Managers.Abstractions.IMarketDescriptionManager method abstract System.Collections.Generic.IEnumerable<Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketVoidReason> GetMarketVoidReasons()
-Oddin.OddsFeedSdk.Managers.Abstractions.IMarketDescriptionManager method abstract System.Void DeleteVariantMarketDescriptionFromCache(System.Int32 marketId, System.String variantValue)
 Oddin.OddsFeedSdk.Managers.Abstractions.IReplayManager method abstract System.Threading.Tasks.Task<System.Boolean> AddMessagesToReplayQueue(Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent sportEvent)
 Oddin.OddsFeedSdk.Managers.Abstractions.IReplayManager method abstract System.Threading.Tasks.Task<System.Boolean> AddMessagesToReplayQueue(Oddin.OddsFeedSdk.Common.URN eventId)
 Oddin.OddsFeedSdk.Managers.Abstractions.IReplayManager method abstract System.Threading.Tasks.Task<System.Boolean> RemoveEventFromReplayQueue(Oddin.OddsFeedSdk.API.Entities.Abstractions.ISportEvent sportEvent)
@@ -90,16 +65,10 @@ Oddin.OddsFeedSdk.ReplayFeed : System.IDisposable
 Oddin.OddsFeedSdk.ReplayFeed ctor (Oddin.OddsFeedSdk.Configuration.Abstractions.IFeedConfiguration config, Microsoft.Extensions.Logging.ILoggerFactory loggerFactory = null)
 Oddin.OddsFeedSdk.ReplayFeed property Oddin.OddsFeedSdk.Managers.Abstractions.IReplayManager ReplayManager get
 type class Oddin.OddsFeedSdk.ReplayFeed
-type class static Oddin.OddsFeedSdk.Common.MarketDescriptionGroups
 type enum Oddin.OddsFeedSdk.Managers.Recovery.ProducerDownReason : System.Int32
 type enum Oddin.OddsFeedSdk.Managers.Recovery.ProducerUpReason : System.Int32
 type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.IBookmakerDetails
 type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.IHero
-type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketDescription
-type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.IMarketVoidReason
-type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.IOutcomeDescription
-type interface Oddin.OddsFeedSdk.API.Entities.Abstractions.ISpecifier
 type interface Oddin.OddsFeedSdk.Abstractions.IReplayOddsFeed
 type interface Oddin.OddsFeedSdk.Managers.Abstractions.IHeroManager
-type interface Oddin.OddsFeedSdk.Managers.Abstractions.IMarketDescriptionManager
 type interface Oddin.OddsFeedSdk.Managers.Abstractions.IReplayManager

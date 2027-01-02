@@ -1,9 +1,11 @@
+using Oddin.OddsFeedSdk.API.Entities.Abstractions;
+
 namespace Oddin.OddsFeedSdk.Internal.Catalog;
 
 /// <summary>
 /// Why a market was voided, as the API describes it. Immutable.
 /// </summary>
-internal sealed record VoidReason
+internal sealed record VoidReason : IMarketVoidReason
 {
     /// <param name="id">the reason's id</param>
     /// <param name="name">its name</param>
@@ -29,6 +31,8 @@ internal sealed record VoidReason
     public string? Template { get; }
 
     public IReadOnlyList<string> Params { get; }
+
+    IEnumerable<string> IMarketVoidReason.Params => new List<string>(Params);
 
     public bool Equals(VoidReason? other) =>
         other is not null
