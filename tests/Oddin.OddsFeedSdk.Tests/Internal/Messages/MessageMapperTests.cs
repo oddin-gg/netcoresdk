@@ -1484,4 +1484,135 @@ public class MessageMapperTests
             Assert.Throws<NotSupportedException>(() => untyped[0] = before[0]);
         Assert.Equal(before, items);
     }
+
+    public static TheoryData<string> MessageKindsWithMarkets => new()
+    {
+        "odds_change",
+        "bet_settlement",
+        "bet_cancel",
+        "rollback_bet_settlement",
+        "rollback_bet_cancel",
+    };
+
+    [Theory]
+    [MemberData(nameof(MessageKindsWithMarkets))]
+    public void EveryMarketAndItsOutcomesOfEveryMessageKindGetTheSameNames(string type)
+    {
+        var world = new MapperTestWorld();
+        var english = CultureInfo.GetCultureInfo("en-US");
+        var (markets, outcomes) = MapTwoMarkets(world, type);
+
+        var calls = world.Dependencies.NamesCalls.ToArray();
+        Assert.Equal(2, calls.Length);
+        Assert.Equal(1, calls[0].MarketId);
+        Assert.Equal(2, calls[1].MarketId);
+        Assert.Equal("1", calls[1].Specifiers["a"]);
+        Assert.Empty(world.Dependencies.NameSources);
+
+        markets[0].GetName(english);
+        foreach (var outcome in outcomes[0])
+            outcome.GetName(english);
+        var firstCount = 1 + outcomes[0].Count;
+        var sources = world.Dependencies.NameSources.ToArray();
+        Assert.Equal(firstCount, sources.Length);
+        Assert.All(sources, source => Assert.Same(calls[0].Names, source));
+
+        markets[1].GetName(english);
+        foreach (var outcome in outcomes[1])
+            outcome.GetName(english);
+        sources = world.Dependencies.NameSources.ToArray();
+        Assert.Equal(firstCount + 1 + outcomes[1].Count, sources.Length);
+        Assert.All(sources.Skip(firstCount), source => Assert.Same(calls[1].Names, source));
+    }
+
+    [Fact]
+    public void ANullCultureThrowsFromTheCall()
+    {
+        var world = new MapperTestWorld();
+        var market = MapOdds(world, OddsChange("<odds><market id=\"1\" status=\"1\"><outcome id=\"1\"/></market></odds>"))
+            .Markets!.Single();
+        var outcome = market.OutcomeOdds!.Single();
+
+        Assert.Throws<ArgumentNullException>(() => market.GetName(null!));
+        Assert.Throws<ArgumentNullException>(() => outcome.GetName(null!));
+        Assert.Throws<ArgumentNullException>(() =>
+        {
+            _ = Assert.IsAssignableFrom<IAsyncMarket>(market).GetNameAsync(null!, TestContext.Current.CancellationToken);
+        });
+        Assert.Throws<ArgumentNullException>(() =>
+        {
+            _ = Assert.IsAssignableFrom<IAsyncOutcome>(outcome).GetNameAsync(null!, TestContext.Current.CancellationToken);
+        });
+        Assert.Empty(world.Dependencies.MarketNameCalls);
+        Assert.Empty(world.Dependencies.OutcomeNameCalls);
+    }
+
+    private static (IMarket[] Markets, IReadOnlyList<IOutcome>[] Outcomes) MapTwoMarkets(
+        MapperTestWorld world,
+        string type)
+    {
+        switch (type)
+        {
+            case "odds_change":
+                {
+                    var odds = MapOdds(
+                        world,
+                        OddsChange(
+                            "<odds><market id=\"1\" status=\"1\"><outcome id=\"1\"/><outcome id=\"2\"/></market>" +
+                            "<market id=\"2\" specifiers=\"a=1\" status=\"1\"><outcome id=\"3\"/></market></odds>"));
+                    var markets = odds.Markets!.ToArray();
+                    return (
+                        markets.Cast<IMarket>().ToArray(),
+                        markets.Select(market => (IReadOnlyList<IOutcome>)market.OutcomeOdds!.Cast<IOutcome>().ToList())
+                            .ToArray());
+                }
+            case "bet_settlement":
+                {
+                    var settlement = MapBetSettlement(
+                        world,
+                        $"<bet_settlement product=\"2\" event_id=\"{MatchId}\" timestamp=\"1\"><outcomes>" +
+                        "<market id=\"1\"><outcome id=\"1\" result=\"1\"/><outcome id=\"2\" result=\"0\"/></market>" +
+                        "<market id=\"2\" specifiers=\"a=1\"><outcome id=\"3\" result=\"1\"/></market></outcomes>" +
+                        "</bet_settlement>");
+                    var markets = settlement.Markets!.ToArray();
+                    return (
+                        markets.Cast<IMarket>().ToArray(),
+                        markets.Select(market =>
+                                (IReadOnlyList<IOutcome>)market.OutcomeSettlements.Cast<IOutcome>().ToList())
+                            .ToArray());
+                }
+            case "bet_cancel":
+                {
+                    var cancel = MapBetCancel(
+                        world,
+                        $"<bet_cancel product=\"2\" event_id=\"{MatchId}\" timestamp=\"1\">" +
+                        "<market id=\"1\"/><market id=\"2\" specifiers=\"a=1\"/></bet_cancel>");
+                    return (
+                        cancel.Markets!.Cast<IMarket>().ToArray(),
+                        new IReadOnlyList<IOutcome>[] { new List<IOutcome>(), new List<IOutcome>() });
+                }
+            case "rollback_bet_settlement":
+                {
+                    var rollback = MapRollbackSettlement(
+                        world,
+                        $"<rollback_bet_settlement product=\"2\" event_id=\"{MatchId}\" timestamp=\"1\">" +
+                        "<market id=\"1\"/><market id=\"2\" specifiers=\"a=1\"/></rollback_bet_settlement>");
+                    return (
+                        rollback.Markets!.ToArray(),
+                        new IReadOnlyList<IOutcome>[] { new List<IOutcome>(), new List<IOutcome>() });
+                }
+            case "rollback_bet_cancel":
+                {
+                    var rollback = MapRollbackCancel(
+                        world,
+                        $"<rollback_bet_cancel product=\"2\" event_id=\"{MatchId}\" timestamp=\"1\">" +
+                        "<market id=\"1\"/><market id=\"2\" specifiers=\"a=1\"/></rollback_bet_cancel>");
+                    return (
+                        rollback.Markets!.ToArray(),
+                        new IReadOnlyList<IOutcome>[] { new List<IOutcome>(), new List<IOutcome>() });
+                }
+            default:
+                throw new ArgumentOutOfRangeException(nameof(type), type, "unknown message");
+        }
+    }
 }

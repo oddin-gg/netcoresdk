@@ -2,25 +2,22 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using Oddin.OddsFeedSdk.AMQP.Enums;
 using Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions;
-using Oddin.OddsFeedSdk.API.Entities.Abstractions;
+using Oddin.OddsFeedSdk.Internal.Getters;
 
 namespace Oddin.OddsFeedSdk.Internal.Messages;
 
-internal class MappedMarket : IMarket
+internal class MappedMarket : IMarket, IAsyncMarket
 {
-    private readonly IMessageDependencies _dependencies;
-    private readonly ISportEvent _sportEvent;
+    private readonly IMarketNames _names;
 
     internal MappedMarket(
         int id,
         Specifiers specifiers,
-        ISportEvent sportEvent,
-        IMessageDependencies dependencies)
+        IMarketNames names)
     {
         Id = id;
         Specifiers = specifiers;
-        _sportEvent = sportEvent;
-        _dependencies = dependencies;
+        _names = names;
     }
 
     public int Id { get; }
@@ -35,7 +32,19 @@ internal class MappedMarket : IMarket
     public IEnumerable<string>? Groups => null;
 
     public string? GetName(CultureInfo culture)
-        => _dependencies.MarketName(Id, Specifiers, _sportEvent, culture);
+    {
+        ArgumentNullException.ThrowIfNull(culture);
+        return Blocking.Wait(Core(culture, CancellationToken.None));
+    }
+
+    public Task<string?> GetNameAsync(CultureInfo culture, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(culture);
+        return Core(culture, cancellationToken).AsTask();
+    }
+
+    private ValueTask<string?> Core(CultureInfo culture, CancellationToken cancellation) =>
+        _names.MarketAsync(culture, cancellation);
 }
 
 internal sealed class MappedMarketWithOdds : MappedMarket, IMarketWithOdds
@@ -45,12 +54,11 @@ internal sealed class MappedMarketWithOdds : MappedMarket, IMarketWithOdds
     internal MappedMarketWithOdds(
         int id,
         Specifiers specifiers,
-        ISportEvent sportEvent,
-        IMessageDependencies dependencies,
+        IMarketNames names,
         MarketStatus status,
         bool isFavorite,
         List<IOutcomeOdds>? outcomeOdds)
-        : base(id, specifiers, sportEvent, dependencies)
+        : base(id, specifiers, names)
     {
         Status = status;
         IsFavorite = isFavorite;
@@ -72,12 +80,11 @@ internal class MappedMarketCancel : MappedMarket, IMarketCancel
     internal MappedMarketCancel(
         int id,
         Specifiers specifiers,
-        ISportEvent sportEvent,
-        IMessageDependencies dependencies,
+        IMarketNames names,
         int? voidReason,
         int? voidReasonId,
         string? voidReasonParams)
-        : base(id, specifiers, sportEvent, dependencies)
+        : base(id, specifiers, names)
     {
         VoidReason = voidReason;
         VoidReasonId = voidReasonId;
@@ -98,13 +105,12 @@ internal sealed class MappedMarketWithSettlement : MappedMarketCancel, IMarketWi
     internal MappedMarketWithSettlement(
         int id,
         Specifiers specifiers,
-        ISportEvent sportEvent,
-        IMessageDependencies dependencies,
+        IMarketNames names,
         List<IOutcomeSettlement> outcomeSettlements,
         int? voidReason,
         int? voidReasonId,
         string? voidReasonParams)
-        : base(id, specifiers, sportEvent, dependencies, voidReason, voidReasonId, voidReasonParams) =>
+        : base(id, specifiers, names, voidReason, voidReasonId, voidReasonParams) =>
         _outcomeSettlements = outcomeSettlements.AsReadOnly();
 
     public MarketStatus MarketStatus => MarketStatus.DEACTIVATED;

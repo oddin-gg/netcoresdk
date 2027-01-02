@@ -308,32 +308,27 @@ internal sealed class MessageMapper
     {
         var specifiers = Specifiers.Parse(market.specifiers);
         var status = market.statusSpecified ? ParseMarketStatus(market.status) : MarketStatus.SUSPENDED;
+        var names = _dependencies.Names(market.id, specifiers, context.Event);
         var outcomes = market.outcome.Count == 0
             ? null
             : market.outcome
-                .Select(outcome => (IOutcomeOdds)MapOutcomeOdds(outcome, market.id, specifiers, context))
+                .Select(outcome => (IOutcomeOdds)MapOutcomeOdds(outcome, names))
                 .ToList();
         return new MappedMarketWithOdds(
             market.id,
             specifiers,
-            context.Event,
-            _dependencies,
+            names,
             status,
             market.favouriteSpecified && market.favourite == 1,
             outcomes);
     }
 
-    private MappedOutcomeOdds MapOutcomeOdds(
+    private static MappedOutcomeOdds MapOutcomeOdds(
         oddsChangeMarketoutcome outcome,
-        int marketId,
-        Specifiers specifiers,
-        MapContext context) =>
+        IMarketNames names) =>
         new(
             outcome.id,
-            _dependencies,
-            marketId,
-            specifiers,
-            context.Event,
+            names,
             outcome.oddsSpecified ? outcome.odds : 0,
             outcome.activeSpecified && outcome.active == 1,
             outcome.probabilitiesSpecified ? outcome.probabilities : 0);
@@ -345,25 +340,23 @@ internal sealed class MessageMapper
                 Invariant($"settlement market {market.id} has no outcome"),
                 new ArgumentException(Invariant($"settlement market {market.id} has no outcome")));
         var specifiers = Specifiers.Parse(market.specifiers);
+        var names = _dependencies.Names(market.id, specifiers, context.Event);
         var outcomes = market.outcome
-            .Select(outcome => (IOutcomeSettlement)MapOutcomeSettlement(outcome, market.id, specifiers, context))
+            .Select(outcome => (IOutcomeSettlement)MapOutcomeSettlement(outcome, names))
             .ToList();
         return new MappedMarketWithSettlement(
             market.id,
             specifiers,
-            context.Event,
-            _dependencies,
+            names,
             outcomes,
             0,
             0,
             null);
     }
 
-    private MappedOutcomeSettlement MapOutcomeSettlement(
+    private static MappedOutcomeSettlement MapOutcomeSettlement(
         betSettlementMarketoutcome outcome,
-        int marketId,
-        Specifiers specifiers,
-        MapContext context)
+        IMarketNames names)
     {
         var id = outcome.id;
         var quotedId = Quoted.Short(id ?? string.Empty);
@@ -393,10 +386,7 @@ internal sealed class MessageMapper
 
         return new MappedOutcomeSettlement(
             id,
-            _dependencies,
-            marketId,
-            specifiers,
-            context.Event,
+            names,
             voidFactor,
             result);
     }
@@ -404,18 +394,21 @@ internal sealed class MessageMapper
     private MappedMarketCancel MapMarketCancel(market market, MapContext context)
     {
         var specifiers = Specifiers.Parse(market.specifiers);
+        var names = _dependencies.Names(market.id, specifiers, context.Event);
         return new MappedMarketCancel(
             market.id,
             specifiers,
-            context.Event,
-            _dependencies,
+            names,
             market.void_reasonSpecified ? market.void_reason : 0,
             market.void_reason_idSpecified ? market.void_reason_id : 0,
             market.void_reason_params);
     }
 
-    private MappedMarket MapRollbackMarket(int id, string? specifiers, MapContext context) =>
-        new(id, Specifiers.Parse(specifiers), context.Event, _dependencies);
+    private MappedMarket MapRollbackMarket(int id, string? specifiers, MapContext context)
+    {
+        var parsed = Specifiers.Parse(specifiers);
+        return new MappedMarket(id, parsed, _dependencies.Names(id, parsed, context.Event));
+    }
 
     private sealed record MapContext(IProducer Producer, ISportEvent Event);
 }

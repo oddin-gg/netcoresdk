@@ -1,29 +1,20 @@
 using System.Globalization;
 using Oddin.OddsFeedSdk.AMQP.Enums;
 using Oddin.OddsFeedSdk.AMQP.Mapping.Abstractions;
-using Oddin.OddsFeedSdk.API.Entities.Abstractions;
+using Oddin.OddsFeedSdk.Internal.Getters;
 
 namespace Oddin.OddsFeedSdk.Internal.Messages;
 
-internal class MappedOutcome : IOutcome
+internal class MappedOutcome : IOutcome, IAsyncOutcome
 {
-    private readonly IMessageDependencies _dependencies;
-    private readonly int _marketId;
-    private readonly IReadOnlyDictionary<string, string> _marketSpecifiers;
-    private readonly ISportEvent _sportEvent;
+    private readonly IMarketNames _names;
 
     internal MappedOutcome(
         string? id,
-        IMessageDependencies dependencies,
-        int marketId,
-        IReadOnlyDictionary<string, string> marketSpecifiers,
-        ISportEvent sportEvent)
+        IMarketNames names)
     {
         Id = id!;
-        _dependencies = dependencies;
-        _marketId = marketId;
-        _marketSpecifiers = marketSpecifiers;
-        _sportEvent = sportEvent;
+        _names = names;
     }
 
     // Null when the message has none, as in 1.1.39, although the public type does not say so.
@@ -32,7 +23,19 @@ internal class MappedOutcome : IOutcome
     public long RefId => 0;
 
     public string? GetName(CultureInfo culture)
-        => _dependencies.OutcomeName(_marketId, _marketSpecifiers, _sportEvent, Id, culture);
+    {
+        ArgumentNullException.ThrowIfNull(culture);
+        return Blocking.Wait(Core(culture, CancellationToken.None));
+    }
+
+    public Task<string?> GetNameAsync(CultureInfo culture, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(culture);
+        return Core(culture, cancellationToken).AsTask();
+    }
+
+    private ValueTask<string?> Core(CultureInfo culture, CancellationToken cancellation) =>
+        _names.OutcomeAsync(Id, culture, cancellation);
 }
 
 internal sealed class MappedOutcomeOdds : MappedOutcome, IOutcomeOdds
@@ -41,14 +44,11 @@ internal sealed class MappedOutcomeOdds : MappedOutcome, IOutcomeOdds
 
     internal MappedOutcomeOdds(
         string? id,
-        IMessageDependencies dependencies,
-        int marketId,
-        IReadOnlyDictionary<string, string> marketSpecifiers,
-        ISportEvent sportEvent,
+        IMarketNames names,
         double odds,
         bool active,
         double probabilities)
-        : base(id, dependencies, marketId, marketSpecifiers, sportEvent)
+        : base(id, names)
     {
         _odds = odds;
         Active = active;
@@ -100,13 +100,10 @@ internal sealed class MappedOutcomeSettlement : MappedOutcome, IOutcomeSettlemen
 {
     internal MappedOutcomeSettlement(
         string? id,
-        IMessageDependencies dependencies,
-        int marketId,
-        IReadOnlyDictionary<string, string> marketSpecifiers,
-        ISportEvent sportEvent,
+        IMarketNames names,
         VoidFactor? voidFactor,
         OutcomeResult outcomeResult)
-        : base(id, dependencies, marketId, marketSpecifiers, sportEvent)
+        : base(id, names)
     {
         VoidFactor = voidFactor;
         OutcomeResult = outcomeResult;

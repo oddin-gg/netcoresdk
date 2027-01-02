@@ -17,16 +17,8 @@ internal interface IMessageDependencies
     /// </summary>
     ISportEvent Event(URN id, URN? sport, IEnumerable<CultureInfo> cultures);
 
-    string? MarketName(
-        int marketId,
-        IReadOnlyDictionary<string, string> specifiers,
-        ISportEvent sportEvent,
-        CultureInfo culture);
-
-    string? OutcomeName(
-        int marketId,
-        IReadOnlyDictionary<string, string> specifiers,
-        ISportEvent sportEvent,
-        string? outcomeId,
-        CultureInfo culture);
+    /// <summary>
+    /// The names of the market <paramref name="marketId"/> with these specifiers, for the event; reads nothing.
+    /// </summary>
+    IMarketNames Names(int marketId, IReadOnlyDictionary<string, string> specifiers, ISportEvent sportEvent);
 }
