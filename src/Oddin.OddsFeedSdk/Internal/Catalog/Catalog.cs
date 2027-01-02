@@ -366,6 +366,16 @@ internal sealed class Catalog<TKey, TValue>
     /// </summary>
     internal Action<Func<Task>>? RunRefresh { get; set; }
 
+    /// <summary>For a test: how many refreshes wait for a slot.</summary>
+    internal int WaitingRefreshes
+    {
+        get
+        {
+            lock (_lock)
+                return _waiting.Count;
+        }
+    }
+
     /// <summary>A test's hook: told the key when a caller has joined or started a fetch of it.</summary>
     internal Action<TKey>? Joined
     {
