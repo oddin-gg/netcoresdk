@@ -176,8 +176,9 @@ internal sealed partial class SportDataProvider : ISportDataProvider, IAsyncSpor
 
     /// <summary>
     /// The tournaments of the sport with this name in <paramref name="culture"/>, whatever its case.
-    /// As in 0.0.x, never null: none when the sport list has no such sport or cannot be loaded, and
-    /// under <c>CATCH</c> none when the sport's tournaments cannot be.
+    /// As in 0.0.x, never null: none when the sport list has no such sport or cannot be loaded; under
+    /// <c>THROW</c> a sport whose name or tournaments cannot be loaded fails with an
+    /// <see cref="ItemNotFoundException"/> for that sport, and under <c>CATCH</c> none is returned.
     /// </summary>
     private async ValueTask<IEnumerable<ITournament>> ActiveTournamentsCoreAsync(
         string name,
@@ -185,28 +186,39 @@ internal sealed partial class SportDataProvider : ISportDataProvider, IAsyncSpor
         CancellationToken cancellation)
     {
         CultureInfo locale = culture ?? _defaultLocale;
-        List<ITournament>? tournaments = await _entities.Strategy
-            .ReadAsync(
-                async () =>
-                {
-                    IReadOnlyList<URN> sports = await SportsOrNoneAsync(locale, cancellation).ConfigureAwait(false);
-                    foreach (URN sport in sports)
+        IReadOnlyList<URN> sports = await SportsOrNoneAsync(locale, cancellation).ConfigureAwait(false);
+        var none = new List<ITournament>();
+        foreach (URN sport in sports)
+        {
+            List<ITournament>? tournaments = await _entities.Strategy
+                .ReadAsync(
+                    async () =>
                     {
                         Entry entry = await _entities.Profiles.SportAsync(sport, locale, cancellation: cancellation)
                             .ConfigureAwait(false);
                         string? sportName = entry.Get(ProfileFields.SportName, locale);
-                        if (string.Equals(name, sportName, StringComparison.OrdinalIgnoreCase))
+                        if (!string.Equals(name, sportName, StringComparison.OrdinalIgnoreCase))
                         {
-                            return await TournamentsOfAsync(sport, locale, cancellation).ConfigureAwait(false);
+                            return none;
                         }
-                    }
 
-                    return new List<ITournament>();
-                },
-                "active tournaments of " + name,
-                locale)
-            .ConfigureAwait(false);
-        return tournaments ?? new List<ITournament>();
+                        return await TournamentsOfAsync(sport, locale, cancellation).ConfigureAwait(false);
+                    },
+                    "active tournaments of " + Quoted.Short(name) + ", sport",
+                    sport)
+                .ConfigureAwait(false);
+            if (tournaments is null)
+            {
+                return new List<ITournament>();
+            }
+
+            if (!ReferenceEquals(tournaments, none))
+            {
+                return tournaments;
+            }
+        }
+
+        return new List<ITournament>();
     }
 
     public IEnumerable<ITournament>? GetAvailableTournaments(URN sportId, CultureInfo? culture)
@@ -233,7 +245,7 @@ internal sealed partial class SportDataProvider : ISportDataProvider, IAsyncSpor
         List<ITournament>? tournaments = await _entities.Strategy
             .CallAsync(
                 async () => await TournamentsOfAsync(sportId, locale, cancellation).ConfigureAwait(false),
-                "tournaments of sport " + sportId,
+                "tournaments of sport " + Quoted.Short(sportId.ToString()),
                 locale)
             .ConfigureAwait(false);
         return tournaments;

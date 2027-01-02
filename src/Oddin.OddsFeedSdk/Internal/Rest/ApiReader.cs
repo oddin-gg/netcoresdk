@@ -60,7 +60,8 @@ internal sealed class ApiReader
     /// <summary>
     /// GETs <paramref name="path"/>, decodes the answer as <typeparamref name="T"/> and gives the part
     /// <paramref name="part"/> picks, with the answer and the whole decoded object; throws when the answer
-    /// has no such part.
+    /// has no such part. <paramref name="part"/> may throw an exception of its own, before the answer
+    /// counts as a success.
     /// </summary>
     internal async Task<(RestResult Result, T Decoded, TPart Part)> ReadPartWithResultAsync<T, TPart>(
         Pool pool,

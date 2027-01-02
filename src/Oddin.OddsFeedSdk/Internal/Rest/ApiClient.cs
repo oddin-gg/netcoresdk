@@ -76,13 +76,18 @@ internal sealed class ApiClient : IApiClient
         CancellationToken cancellation)
     {
         ArgumentNullException.ThrowIfNull(sportEventId);
-        var language = Language(culture);
-        var path = "/sports/" + language + "/sport_events/" + ApiPath.Segment(sportEventId.ToString()) + "/summary";
+        var path = SummaryPath(sportEventId, culture);
         var (result, decoded) = await _reader
             .ReadWithResultAsync<matchSummaryEndpoint>(Pool.Data, path, cancellation)
             .ConfigureAwait(false);
         PublishLocalized(result, decoded, culture);
         return decoded;
+    }
+
+    private string SummaryPath(URN sportEventId, CultureInfo? culture)
+    {
+        var language = Language(culture);
+        return "/sports/" + language + "/sport_events/" + ApiPath.Segment(sportEventId.ToString()) + "/summary";
     }
 
     public IEnumerable<IProducer> GetProducers()
@@ -256,8 +261,18 @@ internal sealed class ApiClient : IApiClient
 
     public async Task<IMatchSummary> GetMatchSummaryAsync(URN sportEventId, CultureInfo? culture = null)
     {
-        matchSummaryEndpoint summary = await GetMatchSummaryAsync(sportEventId, culture, CancellationToken.None)
+        ArgumentNullException.ThrowIfNull(sportEventId);
+        var path = SummaryPath(sportEventId, culture);
+        var (result, decoded, summary) = await _reader
+            .ReadPartWithResultAsync<matchSummaryEndpoint, IMatchSummary>(
+                Pool.Data, path, Summary, "sport_event", CancellationToken.None)
             .ConfigureAwait(false);
+        PublishLocalized(result, decoded, culture);
+        return summary;
+    }
+
+    private static IMatchSummary Summary(matchSummaryEndpoint summary)
+    {
         API.Models.sportEvent sportEvent = summary.sport_event
             ?? throw new MappingException(
                 "the match summary has no sport_event",
