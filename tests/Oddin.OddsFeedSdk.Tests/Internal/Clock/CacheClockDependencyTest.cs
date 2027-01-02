@@ -48,6 +48,14 @@ public class CacheClockDependencyTest
         "System.Threading.Timer",
     ];
 
+    /// <summary>Members of DateTime that convert a value's kind, not read a clock.</summary>
+    private static readonly (string Type, string Name)[] DateTimeConversions =
+    [
+        ("System.DateTime", "get_Kind"),
+        ("System.DateTime", "SpecifyKind"),
+        ("System.DateTime", "ToUniversalTime"),
+    ];
+
     /// <summary>Single members that read a clock of their own, make one, or read the feed clock's wall side.</summary>
     private static readonly (string Type, string Name)[] ClockMembers =
     [
@@ -167,6 +175,12 @@ public class CacheClockDependencyTest
 
     private static bool IsForbidden(CacheDependencyMember member, out string why)
     {
+        if (DateTimeConversions.Any(allowed => allowed.Type == member.DeclaringType && allowed.Name == member.Name))
+        {
+            why = string.Empty;
+            return false;
+        }
+
         if (ClockTypes.Contains(member.DeclaringType))
         {
             why = "reads a clock of its own";

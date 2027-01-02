@@ -1,1 +1,5 @@
-odds-feed:com.oddin.oddsfeedsdk.api.entities.sportevent	part	feed-7
+odds-feed:com.oddin.oddsfeedsdk.api.entities.sportevent.EnumLookupTest#anEventStatusIsFoundByItsRestNameAndAnythingElseIsUnknown	twin	=
+odds-feed:com.oddin.oddsfeedsdk.api.entities.sportevent.EnumLookupTest#anUnderageStatusIsFoundByItsNumberAndAnythingElseIsUnknown	twin	=
+odds-feed:com.oddin.oddsfeedsdk.api.entities.sportevent.EnumLookupTest#eventStatusesKeepTheirRestNamesAndIds	twin	=
+odds-feed:com.oddin.oddsfeedsdk.api.entities.sportevent.EnumLookupTest#everyFeedStatusNumberIsItsOwnEventStatus	twin	=
+odds-feed:com.oddin.oddsfeedsdk.api.entities.sportevent.EnumLookupTest#liveOddsAreAvailableUnlessTheApiSaysOtherwise	twin	=
