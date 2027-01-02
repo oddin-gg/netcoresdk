@@ -101,7 +101,8 @@ namespace Oddin.OddsFeedSdk.Tests.Internal.Recovery;
 /// <item><description>
 /// No skip of a lost replay: a recovery starts after no start inside the window of a recovery whose replay a
 /// session it waits for lost with its queue, or was sent while its queue was not bound, that lies at or after the
-/// start of that session's gap it covers. See <see cref="World.CheckRequestStart"/>.
+/// start of that session's gap it covers, and that no completed recovery has reached the session since (one the
+/// session discarded a part of does not count). See <see cref="World.CheckLostReplay"/>.
 /// </description></item>
 /// </list>
 /// <para>
@@ -211,6 +212,19 @@ public partial class DelayGapInvariantTest
     public void ARunThatBrokeARuleKeepsThemNow(Run run)
     {
         run.Check();
+    }
+
+    /// <summary>
+    /// A recovery a session discarded a part of keeps the record of a replay the session lost earlier, so rule 15
+    /// still sees a later recovery that starts past it; one the session took whole clears the record.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ALostReplayIsKeptOnlyWhenTheRecoveryWasDiscarded(bool discarded)
+    {
+        var world = new World(new Run(1, false, false));
+        world.ScriptedLostReplay(discarded);
     }
 
     [Theory]
