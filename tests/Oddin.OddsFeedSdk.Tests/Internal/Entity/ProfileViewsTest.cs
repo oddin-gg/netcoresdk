@@ -741,6 +741,21 @@ public class ProfileViewsTest
     }
 
     [Fact]
+    public async Task AnIdFromTheWireIsQuotedInTheTextOfAnEntityThatIsNotFound()
+    {
+        await using var world = await EntityWorld.StartAsync();
+        var id = new URN("o\nd:sport:99");
+        var sport = world.Entities(ExceptionHandlingStrategy.THROW).ListedSport(id, [En]);
+        var notListed = Assert.Throws<ItemNotFoundException>(() => sport.GetName(En));
+        Assert.Equal("sport o?d:sport:99 not found in en", notListed.Message);
+        Assert.Equal("sport " + id, notListed.Id); // as the feed sent it
+
+        var notFound = Assert.Throws<ItemNotFoundException>(
+            () => Entities.Found(Entry.Empty(1), CompetitorProfile, En, "competitor o\nd:competitor:1"));
+        Assert.Equal("competitor o?d:competitor:1 not found in en", notFound.Message);
+    }
+
+    [Fact]
     public async Task ACompetitorsSportsAreItsProfilesIdsWithoutLoadingThem()
     {
         await using var world = await EntityWorld.StartAsync();

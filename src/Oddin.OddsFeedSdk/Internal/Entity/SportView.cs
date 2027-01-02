@@ -166,7 +166,7 @@ internal sealed class SportView : ISport, IAsyncSport
         Entry sport = await _entities.Profiles.SportAsync(_id, locale, cancellation: cancellation).ConfigureAwait(false);
         if (!sport.IsLoaded(SportList, locale) && (_listedOnly || sport.Get(SportName, locale) is null))
         {
-            throw new ItemNotFoundException(ToString(), ToString() + " not found in " + locale);
+            throw new ItemNotFoundException(ToString(), Quoted.Short(ToString()) + " not found in " + locale);
         }
 
         return sport;
