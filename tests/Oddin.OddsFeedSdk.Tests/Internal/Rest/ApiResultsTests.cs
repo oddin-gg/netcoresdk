@@ -771,6 +771,329 @@ public class ApiResultsTests
         Assert.Equal(["whole", "marker", "again"], observer.Items.Select(item => item.RawData));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ASubscriberThatLeavesWhileOnNextRunsFreesItsRoomByCount(bool leaveInsideOnNext)
+    {
+        using var results = new ApiResults(NullLoggerFactory.Instance, maxResults: 2, maxBytes: 1024);
+        var filled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var left = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        IDisposable? firstSubscription = null;
+        Action? onNext = null;
+        if (leaveInsideOnNext)
+        {
+            onNext = () =>
+            {
+                filled.Task.OrHang("the filled queue").GetAwaiter().GetResult();
+                firstSubscription!.Dispose();
+                left.TrySetResult();
+            };
+        }
+
+        var first = new HeldObserver(onNext);
+        firstSubscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(first);
+        try
+        {
+            results.Publish(Result("delivered"));
+            await first.Entered.OrHang("the held observer");
+            Assert.NotEqual(0, results.Publish(Result("waiting-1")));
+            Assert.NotEqual(0, results.Publish(Result("waiting-2")));
+            Assert.Equal(0, results.Dropped);
+
+            if (leaveInsideOnNext)
+            {
+                filled.TrySetResult();
+                await left.Task.OrHang("the leaving inside OnNext");
+            }
+            else
+            {
+                await Task.Run(firstSubscription.Dispose, TestContext.Current.CancellationToken)
+                    .OrHang("the leaving subscription");
+            }
+
+            var second = new CollectingObserver<IRequestResult<string>>();
+            using var secondSubscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(second);
+            Assert.NotEqual(0, results.Publish(Result("new-1")));
+            Assert.NotEqual(0, results.Publish(Result("new-2")));
+            Assert.Equal(0, results.Dropped);
+
+            first.Release();
+            await second.WaitForCountAsync(2).OrHang("the second subscriber");
+            Assert.Equal(["new-1", "new-2"], second.Items.Select(item => item.RawData));
+            Assert.Equal(0, results.Dropped);
+        }
+        finally
+        {
+            filled.TrySetResult();
+            first.Release();
+            firstSubscription.Dispose();
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ASubscriberThatLeavesWhileOnNextRunsFreesItsBytes(bool leaveInsideOnNext)
+    {
+        using var results = new ApiResults(NullLoggerFactory.Instance, maxResults: 10, maxBytes: 10);
+        var filled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var left = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        IDisposable? firstSubscription = null;
+        Action? onNext = null;
+        if (leaveInsideOnNext)
+        {
+            onNext = () =>
+            {
+                filled.Task.OrHang("the filled queue").GetAwaiter().GetResult();
+                firstSubscription!.Dispose();
+                left.TrySetResult();
+            };
+        }
+
+        var first = new HeldObserver(onNext);
+        firstSubscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(first);
+        try
+        {
+            results.Publish(Result("delivered", bodyBytes: 4));
+            await first.Entered.OrHang("the held observer");
+            Assert.NotEqual(0, results.Publish(Result("waiting-1", bodyBytes: 3)));
+            Assert.NotEqual(0, results.Publish(Result("waiting-2", bodyBytes: 3)));
+            Assert.Equal(0, results.Dropped);
+
+            if (leaveInsideOnNext)
+            {
+                filled.TrySetResult();
+                await left.Task.OrHang("the leaving inside OnNext");
+            }
+            else
+            {
+                await Task.Run(firstSubscription.Dispose, TestContext.Current.CancellationToken)
+                    .OrHang("the leaving subscription");
+            }
+
+            var second = new CollectingObserver<IRequestResult<string>>();
+            using var secondSubscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(second);
+
+            // The result being delivered still holds 4 bytes: 6 fit exactly, 7 is one byte more.
+            Assert.Equal(0, results.Publish(Result("over", bodyBytes: 7)));
+            Assert.Equal(1, results.Dropped);
+            Assert.NotEqual(0, results.Publish(Result("fits", bodyBytes: 6)));
+            Assert.Equal(1, results.Dropped);
+
+            first.Release();
+            await second.WaitForCountAsync(1).OrHang("the second subscriber");
+            Assert.Equal(["fits"], second.Items.Select(item => item.RawData));
+        }
+        finally
+        {
+            filled.TrySetResult();
+            first.Release();
+            firstSubscription.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task ASubscriberOfAnotherTypeStaysWhileTheLeavingOneGivesItsRoomBack()
+    {
+        using var results = new ApiResults(NullLoggerFactory.Instance, maxResults: 10, maxBytes: 10);
+        var strings = new HeldObserver();
+        var stringSubscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(strings);
+        var objects = new CollectingObserver<IRequestResult<object>>();
+        var objectSubscription = results.SubscribeForClass<IRequestResult<object>>().Subscribe(objects);
+        try
+        {
+            results.Publish(Result("delivered", bodyBytes: 0));
+            await strings.Entered.OrHang("the held string observer");
+            Assert.NotEqual(0, results.Publish(EmptyResult("object-1", bodyBytes: 4)));
+            Assert.NotEqual(0, results.Publish(Result("string-1", bodyBytes: 1)));
+            Assert.NotEqual(0, results.Publish(EmptyResult("object-2", bodyBytes: 4)));
+            Assert.NotEqual(0, results.Publish(Result("string-2", bodyBytes: 1)));
+            Assert.Equal(0, results.Dropped);
+
+            await Task.Run(objectSubscription.Dispose, TestContext.Current.CancellationToken)
+                .OrHang("the leaving object subscription");
+
+            Assert.NotEqual(0, results.Publish(Result("fits", bodyBytes: 8)));
+            Assert.Equal(0, results.Dropped);
+            Assert.Equal(0, results.Publish(Result("over", bodyBytes: 1)));
+            Assert.Equal(1, results.Dropped);
+
+            strings.Release();
+            await strings.WaitForCountAsync(4).OrHang("the string observer");
+            Assert.Equal(
+                ["delivered", "string-1", "string-2", "fits"],
+                strings.Items.Select(item => item.RawData));
+            Assert.Empty(objects.Items);
+        }
+        finally
+        {
+            strings.Release();
+            objectSubscription.Dispose();
+            stringSubscription.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task AYoungerSubscriberOfTheSameTypeKeepsOnlyTheResultsAfterItsStartByCount()
+    {
+        using var results = new ApiResults(NullLoggerFactory.Instance, maxResults: 4, maxBytes: 1024);
+        var first = new HeldObserver();
+        var firstSubscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(first);
+        try
+        {
+            results.Publish(Result("delivered"));
+            await first.Entered.OrHang("the held observer");
+            Assert.NotEqual(0, results.Publish(Result("old-1")));
+            Assert.NotEqual(0, results.Publish(Result("old-2")));
+
+            var second = new CollectingObserver<IRequestResult<string>>();
+            using var secondSubscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(second);
+            Assert.NotEqual(0, results.Publish(Result("new-1")));
+            Assert.NotEqual(0, results.Publish(Result("new-2")));
+            Assert.Equal(0, results.Dropped);
+
+            await Task.Run(firstSubscription.Dispose, TestContext.Current.CancellationToken)
+                .OrHang("the leaving first subscription");
+
+            Assert.NotEqual(0, results.Publish(Result("new-3")));
+            Assert.NotEqual(0, results.Publish(Result("new-4")));
+            Assert.Equal(0, results.Dropped);
+
+            first.Release();
+            await second.WaitForCountAsync(4).OrHang("the second subscriber");
+            Assert.Equal(
+                ["new-1", "new-2", "new-3", "new-4"],
+                second.Items.Select(item => item.RawData));
+            Assert.Equal(0, results.Dropped);
+        }
+        finally
+        {
+            first.Release();
+            firstSubscription.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task AYoungerSubscriberOfTheSameTypeKeepsOnlyTheResultsAfterItsStartByBytes()
+    {
+        using var results = new ApiResults(NullLoggerFactory.Instance, maxResults: 10, maxBytes: 10);
+        var first = new HeldObserver();
+        var firstSubscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(first);
+        try
+        {
+            results.Publish(Result("delivered", bodyBytes: 0));
+            await first.Entered.OrHang("the held observer");
+            Assert.NotEqual(0, results.Publish(Result("old-1", bodyBytes: 3)));
+            Assert.NotEqual(0, results.Publish(Result("old-2", bodyBytes: 3)));
+
+            var second = new CollectingObserver<IRequestResult<string>>();
+            using var secondSubscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(second);
+            Assert.NotEqual(0, results.Publish(Result("new-1", bodyBytes: 2)));
+            Assert.NotEqual(0, results.Publish(Result("new-2", bodyBytes: 2)));
+            Assert.Equal(0, results.Dropped);
+
+            await Task.Run(firstSubscription.Dispose, TestContext.Current.CancellationToken)
+                .OrHang("the leaving first subscription");
+
+            // Only the two new results stay: 4 bytes, so 6 fit exactly and 1 more is dropped.
+            Assert.NotEqual(0, results.Publish(Result("fits", bodyBytes: 6)));
+            Assert.Equal(0, results.Dropped);
+            Assert.Equal(0, results.Publish(Result("over", bodyBytes: 1)));
+            Assert.Equal(1, results.Dropped);
+
+            first.Release();
+            await second.WaitForCountAsync(3).OrHang("the second subscriber");
+            Assert.Equal(["new-1", "new-2", "fits"], second.Items.Select(item => item.RawData));
+        }
+        finally
+        {
+            first.Release();
+            firstSubscription.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task ResultsOfATypeNoSubscriberWantsReturnZeroAndPushNothingOutAtTheCountLimit()
+    {
+        using var results = new ApiResults(NullLoggerFactory.Instance, maxResults: 2, maxBytes: 1024);
+        var observer = new HeldObserver();
+        var subscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(observer);
+        try
+        {
+            results.Publish(Result("delivered"));
+            await observer.Entered.OrHang("the held observer");
+            Assert.NotEqual(0, results.Publish(Result("one")));
+            Assert.NotEqual(0, results.Publish(Result("two")));
+            Assert.Equal(0, results.Dropped);
+
+            Assert.Equal(0, results.Publish(EmptyResult("other")));
+            Assert.Equal(0, results.Dropped);
+
+            observer.Release();
+            await observer.WaitForCountAsync(3).OrHang("the delivered results");
+            Assert.Equal(["delivered", "one", "two"], observer.Items.Select(item => item.RawData));
+            Assert.Equal(0, results.Dropped);
+        }
+        finally
+        {
+            observer.Release();
+            subscription.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task ResultsOfATypeNoSubscriberWantsReturnZeroAndTakeNoBytesAtTheByteLimit()
+    {
+        using var results = new ApiResults(NullLoggerFactory.Instance, maxResults: 10, maxBytes: 6);
+        var observer = new HeldObserver();
+        var subscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(observer);
+        try
+        {
+            results.Publish(Result("delivered", bodyBytes: 0));
+            await observer.Entered.OrHang("the held observer");
+            Assert.NotEqual(0, results.Publish(Result("one", bodyBytes: 2)));
+            Assert.NotEqual(0, results.Publish(Result("two", bodyBytes: 2)));
+            Assert.Equal(0, results.Dropped);
+
+            Assert.Equal(0, results.Publish(EmptyResult("other", bodyBytes: 100)));
+            Assert.Equal(0, results.Dropped);
+
+            // 4 bytes are held: 2 fit exactly and 1 more is dropped.
+            Assert.NotEqual(0, results.Publish(Result("fits", bodyBytes: 2)));
+            Assert.Equal(0, results.Dropped);
+            Assert.Equal(0, results.Publish(Result("over", bodyBytes: 1)));
+            Assert.Equal(1, results.Dropped);
+
+            observer.Release();
+            await observer.WaitForCountAsync(4).OrHang("the delivered results");
+            Assert.Equal(
+                ["delivered", "one", "two", "fits"],
+                observer.Items.Select(item => item.RawData));
+        }
+        finally
+        {
+            observer.Release();
+            subscription.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task AnObjectSubscriberWantsEveryType()
+    {
+        using var results = new ApiResults(NullLoggerFactory.Instance);
+        var all = new CollectingObserver<IRequestResult<object>>();
+        using var subscription = results.SubscribeForClass<IRequestResult<object>>().Subscribe(all);
+
+        Assert.NotEqual(0, results.Publish(Result("string")));
+        Assert.NotEqual(0, results.Publish(EmptyResult("object")));
+        await all.WaitForCountAsync(2).OrHang("the object subscriber");
+        Assert.Equal(["string", "object"], all.Items.Select(item => item.RawData));
+
+        results.Dispose();
+        await results.Ended.OrHang("the stream end");
+    }
+
     [Fact]
     public async Task TheThreadKeepsNoContextOfTheFirstSubscriber()
     {
@@ -1217,10 +1540,11 @@ public class ApiResultsTests
         private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly CollectingObserver<IRequestResult<string>> _collected;
 
-        internal HeldObserver() => _collected = new CollectingObserver<IRequestResult<string>>(
+        internal HeldObserver(Action? onNext = null) => _collected = new CollectingObserver<IRequestResult<string>>(
             onNext: _ =>
             {
                 _entered.TrySetResult();
+                onNext?.Invoke();
                 _release.Task.OrHang("the release").GetAwaiter().GetResult();
             });
 
