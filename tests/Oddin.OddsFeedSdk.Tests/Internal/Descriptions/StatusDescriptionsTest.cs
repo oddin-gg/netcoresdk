@@ -131,6 +131,31 @@ public sealed class StatusDescriptionsTest : IAsyncLifetime
     }
 
     [Fact]
+    public async Task TheCallersListCanChangeWhileItsLocalesLoad()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            _api.Respond(
+                StatusesEn,
+                new Reply(200, Statuses("<match_status id=\"1\" description=\"Ended\"/>")).After(release.Task));
+            CultureInfo[] languages = [En];
+            var call = _descriptions.DescribeAsync(1, languages, TestContext.Current.CancellationToken).AsTask();
+            await WaitFor(_api.AwaitRequestsAsync("GET", StatusesEn, 1), call, "the English status request");
+            languages[0] = De;
+            release.TrySetResult();
+            var ended = await call.OrHang("the read");
+            Assert.NotNull(ended);
+            Assert.Equal("Ended", ended.Descriptions[En]);
+            Assert.False(ended.Descriptions.ContainsKey(De));
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+    }
+
+    [Fact]
     public async Task AStatusInSeveralLocalesThatAllDescribeItIsTheFirstLocales()
     {
         _api.Respond(StatusesDe, 200, Statuses("<match_status id=\"1\" description=\"Beendet\"/>"));

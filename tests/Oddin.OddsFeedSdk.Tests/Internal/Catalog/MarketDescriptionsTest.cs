@@ -444,6 +444,77 @@ public sealed class MarketDescriptionsTest : IAsyncLifetime
         Assert.Equal(3, Requests("GET", VariantEn));
     }
 
+    [Fact]
+    public async Task AListedVariantMissingFromTheListDoesNotFetchTheListAgainBeforeItsRefreshAge()
+    {
+        _api.Respond(ListEn, 200, List(Market(1, "Winner")));
+        _api.Respond(VariantEn, 200, Variant(Dynamic, "Player Two"));
+        await _markets.MarketsAsync(En, cancellation: TestContext.Current.CancellationToken);
+        Assert.Equal(1, Requests("GET", ListEn));
+
+        _time.Advance(Catalog<MarketKey, LocalizedMarket>.MissInterval + TimeSpan.FromSeconds(1));
+        var market = await _markets.ListedAsync(768, Dynamic, En, cancellation: TestContext.Current.CancellationToken);
+        Assert.NotNull(market);
+        Assert.Equal(["Player Two"], market.Outcomes.Select(outcome => outcome.Name));
+        // the list is younger than its refresh age: the miss does not fetch it again
+        Assert.Equal(1, Requests("GET", ListEn));
+        Assert.Equal(1, Requests("GET", VariantEn));
+    }
+
+    [Fact]
+    public async Task ClearingAVariantLeavesAnotherVariantOfTheSameMarketHeld()
+    {
+        const string other = "od:dynamic_outcomes:771";
+        const string otherEn = "/v1/descriptions/en/markets/768/variants/" + other;
+        _api.Respond(VariantEn, 200, Variant(Dynamic, "Player Two"));
+        _api.Respond(otherEn, 200, Variant(other, "Player One"));
+        await _markets.MarketAsync(768, Dynamic, En, cancellation: TestContext.Current.CancellationToken);
+        await _markets.MarketAsync(768, other, En, cancellation: TestContext.Current.CancellationToken);
+        Assert.Equal(1, Requests("GET", otherEn));
+
+        _markets.Clear(768, Dynamic);
+        var kept = await _markets.MarketAsync(768, other, En, cancellation: TestContext.Current.CancellationToken);
+        Assert.NotNull(kept);
+        Assert.Equal(["Player One"], kept.Outcomes.Select(outcome => outcome.Name));
+        // the other variant is still held: its endpoint is not asked again
+        Assert.Equal(1, Requests("GET", otherEn));
+        await _markets.MarketAsync(768, Dynamic, En, cancellation: TestContext.Current.CancellationToken);
+        Assert.Equal(2, Requests("GET", VariantEn));
+    }
+
+    [Fact]
+    public async Task TheListingHasAFetchedVariantTheListHasNoRowForAfterTheListsMarkets()
+    {
+        _api.Respond(ListEn, 200, List(Market(1, "Winner")));
+        _api.Respond(VariantEn, 200, Variant(Dynamic, "Player Two"));
+        await _markets.MarketsAsync(En, cancellation: TestContext.Current.CancellationToken);
+        await _markets.MarketAsync(768, Dynamic, En, cancellation: TestContext.Current.CancellationToken);
+
+        var listed = await _markets.MarketsAsync(En, cancellation: TestContext.Current.CancellationToken);
+        Assert.Equal(
+            [MarketKey.Of(1, null), MarketKey.Of(768, Dynamic)],
+            listed.Select(market => market.Key));
+        Assert.Equal(["Player Two"], listed[1].Outcomes.Select(outcome => outcome.Name));
+    }
+
+    [Fact]
+    public async Task AColdListedVariantReadsTheListsRowWithoutAskingTheVariantsEndpoint()
+    {
+        _api.Respond(
+            ListEn,
+            200,
+            List("<market id=\"768\" name=\"Player to Score\" variant=\"" + Dynamic + "\">"
+                + "<outcomes><outcome id=\"od:player:1\" name=\"Player One\"/></outcomes></market>"));
+        _api.Respond(VariantEn, 200, Variant(Dynamic, "Player Two"));
+
+        var market = await _markets.ListedAsync(768, Dynamic, En, cancellation: TestContext.Current.CancellationToken);
+        Assert.NotNull(market);
+        // the list's row, not the variant's own endpoint
+        Assert.Equal(["Player One"], market.Outcomes.Select(outcome => outcome.Name));
+        Assert.Equal(1, Requests("GET", ListEn));
+        Assert.Equal(0, Requests("GET", VariantEn));
+    }
+
     private void AddRefresh(Func<Task> refresh)
     {
         lock (_refreshLock)
