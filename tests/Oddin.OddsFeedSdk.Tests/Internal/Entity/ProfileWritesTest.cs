@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Xml;
 using Oddin.OddsFeedSdk.API.Models;
 using Oddin.OddsFeedSdk.Common;
 using Oddin.OddsFeedSdk.Internal.Cache;
@@ -13,6 +14,7 @@ namespace Oddin.OddsFeedSdk.Tests.Internal.Entity;
 public class ProfileWritesTest
 {
     private static readonly CultureInfo En = CultureInfo.GetCultureInfo("en");
+    private static readonly CultureInfo De = CultureInfo.GetCultureInfo("de");
 
     [Fact]
     public void ACompetitorProfileKeepsItsSportAsAnUrn()
@@ -188,6 +190,203 @@ public class ProfileWritesTest
         };
         AssertWrites(SportList, [.. listed, (SportIconPath, null, "/icons/s.svg")], ProfileWrites.Sport(sport, En));
         AssertWrites(SportListed, listed, ProfileWrites.ListedSport(sport, En));
+    }
+
+    [Fact]
+    public void ABareTournamentPutsOnlyWhatItHas()
+    {
+        var bare = new tournamentExtended { id = "od:tournament:1042", name = "Bare" };
+        AssertWrites(
+            TournamentInfo,
+            [(TournamentName, En, "Bare"), (RiskTier, null, 0)],
+            ProfileWrites.TournamentInfo(bare, null, En));
+    }
+
+    [Fact]
+    public void EveryTimeATournamentWritesIsUtc()
+    {
+        var tournament = new tournamentExtended
+        {
+            id = "od:tournament:1042",
+            name = "Test Tournament",
+            scheduled = new DateTime(2026, 8, 26, 18, 0, 0, DateTimeKind.Unspecified),
+            scheduledSpecified = true,
+            scheduled_end = new DateTime(2026, 8, 27, 18, 0, 0, DateTimeKind.Unspecified),
+            scheduled_endSpecified = true,
+            tournament_length = new tournamentLength
+            {
+                start_date = new DateTime(2026, 8, 25, 0, 0, 0, DateTimeKind.Unspecified),
+                start_dateSpecified = true,
+                end_date = new DateTime(2026, 8, 28, 0, 0, 0, DateTimeKind.Unspecified),
+                end_dateSpecified = true,
+            },
+        };
+        var write = ProfileWrites.TournamentInfo(tournament, null, En);
+        AssertUtc(write, TournamentScheduled, new DateTime(2026, 8, 26, 18, 0, 0, DateTimeKind.Utc));
+        AssertUtc(write, TournamentScheduledEnd, new DateTime(2026, 8, 27, 18, 0, 0, DateTimeKind.Utc));
+        AssertUtc(write, StartDate, new DateTime(2026, 8, 25, 0, 0, 0, DateTimeKind.Utc));
+        AssertUtc(write, EndDate, new DateTime(2026, 8, 28, 0, 0, 0, DateTimeKind.Utc));
+    }
+
+    [Fact]
+    public void ATournamentTimeWithAnOffsetIsConvertedToUtc()
+    {
+        var offset = XmlConvert.ToDateTime("2026-08-26T18:00:00+02:00", XmlDateTimeSerializationMode.RoundtripKind);
+        var tournament = new tournamentExtended
+        {
+            id = "od:tournament:1042",
+            name = "Test Tournament",
+            scheduled = offset,
+            scheduledSpecified = true,
+        };
+        var write = ProfileWrites.TournamentInfo(tournament, null, En);
+        AssertUtc(write, TournamentScheduled, new DateTime(2026, 8, 26, 16, 0, 0, DateTimeKind.Utc));
+    }
+
+    [Fact]
+    public void ACompetitorKeepsItsLocalizedFieldsPerLanguageAndItsSharedFieldsForBoth()
+    {
+        var cache = Cache();
+        var key = new URN("od:competitor:47214");
+        var en = new teamExtended
+        {
+            id = key.ToString(),
+            name = "Team Alpha",
+            abbreviation = "TA",
+            country = "Czechia",
+            country_code = "CZE",
+            underage = "0",
+        };
+        var de = new teamExtended
+        {
+            id = key.ToString(),
+            name = "Team Alpha DE",
+            abbreviation = "TA DE",
+            country = "Tschechien",
+            country_code = "DEU",
+            underage = "1",
+        };
+        Assert.True(cache.WriteAuthoritative(key, ProfileWrites.Competitor(en, null, En), cache.Stamp(key)));
+        Assert.True(cache.WriteAuthoritative(key, ProfileWrites.Competitor(de, null, De), cache.Stamp(key)));
+        var entry = cache.Get(key)!;
+        Assert.Equal("Team Alpha", entry.Get(CompetitorName, En));
+        Assert.Equal("Team Alpha DE", entry.Get(CompetitorName, De));
+        Assert.Equal("TA", entry.Get(CompetitorAbbreviation, En));
+        Assert.Equal("TA DE", entry.Get(CompetitorAbbreviation, De));
+        Assert.Equal("Czechia", entry.Get(Country, En));
+        Assert.Equal("Tschechien", entry.Get(Country, De));
+        Assert.Equal("DEU", entry.Get(CountryCode, En));
+        Assert.Equal("DEU", entry.Get(CountryCode, De));
+        Assert.Equal(1, entry.Get(Underage, En));
+        Assert.Equal(1, entry.Get(Underage, De));
+    }
+
+    [Fact]
+    public void APlayerKeepsItsLocalizedFieldsPerLanguageAndItsSharedFieldsForBoth()
+    {
+        var cache = Cache();
+        var key = new URN("od:player:9001");
+        var en = new player
+        {
+            id = key.ToString(),
+            name = "Player One",
+            full_name = "Player One Full",
+            sport = "od:sport:1",
+            underage = "0",
+        };
+        var de = new player
+        {
+            id = key.ToString(),
+            name = "Spieler Eins",
+            full_name = "Spieler Eins Voll",
+            sport = "od:sport:2",
+            underage = "1",
+        };
+        Assert.True(cache.WriteAuthoritative(key, ProfileWrites.Player(en, En), cache.Stamp(key)));
+        Assert.True(cache.WriteAuthoritative(key, ProfileWrites.Player(de, De), cache.Stamp(key)));
+        var entry = cache.Get(key)!;
+        Assert.Equal("Player One", entry.Get(PlayerName, En));
+        Assert.Equal("Spieler Eins", entry.Get(PlayerName, De));
+        Assert.Equal("Player One Full", entry.Get(FullName, En));
+        Assert.Equal("Spieler Eins Voll", entry.Get(FullName, De));
+        Assert.Equal("od:sport:2", entry.Get(PlayerSport, En));
+        Assert.Equal("od:sport:2", entry.Get(PlayerSport, De));
+        Assert.Equal(1, entry.Get(PlayerUnderage, En));
+        Assert.Equal(1, entry.Get(PlayerUnderage, De));
+    }
+
+    [Fact]
+    public void ATournamentKeepsItsLocalizedFieldsPerLanguageAndItsSharedFieldsForBoth()
+    {
+        var cache = Cache();
+        var key = new URN("od:tournament:1042");
+        var en = new tournamentExtended
+        {
+            id = key.ToString(),
+            name = "Test Tournament",
+            abbreviation = "TT",
+            risk_tier = 1,
+            sport = new sport { id = "od:sport:1" },
+        };
+        var de = new tournamentExtended
+        {
+            id = key.ToString(),
+            name = "Testturnier",
+            abbreviation = "TT DE",
+            risk_tier = 2,
+            sport = new sport { id = "od:sport:2" },
+        };
+        Assert.True(cache.WriteAuthoritative(key, ProfileWrites.TournamentInfo(en, null, En), cache.Stamp(key)));
+        Assert.True(cache.WriteAuthoritative(key, ProfileWrites.TournamentInfo(de, null, De), cache.Stamp(key)));
+        var entry = cache.Get(key)!;
+        Assert.Equal("Test Tournament", entry.Get(TournamentName, En));
+        Assert.Equal("Testturnier", entry.Get(TournamentName, De));
+        Assert.Equal("TT", entry.Get(TournamentAbbreviation, En));
+        Assert.Equal("TT DE", entry.Get(TournamentAbbreviation, De));
+        Assert.Equal(new URN("od:sport:2"), entry.Get(TournamentSportId, En));
+        Assert.Equal(new URN("od:sport:2"), entry.Get(TournamentSportId, De));
+        Assert.Equal(2, entry.Get(RiskTier, En));
+        Assert.Equal(2, entry.Get(RiskTier, De));
+    }
+
+    [Fact]
+    public void ASportKeepsItsLocalizedFieldsPerLanguageAndItsSharedFieldsForBoth()
+    {
+        var cache = Cache();
+        var key = new URN("od:sport:1");
+        var en = new sportExtended
+        {
+            id = key.ToString(),
+            name = "Sport",
+            abbreviation = "S",
+            icon_path = "/icons/s-en.svg",
+        };
+        var de = new sportExtended
+        {
+            id = key.ToString(),
+            name = "Sport DE",
+            abbreviation = "S DE",
+            icon_path = "/icons/s-de.svg",
+        };
+        Assert.True(cache.WriteAuthoritative(key, ProfileWrites.Sport(en, En), cache.Stamp(key)));
+        Assert.True(cache.WriteAuthoritative(key, ProfileWrites.Sport(de, De), cache.Stamp(key)));
+        var entry = cache.Get(key)!;
+        Assert.Equal("Sport", entry.Get(SportName, En));
+        Assert.Equal("Sport DE", entry.Get(SportName, De));
+        Assert.Equal("S", entry.Get(SportAbbreviation, En));
+        Assert.Equal("S DE", entry.Get(SportAbbreviation, De));
+        Assert.Equal("/icons/s-de.svg", entry.Get(SportIconPath, En));
+        Assert.Equal("/icons/s-de.svg", entry.Get(SportIconPath, De));
+    }
+
+    private static EntityCache<URN> Cache() =>
+        new("profile", 10, TimeSpan.FromHours(24), TimeSpan.FromMinutes(1), FeedClock.Of(new SplitClock()));
+
+    private static void AssertUtc(Write write, Field<DateTime?> field, DateTime expected)
+    {
+        var time = (DateTime?)write.Values()[field.Slot(null)];
+        Assert.Equal(DateTimeKind.Utc, time!.Value.Kind);
+        Assert.Equal(expected, time.Value);
     }
 
     private static void AssertWrites(

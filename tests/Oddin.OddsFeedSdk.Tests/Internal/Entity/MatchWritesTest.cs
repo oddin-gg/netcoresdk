@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Xml;
 using Oddin.OddsFeedSdk.AMQP.Enums;
+using Oddin.OddsFeedSdk.API.Entities.Abstractions;
 using Oddin.OddsFeedSdk.API.Models;
 using Oddin.OddsFeedSdk.Common;
 using Oddin.OddsFeedSdk.Internal.Cache;
@@ -397,6 +398,178 @@ public class MatchWritesTest
         Assert.Equal(
             new DateTime(2026, 8, 26, 16, 0, 0, DateTimeKind.Utc),
             ApiValues.Time(withZone, true));
+    }
+
+    [Fact]
+    public void AnIdThatIsNotAUrnIsLeftOutOfASummary()
+    {
+        var summary = Decode<matchSummaryEndpoint>("rest/match_summary/match_summary.xml");
+        var sportEvent = summary.sport_event!;
+        sportEvent.competitors!.competitor[0].id = "not a urn";
+        sportEvent.tournament!.id = "not a urn";
+        sportEvent.tournament.sport!.id = "not a urn";
+        var write = MatchWrites.Summary(sportEvent, En);
+        var competitors = (IReadOnlyList<CompetitorRef>)write.Values()[Competitors.Slot(null)];
+        Assert.Equal(
+            new CompetitorRef(new URN("od:competitor:47215"), "away"),
+            Assert.Single(competitors));
+        Assert.False(write.Values().ContainsKey(TournamentId.Slot(null)));
+        Assert.False(write.Values().ContainsKey(SportId.Slot(null)));
+    }
+
+    [Fact]
+    public void EveryTimeASummaryAndAFixtureWriteIsUtc()
+    {
+        var summary = Decode<matchSummaryEndpoint>("rest/match_summary/match_summary.xml");
+        summary.sport_event!.scheduled_end = new DateTime(2026, 8, 26, 20, 0, 0, DateTimeKind.Unspecified);
+        summary.sport_event.scheduled_endSpecified = true;
+        var match = MatchWrites.Summary(summary.sport_event, En);
+        AssertUtc(match, Scheduled, new DateTime(2026, 8, 26, 18, 0, 0, DateTimeKind.Utc));
+        AssertUtc(match, ScheduledEnd, new DateTime(2026, 8, 26, 20, 0, 0, DateTimeKind.Utc));
+
+        var fixture = Decode<fixturesEndpoint>("rest/fixtures_fixture/fixtures_fixture.xml").fixture!;
+        var fixtureWrite = MatchWrites.Fixture(fixture, En);
+        AssertUtc(fixtureWrite, StartTime, new DateTime(2026, 8, 26, 18, 0, 0, DateTimeKind.Utc));
+        var channel = Assert.Single((IReadOnlyList<ITvChannel>)fixtureWrite.Values()[TvChannels.Slot(null)]);
+        Assert.Equal(DateTimeKind.Utc, channel.StartTime!.Value.Kind);
+        Assert.Equal(new DateTime(2026, 8, 26, 18, 0, 0, DateTimeKind.Utc), channel.StartTime.Value);
+    }
+
+    [Fact]
+    public void ATimeWithAnOffsetIsConvertedToUtcInASummaryAndAFixture()
+    {
+        var offset = XmlConvert.ToDateTime("2026-08-26T18:00:00+02:00", XmlDateTimeSerializationMode.RoundtripKind);
+        var expected = new DateTime(2026, 8, 26, 16, 0, 0, DateTimeKind.Utc);
+        var summary = Decode<matchSummaryEndpoint>("rest/match_summary/match_summary.xml");
+        summary.sport_event!.scheduled = offset;
+        summary.sport_event.scheduledSpecified = true;
+        var match = MatchWrites.Summary(summary.sport_event, En);
+        AssertUtc(match, Scheduled, expected);
+
+        var fixture = Decode<fixturesEndpoint>("rest/fixtures_fixture/fixtures_fixture.xml").fixture!;
+        fixture.start_time = offset;
+        fixture.start_timeSpecified = true;
+        fixture.tv_channels!.tv_channel[0].start_time = offset;
+        fixture.tv_channels.tv_channel[0].start_timeSpecified = true;
+        var fixtureWrite = MatchWrites.Fixture(fixture, En);
+        AssertUtc(fixtureWrite, StartTime, expected);
+        var channel = Assert.Single((IReadOnlyList<ITvChannel>)fixtureWrite.Values()[TvChannels.Slot(null)]);
+        Assert.Equal(DateTimeKind.Utc, channel.StartTime!.Value.Kind);
+        Assert.Equal(expected, channel.StartTime.Value);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("  ")]
+    [InlineData("not a culture")]
+    public void ATvChannelLanguageThatIsNotACultureIsNull(string? language)
+    {
+        ITvChannel channel = new TvChannelData("Twitch", null, language, null);
+        Assert.Null(channel.Language);
+    }
+
+    [Fact]
+    public void ATvChannelLanguageIsItsCulture()
+    {
+        ITvChannel channel = new TvChannelData("Twitch", null, "en", null);
+        Assert.Equal(CultureInfo.GetCultureInfo("en"), channel.Language);
+    }
+
+    [Fact]
+    public void ATvChannelWithoutANameIsLeftOut()
+    {
+        var aFixture = new fixture { tv_channels = new tvChannels() };
+        aFixture.tv_channels.tv_channel.Add(new tvChannel { name = null, language = "en" });
+        aFixture.tv_channels.tv_channel.Add(new tvChannel { name = "Valid", language = "en" });
+        var write = MatchWrites.Fixture(aFixture, En);
+        var channels = (IReadOnlyList<ITvChannel>)write.Values()[TvChannels.Slot(null)];
+        Assert.Equal("Valid", Assert.Single(channels).Name);
+    }
+
+    [Fact]
+    public void APeriodScoreWithoutATypeIsLeftOutOfASummary()
+    {
+        var status = new Oddin.OddsFeedSdk.API.Models.sportEventStatus
+        {
+            status = "live",
+            period_scores = new periodScores(),
+        };
+        status.period_scores.period_score.Add(new periodScore { type = null, number = 1 });
+        status.period_scores.period_score.Add(
+            new periodScore { type = "round", number = 2, home_score = 1, away_score = 0 });
+        _live.RestWriteIfQuiet(Match, MatchWrites.Live(status), () => false);
+        var period = Assert.Single(_live.Get(Match)!.Get(PeriodScores)!);
+        Assert.Equal("round", period.Type);
+        Assert.Equal(2, period.PeriodNumber);
+    }
+
+    [Fact]
+    public void APeriodScoreWithoutATypeIsLeftOutOfALiveMessage()
+    {
+        var message = new Oddin.OddsFeedSdk.AMQP.Messages.sportEventStatus
+        {
+            status = 1,
+            statusSpecified = true,
+            period_scores = new Oddin.OddsFeedSdk.AMQP.Messages.periodscoresType(),
+        };
+        message.period_scores.period_score.Add(
+            new Oddin.OddsFeedSdk.AMQP.Messages.periodScoreType { type = null, number = 1 });
+        message.period_scores.period_score.Add(
+            new Oddin.OddsFeedSdk.AMQP.Messages.periodScoreType
+            {
+                type = "round",
+                number = 2,
+                home_score = 1,
+                away_score = 0,
+            });
+        _live.FeedWriteIfNewer(Match, 1, 1, 0, _clock.MonoMillis(), MatchWrites.Live(message));
+        var period = Assert.Single(_live.Get(Match)!.Get(PeriodScores)!);
+        Assert.Equal("round", period.Type);
+        Assert.Equal(2, period.PeriodNumber);
+    }
+
+    [Fact]
+    public void AnExtraInfoEntryWithoutAKeyOrValueIsLeftOut()
+    {
+        var summary = Decode<matchSummaryEndpoint>("rest/match_summary/match_summary.xml");
+        summary.sport_event!.extra_info = new extraInfo();
+        summary.sport_event.extra_info.info.Add(new info { key = "valid", value = "one" });
+        summary.sport_event.extra_info.info.Add(new info { key = null, value = "no key" });
+        summary.sport_event.extra_info.info.Add(new info { key = "no value", value = null });
+        var write = MatchWrites.Summary(summary.sport_event, En);
+        var info = (IReadOnlyDictionary<string, string>)write.Values()[ExtraInfo.Slot(null)];
+        Assert.Equal(new KeyValuePair<string, string>("valid", "one"), Assert.Single(info));
+    }
+
+    [Fact]
+    public void ALiveMessageThatSendsValuesOverwritesThoseHeld()
+    {
+        _live.RestWriteIfQuiet(
+            Match,
+            LiveWrite.Of()
+                .Put(HomeScore, 9.0)
+                .Put(AwayScore, 8.0)
+                .Put(MatchStatusId, 51)
+                .Put(ScoreboardAvailable, true),
+            () => false);
+        var closing = (Oddin.OddsFeedSdk.AMQP.Messages.odds_change)FeedDecoder.Decode(
+            Encoding.UTF8.GetBytes(Fixture("feed/odds_change/odds_change_closed_with_winner.xml")));
+        _live.FeedWriteIfNewer(
+            Match, 1, 1, 0, _clock.MonoMillis(), MatchWrites.Live(closing.sport_event_status!));
+        var values = _live.Get(Match)!;
+        Assert.Equal(3.0, values.Get(HomeScore));
+        Assert.Equal(2.0, values.Get(AwayScore));
+        Assert.Equal(1, values.Get(MatchStatusId));
+        Assert.Equal(false, values.Get(ScoreboardAvailable));
+        Assert.Equal(EventStatus.Finished, values.Get(Status));
+    }
+
+    private static void AssertUtc(Write write, Field<DateTime?> field, DateTime expected)
+    {
+        var time = (DateTime?)write.Values()[field.Slot(null)];
+        Assert.Equal(DateTimeKind.Utc, time!.Value.Kind);
+        Assert.Equal(expected, time.Value);
     }
 
     private static T Decode<T>(string fixture)
