@@ -769,6 +769,7 @@ public class OpenFeedBehaviourTest
         world.Time.Advance(TimeSpan.FromSeconds(1));
         release.Set();
 
+        await world.Broker.WhenStepCountAsync(FakeBroker.CloseConnectionStep, 1).OrHang("the held connection close");
         await world.Time.WhenTimerDueAsync(TimeSpan.FromSeconds(2)).OrHang("the timer of the connection's close");
         Assert.False(closing.IsCompleted);
 
