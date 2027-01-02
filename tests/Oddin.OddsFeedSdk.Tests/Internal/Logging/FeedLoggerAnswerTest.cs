@@ -440,6 +440,76 @@ public class FeedLoggerAnswerTest : IDisposable
         }
     }
 
+    [Fact]
+    public async Task AnAnswerInALaterChildOfAnAggregateIsShortenedToo()
+    {
+        var comm = new CommunicationException(
+            "the API said:\r\nbad request",
+            "https://api.example/v1/x",
+            HttpStatusCode.BadRequest,
+            "body\r\n" + new string('a', 3000),
+            null);
+        var original = new AggregateException("aggregate", new InvalidOperationException("clean"), comm);
+        Assert.NotSame(comm, original.InnerException);
+
+        ClientLine line = await LogAsync(original, "failed");
+
+        var masked = Assert.IsType<MaskedException>(line.Exception);
+        Assert.Null(masked.InnerException);
+        Assert.Equal("aggregate (clean) (the API said:??bad request)", masked.Message);
+        string text = masked.ToString();
+        Assert.Contains("|Response=body??aaa", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("body\r\n", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("the API said:\r\n", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(new string('a', 2048), text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ALongMessageOfTheApiIsCutAlsoInsideAWrapper()
+    {
+        string message = new string('m', 3000);
+        string expected = new string('m', 2047) + "…";
+        var comm = new CommunicationException(
+            message, "https://api.example/v1/x", HttpStatusCode.BadRequest, "ok", null);
+
+        ClientLine direct = await LogAsync(comm, "failed");
+        ClientLine wrapped = await LogAsync(
+            new ItemNotFoundException("id-1", "item not found: " + message, comm), "failed");
+
+        Assert.Equal(expected, Assert.IsType<MaskedException>(direct.Exception).Message);
+        Assert.Equal("item not found: " + expected, Assert.IsType<MaskedException>(wrapped.Exception).Message);
+        Assert.Equal(message, comm.Message);
+    }
+
+    [Fact]
+    public async Task ALongPieceThatHoldsAShorterOneFoundBeforeItIsCut()
+    {
+        const string shorter = "a\nb";
+        string longer = shorter + new string('x', 3000);
+        var comm = new CommunicationException(
+            "failed",
+            "https://api.example/v1/x",
+            HttpStatusCode.BadRequest,
+            "ok",
+            new InvalidOperationException(shorter, new InvalidOperationException(longer)));
+
+        ClientLine line = await LogAsync(new HandlerException("saw " + shorter + " and " + longer, comm), "failed");
+
+        var masked = Assert.IsType<MaskedException>(line.Exception);
+        Assert.Equal("saw a?b and a?b" + new string('x', 2044) + "…", masked.Message);
+    }
+
+    [Fact]
+    public async Task ALongLineWithABreakKeepsItsEnd()
+    {
+        string text = "line\n" + new string('x', 10_000) + " answered 200";
+
+        ClientLine line = await LogAsync(null, text);
+
+        Assert.Equal(text.Replace('\n', '?'), line.Text);
+        Assert.Equal(line.Text, line.StateText);
+    }
+
     public void Dispose()
     {
         _clientFactory.Dispose();
