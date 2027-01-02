@@ -2401,6 +2401,8 @@ public partial class RecoveryActorTest
         long posted = harness.Now();
         Stamp processedTaken = harness.FeedClock.Stamp();
         long processedGenerated = posted - 5_000;
+        // the clock moves between the two takes, so the last message timestamp tells their stamps apart
+        clock.Advance(TimeSpan.FromSeconds(1));
         Stamp aliveTaken = harness.FeedClock.Stamp();
         long aliveGenerated = posted - 3_000;
         // ahead of the SDK's clock when it was taken, so the checkpoint stops at that reading

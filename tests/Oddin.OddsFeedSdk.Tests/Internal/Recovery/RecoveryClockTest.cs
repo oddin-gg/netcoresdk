@@ -714,6 +714,16 @@ public partial class RecoveryClockTest
                 feed.Machine.InFlightRecovery(Harness.Pre) == recovery.RequestId,
                 "joined, not given up");
             Assert.Equal(0, feed.Counters.Abandoned());
+            // what the alive told of comes after the retry: one more recovery covers it
+            int asked = feed.Snapshots(Harness.Pre).Count;
+            feed.Machine.SnapshotComplete(1, Harness.Pre, recovery.RequestId);
+            Assert.Equal(asked + 1, feed.Snapshots(Harness.Pre).Count);
+            IOutbox.Call.Snapshot next = feed.LastSnapshot(Harness.Pre);
+            Assert.NotEqual(recovery.RequestId, next.RequestId);
+            Assert.True(feed.Producers.IsProducerDown(Harness.Pre));
+            feed.Complete(next, 1);
+            Assert.False(feed.Producers.IsProducerDown(Harness.Pre));
+            Assert.Equal(asked + 1, feed.Snapshots(Harness.Pre).Count);
         }
         else
         {
