@@ -110,10 +110,13 @@ public class MatchCachesPreloadTest
         }
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task APreloadTheClosingFeedCutsShortIsNeitherLoggedNorCounted(bool clientFirst)
+    [Fact]
+    public Task APreloadTheClosingClientCutsShortIsNeitherLoggedNorCounted() => CutShortAsync(clientFirst: true);
+
+    [Fact]
+    public Task APreloadTheClosingSideLoadsCutShortIsNeitherLoggedNorCounted() => CutShortAsync(clientFirst: false);
+
+    private static async Task CutShortAsync(bool clientFirst)
     {
         await using var world = await EntityWorld.StartAsync();
         using var loggers = new RecordingLoggerFactory();
