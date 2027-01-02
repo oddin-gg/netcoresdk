@@ -2,6 +2,7 @@ using System.Globalization;
 using Oddin.OddsFeedSdk.API.Entities.Abstractions;
 using Oddin.OddsFeedSdk.Internal.Catalog;
 using Oddin.OddsFeedSdk.Internal.Getters;
+using IMatchStatusDescriptions = Oddin.OddsFeedSdk.Internal.Entity.IMatchStatusDescriptions;
 
 namespace Oddin.OddsFeedSdk.Internal.Descriptions;
 
@@ -10,7 +11,7 @@ namespace Oddin.OddsFeedSdk.Internal.Descriptions;
 /// <see cref="ILocalizedNamedValue"/> over the match status description catalog.
 /// <para>Safe for concurrent use.</para>
 /// </summary>
-internal sealed class StatusDescriptions
+internal sealed class StatusDescriptions : IMatchStatusDescriptions
 {
     private const string What = "match status description";
 
@@ -33,7 +34,7 @@ internal sealed class StatusDescriptions
     /// <param name="id">the match status id</param>
     /// <param name="languages">not empty</param>
     /// <param name="cancellation">the caller's cancellation</param>
-    internal ValueTask<ILocalizedNamedValue?> DescribeAsync(
+    public ValueTask<ILocalizedNamedValue?> DescribeAsync(
         long id,
         IReadOnlyList<CultureInfo> languages,
         CancellationToken cancellation = default)
