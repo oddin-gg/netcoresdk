@@ -296,39 +296,49 @@ public sealed class BrokerSpace : IAsyncDisposable
     }
 
     /// <summary>
-    /// Suspends the channel that consumes from the queue and resumes it a second after a fault reaches it,
-    /// so that the queue ends late and a test does not depend on luck.
+    /// What a fault that waits for its queue was told: the queue, and whether the broker still has it.
     /// </summary>
-    internal Task HoldChannelAsync(string queue)
+    internal event Action<string, bool>? QueueLookedUp;
+
+    /// <summary>
+    /// Makes the queue's record name another process as its exclusive owner, so that the broker keeps the
+    /// record when the queue ends; the queue's process is left alone.
+    /// </summary>
+    internal async Task HoldQueueRecordAsync(string queue)
     {
         ArgumentNullException.ThrowIfNull(queue);
-        // The queue's own process is left alone: closing the channel asks the queue for its channel,
-        // which would release the queue before the fault comes.
-        return HoldProcessAsync(
-            queue,
-            "hd([ChPid || C <- rabbit_amqqueue:consumers_all(<<\""
-            + VirtualHost
-            + "\">>), {_, ChPid} <- [lists:keyfind(channel_pid,1,C)],"
-            + " {_, {resource,_,_,Name}} <- [lists:keyfind(queue_name,1,C)], Name =:= <<\""
-            + queue
-            + "\">>])");
+        // The broker removes the record of an ended queue only while its exclusive owner (element 5) is the one the
+        // queue's process knew. With the record naming another process, the record stays and the broker refuses
+        // a publish until the test removes the record.
+        var script =
+            "{ok, Q} = rabbit_amqqueue:lookup(rabbit_misc:r(<<\"" + VirtualHost + "\">>, queue, <<\"" + queue + "\">>)),"
+            + " Self = self(),"
+            + " Held = rabbit_amqqueue:update(amqqueue:get_name(Q), fun(R) -> setelement(5, R, Self) end),"
+            + " Self = amqqueue:get_exclusive_owner(Held), held.";
+        await EvalAsync(queue, script, "held");
     }
 
     /// <summary>
-    /// Suspends the queue's own process and resumes it a second after a fault reaches it,
-    /// so that the queue ends late and a test does not depend on luck.
+    /// Completes once the process of a held queue has ended; only for a held queue, whose record is still there.
     /// </summary>
-    internal Task HoldQueueAsync(string queue)
+    internal async Task WhenQueueEndedAsync(string queue)
     {
         ArgumentNullException.ThrowIfNull(queue);
-        // A cut connection ends the queue without its channel, so the queue's own process is held instead.
-        return HoldProcessAsync(
-            queue,
-            "begin {ok, Q} = rabbit_amqqueue:lookup(rabbit_misc:r(<<\""
-            + VirtualHost
-            + "\">>, queue, <<\""
-            + queue
-            + "\">>)), amqqueue:get_pid(Q) end");
+        var script =
+            "{ok, Q} = rabbit_amqqueue:lookup(rabbit_misc:r(<<\"" + VirtualHost + "\">>, queue, <<\"" + queue + "\">>)),"
+            + " M = monitor(process, amqqueue:get_pid(Q)),"
+            + " receive {'DOWN', M, _, _, _} -> ended end.";
+        await EvalAsync(queue, script, "ended");
+    }
+
+    /// <summary>Removes the record of a held queue.</summary>
+    internal async Task ReleaseQueueRecordAsync(string queue)
+    {
+        ArgumentNullException.ThrowIfNull(queue);
+        var script =
+            "{ok, Q} = rabbit_amqqueue:lookup(rabbit_misc:r(<<\"" + VirtualHost + "\">>, queue, <<\"" + queue + "\">>)),"
+            + " ok = rabbit_amqqueue:internal_delete(Q, <<\"a test\">>), released.";
+        await EvalAsync(queue, script, "released");
     }
 
     /// <summary>The one queue of this test that holds a message, ready or unacknowledged.</summary>
@@ -448,17 +458,12 @@ public sealed class BrokerSpace : IAsyncDisposable
             throw new AggregateException("disposing the broker space failed", errors);
     }
 
-    private async Task HoldProcessAsync(string queue, string process)
+    private async Task EvalAsync(string queue, string script, string expected)
     {
-        var script =
-            "Pid = " + process + ", sys:suspend(Pid), spawn(fun Loop() ->"
-            + " case process_info(Pid, message_queue_len) of"
-            + " {message_queue_len, 0} -> timer:sleep(10), Loop();"
-            + " _ -> timer:sleep(1000), sys:resume(Pid) end end), held.";
         var result = await _broker.ExecAsync(["rabbitmqctl", "eval", script]);
-        if (result.ExitCode != 0 || !result.Stdout.Contains("held", StringComparison.Ordinal))
+        if (result.ExitCode != 0 || !result.Stdout.Contains(expected, StringComparison.Ordinal))
             throw new InvalidOperationException(
-                $"rabbitmqctl eval failed with {result.ExitCode} holding {queue}: {result.Stdout} {result.Stderr}");
+                $"rabbitmqctl eval failed with {result.ExitCode} expecting {expected} for {queue}: {result.Stdout} {result.Stderr}");
     }
 
     private async Task<List<string>> ListQueuesAsync()
@@ -480,9 +485,13 @@ public sealed class BrokerSpace : IAsyncDisposable
         {
             var (status, body) = await _broker.SendAsync(HttpMethod.Get, path);
             if (status == 404)
+            {
+                QueueLookedUp?.Invoke(queue, false);
                 return;
+            }
             if (status is not (200 or 500))
                 throw new InvalidOperationException($"GET {path} answered {status} {body}");
+            QueueLookedUp?.Invoke(queue, true);
 #pragma warning disable RS0030 // The broker lives in real time, not by the clock a test may move.
             await Task.Delay(TimeSpan.FromMilliseconds(10), TimeProvider.System);
 #pragma warning restore RS0030

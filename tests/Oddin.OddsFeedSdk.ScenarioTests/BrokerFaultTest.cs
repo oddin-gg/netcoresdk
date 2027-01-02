@@ -96,35 +96,67 @@ public class BrokerFaultTest : ScenarioTest
 
     [Fact]
     public Task AFaultReturnsOnlyOnceItsQueueIsGoneWhenTheChannelIsClosed() =>
-        AFaultReturnsOnlyOnceItsQueueIsGone(
-            (broker, queue) => broker.CloseChannelAsync(queue),
-            (broker, queue) => broker.HoldChannelAsync(queue));
+        AFaultReturnsOnlyOnceItsQueueIsGone((broker, queue) => broker.CloseChannelAsync(queue));
 
-    // rabbitmqctl itself waits for a held queue here, so this one does not notice a missing wait.
     [Fact]
     public Task AFaultReturnsOnlyOnceItsQueueIsGoneWhenTheConnectionsAreClosed() =>
-        AFaultReturnsOnlyOnceItsQueueIsGone(
-            (broker, _) => broker.CloseConnectionsAsync(),
-            (broker, queue) => broker.HoldQueueAsync(queue));
+        AFaultReturnsOnlyOnceItsQueueIsGone((broker, _) => broker.CloseConnectionsAsync());
 
     [Fact]
     public Task AFaultReturnsOnlyOnceItsQueueIsGoneWhenTheConnectionsAreCut() =>
-        AFaultReturnsOnlyOnceItsQueueIsGone(
-            (broker, _) => broker.CutConnectionsAsync(),
-            (broker, queue) => broker.HoldQueueAsync(queue));
+        AFaultReturnsOnlyOnceItsQueueIsGone((broker, _) => broker.CutConnectionsAsync());
 
-    private async Task AFaultReturnsOnlyOnceItsQueueIsGone(
-        Func<BrokerSpace, string, Task> fault,
-        Func<BrokerSpace, string, Task> hold)
+    private async Task AFaultReturnsOnlyOnceItsQueueIsGone(Func<BrokerSpace, string, Task> fault)
     {
         await using var connection = await BrokerClient.ConnectAsync(Broker).OrHang("the connection");
         await using var consumer = await BrokerClient.ConsumeAsync(connection).OrHang("the consumer");
+        string queue = consumer.Queue;
+        await Broker.HoldQueueRecordAsync(queue).OrHang("holding the queue's record");
 
-        await hold(Broker, consumer.Queue).OrHang("holding the queue");
-        await fault(Broker, consumer.Queue).OrHang("the fault");
+        Task running = fault(Broker, queue);
+        Task ended = Broker.WhenQueueEndedAsync(queue);
+        if (await Task.WhenAny(running, ended).OrHang("the fault or the end of the queue") == running)
+            await CheckFaultDidNotReturnAsync();
+        else
+            await ended.OrHang("the end of the queue");
+
+        // No time is measured: the held record keeps the queue there however slow the machine is, so a fault
+        // that returns without waiting returns while the record still exists, and a fault that gives up waiting
+        // never sees the queue gone.
+        var stillThere = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool sawGone = false;
+        void OnLookedUp(string lookedUp, bool present)
+        {
+            if (lookedUp != queue)
+                return;
+            if (present)
+                stillThere.TrySetResult();
+            else
+                Volatile.Write(ref sawGone, true);
+        }
+
+        Broker.QueueLookedUp += OnLookedUp;
+        try
+        {
+            if (await Task.WhenAny(running, stillThere.Task).OrHang("the fault or the queue still being there") == running)
+                await CheckFaultDidNotReturnAsync();
+            await Broker.ReleaseQueueRecordAsync(queue).OrHang("releasing the queue's record");
+            await running.OrHang("the fault");
+            Assert.True(Volatile.Read(ref sawGone), "the fault did not see its queue gone");
+        }
+        finally
+        {
+            Broker.QueueLookedUp -= OnLookedUp;
+        }
 
         // Throws when the broker refuses the publish or when the ended queue still takes it.
         await Broker.PublishUnroutedAsync(BrokerClient.EventMessage("od:match:14")).OrHang("the unrouted publish");
+
+        async Task CheckFaultDidNotReturnAsync()
+        {
+            await running.OrHang("the fault");
+            Assert.Fail("the fault returned while the broker still had its queue");
+        }
     }
 
     private static TaskCompletionSource<ShutdownEventArgs> Down() =>
