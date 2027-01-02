@@ -305,6 +305,19 @@ public class CatalogAsyncTest
         Assert.Equal(2, _fetches.Value);
     }
 
+    [Fact]
+    public async Task ABackgroundRefreshStartsByItselfOnEachWayOfReading()
+    {
+        _catalog.RunRefresh = null;
+        await Get("k");
+        await Get("held");
+        _time.Advance(RefreshAge + Tick);
+        Assert.Equal("v1", await Get("k"));
+        await _fetches.WaitAsync(3).OrHang("the refresh of the read");
+        Assert.Equal("v1", _catalog.GetHeld("held"));
+        await _fetches.WaitAsync(4).OrHang("the refresh of the look");
+    }
+
     /// <summary>The two clears, of everything and of the one key <c>k</c>.</summary>
     public enum Clear
     {
