@@ -1246,6 +1246,39 @@ public class OpenFeedBehaviourTest
         Assert.Equal(0, broker.OpenChannels);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AFailedTestsExceptionComesOutWhenTheBrokerNeverAnswersTheClose(bool held)
+    {
+        var failure = new InvalidOperationException("the test's own failure");
+        OpenFeed open = null!;
+        FakeBroker broker = null!;
+        Exception? recorded = await Record.ExceptionAsync(async () =>
+        {
+            await using var world = new CompositionWorld();
+            broker = world.Broker;
+            open = world.BuildFeed();
+            await open.StartAsync(CancellationToken.None).OrHang("the start");
+            world.Broker.Script(FakeBroker.CloseConnectionStep, StepScript.Never());
+            // held: the close is already under way when the test fails; otherwise the dispose starts it
+            if (held)
+            {
+                _ = open.CloseAsync();
+                await world.Broker.WhenStepCountAsync(FakeBroker.CloseConnectionStep, 1).OrHang("the held connection close");
+            }
+
+            Assert.Equal(held ? 1 : 0, world.Broker.StepCount(FakeBroker.CloseConnectionStep));
+            throw failure;
+        });
+
+        Assert.Same(failure, recorded);
+        Assert.Equal(1, broker.StepCount(FakeBroker.CloseConnectionStep));
+        Assert.True(open.Transport.LoopTask!.IsCompleted);
+        Assert.Equal(0, broker.OpenConnections);
+        Assert.Equal(0, broker.OpenChannels);
+    }
+
     private static string Describe(Fact fact) => fact switch
     {
         Fact.Opened opened => "opened " + opened.Info.Id(),
