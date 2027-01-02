@@ -405,18 +405,19 @@ internal sealed class FeedLoggerFactory : ILoggerFactory
 
     /// <summary>
     /// The client's logger as the log thread hands lines to it: the text, every value and the exception
-    /// are masked first, on the log thread. A mask that throws leaves the line unwritten, which the
-    /// caller counts as failed.
+    /// are masked first, on the log thread, and an answer of the server and the text of the line are
+    /// kept on one line. A mask that throws leaves the line unwritten, which the caller counts as
+    /// failed.
     /// </summary>
     private sealed class MaskingLogger : ILogger
     {
         private readonly ILogger _inner;
-        private readonly TokenMask _mask;
+        private readonly LogMask _mask;
 
         internal MaskingLogger(ILogger inner, TokenMask mask)
         {
             _inner = inner;
-            _mask = mask;
+            _mask = new LogMask(mask);
         }
 
         public IDisposable? BeginScope<TState>(TState state)

@@ -1,6 +1,9 @@
 namespace Oddin.OddsFeedSdk.Internal.Logging;
 
-/// <summary>An exception whose message, stack trace and text have had the access token taken out.</summary>
+/// <summary>
+/// An exception whose message, stack trace and text have had the access token taken out, and whose
+/// answer of the server is kept on one line and cut to a length.
+/// </summary>
 internal sealed class MaskedException : Exception
 {
     private readonly string? _stackTrace;

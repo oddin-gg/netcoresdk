@@ -46,6 +46,35 @@ internal static class Quoted
         return shown.ToString();
     }
 
+    /// <summary>
+    /// Every control character and the line and paragraph separators become <c>?</c>, the length
+    /// unchanged; a text with nothing to replace is returned as it is.
+    /// </summary>
+    internal static string SingleLine(string text)
+    {
+        int first = -1;
+        for (int i = 0; i < text.Length; i++)
+        {
+            if (NeedsReplacing(text[i]))
+            {
+                first = i;
+                break;
+            }
+        }
+
+        if (first < 0)
+            return text;
+        var shown = new StringBuilder(text.Length);
+        shown.Append(text, 0, first);
+        for (int i = first; i < text.Length; i++)
+        {
+            char c = text[i];
+            shown.Append(NeedsReplacing(c) ? '?' : c);
+        }
+
+        return shown.ToString();
+    }
+
     private static bool NeedsReplacing(char c)
         => char.IsControl(c) || c == '\u2028' || c == '\u2029';
 }

@@ -106,11 +106,12 @@ internal sealed class TokenMask
         return value is decimal or Guid or DateTime or DateTimeOffset or TimeSpan or DateOnly or TimeOnly;
     }
 
-    private static string TypeName(Type type) => type.FullName ?? type.Name;
+    internal static string TypeName(Type type) => type.FullName ?? type.Name;
 
     private bool Holds(string text) => _forms.IsMatch(text);
 
-    private static List<Exception> Reachable(Exception exception)
+    /// <summary>Every exception reachable from <paramref name="exception"/> through its inner and aggregate ones, itself first.</summary>
+    internal static List<Exception> Reachable(Exception exception)
     {
         var seen = new HashSet<Exception>(ReferenceEqualityComparer.Instance);
         var all = new List<Exception>();
