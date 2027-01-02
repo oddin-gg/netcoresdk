@@ -937,8 +937,7 @@ public class SideLoadsTest
                     return Task.CompletedTask;
                 }));
                 await barrier.Task.OrHang("the worker reached the next load");
-                Collect();
-                Assert.False(weak.IsAlive, $"kind {kind}: the registered object was not collected");
+                await CollectUntilGoneAsync(weak, $"the collection of the object registered by kind {kind}");
             }
 
             Assert.Equal(4, ran.Value);
@@ -1015,6 +1014,29 @@ public class SideLoadsTest
         GC.Collect();
         GC.WaitForPendingFinalizers();
         GC.Collect();
+    }
+
+    // One collection is not enough: the thread on which the load ended can still be unwinding, and
+    // its stack holds the registered object.
+    private static async Task CollectUntilGoneAsync(WeakReference weak, string what)
+    {
+        using var stop = new CancellationTokenSource();
+        var loop = Task.Run(() =>
+        {
+            while (weak.IsAlive && !stop.IsCancellationRequested)
+            {
+                Collect();
+                Thread.Yield();
+            }
+        });
+        try
+        {
+            await loop.OrHang(what);
+        }
+        finally
+        {
+            await stop.CancelAsync(); // when the limit ended the wait, the loop ends after its current pass
+        }
     }
 
     private sealed class HookClock : TimeProvider
