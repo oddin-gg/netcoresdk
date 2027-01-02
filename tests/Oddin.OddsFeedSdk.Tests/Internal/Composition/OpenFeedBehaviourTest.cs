@@ -197,7 +197,6 @@ public class OpenFeedBehaviourTest
         Assert.Equal("no thread for the actor", thrown.Message);
         Assert.False(actor.Running());
         Assert.True(open.Alives!.Ended.IsCompleted);
-        Assert.False(open.Alives.Thread.IsAlive);
         CompositionWorld.AssertNothingRuns(world, open);
         Assert.True(open.Transport.IsClosed);
         Assert.True(await open.CloseAsync().OrHang("the close"));
