@@ -9,6 +9,7 @@ using Oddin.OddsFeedSdk.Common;
 using Oddin.OddsFeedSdk.Exceptions;
 using Oddin.OddsFeedSdk.Internal.Configuration;
 using Oddin.OddsFeedSdk.Internal.Getters;
+using Oddin.OddsFeedSdk.Internal.Logging;
 using Oddin.OddsFeedSdk.Internal.Producers;
 using ProducersStore = Oddin.OddsFeedSdk.Internal.Producers.Producers;
 
@@ -25,6 +26,7 @@ internal sealed class ApiClient : IApiClient
     private readonly ApiReader _reader;
     private readonly FeedSettings _settings;
     private readonly ApiResults _results;
+    private readonly TokenMask _mask;
 
     internal ApiClient(ApiReader reader, FeedSettings settings, ApiResults results)
     {
@@ -34,6 +36,7 @@ internal sealed class ApiClient : IApiClient
         _reader = reader;
         _settings = settings;
         _results = results;
+        _mask = new TokenMask(settings.AccessToken);
     }
 
     /// <summary>Whether the client is closed: a lock-free read.</summary>
@@ -534,10 +537,14 @@ internal sealed class ApiClient : IApiClient
     {
         if (!_results.HasSubscribers)
             return;
+        var text = Text(result.Body);
+        // Only a refused answer is masked: an error text may echo the request, while data must stay as the API sent it.
+        if (result.Status is < 200 or > 299)
+            text = _mask.Text(text);
         _results.Publish(RequestResult<TData>.Success(
             data,
             (HttpStatusCode)result.Status,
-            Text(result.Body),
+            text,
             culture,
             result.Body.Length));
     }

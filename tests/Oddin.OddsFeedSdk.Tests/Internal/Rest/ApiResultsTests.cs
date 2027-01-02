@@ -117,7 +117,7 @@ public class ApiResultsTests
             onNext: _ =>
             {
                 entered.TrySetResult();
-                release.Task.GetAwaiter().GetResult();
+                release.Task.OrHang("the release").GetAwaiter().GetResult();
             });
         var firstSubscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(first);
         results.Publish(Result("one"));
@@ -158,7 +158,7 @@ public class ApiResultsTests
             {
                 Record("first-start");
                 entered.TrySetResult();
-                release.Task.GetAwaiter().GetResult();
+                release.Task.OrHang("the release").GetAwaiter().GetResult();
                 Record("first-end");
             });
         var second = new CollectingObserver<IRequestResult<string>>(onNext: _ => Record("second"));
@@ -242,6 +242,121 @@ public class ApiResultsTests
     }
 
     [Fact]
+    public async Task AThrowingLoggerDoesNotStopTheOtherObserverWhenOnNextThrows()
+    {
+        var logs = new ThrowingLoggerFactory();
+        using var results = new ApiResults(logs);
+        var failure = new InvalidOperationException("next");
+        var throwing = new ThrowingObserver<IRequestResult<string>>(failure, failure);
+        var other = new CollectingObserver<IRequestResult<string>>();
+        var throwingSubscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(throwing);
+        var otherSubscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(other);
+
+        results.Publish(Result("one"));
+        await other.WaitForCountAsync(1).OrHang("the other observer");
+        Assert.Equal(1, throwing.NextCalls);
+        Assert.Equal(1, logs.Calls);
+
+        results.Publish(Result("two"));
+        await other.WaitForCountAsync(2).OrHang("the other observer again");
+
+        Assert.Equal(["one", "two"], other.Items.Select(item => item.RawData));
+        Assert.Equal(2, throwing.NextCalls);
+        Assert.Equal(2, logs.Calls);
+        Assert.True(results.HasThread);
+        Assert.False(results.Ended.IsCompleted);
+
+        results.Dispose();
+        await results.Ended.OrHang("the stream end");
+        Assert.Equal(1, other.CompletedCount);
+        Assert.Equal(1, throwing.CompletedCalls);
+        Assert.Equal(3, logs.Calls);
+        throwingSubscription.Dispose();
+        otherSubscription.Dispose();
+    }
+
+    [Fact]
+    public async Task AThrowingLoggerDoesNotStopTheOtherObserverWhenOnCompletedThrows()
+    {
+        var logs = new ThrowingLoggerFactory();
+        using var results = new ApiResults(logs);
+        var failure = new InvalidOperationException("completed");
+        var throwing = new CollectingObserver<IRequestResult<string>>(onCompleted: () => throw failure);
+        var other = new CollectingObserver<IRequestResult<string>>();
+        var throwingSubscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(throwing);
+        var otherSubscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(other);
+
+        results.Publish(Result("one"));
+        await other.WaitForCountAsync(1).OrHang("the other observer");
+        results.Dispose();
+        await results.Ended.OrHang("the stream end");
+
+        Assert.Equal(1, throwing.CompletedCount);
+        Assert.Equal(1, other.CompletedCount);
+        Assert.Equal(1, logs.Calls);
+        throwingSubscription.Dispose();
+        otherSubscription.Dispose();
+    }
+
+    [Fact]
+    public void AThrowingLoggerDoesNotBreakASubscriptionAfterTheClose()
+    {
+        var logs = new ThrowingLoggerFactory();
+        using var results = new ApiResults(logs);
+        results.Dispose();
+        var failure = new InvalidOperationException("after");
+        var after = new ThrowingObserver<IRequestResult<string>>(failure, failure);
+
+        var subscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(after);
+
+        Assert.Equal(1, after.CompletedCalls);
+        Assert.Equal(1, logs.Calls);
+        Assert.True(results.Ended.IsCompleted);
+        subscription.Dispose();
+    }
+
+    [Fact]
+    public async Task AThrowingLoggerDoesNotBreakAPublishThatDrops()
+    {
+        var countLogs = new ThrowingLoggerFactory();
+        using (var results = new ApiResults(countLogs, maxResults: 1, maxBytes: 1024))
+        {
+            var observer = new HeldObserver();
+            using var subscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(observer);
+            results.Publish(Result("delivered"));
+            await observer.Entered.OrHang("the held observer");
+            Assert.NotEqual(0, results.Publish(Result("waiting")));
+            Assert.Equal(0, results.Dropped);
+            Assert.Equal(0, countLogs.Calls);
+
+            Assert.NotEqual(0, results.Publish(Result("newest")));
+            Assert.Equal(1, results.Dropped);
+            Assert.Equal(1, countLogs.Calls);
+            observer.Release();
+            await observer.WaitForCountAsync(2).OrHang("the delivered results");
+            results.Dispose();
+            await results.Ended.OrHang("the stream end");
+        }
+
+        var byteLogs = new ThrowingLoggerFactory();
+        using (var results = new ApiResults(byteLogs, maxResults: 10, maxBytes: 10))
+        {
+            var observer = new HeldObserver();
+            using var subscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(observer);
+            results.Publish(Result("delivered", bodyBytes: 0));
+            await observer.Entered.OrHang("the held observer");
+
+            Assert.Equal(0, results.Publish(Result("over", bodyBytes: 11)));
+            Assert.Equal(1, results.Dropped);
+            Assert.Equal(1, byteLogs.Calls);
+            observer.Release();
+            await observer.WaitForCountAsync(1).OrHang("the delivered results");
+            results.Dispose();
+            await results.Ended.OrHang("the stream end");
+        }
+    }
+
+    [Fact]
     public async Task DisposingASubscriptionFromInsideOnNextIsIdempotentAndStopsFurtherResults()
     {
         using var results = new ApiResults(NullLoggerFactory.Instance);
@@ -280,7 +395,7 @@ public class ApiResultsTests
             onNext: _ =>
             {
                 entered.TrySetResult();
-                release.Task.GetAwaiter().GetResult();
+                release.Task.OrHang("the release").GetAwaiter().GetResult();
             });
         var other = new CollectingObserver<IRequestResult<string>>();
         var blockedSubscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(blocked);
@@ -398,7 +513,7 @@ public class ApiResultsTests
             onNext: _ =>
             {
                 entered.TrySetResult();
-                release.Task.GetAwaiter().GetResult();
+                release.Task.OrHang("the release").GetAwaiter().GetResult();
             });
         var second = new CollectingObserver<IRequestResult<string>>();
         var firstSubscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(first);
@@ -431,7 +546,7 @@ public class ApiResultsTests
             onCompleted: () =>
             {
                 entered.TrySetResult();
-                release.Task.GetAwaiter().GetResult();
+                release.Task.OrHang("the release").GetAwaiter().GetResult();
             });
         var second = new CollectingObserver<IRequestResult<string>>();
         var firstSubscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(first);
@@ -475,7 +590,7 @@ public class ApiResultsTests
             onNext: _ =>
             {
                 entered.TrySetResult();
-                release.Task.GetAwaiter().GetResult();
+                release.Task.OrHang("the release").GetAwaiter().GetResult();
             });
         var other = new CollectingObserver<IRequestResult<string>>();
         var blockedSubscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(blocked);
@@ -681,7 +796,7 @@ public class ApiResultsTests
             onNext: _ =>
             {
                 entered.TrySetResult();
-                release.Task.GetAwaiter().GetResult();
+                release.Task.OrHang("the release").GetAwaiter().GetResult();
             });
         var subscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(observer);
 
@@ -718,7 +833,7 @@ public class ApiResultsTests
             onNext: _ =>
             {
                 entered.TrySetResult();
-                release.Task.GetAwaiter().GetResult();
+                release.Task.OrHang("the release").GetAwaiter().GetResult();
             });
         var subscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(observer);
         results.Publish(Result("1"));
@@ -748,7 +863,7 @@ public class ApiResultsTests
     [Fact]
     public async Task AnObserverThatBlocksDoesNotHoldTheApiCallAndItsPermitIsFree()
     {
-        await using var api = await FakeRestServer.StartAsync();
+        await using var api = await FakeRestServer.StartAsync().OrHang("the fake server");
         var settings = RestTestSupport.Settings(api.ApiHost, restConcurrencyLimit: 1);
         using var transport = RestTestSupport.Transport(settings);
         using var results = new ApiResults(NullLoggerFactory.Instance);
@@ -759,7 +874,7 @@ public class ApiResultsTests
             onNext: _ =>
             {
                 entered.TrySetResult();
-                release.Task.GetAwaiter().GetResult();
+                release.Task.OrHang("the release").GetAwaiter().GetResult();
             });
         var subscription = client.SubscribeForClass<IRequestResult<object>>().Subscribe(observer);
 
@@ -781,7 +896,7 @@ public class ApiResultsTests
     [Fact]
     public async Task AnObserverThatCallsTheApiFromOnNextDoesNotDeadlock()
     {
-        await using var api = await FakeRestServer.StartAsync();
+        await using var api = await FakeRestServer.StartAsync().OrHang("the fake server");
         var settings = RestTestSupport.Settings(api.ApiHost);
         using var transport = RestTestSupport.Transport(settings);
         using var results = new ApiResults(NullLoggerFactory.Instance);
@@ -821,7 +936,7 @@ public class ApiResultsTests
             var id = thread;
             publishers.Add(Task.Run(() =>
             {
-                start.Task.GetAwaiter().GetResult();
+                start.Task.OrHang("the start").GetAwaiter().GetResult();
                 for (var i = 0; i < 200; i++)
                 {
                     var raw = id.ToString(CultureInfo.InvariantCulture) + ":" + i.ToString(CultureInfo.InvariantCulture);
@@ -836,7 +951,7 @@ public class ApiResultsTests
         {
             churn.Add(Task.Run(() =>
             {
-                start.Task.GetAwaiter().GetResult();
+                start.Task.OrHang("the start").GetAwaiter().GetResult();
                 for (var i = 0; i < 200; i++)
                 {
                     var observer = new CollectingObserver<IRequestResult<string>>();
@@ -916,7 +1031,7 @@ public class ApiResultsTests
         var subscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(observer);
         results.Publish(Result("one"));
         results.Dispose();
-        results.Ended.GetAwaiter().GetResult();
+        results.Ended.OrHang("the stream end").GetAwaiter().GetResult();
         return (new WeakReference(results), subscription);
     }
 
@@ -928,7 +1043,7 @@ public class ApiResultsTests
         var subscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(observer);
         subscription.Dispose();
         results.Dispose();
-        results.Ended.GetAwaiter().GetResult();
+        results.Ended.OrHang("the stream end").GetAwaiter().GetResult();
         return (new WeakReference(results), subscription);
     }
 
@@ -940,9 +1055,9 @@ public class ApiResultsTests
         var observer = new CallbackObserver<IRequestResult<string>>(_ => seen.TrySetResult());
         var subscription = results.SubscribeForClass<IRequestResult<string>>().Subscribe(observer);
         results.Publish(Result("one"));
-        seen.Task.GetAwaiter().GetResult();
+        seen.Task.OrHang("the result").GetAwaiter().GetResult();
         results.Dispose();
-        results.Ended.GetAwaiter().GetResult();
+        results.Ended.OrHang("the stream end").GetAwaiter().GetResult();
         subscription.Dispose();
         return new WeakReference(results);
     }
@@ -961,7 +1076,7 @@ public class ApiResultsTests
         for (var i = 0; i < 50 && weak.IsAlive; i++)
         {
             GC.Collect();
-            GC.WaitForPendingFinalizers();
+            Task.Run(GC.WaitForPendingFinalizers).OrHang("the finalizers").GetAwaiter().GetResult();
             GC.Collect();
         }
 
@@ -1106,7 +1221,7 @@ public class ApiResultsTests
             onNext: _ =>
             {
                 _entered.TrySetResult();
-                _release.Task.GetAwaiter().GetResult();
+                _release.Task.OrHang("the release").GetAwaiter().GetResult();
             });
 
         internal Task Entered => _entered.Task;
@@ -1193,6 +1308,45 @@ public class ApiResultsTests
         }
     }
 
+    private sealed class ThrowingLoggerFactory : ILoggerFactory
+    {
+        private readonly ThrowingLogger _logger = new();
+
+        internal int Calls => _logger.Calls;
+
+        public ILogger CreateLogger(string categoryName) => _logger;
+
+        public void AddProvider(ILoggerProvider provider) => throw new NotSupportedException();
+
+        public void Dispose()
+        {
+        }
+    }
+
+    private sealed class ThrowingLogger : ILogger
+    {
+        private int _calls;
+
+        internal int Calls => Volatile.Read(ref _calls);
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull
+            => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            Interlocked.Increment(ref _calls);
+            throw new InvalidOperationException("the logger failed");
+        }
+    }
+
     private sealed class BlockingLogger : ILogger
     {
         internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1215,7 +1369,7 @@ public class ApiResultsTests
             if (logLevel != LogLevel.Warning)
                 return;
             Entered.TrySetResult();
-            Release.Task.GetAwaiter().GetResult();
+            Release.Task.OrHang("the release").GetAwaiter().GetResult();
         }
     }
 }
