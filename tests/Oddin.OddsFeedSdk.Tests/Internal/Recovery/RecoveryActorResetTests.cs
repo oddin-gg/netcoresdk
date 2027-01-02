@@ -77,6 +77,69 @@ public class RecoveryActorResetTests
     }
 
     [Fact]
+    public async Task AResetThatThrowsLogsOneWarningWithTheException()
+    {
+        var clock = new HarnessClock(false);
+        var failure = new InvalidOperationException("a broken channel");
+        var transport = new FakeTransport { FailWith = failure };
+        await using var harness = new ActorHarness(Settings(), clock: clock);
+        ChannelReader<Fact.ResetDone> reports = Reports(harness);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages, transport);
+        harness.StartUp();
+        await harness.BothUpAsync(session);
+
+        Stale(harness, session);
+        await NetRequestsAsync(harness);
+        Fact.ResetDone done = await NextReportAsync(reports, "the reset report");
+        await harness.Actor.Barrier().OrHang("the reset report handled");
+
+        Assert.False(done.Replaced);
+        string line = Assert.Single(
+            harness.Log.Lines,
+            l => l.StartsWith("WARN The safety net could not reset session 1", StringComparison.Ordinal));
+        Assert.Equal("WARN The safety net could not reset session 1", line);
+        int at = harness.Log.Lines.ToList().IndexOf(line);
+        Assert.Same(failure, harness.Log.Exceptions[at]);
+        await harness.Requests.NextForAsync(Harness.Pre).OrHang("pre asked again");
+        await harness.Requests.NextForAsync(Harness.Live).OrHang("live asked again");
+    }
+
+    [Fact]
+    public async Task AResetThatThrowsBeforeTheEpochMovedWithAClosedChannelIsReportedNotReplacedAtOnce()
+    {
+        var clock = new HarnessClock(false);
+        var transport = new FakeTransport
+        {
+            FailWith = new InvalidOperationException("a broken channel"),
+            Open = false
+        };
+        await using var harness = new ActorHarness(Settings(), clock: clock);
+        ChannelReader<Fact.ResetDone> reports = Reports(harness);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages, transport);
+        harness.StartUp();
+        await harness.BothUpAsync(session);
+
+        Stale(harness, session);
+        await NetRequestsAsync(harness);
+        Fact.ResetDone done = await NextReportAsync(reports, "the reset report");
+        await harness.Actor.Barrier().OrHang("the reset report handled");
+
+        Assert.False(done.Replaced);
+        Assert.Equal(0, done.Ended);
+        Assert.Equal(0, done.QueueEpoch);
+        Assert.Equal(1, transport.ResetAttempts);
+        Assert.Equal(0, transport.ResetCount);
+        Assert.Equal(0, harness.Actor.Counters().Resets());
+        Assert.Equal(0, harness.Actor.Counters().ResetDropped());
+        Assert.Contains(
+            harness.Log.Lines,
+            line => line.StartsWith("WARN The safety net could not reset session 1", StringComparison.Ordinal));
+        Assert.DoesNotContain(
+            harness.Log.Lines,
+            line => line.StartsWith("WARN The safety net could not look at the reset of session 1", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task AResetThatThrowsAfterTheEpochMovedIsReplaced()
     {
         var clock = new HarnessClock(false);
@@ -110,6 +173,15 @@ public class RecoveryActorResetTests
     {
         var clock = new HarnessClock(false);
         var transport = new FakeTransport { EpochValue = 4, ReopenLater = true };
+        // the epoch moves between the look that finds the channel open and the read after it; set before the actor
+        // runs, so that no look under way misses it
+        transport.SeenOpen = () =>
+        {
+            if (transport.ResetCount > 0)
+            {
+                transport.EpochValue = 7;
+            }
+        };
         await using var harness = new ActorHarness(Settings(), clock: clock);
         ChannelReader<Fact.ResetDone> reports = Reports(harness);
         int ticks = 0;
@@ -147,15 +219,6 @@ public class RecoveryActorResetTests
         // the dropped count grows while the reset waits, but what this reset dropped is counted once
         transport.DroppedValue = 8;
         // a reconnect opens it, on a channel of its own: the epoch is read once the session reads again
-        transport.FailLook = which =>
-        {
-            if (which == "IsOpen")
-            {
-                transport.EpochValue = 7;
-            }
-
-            return null;
-        };
         transport.Open = true;
         harness.Actor.Wake();
         Fact.ResetDone done = await NextReportAsync(reports, "the reset report");
@@ -245,6 +308,56 @@ public class RecoveryActorResetTests
     }
 
     [Fact]
+    public async Task ASessionThatClosesWhileTwoResetsWaitLeavesTheOtherSessionItsReport()
+    {
+        var clock = new HarnessClock(false);
+        var first = new FakeTransport { ReopenLater = true };
+        var second = new FakeTransport { ReopenLater = true };
+        await using var harness = new ActorHarness(Settings(), clock: clock);
+        ChannelReader<Fact.ResetDone> reports = Reports(harness);
+        ISessionFacts preSession = harness.Open(1, MessageInterest.PrematchMessagesOnly, first);
+        ISessionFacts liveSession = harness.Open(2, MessageInterest.LiveMessagesOnly, second);
+        harness.StartUp();
+        long now = harness.Now();
+        harness.Actor.Alive(Harness.Pre, now, Stamp.Of(now), true);
+        harness.Actor.Alive(Harness.Live, now, Stamp.Of(now), true);
+        RecordedRequest pre = await harness.Requests.NextForAsync(Harness.Pre).OrHang("the first request of pre");
+        RecordedRequest live = await harness.Requests.NextForAsync(Harness.Live).OrHang("the first request of live");
+        preSession.SnapshotComplete(Harness.Pre, pre.RequestId);
+        liveSession.SnapshotComplete(Harness.Live, live.RequestId);
+        await harness.Told.WaitForCauseAsync(Harness.Pre, false).OrHang("producer pre up");
+        await harness.Told.WaitForCauseAsync(Harness.Live, false).OrHang("producer live up");
+        await harness.Actor.Barrier().OrHang("both up");
+
+        Stale(harness, preSession, Harness.Pre);
+        await harness.Requests.NextForAsync(Harness.Pre).OrHang("the net's request of pre");
+        await first.ResetCalled.OrHang("the first reset called");
+        Stale(harness, liveSession, Harness.Live);
+        await harness.Requests.NextForAsync(Harness.Live).OrHang("the net's request of live");
+        await second.ResetCalled.OrHang("the second reset called");
+
+        liveSession.Closed();
+        await harness.Actor.Barrier().OrHang("the close handled");
+        int lookedSecond = second.LookCalls;
+
+        first.EpochValue = 7;
+        first.Open = true;
+        harness.Actor.Wake();
+        Fact.ResetDone done = await NextReportAsync(reports, "the first reset's report");
+        await harness.Actor.Barrier().OrHang("the first report handled");
+
+        Assert.Equal(1, done.Session);
+        Assert.True(done.Replaced);
+        Assert.Equal(0, done.Ended);
+        Assert.Equal(7, done.QueueEpoch);
+        Assert.Equal(lookedSecond, second.LookCalls);
+        Assert.Equal(1, first.ResetCount);
+        Assert.Equal(1, second.ResetCount);
+        Assert.Equal(1, harness.Actor.Counters().Resets());
+        Assert.False(reports.TryRead(out _));
+    }
+
+    [Fact]
     public async Task AResetWaitingWhenTheActorClosesGetsNoReportAndTheCloseEnds()
     {
         var clock = new HarnessClock(false);
@@ -316,6 +429,127 @@ public class RecoveryActorResetTests
         Assert.Equal(3, harness.Actor.Counters().ResetDropped());
         Assert.Equal(1, harness.Actor.Counters().Resets());
         Assert.Equal(1, transport.ResetCount);
+    }
+
+    [Fact]
+    public async Task ALookThatKeepsThrowingLogsOneWarningAndTheRestAtDebug()
+    {
+        var clock = new HarnessClock(false);
+        var transport = new FakeTransport();
+        bool throwLook = true;
+        var failures = Channel.CreateUnbounded<bool>();
+        transport.FailLook = which =>
+        {
+            if (which == "Epoch" && transport.ResetCount > 0 && Volatile.Read(ref throwLook))
+            {
+                failures.Writer.TryWrite(true);
+                return new InvalidOperationException("the look failed");
+            }
+
+            return null;
+        };
+        await using var harness = new ActorHarness(Settings(), clock: clock);
+        ChannelReader<Fact.ResetDone> reports = Reports(harness);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages, transport);
+        harness.StartUp();
+        await harness.BothUpAsync(session);
+
+        Stale(harness, session);
+        await NetRequestsAsync(harness);
+        await transport.ResetCalled.OrHang("the reset called");
+        for (int i = 0; i < 4; i++)
+        {
+            await failures.Reader.ReadAsync(TestContext.Current.CancellationToken).AsTask().OrHang("a failed look");
+            harness.Actor.Wake();
+        }
+
+        await harness.Actor.Barrier().OrHang("the fourth failed look logged");
+        Assert.Single(
+            harness.Log.Lines,
+            line => line.StartsWith(
+                "WARN The safety net could not look at the reset of session 1",
+                StringComparison.Ordinal));
+        Assert.Contains(
+            "WARN The safety net could not look at the reset of session 1; it looks again, 1 so far",
+            harness.Log.Lines);
+        Assert.Contains(
+            "DEBUG The safety net could not look at the reset of session 1; it looks again",
+            harness.Log.Lines);
+        Assert.True(
+            harness.Log.Lines.Count(line => line.StartsWith(
+                "DEBUG The safety net could not look at the reset of session 1",
+                StringComparison.Ordinal)) >= 3,
+            "the failed looks after the first are logged at DEBUG");
+        Assert.True(harness.Actor.Running());
+        Assert.False(reports.TryRead(out _));
+
+        Volatile.Write(ref throwLook, false);
+        harness.Actor.Wake();
+        Fact.ResetDone done = await NextReportAsync(reports, "the reset report");
+        await harness.Actor.Barrier().OrHang("the reset report handled");
+        Assert.True(done.Replaced);
+        Assert.Equal(3, harness.Actor.Counters().ResetDropped());
+        Assert.Equal(1, harness.Actor.Counters().Resets());
+        Assert.Equal(1, transport.ResetCount);
+    }
+
+    [Fact]
+    public async Task AnEpochReadThatThrowsAfterTheChannelReadOpenLeavesTheResetWaitingAndIsCountedOnce()
+    {
+        var clock = new HarnessClock(false);
+        var transport = new FakeTransport { ReopenLater = true };
+        bool throwOpenEpoch = true;
+        bool armed = false;
+        var failed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        transport.FailLook = which =>
+        {
+            if (which == "Epoch" && Volatile.Read(ref armed) && Volatile.Read(ref throwOpenEpoch))
+            {
+                Volatile.Write(ref armed, false);
+                failed.TrySetResult();
+                return new InvalidOperationException("the open epoch read failed");
+            }
+
+            return null;
+        };
+        transport.SeenOpen = () => Volatile.Write(ref armed, transport.ResetCount > 0);
+        await using var harness = new ActorHarness(Settings(), clock: clock);
+        ChannelReader<Fact.ResetDone> reports = Reports(harness);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages, transport);
+        harness.StartUp();
+        await harness.BothUpAsync(session);
+
+        Stale(harness, session);
+        await NetRequestsAsync(harness);
+        await transport.ResetCalled.OrHang("the reset called");
+
+        transport.EpochValue = 7;
+        transport.Open = true;
+        harness.Actor.Wake();
+        await failed.Task.OrHang("the open epoch read failed");
+        await harness.Actor.Barrier().OrHang("the failed look handled");
+
+        Assert.False(reports.TryRead(out _));
+        Assert.Equal(3, harness.Actor.Counters().ResetDropped());
+        Assert.Equal(0, harness.Actor.Counters().Resets());
+        Assert.Equal(1, transport.ResetCount);
+        Assert.Single(
+            harness.Log.Lines,
+            line => line.StartsWith(
+                "WARN The safety net could not look at the reset of session 1",
+                StringComparison.Ordinal));
+
+        Volatile.Write(ref throwOpenEpoch, false);
+        harness.Actor.Wake();
+        Fact.ResetDone done = await NextReportAsync(reports, "the reset report");
+        await harness.Actor.Barrier().OrHang("the reset report handled");
+        Assert.True(done.Replaced);
+        Assert.Equal(0, done.Ended);
+        Assert.Equal(7, done.QueueEpoch);
+        Assert.Equal(3, harness.Actor.Counters().ResetDropped());
+        Assert.Equal(1, harness.Actor.Counters().Resets());
+        Assert.Equal(1, transport.ResetCount);
+        Assert.False(reports.TryRead(out _));
     }
 
     [Theory]
@@ -415,6 +649,50 @@ public class RecoveryActorResetTests
         Assert.Equal(30, RecoveryActor.WaitMillis(30_000_000L, false));
         Assert.Equal(1, RecoveryActor.WaitMillis(1, true));
         Assert.Equal(1, RecoveryActor.WaitMillis(1, false));
+    }
+
+    /// <summary>
+    /// A reset waiting for its channel is looked at again by the actor itself, with a tick far longer than
+    /// the wait: nothing else wakes it. The real wait is the 100 ms the actor sleeps per look; no assertion
+    /// depends on it.
+    /// </summary>
+    [Fact]
+    public async Task AWaitingResetIsLookedAtAgainByTheActorItselfWithNoWake()
+    {
+        var clock = new HarnessClock(false);
+        var transport = new FakeTransport { ReopenLater = true };
+        int counting = 0;
+        int looks = 0;
+        var looked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        transport.FailLook = which =>
+        {
+            if (which == "IsOpen" && Volatile.Read(ref counting) == 1
+                && Interlocked.Increment(ref looks) == 5)
+            {
+                looked.TrySetResult();
+            }
+
+            return null;
+        };
+        await using var harness = new ActorHarness(
+            Settings() with { Tick = TimeSpan.FromHours(1) }, clock: clock);
+        ChannelReader<Fact.ResetDone> reports = Reports(harness);
+        ISessionFacts session = harness.Open(1, MessageInterest.AllMessages, transport);
+        harness.StartUp();
+        await harness.BothUpAsync(session);
+
+        Stale(harness, session);
+        await NetRequestsAsync(harness);
+        await transport.ResetCalled.OrHang("the reset called");
+        await harness.Actor.Barrier().OrHang("the actor parked");
+        Volatile.Write(ref counting, 1);
+
+        await looked.Task.OrHang("the actor looked at the waiting reset five times");
+
+        Assert.True(Volatile.Read(ref looks) >= 5);
+        Assert.True(harness.Actor.Running());
+        Assert.Equal(1, transport.ResetCount);
+        Assert.False(reports.TryRead(out _));
     }
 
     [Fact]

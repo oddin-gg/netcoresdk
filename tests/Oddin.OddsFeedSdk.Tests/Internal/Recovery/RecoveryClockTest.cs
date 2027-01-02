@@ -683,6 +683,44 @@ public partial class RecoveryClockTest
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AnAliveIsJoinedOrGivesTheRetryOfARecoveryUpByWhenItWasReceivedOnTheMonotonicClock(
+        bool receivedBeforeTheAnswer)
+    {
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1);
+        feed.Unsubscribed(Harness.Pre);
+        IOutbox.Call.Snapshot first = feed.LastSnapshot(Harness.Pre);
+        feed.Refuse(first);
+        feed.AdvanceMono(TimeSpan.FromSeconds(5));
+        IOutbox.Call.Snapshot recovery = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(first.RequestId, recovery.RequestId);
+        long wall = feed.Now();
+        long mono = feed.FeedClock.MonoMillis();
+        feed.AdvanceMono(TimeSpan.FromSeconds(2));
+        feed.Accept(recovery);
+
+        // its wall reading says the opposite of its monotonic one
+        var received = receivedBeforeTheAnswer
+            ? new Stamp(wall + 60_000, mono + 1_000)
+            : new Stamp(wall - 60_000, mono + 3_000);
+        feed.Machine.Alive(Harness.Pre, feed.Now(), received, false);
+        if (receivedBeforeTheAnswer)
+        {
+            Assert.True(
+                feed.Machine.InFlightRecovery(Harness.Pre) == recovery.RequestId,
+                "joined, not given up");
+            Assert.Equal(0, feed.Counters.Abandoned());
+        }
+        else
+        {
+            Assert.Equal(1, feed.Counters.Abandoned());
+        }
+    }
+
     // ---- what is published
 
     [Theory]
@@ -841,7 +879,7 @@ public partial class RecoveryClockTest
     /// The producers' clock now: the wall clock's reading and what steps of it moved, and the seconds
     /// the monotonic clock has moved since, which the wall clock, standing still here, does not show.
     /// </summary>
-    private long ProducerTime() => feed.Now() + _seconds * 1_000;
+    private long ProducerTime(Harness feed) => feed.Now() + _seconds * 1_000;
 
     /// <summary>One second of the monotonic clock alone, ticked, with both producers' alives every ten.</summary>
     private void MonoSecond(Harness feed)
@@ -849,8 +887,8 @@ public partial class RecoveryClockTest
         feed.AdvanceMono(TimeSpan.FromSeconds(1));
         if (++_seconds % 10 == 0)
         {
-            feed.Machine.Alive(Harness.Pre, ProducerTime(), feed.FeedClock.Stamp(), true);
-            feed.Machine.Alive(Harness.Live, ProducerTime(), feed.FeedClock.Stamp(), true);
+            feed.Machine.Alive(Harness.Pre, ProducerTime(feed), feed.FeedClock.Stamp(), true);
+            feed.Machine.Alive(Harness.Live, ProducerTime(feed), feed.FeedClock.Stamp(), true);
         }
     }
 

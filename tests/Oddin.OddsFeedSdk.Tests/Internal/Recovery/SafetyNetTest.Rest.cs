@@ -1156,6 +1156,74 @@ public partial class SafetyNetTest
             "its recovery repeats what the first reset dropped: it is down for it");
     }
 
+    [Fact]
+    public void ALiveProducersRecoveryOfItsEnableHoldsTheNetBackUntilItCompletesAndThenTheNetAsks()
+    {
+        Harness feed = LiveDownForAResetWithNothingLeftToWaitFor();
+        feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+        var resetRecovery = feed.LastSnapshot(Harness.Live);
+        int asked = feed.Calls.Count;
+        feed.Producers.SetProducerState(Harness.Live, true);
+        var enabled = feed.LastSnapshot(Harness.Live);
+        Assert.True(feed.Calls.Count == asked + 1, "asked for at once");
+        Assert.NotEqual(resetRecovery.RequestId, enabled.RequestId);
+        Assert.Equal(StatusCause.EnabledAgain, feed.LastStatus(Harness.Live)!.Cause);
+        Assert.Equal(enabled.RequestId, feed.Machine.InFlightRecovery(Harness.Live));
+
+        int resets = feed.Resets.Count;
+        int before = feed.Calls.Count;
+        Assert.True(
+            Stale(feed, 1, Old, TimeSpan.FromMinutes(5), () => feed.Calls.Count > before) == -1,
+            "no request while live's recovery is in flight");
+        Assert.True(feed.Calls.Count == before, "neither producer asked for");
+        Assert.True(feed.Producers.IsProducerDown(Harness.Live), "live stays down");
+        Assert.Equal(enabled.RequestId, feed.Machine.InFlightRecovery(Harness.Live));
+        Assert.True(feed.Resets.Count == resets, "no reset made");
+
+        feed.Complete(enabled, 1);
+        Assert.False(feed.Producers.IsProducerDown(Harness.Live));
+        int after = feed.Calls.Count;
+        Assert.True(
+            Stale(feed, 1, Old, TimeSpan.FromMinutes(3), () => feed.Calls.Count > after) == 1,
+            "the net asks at the next stale sample once live's recovery is done");
+        Assert.True(feed.Calls.Count == after + 2, "a recovery for each producer");
+    }
+
+    [Fact]
+    public void AProducerEnabledAfterARefusedResetStaysDownForTheResetGapNotForTheEnable()
+    {
+        Harness feed = Harness.UpWith(MessageInterest.AllMessages);
+        int before = feed.Calls.Count;
+        Stale(feed, 1, Old, TimeSpan.FromSeconds(55), () => false);
+        feed.Producers.SetProducerState(Harness.Live, false);
+        Stale(feed, 1, Old, TimeSpan.FromMinutes(5), () => feed.Calls.Count > before);
+        feed.Accept(feed.LastSnapshot(Harness.Pre));
+        feed.ResetDone();
+        feed.Complete(feed.LastSnapshot(Harness.Pre), 1);
+
+        // a second reset, of prematch alone, which the transport cannot take
+        int asked = feed.Calls.Count;
+        Stale(feed, 1, Old, TimeSpan.FromMinutes(5), () => feed.Calls.Count > asked);
+        feed.Accept(feed.LastSnapshot(Harness.Pre));
+        Assert.True(feed.Resets.Count == 2);
+        feed.ResetRefused();
+
+        feed.Producers.SetProducerState(Harness.Live, true);
+        var causeAtRequest = new List<StatusCause>();
+        feed.OnRequest = call =>
+        {
+            if (call.ProducerId == Harness.Live)
+            {
+                causeAtRequest.Add(feed.LastStatus(Harness.Live)!.Cause);
+            }
+        };
+        feed.Alive(Harness.Live);
+        feed.Advance(TimeSpan.FromSeconds(1));
+        Assert.True(
+            causeAtRequest.SequenceEqual(new List<StatusCause> { StatusCause.SafetyNetReset }),
+            "down for the reset's gap, not for the enable");
+    }
+
     // ---- every reset a recovery ends reports a disabled producer
 
     [Fact]
