@@ -111,6 +111,35 @@ public class MatchCachesPreloadTest
     }
 
     [Fact]
+    public async Task AFailedPreloadIsOneLineWhateverTheFeedAndTheApiWrote()
+    {
+        await using var world = await EntityWorld.StartAsync();
+        using var loggers = new RecordingLoggerFactory();
+        var sideLoads = new SideLoads(10, 1, EntityWorld.Timeout, world.Clock);
+        try
+        {
+            var caches = Caches(world, sideLoads, loggers);
+            string message = "first\nsecond" + new string('x', 1_000);
+            world.Api.RespondWith(_ => new Reply(
+                404, "<response response_code=\"NOT_FOUND\"><message>" + message + "</message></response>"));
+            caches.Preload(new URN("o\nd:match:198314"), [En]);
+            await AwaitIdleAsync(sideLoads);
+
+            string line = Assert.Single(loggers.Lines).Text;
+            const string Before = "The eager preload could not load match o?d:match:198314 in en, 1 so far: ";
+            Assert.StartsWith(Before, line, StringComparison.Ordinal);
+            Assert.Contains("first?second", line, StringComparison.Ordinal);
+            Assert.DoesNotContain('\n', line);
+            Assert.Equal(Before.Length + 512, line.Length);
+        }
+        finally
+        {
+            sideLoads.Close();
+            await sideLoads.Ended.OrHang("the side-loads");
+        }
+    }
+
+    [Fact]
     public Task APreloadTheClosingClientCutsShortIsNeitherLoggedNorCounted() => CutShortAsync(clientFirst: true);
 
     [Fact]

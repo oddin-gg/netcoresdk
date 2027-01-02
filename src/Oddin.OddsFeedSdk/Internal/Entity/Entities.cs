@@ -97,9 +97,9 @@ internal sealed class Entities
         {
             URN.TypeMatch => Match(id, sportId, locales),
             URN.TypeTournament => sportId is null
-                ? throw new ArgumentException($"tournament message {id} without sport in routing key", nameof(sportId))
+                ? throw new ArgumentException($"tournament message {Quoted.Short(id.ToString())} without sport in routing key", nameof(sportId))
                 : Tournament(id, sportId, locales),
-            _ => throw new ArgumentException($"Unsupported SportEvent type: {id.Type}", nameof(id)),
+            _ => throw new ArgumentException($"Unsupported SportEvent type: {Quoted.Short(id.Type)}", nameof(id)),
         };
     }
 

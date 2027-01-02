@@ -285,7 +285,7 @@ internal sealed class MatchCaches : IMessageCaches
             long failed = Interlocked.Increment(ref _preloadsFailed);
             if (failed == 1 || failed % 1_000 == 0)
             {
-                _log.PreloadFailed(key.Id.ToString(), key.Locale.Name, failed, Describe(e));
+                _log.PreloadFailed(Quoted.Short(key.Id.ToString()), key.Locale.Name, failed, Describe(e));
             }
 
             // the side-loads count it
@@ -436,9 +436,12 @@ internal sealed class MatchCaches : IMessageCaches
         await _profiles.CompetitorAsync(id, locale, deadline, cancellation).ConfigureAwait(false);
     }
 
-    /// <summary>A failure in one line, as Java's <c>Throwable.toString</c> gives it: its type and message.</summary>
+    /// <summary>
+    /// A failure as Java's <c>Throwable.toString</c> gives it, its type and message, in one line: the
+    /// message may hold words of the API.
+    /// </summary>
     private static string Describe(Exception failure)
-        => (failure.GetType().FullName ?? failure.GetType().Name) + ": " + failure.Message;
+        => Quoted.Short((failure.GetType().FullName ?? failure.GetType().Name) + ": " + failure.Message, Quoted.MaxTextLength);
 
     /// <summary>A match in a locale: what a summary is loaded for.</summary>
     private sealed record MatchKey(URN Id, CultureInfo Locale);

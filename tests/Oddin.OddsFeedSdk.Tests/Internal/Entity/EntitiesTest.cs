@@ -43,6 +43,8 @@ public class EntitiesTest
         var thrown = Assert.Throws<ArgumentException>(() => entities.Event(Tournament, null, [En]));
         Assert.Equal("sportId", thrown.ParamName);
         Assert.StartsWith("tournament message od:tournament:1042 without sport in routing key", thrown.Message);
+        thrown = Assert.Throws<ArgumentException>(() => entities.Event(new URN("o\nd:tournament:1"), null, [En]));
+        Assert.StartsWith("tournament message o?d:tournament:1 without sport in routing key", thrown.Message);
         Assert.Empty(world.Requests());
     }
 
@@ -54,6 +56,8 @@ public class EntitiesTest
         var thrown = Assert.Throws<ArgumentException>(() => entities.Event(Player, Sport, [En]));
         Assert.Equal("id", thrown.ParamName);
         Assert.StartsWith("Unsupported SportEvent type: player", thrown.Message);
+        thrown = Assert.Throws<ArgumentException>(() => entities.Event(new URN("od:se\nason:1"), Sport, [En]));
+        Assert.StartsWith("Unsupported SportEvent type: se?ason", thrown.Message);
         Assert.Empty(world.Requests());
     }
 
