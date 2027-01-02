@@ -9,12 +9,14 @@ using Oddin.OddsFeedSdk.Dispatch.EventArguments;
 using Oddin.OddsFeedSdk.Internal.Amqp;
 using Oddin.OddsFeedSdk.Internal.Clock;
 using Oddin.OddsFeedSdk.Internal.Dispatch;
+using Oddin.OddsFeedSdk.Internal.Entity;
 using Oddin.OddsFeedSdk.Internal.Events;
 using Oddin.OddsFeedSdk.Internal.Messages;
 using Oddin.OddsFeedSdk.Internal.Producers;
 using Oddin.OddsFeedSdk.Internal.Session;
 using Oddin.OddsFeedSdk.Sessions;
 using Oddin.OddsFeedSdk.TestFakes;
+using Oddin.OddsFeedSdk.Tests.Internal.Entity;
 using Oddin.OddsFeedSdk.Tests.Internal.Messages;
 using Oddin.OddsFeedSdk.Tests.Internal.Session;
 using ProducersType = Oddin.OddsFeedSdk.Internal.Producers.Producers;
@@ -40,7 +42,7 @@ internal sealed class SessionDispatchWorld : IAsyncDisposable
     private int _feedClosed;
     private Exception? _sentinel;
 
-    internal SessionDispatchWorld(ILogger? offsetsLogger = null)
+    internal SessionDispatchWorld(ILogger? offsetsLogger = null, EntityWorld? entities = null)
     {
         Split = new SplitClock(FixedTimestamp, 0);
         Clock = FeedClock.Of(Split);
@@ -48,6 +50,20 @@ internal sealed class SessionDispatchWorld : IAsyncDisposable
         Offsets = new ClockOffsets(Producers, offsetsLogger);
         FixtureChanges = new FixtureChanges(Clock);
         Mapper = new MessageMapper(new TestDependencies(), Split);
+        Entities = entities;
+        if (entities is not null)
+        {
+            Matches = new MatchCaches(
+                entities.Client,
+                entities.Profiles,
+                entities.SideLoads,
+                CacheSizes.Defaults,
+                CultureInfo.GetCultureInfo("en"),
+                EntityWorld.Timeout,
+                Clock,
+                NullLoggerFactory.Instance);
+        }
+
         Events = new EventsDispatcher(GlobalEvents, id => new FakeProducer((int)id), Clock);
         GlobalEvents.CallbackFailed += (_, args) =>
         {
@@ -68,6 +84,12 @@ internal sealed class SessionDispatchWorld : IAsyncDisposable
     internal FixtureChanges FixtureChanges { get; }
 
     internal FakeMessageCaches Caches { get; } = new();
+
+    /// <summary>The fake API and its real caches, when the test gave the world an entity world.</summary>
+    internal EntityWorld? Entities { get; }
+
+    /// <summary>The real match caches over the fake API; null unless the test gave the world an entity world.</summary>
+    internal MatchCaches? Matches { get; }
 
     internal GlobalEvents GlobalEvents { get; } = new();
 
@@ -117,9 +139,10 @@ internal sealed class SessionDispatchWorld : IAsyncDisposable
         Sessions.Add(session);
         if (attach)
             Listener.Attach(session);
+        IMessageCaches caches = Matches is not null ? Matches : Caches;
         var pipeline = new Pipeline(
             Mapper,
-            Caches,
+            caches,
             Producers,
             FixtureChanges,
             offsets ?? Offsets,
@@ -138,9 +161,13 @@ internal sealed class SessionDispatchWorld : IAsyncDisposable
         return dispatcher;
     }
 
-    internal RawDelivery Delivery(byte[] body, string routingKey, string? contentEncoding = null)
+    internal RawDelivery Delivery(
+        byte[] body,
+        string routingKey,
+        string? contentEncoding = null,
+        Stamp? receivedAt = null)
     {
-        Stamp received = Clock.Stamp();
+        Stamp received = receivedAt ?? Clock.Stamp();
         long wall = received.Wall;
         LastReceived = wall;
         return new RawDelivery(
@@ -159,6 +186,9 @@ internal sealed class SessionDispatchWorld : IAsyncDisposable
 
     internal void Handle(SessionDispatcher dispatcher, string xml, string routingKey)
         => dispatcher.Handle(Delivery(Encoding.UTF8.GetBytes(xml), routingKey));
+
+    internal void Handle(SessionDispatcher dispatcher, string xml, string routingKey, Stamp receivedAt)
+        => dispatcher.Handle(Delivery(Encoding.UTF8.GetBytes(xml), routingKey, receivedAt: receivedAt));
 
     internal async Task<CallbackFailureEventArgs> NextFailureAsync()
         => await Failures.Reader.ReadAsync(TestContext.Current.CancellationToken).AsTask().OrHang("a failure reported");
