@@ -792,6 +792,41 @@ public class RejectedStartConvergenceTest
     }
 
     /// <summary>
+    /// A gap older than the window, its request at the edge rejected, and the producer's clock stepped back: the
+    /// reissue asks from a millisecond past the rejected start, past the edge that moved back with the clock, and the
+    /// log says the API rejected it.
+    /// </summary>
+    [Fact]
+    public void AReissueFromPastARejectedEdgeAfterAStepBackOfTheProducersClockIsLoggedAsRejected()
+    {
+        var feed = new Harness(Harness.Settings(), false, 60);
+        var (clamped, gapStart) = AskedClampedRecoveryOfTheProducersOwnGap(feed);
+        long behind = (long)TimeSpan.FromMinutes(5).TotalMilliseconds;
+        // more than the 75 s that pass, else the new edge lies past the rejected start; less than the 10 minutes the
+        // gap is older than the window plus those 75 s, else the gap lies inside the moved window and holds a start
+        // there
+        for (int i = 0; i < 7; i++)
+        {
+            feed.Advance(TimeSpan.FromSeconds(10));
+            feed.Machine.Alive(Harness.Pre, feed.Now() - behind, feed.FeedClock.Stamp(), true);
+        }
+
+        feed.Refuse(clamped, 404);
+        feed.Advance(TimeSpan.FromSeconds(5));
+        feed.Machine.Alive(Harness.Pre, feed.Now() - behind, feed.FeedClock.Stamp(), true);
+        var again = feed.LastSnapshot(Harness.Pre);
+        Assert.NotEqual(clamped.RequestId, again.RequestId);
+        Assert.Equal(clamped.After!.Value.AddMilliseconds(1), again.After);
+        Assert.Equal(
+            new[]
+            {
+                WindowClampLine("WARN", clamped, gapStart, 60),
+                RejectedClampLine("DEBUG", again, gapStart, clamped.After!.Value.ToUnixTimeMilliseconds())
+            },
+            ClampLines(feed));
+    }
+
+    /// <summary>
     /// A gap older than the window beside a second gap inside the edge's margin: the first request asks from the
     /// second gap's start and is logged as clamped to the window; rejected, the reissue asks from the edge and is
     /// logged as rejected.
@@ -886,7 +921,8 @@ public class RejectedStartConvergenceTest
 
     /// <summary>
     /// Two sessions whose gaps begin at different times inside the edge's margin: the first request asks from the
-    /// earlier start, the API rejects it, and the reissue asks from exactly the second gap's start, not the edge.
+    /// earlier start, the API rejects it, and the reissue asks from exactly the second gap's start, not the edge;
+    /// the log says the API rejected the start.
     /// </summary>
     [Fact]
     public void ARejectedStartInsideTheEdgesMarginIsFollowedByTheOtherGapsStart()
@@ -921,6 +957,9 @@ public class RejectedStartConvergenceTest
         var second = feed.LastSnapshot(Harness.Pre);
         Assert.NotEqual(first.RequestId, second.RequestId);
         Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(later), second.After);
+        Assert.Equal(
+            new[] { RejectedClampLine("WARN", second, earlier, earlier) },
+            ClampLines(feed));
     }
 
     /// <summary>
