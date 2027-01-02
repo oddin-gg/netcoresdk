@@ -145,12 +145,13 @@ public class MessageMapperTests
     public void EveryMarketStatusIsMapped(int value, MarketStatus expected)
     {
         var world = new MapperTestWorld();
+        var text = value.ToString(CultureInfo.InvariantCulture);
         Assert.Equal(
             expected,
-            MapOdds(world, OddsChange($"<odds><market id=\"1\" status=\"{value}\"/></odds>")).Markets!.Single().Status);
+            MapOdds(world, OddsChange($"<odds><market id=\"1\" status=\"{text}\"/></odds>")).Markets!.Single().Status);
         Assert.Equal(
             expected,
-            MapBetStop(world, $"<bet_stop product=\"2\" event_id=\"{MatchId}\" timestamp=\"1\" market_status=\"{value}\"/>").MarketStatus);
+            MapBetStop(world, $"<bet_stop product=\"2\" event_id=\"{MatchId}\" timestamp=\"1\" market_status=\"{text}\"/>").MarketStatus);
     }
 
     [Fact]
@@ -440,6 +441,29 @@ public class MessageMapperTests
                 "</bet_settlement>"));
         Assert.DoesNotContain("<bet_settlement", exception.Message);
         Assert.NotNull(exception.InnerException);
+    }
+
+    [Theory]
+    [InlineData("<market id=\"1\"><outcome id=\"1\" result=\"1\"/><outcome id=\"2\" result=\"5\"/></market>")]
+    [InlineData("<market id=\"1\"><outcome id=\"1\" result=\"1\"/><outcome id=\"2\"/></market>")]
+    [InlineData("<market id=\"1\"><outcome id=\"1\" result=\"1\"/></market><market id=\"2\"><outcome id=\"2\" result=\"5\"/></market>")]
+    [InlineData("<market id=\"1\"><outcome id=\"1\" result=\"1\"/></market><market id=\"2\"><outcome id=\"2\"/></market>")]
+    public void SettlementWithAValidOutcomeBeforeAnInvalidOneThrows(string markets)
+    {
+        var world = new MapperTestWorld();
+        var message = MapperTestWorld.Decode<bet_settlement>(
+            "<bet_settlement product=\"2\" event_id=\"od:match:198314\" timestamp=\"1\">" +
+            $"<outcomes>{markets}</outcomes>" +
+            "</bet_settlement>");
+        var route = MapperTestWorld.Route("hi.-.live.bet_settlement.5.od:match.198314.-");
+
+        // A client must not get a settlement with only the outcomes before the failure.
+        var mapped = Assert.Throws<MappingException>(() =>
+            world.Mapper.MapBetSettlement<ISportEvent>(message, route, [], MapperTestWorld.Times(), []));
+        Assert.Contains("outcome '2'", mapped.Message);
+        var args = Assert.Throws<MappingException>(() =>
+            new BetSettlementEventArgs<ISportEvent>(world.Mapper, message, route, [], MapperTestWorld.Times(), []));
+        Assert.Contains("outcome '2'", args.Message);
     }
 
     [Theory]
