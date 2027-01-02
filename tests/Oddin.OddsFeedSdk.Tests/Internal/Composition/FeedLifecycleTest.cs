@@ -432,7 +432,7 @@ public class FeedLifecycleTest
         await close.OrHang("the close at the deadline");
 
         ClientLine warning = Assert.Single(recorder.History, line => line.Level == LogLevel.Warning);
-        Assert.Contains("the API results", warning.Text, StringComparison.Ordinal);
+        Assert.Equal("The API results did not end within the shutdown timeout of the feed's close", warning.Text);
         release.TrySetResult();
         await lifecycle.Parts.Results.Ended.OrHang("the results end");
     }
