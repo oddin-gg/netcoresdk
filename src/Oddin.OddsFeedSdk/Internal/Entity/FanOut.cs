@@ -58,12 +58,19 @@ internal sealed class FanOut
 
         try
         {
-            await whole.Task.WaitAsync(cancellation).ConfigureAwait(false);
+            using (cancellation.UnsafeRegister(
+                static (state, token) => ((TaskCompletionSource)state!).TrySetCanceled(token),
+                whole))
+            {
+                await whole.Task.ConfigureAwait(false);
+            }
+
             return results;
         }
-        catch (OperationCanceledException)
+        catch (Exception)
         {
-            // A load may have seen the caller's cancellation first, on the token it was given.
+            // A load may have seen the caller's cancellation first, on the token it was given; and a
+            // caller that cancelled gets its cancellation, although a load failed meanwhile.
             cancellation.ThrowIfCancellationRequested();
             throw;
         }
