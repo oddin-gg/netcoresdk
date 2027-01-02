@@ -16,15 +16,10 @@ public sealed class BlockingTest
             () => Blocking.Wait(ValueTask.FromException<int>(expected)));
         Assert.Same(expected, thrown);
 
-        var completion = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var waiter = Task.Run(() =>
-        {
-            started.TrySetResult();
-            return Blocking.Wait(new ValueTask<int>(completion.Task));
-        });
-        await started.Task.OrHang("the waiter started");
-        completion.SetException(expected);
+        var source = new ManualStringSource();
+        var waiter = Task.Run(() => Blocking.Wait(source.ValueTask));
+        await source.Awaited.OrHang("the core awaited");
+        source.SetException(expected);
         var later = await Assert.ThrowsAsync<InvalidOperationException>(() => waiter.OrHang("the wait"));
         Assert.Same(expected, later);
     }

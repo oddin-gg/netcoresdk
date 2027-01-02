@@ -206,6 +206,97 @@ public sealed class CancelledTwinsTest : IAsyncLifetime
         Assert.Equal(token, failure.CancellationToken);
     }
 
+    [Theory]
+    [InlineData("by id")]
+    [InlineData("name")]
+    public async Task CancellingWhileTheReplyIsHeldEndsTheWaitBeforeTheReplyIsReleased(string member)
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var requests = 0;
+        try
+        {
+            foreach (var strategy in new[] { ExceptionHandlingStrategy.THROW, ExceptionHandlingStrategy.CATCH })
+            {
+                var manager = Manager(strategy);
+                IAsyncMarketDescription? asyncMarket = null;
+                if (string.Equals(member, "name", StringComparison.Ordinal))
+                {
+                    _api.Respond(ListEn, 200, List(Winner("Winner", "Team Alpha", "Team Beta")));
+                    _markets.Clear();
+                    var market = manager.GetMarketDescriptionByIdAndVariant(1, null);
+                    Assert.NotNull(market);
+                    asyncMarket = Assert.IsAssignableFrom<IAsyncMarketDescription>(market);
+                    requests++;
+                }
+
+                _api.Respond(
+                    ListEn,
+                    new Reply(200, List(Winner("Winner", "Team Alpha", "Team Beta"))).After(release.Task));
+                _markets.Clear();
+                using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(
+                    TestContext.Current.CancellationToken);
+                var token = cancellation.Token;
+                Task<IMarketDescription?>? byId = null;
+                Task<string?>? name = null;
+                if (string.Equals(member, "by id", StringComparison.Ordinal))
+                    byId = manager.GetMarketDescriptionByIdAndVariantAsync(1, null, token);
+                else
+                    name = asyncMarket!.GetNameAsync(En, token);
+                requests++;
+                await _api.AwaitRequestsAsync("GET", ListEn, requests).OrHang("the list request");
+                await cancellation.CancelAsync();
+                if (string.Equals(member, "by id", StringComparison.Ordinal))
+                {
+                    var failure = await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                        () => byId!.OrHang("the cancelled read"));
+                    Assert.Equal(token, failure.CancellationToken);
+                }
+                else
+                {
+                    var failure = await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                        () => name!.OrHang("the cancelled name"));
+                    Assert.Equal(token, failure.CancellationToken);
+                }
+
+                Assert.False(release.Task.IsCompleted);
+            }
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+    }
+
+    [Theory]
+    [InlineData("by id")]
+    [InlineData("name")]
+    public async Task AHeldValueIsGivenAlthoughTheTokenIsAlreadyCancelled(string member)
+    {
+        _api.Respond(ListEn, 200, List(Winner("Winner", "Team Alpha", "Team Beta")));
+        foreach (var strategy in new[] { ExceptionHandlingStrategy.THROW, ExceptionHandlingStrategy.CATCH })
+        {
+            var manager = Manager(strategy);
+            _markets.Clear();
+            var market = manager.GetMarketDescriptionByIdAndVariant(1, null);
+            Assert.NotNull(market);
+            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(
+                TestContext.Current.CancellationToken);
+            await cancellation.CancelAsync();
+            var token = cancellation.Token;
+            if (string.Equals(member, "by id", StringComparison.Ordinal))
+            {
+                var held = await manager.GetMarketDescriptionByIdAndVariantAsync(1, null, token);
+                Assert.NotNull(held);
+                Assert.Equal(1, held.Id);
+            }
+            else
+            {
+                var asyncMarket = Assert.IsAssignableFrom<IAsyncMarketDescription>(market);
+                Assert.Equal("Winner", await asyncMarket.GetNameAsync(En, token));
+            }
+        }
+    }
+
     private static string Winner(string name, string first, string second) =>
         "<market id=\"1\" name=\"" + name + "\" groups=\"all|regular_play\"><outcomes>"
         + "<outcome id=\"1\" name=\"" + first + "\" description=\"the first\"/>"

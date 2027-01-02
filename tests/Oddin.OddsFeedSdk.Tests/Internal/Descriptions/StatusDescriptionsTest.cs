@@ -1,6 +1,7 @@
 using System.Globalization;
 using Microsoft.Extensions.Logging.Abstractions;
 using Oddin.OddsFeedSdk.Configuration.Abstractions;
+using Oddin.OddsFeedSdk.Exceptions;
 using Oddin.OddsFeedSdk.Internal.Catalog;
 using Oddin.OddsFeedSdk.Internal.Clock;
 using Oddin.OddsFeedSdk.Internal.Descriptions;
@@ -195,6 +196,54 @@ public sealed class StatusDescriptionsTest : IAsyncLifetime
         Assert.Throws<ArgumentException>(
             () => { _ = _descriptions.DescribeAsync(1, [], TestContext.Current.CancellationToken); });
 #pragma warning restore CA2012
+    }
+
+    [Theory]
+    [InlineData("THROW", "cancelled")]
+    [InlineData("CATCH", "cancelled")]
+    [InlineData("THROW", "closed")]
+    [InlineData("CATCH", "closed")]
+    public async Task ACancellationOrAClosedClientWinsOverTheFirstLanguagesApiFailure(
+        string strategyName,
+        string kind)
+    {
+        var releaseEn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseDe = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            _api.Respond(StatusesEn, new Reply(400, Fixtures.Read("rest/error/not_found.xml")).After(releaseEn.Task));
+            _api.Respond(
+                StatusesDe,
+                new Reply(200, Statuses("<match_status id=\"1\" description=\"Beendet\"/>")).After(releaseDe.Task));
+            var strategy = string.Equals(strategyName, "THROW", StringComparison.Ordinal)
+                ? ExceptionHandlingStrategy.THROW
+                : ExceptionHandlingStrategy.CATCH;
+            var descriptions = new StatusDescriptions(_catalog, new Strategy(strategy, NullLogger.Instance));
+            var direct = _catalog.DescriptionAsync(1, En, cancellation: TestContext.Current.CancellationToken).AsTask();
+            await _api.AwaitRequestsAsync("GET", StatusesEn, 1).OrHang("the English request");
+            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+            var call = descriptions.DescribeAsync(1, [En, De], cancellation.Token).AsTask();
+            await _api.AwaitRequestsAsync("GET", StatusesDe, 1).OrHang("the German request");
+            releaseEn.TrySetResult();
+            await Assert.ThrowsAsync<CommunicationException>(() => direct.OrHang("the English read"));
+            if (string.Equals(kind, "cancelled", StringComparison.Ordinal))
+            {
+                await cancellation.CancelAsync();
+                var failure = await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                    () => call.OrHang("the cancelled read"));
+                Assert.Equal(cancellation.Token, failure.CancellationToken);
+            }
+            else
+            {
+                _transport.Dispose();
+                await Assert.ThrowsAsync<ObjectDisposedException>(() => call.OrHang("the closed read"));
+            }
+        }
+        finally
+        {
+            releaseEn.TrySetResult();
+            releaseDe.TrySetResult();
+        }
     }
 
     private int Requests(string method, string path) =>

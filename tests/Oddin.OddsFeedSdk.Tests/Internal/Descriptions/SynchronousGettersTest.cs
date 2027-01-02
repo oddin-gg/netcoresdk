@@ -2,6 +2,7 @@ using System.Globalization;
 using Microsoft.Extensions.Logging.Abstractions;
 using Oddin.OddsFeedSdk.API.Entities.Abstractions;
 using Oddin.OddsFeedSdk.Configuration.Abstractions;
+using Oddin.OddsFeedSdk.Exceptions;
 using Oddin.OddsFeedSdk.Internal.Catalog;
 using Oddin.OddsFeedSdk.Internal.Clock;
 using Oddin.OddsFeedSdk.Internal.Descriptions;
@@ -204,6 +205,64 @@ public sealed class SynchronousGettersTest : IAsyncLifetime
     }
 
     [Theory]
+    [InlineData("THROW")]
+    [InlineData("CATCH")]
+    public async Task AColdSynchronousGetterWhoseReplyNeverComesEndsAtTheFetchDeadline(string strategyName)
+    {
+        _api.Respond(ListEn, 200, List(Winner("Winner", "Team Alpha", "Team Beta")));
+        var strategy = StrategyOf(strategyName);
+        var manager = Manager(strategy);
+        var market = manager.GetMarketDescriptionByIdAndVariant(1, null);
+        Assert.NotNull(market);
+        _markets.Clear();
+        _api.Respond(ListEn, new Reply(200, string.Empty).NeverComes());
+        var context = new HangingContext();
+        var result = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            SynchronizationContext.SetSynchronizationContext(context);
+            try
+            {
+                result.TrySetResult(market.GetName(En));
+            }
+            catch (Exception failure)
+            {
+                result.TrySetException(failure);
+            }
+            finally
+            {
+                SynchronizationContext.SetSynchronizationContext(null);
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "synchronous getter",
+        };
+        thread.Start();
+        try
+        {
+            await _api.AwaitRequestsAsync("GET", ListEn, 2).OrHang("the list request");
+            _time.Advance(Timeout - TimeSpan.FromTicks(1));
+            Assert.False(result.Task.IsCompleted);
+            _time.Advance(TimeSpan.FromTicks(1));
+            if (string.Equals(strategyName, "THROW", StringComparison.Ordinal))
+            {
+                var failure = await Assert.ThrowsAsync<ItemNotFoundException>(() => result.Task.OrHang("the getter"));
+                Assert.IsType<CommunicationException>(failure.InnerException);
+            }
+            else
+            {
+                Assert.Null(await result.Task.OrHang("the getter"));
+            }
+        }
+        finally
+        {
+            Assert.Equal(0, context.Posts);
+            Assert.Equal(0, context.Sends);
+        }
+    }
+
+    [Theory]
     [InlineData("list")]
     [InlineData("by id")]
     [InlineData("void reasons")]
@@ -365,106 +424,6 @@ public sealed class SynchronousGettersTest : IAsyncLifetime
             var asyncDescription = await asyncStatus.GetDescriptionAsync(En, token);
             Assert.Equal(syncDescription, asyncDescription);
             Assert.Equal("Ended", asyncDescription);
-        }
-    }
-
-    [Theory]
-    [InlineData("manager list")]
-    [InlineData("manager by id")]
-    [InlineData("manager void reasons")]
-    [InlineData("manager get languages")]
-    [InlineData("market name")]
-    [InlineData("market outcomes")]
-    [InlineData("market specifiers")]
-    [InlineData("market groups")]
-    [InlineData("outcome name")]
-    [InlineData("outcome description")]
-    [InlineData("status description")]
-    public async Task CancellingATwinThrowsOperationCanceledExceptionUnderEitherStrategy(string member)
-    {
-        _api.Respond(ListEn, 200, List(Winner("Winner", "Team Alpha", "Team Beta")));
-        foreach (var strategy in new[] { ExceptionHandlingStrategy.THROW, ExceptionHandlingStrategy.CATCH })
-        {
-            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(
-                TestContext.Current.CancellationToken);
-            await cancellation.CancelAsync();
-            var token = cancellation.Token;
-            var manager = Manager(strategy);
-            switch (member)
-            {
-                case "manager list":
-                    _markets.Clear();
-                    await AssertCanceled(
-                        () => manager.GetMarketDescriptionsAsync(En, token), "GetMarketDescriptionsAsync", token);
-                    break;
-                case "manager by id":
-                    _markets.Clear();
-                    await AssertCanceled(
-                        () => manager.GetMarketDescriptionByIdAndVariantAsync(1, null, token),
-                        "GetMarketDescriptionByIdAndVariantAsync",
-                        token);
-                    break;
-                case "manager void reasons":
-                    _voidReasons.Clear();
-                    await AssertCanceled(
-                        () => manager.GetMarketVoidReasonsAsync(token), "GetMarketVoidReasonsAsync", token);
-                    break;
-                case "manager get languages":
-                    _markets.Clear();
-                    await AssertCanceled(
-                        () => manager.GetMarketDescriptionAsync(1, null, [En], token).AsTask(),
-                        "GetMarketDescriptionAsync",
-                        token);
-                    break;
-                case "market name":
-                case "market outcomes":
-                case "market specifiers":
-                case "market groups":
-                    {
-                        var market = manager.GetMarketDescriptionByIdAndVariant(1, null);
-                        Assert.NotNull(market);
-                        var asyncMarket = Assert.IsAssignableFrom<IAsyncMarketDescription>(market);
-                        _markets.Clear();
-                        await AssertCanceled(
-                            member switch
-                            {
-                                "market name" => () => asyncMarket.GetNameAsync(En, token),
-                                "market outcomes" => () => asyncMarket.GetOutcomesAsync(token),
-                                "market specifiers" => () => asyncMarket.GetSpecifiersAsync(token),
-                                _ => () => asyncMarket.GetGroupsAsync(token),
-                            },
-                            member,
-                            token);
-                        break;
-                    }
-                case "outcome name":
-                case "outcome description":
-                    {
-                        var market = manager.GetMarketDescriptionByIdAndVariant(1, null);
-                        Assert.NotNull(market);
-                        var outcome = market.Outcomes.First();
-                        var asyncOutcome = Assert.IsAssignableFrom<IAsyncOutcomeDescription>(outcome);
-                        _markets.Clear();
-                        await AssertCanceled(
-                            member == "outcome name"
-                                ? () => asyncOutcome.GetNameAsync(En, token)
-                                : () => asyncOutcome.GetDescriptionAsync(En, token),
-                            member,
-                            token);
-                        break;
-                    }
-                case "status description":
-                    {
-                        var descriptions = StatusDescriptionsFor(strategy);
-                        var status = await descriptions.DescribeAsync(1, [En], TestContext.Current.CancellationToken);
-                        Assert.NotNull(status);
-                        var asyncStatus = Assert.IsAssignableFrom<IAsyncLocalizedNamedValue>(status);
-                        _statuses.Clear();
-                        await AssertCanceled(
-                            () => asyncStatus.GetDescriptionAsync(En, token), "GetDescriptionAsync", token);
-                        break;
-                    }
-            }
         }
     }
 
@@ -705,12 +664,6 @@ public sealed class SynchronousGettersTest : IAsyncLifetime
         {
             pair.Complete();
         }
-    }
-
-    private static async Task AssertCanceled(Func<Task> call, string what, CancellationToken token)
-    {
-        var failure = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => call().OrHang(what));
-        Assert.Equal(token, failure.CancellationToken);
     }
 
     private async Task AssertHeldAndDisposed<T>(
