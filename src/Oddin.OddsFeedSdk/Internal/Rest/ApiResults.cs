@@ -7,7 +7,8 @@ namespace Oddin.OddsFeedSdk.Internal.Rest;
 /// The hot stream of the results of the successful API calls. One queue and one background thread
 /// for the whole stream, started by the first subscription. Publishing never waits for an observer
 /// and never runs one, so no observer holds an API call. An observer that throws does not stop the
-/// others; one that is slow delays them, and one that never returns ends the stream for all.
+/// others; one that is slow delays them, and one that never returns ends the stream for all. A result
+/// that no present subscription wants takes no room in the queue and is not counted as dropped.
 /// </summary>
 internal sealed class ApiResults : IDisposable
 {
@@ -52,7 +53,10 @@ internal sealed class ApiResults : IDisposable
         }
     }
 
-    /// <summary>Whether a result published now would go to a subscriber.</summary>
+    /// <summary>
+    /// Whether the stream is open and has a subscriber; whether a result goes to one also depends on
+    /// its type.
+    /// </summary>
     internal bool HasSubscribers
     {
         get
@@ -139,8 +143,10 @@ internal sealed class ApiResults : IDisposable
     }
 
     /// <summary>
-    /// Queues a result and returns its sequence number, or 0 when it was not queued. A result whose
-    /// body has no room is dropped itself; when too many wait, the oldest one is dropped.
+    /// Queues a result and returns its sequence number, or 0 when it was not queued: the stream is
+    /// closed, no subscriber takes its type, or its body has no room. A result nobody takes pushes
+    /// nothing out and is not counted as dropped. One whose body has no room is dropped itself; when
+    /// too many wait, the oldest one is dropped.
     /// </summary>
     internal long Publish<TData>(RequestResult<TData> result)
         where TData : class
@@ -150,7 +156,7 @@ internal sealed class ApiResults : IDisposable
         long dropped = 0;
         lock (_state.Gate)
         {
-            if (_state.Closed || _state.Subscriptions.Count == 0)
+            if (_state.Closed || !_state.Wants(_state.NextSequence + 1, result))
                 return 0;
             var hasRoom = _state.HeldBytes + result.BodyBytes <= _maxBytes;
             if (!hasRoom)
@@ -286,6 +292,34 @@ internal sealed class ApiResults : IDisposable
         internal long HeldBytes;
 
         internal long Dropped;
+
+        internal bool Wants(long sequence, object result)
+        {
+            foreach (var subscription in Subscriptions)
+            {
+                if (subscription.Wants(sequence, result))
+                    return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Takes out of the queue each waiting result that no remaining subscription wants and gives
+        /// its bytes back. One turn of the queue keeps the order of the results that stay.
+        /// </summary>
+        internal void ReleaseUnwanted()
+        {
+            var count = Queue.Count;
+            for (var i = 0; i < count; i++)
+            {
+                var entry = Queue.Dequeue();
+                if (Wants(entry.Sequence, entry.Result))
+                    Queue.Enqueue(entry);
+                else
+                    HeldBytes -= entry.Bytes;
+            }
+        }
     }
 
     private sealed record Entry(long Sequence, object Result, int Bytes);
@@ -302,6 +336,8 @@ internal sealed class ApiResults : IDisposable
     private abstract class Subscription : IDisposable
     {
         public abstract void Dispose();
+
+        internal abstract bool Wants(long sequence, object result);
 
         internal abstract void Deliver(long sequence, object result);
 
@@ -331,8 +367,12 @@ internal sealed class ApiResults : IDisposable
                     return;
                 _observer = null;
                 _state.Subscriptions.Remove(this);
+                _state.ReleaseUnwanted();
             }
         }
+
+        internal override bool Wants(long sequence, object result) =>
+            result is T && sequence >= _startSequence;
 
         internal override void Deliver(long sequence, object result)
         {
@@ -341,7 +381,7 @@ internal sealed class ApiResults : IDisposable
             IObserver<T>? observer;
             lock (_state.Gate)
             {
-                if (_state.Closed || sequence < _startSequence)
+                if (_state.Closed || !Wants(sequence, result))
                     return;
                 observer = _observer;
             }
