@@ -49,7 +49,7 @@ internal sealed class SessionDispatchWorld : IAsyncDisposable
         Producers = new ProducersType(ProducerList(), Split);
         Offsets = new ClockOffsets(Producers, offsetsLogger);
         FixtureChanges = new FixtureChanges(Clock);
-        Mapper = new MessageMapper(new TestDependencies(), Split);
+        Mapper = new MessageMapper(new TestDependencies(this), Split);
         Entities = entities;
         if (entities is not null)
         {
@@ -104,6 +104,9 @@ internal sealed class SessionDispatchWorld : IAsyncDisposable
     internal RecordingSessionFacts Facts { get; } = new();
 
     internal MessageMapper Mapper { get; }
+
+    /// <summary>Builds the event a message names; the fake event when null.</summary>
+    internal Func<URN, URN?, IEnumerable<CultureInfo>, ISportEvent>? EventFactory { get; set; }
 
     internal FakeFeed Feed { get; } = new();
 
@@ -304,10 +307,15 @@ internal sealed class SessionDispatchWorld : IAsyncDisposable
 
     private sealed class TestDependencies : IMessageDependencies
     {
+        private readonly SessionDispatchWorld _world;
+
+        internal TestDependencies(SessionDispatchWorld world) => _world = world;
+
         public IProducer Producer(int id) => new FakeProducer(id);
 
         public ISportEvent Event(URN id, URN? sport, IEnumerable<CultureInfo> cultures)
-            => id.Type == URN.TypeTournament ? new FakeTournament(id) : new FakeEvent(id);
+            => _world.EventFactory?.Invoke(id, sport, cultures)
+               ?? (id.Type == URN.TypeTournament ? new FakeTournament(id) : new FakeEvent(id));
 
         public IMarketNames Names(
             int marketId,
