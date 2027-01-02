@@ -204,6 +204,43 @@ public sealed class ListedCatalogsTest : IAsyncLifetime
         Assert.Equal(1L, _statuses.Health().FailedFetches);
     }
 
+    [Fact]
+    public async Task AVoidReasonMissingFromAnOlderListFetchesTheListAgain()
+    {
+        _api.Respond(
+            VoidReasonsPath,
+            200,
+            Reasons("<void_reason id=\"1\" name=\"NOT_PLAYED\" description=\"Match not played\"/>"));
+        await _voidReasons.AllAsync(cancellation: TestContext.Current.CancellationToken);
+        Assert.Equal(1, Requests("GET", VoidReasonsPath));
+
+        _api.Respond(
+            VoidReasonsPath,
+            200,
+            Reasons(
+                "<void_reason id=\"1\" name=\"NOT_PLAYED\" description=\"Match not played\"/>"
+                + "<void_reason id=\"2\" name=\"LATE_START\" description=\"Match started late\"/>"));
+        _time.Advance(Catalog<int, VoidReason>.MissInterval + TimeSpan.FromSeconds(1));
+        var reason = await _voidReasons.ReasonAsync(2, cancellation: TestContext.Current.CancellationToken);
+        Assert.NotNull(reason);
+        Assert.Equal("LATE_START", reason.Name);
+        Assert.Equal(2, Requests("GET", VoidReasonsPath));
+    }
+
+    [Fact]
+    public async Task OfTwoVoidReasonsWithOneIdTheLastOneSentIsFoundById()
+    {
+        _api.Respond(
+            VoidReasonsPath,
+            200,
+            Reasons(
+                "<void_reason id=\"1\" name=\"FIRST\" description=\"first\"/>"
+                + "<void_reason id=\"1\" name=\"SECOND\" description=\"second\"/>"));
+        var reason = await _voidReasons.ReasonAsync(1, cancellation: TestContext.Current.CancellationToken);
+        Assert.NotNull(reason);
+        Assert.Equal("SECOND", reason.Name);
+    }
+
     private void AddRefresh(Func<Task> refresh)
     {
         lock (_refreshLock)
