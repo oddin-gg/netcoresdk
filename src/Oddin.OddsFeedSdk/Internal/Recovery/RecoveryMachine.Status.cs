@@ -9,10 +9,14 @@ internal sealed partial class RecoveryMachine
     // ---- producer status
 
     /// <summary>
-    /// Down for <paramref name="cause"/>: reported at the cause's level when the producer was up or down
-    /// for another cause, and to the Java SDK 0.0.x's callback only when it was up or down for another public reason.
+    /// Down for <paramref name="cause"/>, the status carrying the track's delayed flag: reported at the cause's
+    /// level when the producer was up or down for another cause, and to the Java SDK 0.0.x's callback only when it
+    /// was up or down for another public reason.
     /// </summary>
-    private void MarkDown(Track track, StatusCause cause)
+    private void MarkDown(Track track, StatusCause cause) => MarkDown(track, cause, track.Delayed);
+
+    /// <summary>As above, the status carrying <paramref name="delayed"/> without changing the track's flag.</summary>
+    private void MarkDown(Track track, StatusCause cause, bool delayed)
     {
         if (!EnabledAsHeard(track) || (track.Down && track.Cause == cause))
         {
@@ -31,7 +35,7 @@ internal sealed partial class RecoveryMachine
         track.Cause = cause;
         _producers.SetDown(track.Id, true);
         _log.ProducerDown(track.Id, cause);
-        Tell(track, new ProducerStatusChange(track.Id, true, track.Delayed, cause, Wall()), publicChange);
+        Tell(track, new ProducerStatusChange(track.Id, true, delayed, cause, Wall()), publicChange);
     }
 
     /// <summary>
@@ -72,14 +76,15 @@ internal sealed partial class RecoveryMachine
     /// <summary>
     /// Nothing is missing any more: the producer is up, unless a session processes it late, or keeps where it was
     /// late from (a late delivery since the last tick, a clock offset that lapsed), which holds it down for that until
-    /// the session is on time again and what its queue may have lost is recovered. Every way up but the delay
-    /// check's own, which reads the same, comes through here.
+    /// the session is on time again and what its queue may have lost is recovered. The status then says whether a
+    /// session is late now, not what the last tick saw. Every way up but the delay check's own, which reads the same,
+    /// comes through here.
     /// </summary>
     private void BringUp(Track track, StatusCause cause)
     {
         if (track.Delayed || AnyLateStart(track))
         {
-            MarkDown(track, StatusCause.ProcessingDelay);
+            MarkDown(track, StatusCause.ProcessingDelay, AnyLate(track, Mono()));
         }
         else
         {

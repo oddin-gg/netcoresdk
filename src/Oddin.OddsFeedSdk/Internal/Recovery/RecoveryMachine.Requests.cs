@@ -829,7 +829,7 @@ internal sealed partial class RecoveryMachine
                 // drops it
                 if (lane.Genuine)
                 {
-                    LateAgain(track, lane);
+                    LateAgain(track, lane, mono);
                 }
                 else
                 {

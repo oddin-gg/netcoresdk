@@ -129,6 +129,9 @@ public class DelayRulesTests
 
     private bool Down() => feed.Producers.IsProducerDown(Harness.Pre);
 
+    private List<ProducerStatusChange> Public(long producer)
+        => feed.PublicStatuses.Where(change => change.ProducerId == producer).ToList();
+
     private static DateTimeOffset At(long millis) => DateTimeOffset.FromUnixTimeMilliseconds(millis);
 
     // ---- the rules
@@ -497,5 +500,145 @@ public class DelayRulesTests
         Assert.True(clamped.After > At(x), "from the window's edge");
         feed.Complete(clamped, 1);
         Assert.Equal<long?>(x, feed.Machine.LateRepeat(2, Harness.Pre));
+    }
+
+    // ---- the delayed flag told between ticks
+
+    /// <summary>
+    /// Two sessions take a late message with no tick between, then one catches up: the tick takes the producer down
+    /// for the delay and tells that a session is late now, in one public and one cause-level event.
+    /// </summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void OneSessionCatchesUpWhileTheOtherIsLateTellsDelayed(int caughtUp)
+    {
+        feed = new Harness();
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Open(2, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1, 2);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        feed.LiveMessage(1, Harness.Pre, LateBy);
+        feed.LiveMessage(2, Harness.Pre, LateBy);
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        feed.LiveMessage(caughtUp, Harness.Pre, TimeSpan.FromSeconds(1));
+        int publicBefore = Public(Harness.Pre).Count;
+        int causesBefore = feed.StatusesOf(Harness.Pre).Count;
+        feed.Machine.Tick();
+        Assert.Equal(publicBefore + 1, Public(Harness.Pre).Count);
+        Assert.Equal(causesBefore + 1, feed.StatusesOf(Harness.Pre).Count);
+        var told = Public(Harness.Pre)[^1];
+        Assert.True(told.Down);
+        Assert.True(told.Delayed);
+        Assert.Equal(StatusCause.ProcessingDelay, told.Cause);
+        var cause = feed.LastStatus(Harness.Pre)!;
+        Assert.True(cause.Down);
+        Assert.True(cause.Delayed);
+        Assert.Equal(StatusCause.ProcessingDelay, cause.Cause);
+        Assert.True(feed.Producers.GetProducerStatus(Harness.Pre)!.Delayed);
+    }
+
+    /// <summary>
+    /// One session takes a late message and catches up between ticks while the other is not late at all: the
+    /// producer goes down for the delay, told once and not delayed.
+    /// </summary>
+    [Fact]
+    public void ACaughtUpSessionAloneTellsNotDelayed()
+    {
+        feed = new Harness();
+        feed.Open(1, MessageInterest.AllMessages);
+        feed.Open(2, MessageInterest.AllMessages);
+        feed.Start();
+        feed.BothUp(1, 2);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        feed.LiveMessage(2, Harness.Pre, TimeSpan.FromSeconds(1));
+        feed.LiveMessage(1, Harness.Pre, LateBy);
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+        int publicBefore = Public(Harness.Pre).Count;
+        int causesBefore = feed.StatusesOf(Harness.Pre).Count;
+        feed.Machine.Tick();
+        Assert.Equal(publicBefore + 1, Public(Harness.Pre).Count);
+        Assert.Equal(causesBefore + 1, feed.StatusesOf(Harness.Pre).Count);
+        var told = Public(Harness.Pre)[^1];
+        Assert.True(told.Down);
+        Assert.False(told.Delayed);
+        Assert.Equal(StatusCause.ProcessingDelay, told.Cause);
+        var cause = feed.LastStatus(Harness.Pre)!;
+        Assert.True(cause.Down);
+        Assert.False(cause.Delayed);
+        Assert.Equal(StatusCause.ProcessingDelay, cause.Cause);
+        Assert.False(feed.Producers.GetProducerStatus(Harness.Pre)!.Delayed);
+    }
+
+    /// <summary>
+    /// A recovery completes between two ticks after the session's first late message: the public status says
+    /// delayed, and the next tick tells nothing more.
+    /// </summary>
+    [Fact]
+    public void ACompletionAfterAFirstLateMessageTellsDelayed()
+    {
+        feed = Harness.UpWith(MessageInterest.AllMessages);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        feed.LiveMessage(1, Harness.Pre, LateBy);
+        feed.Unsubscribed(Harness.Pre);
+        var recovery = Last();
+        feed.Accept(recovery);
+        int publicBefore = Public(Harness.Pre).Count;
+        int causesBefore = feed.StatusesOf(Harness.Pre).Count;
+        feed.Machine.SnapshotComplete(1, Harness.Pre, recovery.RequestId);
+        Assert.Equal(publicBefore + 1, Public(Harness.Pre).Count);
+        Assert.Equal(causesBefore + 1, feed.StatusesOf(Harness.Pre).Count);
+        var told = Public(Harness.Pre)[^1];
+        Assert.True(told.Down);
+        Assert.True(told.Delayed);
+        Assert.Equal(StatusCause.ProcessingDelay, told.Cause);
+        Assert.True(feed.LastStatus(Harness.Pre)!.Delayed);
+        Assert.True(feed.Producers.GetProducerStatus(Harness.Pre)!.Delayed);
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        Assert.Equal(publicBefore + 1, Public(Harness.Pre).Count);
+        Assert.Equal(causesBefore + 1, feed.StatusesOf(Harness.Pre).Count);
+    }
+
+    /// <summary>
+    /// A tick sees the session late during a recovery, the session catches up and the recovery completes before the
+    /// next tick: the public status is down for the delay and not delayed, and the next tick keeps it down and asks
+    /// for a delay recovery.
+    /// </summary>
+    [Fact]
+    public void ACompletionAfterTheSessionCatchesUpTellsNotDelayed()
+    {
+        feed = Harness.UpWith(MessageInterest.AllMessages);
+        feed.RunWithAlives(TimeSpan.FromSeconds(30));
+        feed.Unsubscribed(Harness.Pre);
+        var recovery = Last();
+        feed.Accept(recovery);
+        feed.LiveMessage(1, Harness.Pre, LateBy);
+        feed.Machine.Tick();
+        Assert.True(feed.Machine.Delayed(Harness.Pre), "the tick saw the session late");
+        feed.Clock.Advance(TimeSpan.FromSeconds(1));
+        feed.LiveMessage(1, Harness.Pre, TimeSpan.FromSeconds(1));
+        int publicBefore = Public(Harness.Pre).Count;
+        int causesBefore = feed.StatusesOf(Harness.Pre).Count;
+        feed.Machine.SnapshotComplete(1, Harness.Pre, recovery.RequestId);
+        Assert.Equal(publicBefore + 1, Public(Harness.Pre).Count);
+        Assert.Equal(causesBefore + 1, feed.StatusesOf(Harness.Pre).Count);
+        var told = Public(Harness.Pre)[^1];
+        Assert.True(told.Down);
+        Assert.False(told.Delayed);
+        Assert.Equal(StatusCause.ProcessingDelay, told.Cause);
+        var cause = feed.LastStatus(Harness.Pre)!;
+        Assert.True(cause.Down);
+        Assert.False(cause.Delayed);
+        Assert.Equal(StatusCause.ProcessingDelay, cause.Cause);
+        Assert.False(feed.Producers.GetProducerStatus(Harness.Pre)!.Delayed);
+        int snapshots = Snapshots();
+        feed.Advance(TimeSpan.FromMilliseconds(10));
+        Assert.True(Down(), "the next tick keeps it down");
+        Assert.Equal(StatusCause.ProcessingDelay, feed.LastStatus(Harness.Pre)!.Cause);
+        Assert.Equal(snapshots + 1, Snapshots());
+        Assert.Equal(publicBefore + 1, Public(Harness.Pre).Count);
+        Assert.Equal(causesBefore + 1, feed.StatusesOf(Harness.Pre).Count);
     }
 }
