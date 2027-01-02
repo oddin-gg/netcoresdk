@@ -53,6 +53,13 @@ internal sealed class ApiResults : IDisposable
         }
     }
 
+    /// <summary>Whether <paramref name="thread"/> is the stream's own thread.</summary>
+    internal bool IsOwnThread(Thread thread)
+    {
+        lock (_state.Gate)
+            return ReferenceEquals(_thread, thread);
+    }
+
     /// <summary>
     /// Whether the stream is open and has a subscriber; whether a result goes to one also depends on
     /// its type.
