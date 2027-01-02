@@ -28,6 +28,9 @@ internal sealed class LoadScope
     /// <summary>Fires at the deadline; every REST call the fetch makes is given it.</summary>
     internal CancellationToken Token { get; }
 
+    /// <summary>Whether the deadline has passed, by the token or by the clock.</summary>
+    internal bool PastDeadline => Token.IsCancellationRequested || Deadline.Passed;
+
     /// <summary>
     /// True once the fetch is past its callers' time (the deadline plus the margin), which is when it
     /// may be replaced, or was forgotten: from then on its result must not be written, since a newer fetch of the key may

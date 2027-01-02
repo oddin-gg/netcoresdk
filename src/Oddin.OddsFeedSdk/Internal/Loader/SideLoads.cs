@@ -108,8 +108,8 @@ internal sealed class SideLoads
 #pragma warning restore VSTHRD003
 
     /// <summary>
-    /// Stops taking loads, cancels what runs and returns at once; what waited never runs. Idempotent, and
-    /// runs no load's code on the caller's stack.
+    /// Stops taking loads, cancels what runs and returns at once; what waited is let go: it
+    /// never runs and is not counted. Idempotent, and runs no load's code on the caller's stack.
     /// </summary>
     internal void Close()
     {
@@ -117,6 +117,8 @@ internal sealed class SideLoads
         lock (_gate)
         {
             _closed = true;
+            _queue.Clear();
+            _whenIdle.Clear();
             complete = _runningWorkers == 0;
         }
 
@@ -127,7 +129,7 @@ internal sealed class SideLoads
 
         // A registration on the token is a load's code: CancelAsync runs it off the caller's stack,
         // and its task is observed.
-        Observe(_closeCancellation.CancelAsync());
+        DeadlineCancellation.CancelAndObserve(_closeCancellation);
     }
 
     private bool Enqueue(Queue<SideLoad> to, SideLoad load)
@@ -234,9 +236,16 @@ internal sealed class SideLoads
         try
         {
             Deadline deadline = Deadline.In(_deadline, _clock.MonoNanos);
-            using var timeout = new CancellationTokenSource(_deadline, _clock.Wall());
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, _closeCancellation.Token);
-            await load(deadline, linked.Token).ConfigureAwait(false);
+            using var source = new DeadlineCancellation(_closeCancellation.Token);
+            source.CancelAfter(_deadline, _clock.Wall());
+            if (_closed)
+            {
+                // the load is still called because its owner cleans up in it; nothing of a load is
+                // registered yet, so no foreign code runs here
+                source.Cancel();
+            }
+
+            await load(deadline, source.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (_closed)
         {
@@ -247,14 +256,5 @@ internal sealed class SideLoads
             // whatever one load throws, or the clock as it starts, the worker stays for the next
             Interlocked.Increment(ref _failed);
         }
-    }
-
-    private static void Observe(Task task)
-    {
-        _ = task.ContinueWith(
-            static completed => _ = completed.Exception,
-            CancellationToken.None,
-            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default);
     }
 }

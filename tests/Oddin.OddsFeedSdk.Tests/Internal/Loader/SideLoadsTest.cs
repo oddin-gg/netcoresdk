@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using Oddin.OddsFeedSdk.Internal.Clock;
 using Oddin.OddsFeedSdk.Internal.Loader;
 using Oddin.OddsFeedSdk.TestFakes;
@@ -776,6 +777,324 @@ public class SideLoadsTest
             }
             sideLoads.Close();
             await sideLoads.Ended.OrHang("the close");
+        }
+    }
+
+    [Fact]
+    public async Task ARegistrationThatThrowsAtTheDeadlineIsObservedAndTheWorkerGoesOn()
+    {
+        var time = new HarnessClock(split: true);
+        var loads = new SideLoads(10, 1, Budget, FeedClock.Of(time));
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var threw = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var next = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            Assert.True(loads.Offer(async (_, token) =>
+            {
+                token.Register(() =>
+                {
+                    threw.TrySetResult();
+                    throw new InvalidOperationException("at the deadline");
+                });
+                started.TrySetResult();
+                await new TaskCompletionSource().Task.WaitAsync(token);
+            }));
+            await started.Task.OrHang("the load started");
+            Assert.Null(Record.Exception(() => time.AdvanceMono(Budget)));
+            await threw.Task.OrHang("the callback at the deadline");
+            Assert.True(loads.Offer((_, _) =>
+            {
+                next.TrySetResult();
+                return Task.CompletedTask;
+            }));
+            await next.Task.OrHang("the worker took the next load");
+            Assert.Equal(1, loads.Failed);
+        }
+        finally
+        {
+            loads.Close();
+            await loads.Ended.OrHang("the close");
+        }
+    }
+
+    [Fact]
+    public async Task ALoadTakenBeforeTheCloseIsCalledWithACancelledToken()
+    {
+        var time = new HookClock();
+        var loads = new SideLoads(10, 2, Budget, FeedClock.Of(time));
+        var load1Called = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var load2Registered = new ManualResetEventSlim();
+        var load2CallbackRan = new ManualResetEventSlim();
+        var closeReturned = new ManualResetEventSlim();
+        var release = new ManualResetEventSlim();
+        var load2Stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var load1Calls = 0;
+        var load1Cancelled = false;
+        try
+        {
+            time.OnTimer = () =>
+            {
+                Assert.True(loads.Offer(async (_, token) =>
+                {
+                    token.Register(() =>
+                    {
+                        load2CallbackRan.Set();
+                        release.Wait();
+                        load2Stopped.TrySetResult();
+                    });
+                    load2Registered.Set();
+                    await load2Stopped.Task;
+                    token.ThrowIfCancellationRequested();
+                }));
+                load2Registered.Wait();
+                var closer = new Thread(() =>
+                {
+                    loads.Close();
+                    closeReturned.Set();
+                });
+                closer.Start();
+                closeReturned.Wait();
+                load2CallbackRan.Wait();
+            };
+
+            Assert.True(loads.Offer((_, token) =>
+            {
+                Interlocked.Increment(ref load1Calls);
+                load1Cancelled = token.IsCancellationRequested;
+                load1Called.TrySetResult();
+                token.ThrowIfCancellationRequested();
+                return Task.CompletedTask;
+            }));
+            await load1Called.Task.OrHang("load 1 called");
+            release.Set();
+            await loads.Ended.OrHang("the close ended");
+            Assert.Equal(1, Volatile.Read(ref load1Calls));
+            Assert.True(load1Cancelled);
+            Assert.Equal(0, loads.Failed);
+        }
+        finally
+        {
+            release.Set();
+            loads.Close();
+            await loads.Ended.OrHang("the close");
+        }
+    }
+
+    [Fact]
+    public async Task WhatWaitedAtTheCloseIsLetGoAndNotCounted()
+    {
+        var clock = FeedClock.Of(new HarnessClock(split: true));
+        var loads = new SideLoads(10, 1, Budget, clock);
+        var running = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var queuedRan = new Counter();
+        try
+        {
+            Assert.True(loads.Offer(async (_, _) =>
+            {
+                running.TrySetResult();
+                await release.Task;
+            }));
+            await running.Task.OrHang("the running load");
+            var (main, idle) = OfferCapturing(loads, queuedRan);
+            loads.Close();
+            Assert.False(loads.Ended.IsCompleted); // the running load still holds the worker
+            Collect();
+            Assert.False(main.IsAlive);
+            Assert.False(idle.IsAlive);
+            Assert.Equal(0, loads.Dropped);
+            Assert.Equal(0, loads.Failed);
+            Assert.Equal(0, queuedRan.Value);
+            release.TrySetResult();
+            await loads.Ended.OrHang("the close ended");
+            Assert.Equal(0, queuedRan.Value);
+            Assert.Equal(0, loads.Failed);
+        }
+        finally
+        {
+            release.TrySetResult();
+            loads.Close();
+            await loads.Ended.OrHang("the close");
+        }
+    }
+
+    [Fact]
+    public async Task EveryLoadEndsLeavingNoTimerAndNoRegistration()
+    {
+        var time = new CountingClock();
+        var loads = new SideLoads(10, 1, Budget, FeedClock.Of(time));
+        var ran = new Counter();
+        try
+        {
+            for (var kind = 0; kind < 4; kind++)
+            {
+                var weak = OfferRegistering(loads, kind, ran);
+                var barrier = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                Assert.True(loads.Offer((_, _) =>
+                {
+                    barrier.TrySetResult();
+                    return Task.CompletedTask;
+                }));
+                await barrier.Task.OrHang("the worker reached the next load");
+                Collect();
+                Assert.False(weak.IsAlive, $"kind {kind}: the registered object was not collected");
+            }
+
+            Assert.Equal(4, ran.Value);
+            Assert.Equal(3, loads.Failed);
+            loads.Close();
+            await loads.Ended.OrHang("the last load ended"); // its timer goes after it has signalled
+            Assert.Equal(1 + 8, time.Created); // one when the side loads is made, to check the deadline
+            Assert.Equal(time.Created, time.Disposed);
+        }
+        finally
+        {
+            loads.Close();
+            await loads.Ended.OrHang("the close");
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static (WeakReference Main, WeakReference Idle) OfferCapturing(SideLoads loads, Counter ran)
+    {
+        var main = new object();
+        Assert.True(loads.Offer((_, _) =>
+        {
+            GC.KeepAlive(main);
+            ran.Increment();
+            return Task.CompletedTask;
+        }));
+        var idle = new object();
+        Assert.True(loads.OfferWhenIdle((_, _) =>
+        {
+            GC.KeepAlive(idle);
+            ran.Increment();
+            return Task.CompletedTask;
+        }));
+        return (new WeakReference(main), new WeakReference(idle));
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference OfferRegistering(SideLoads loads, int kind, Counter ran)
+    {
+        var held = new object();
+        if (kind == 3)
+        {
+            // throws from the call itself, without a task
+            Assert.True(loads.Offer((_, token) =>
+            {
+                token.Register(static state => GC.KeepAlive(state), held);
+                ran.Increment();
+                throw new InvalidOperationException("from the call");
+            }));
+            return new WeakReference(held);
+        }
+
+        Assert.True(loads.Offer(async (_, token) =>
+        {
+            token.Register(static state => GC.KeepAlive(state), held);
+            ran.Increment();
+            switch (kind)
+            {
+                case 1:
+                    throw new InvalidOperationException("at once");
+                case 2:
+                    await Task.Yield();
+                    throw new InvalidOperationException("after an await");
+                default:
+                    await Task.CompletedTask;
+                    break;
+            }
+        }));
+        return new WeakReference(held);
+    }
+
+    private static void Collect()
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+    }
+
+    private sealed class HookClock : TimeProvider
+    {
+        private readonly HarnessClock _time = new(split: true);
+        private Action? _onTimer;
+
+        internal Action? OnTimer
+        {
+            set => Volatile.Write(ref _onTimer, value);
+        }
+
+        public override DateTimeOffset GetUtcNow() => _time.GetUtcNow();
+
+        public override long GetTimestamp() => _time.GetTimestamp();
+
+        public override long TimestampFrequency => _time.TimestampFrequency;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            Interlocked.Exchange(ref _onTimer, null)?.Invoke();
+            return _time.CreateTimer(callback, state, dueTime, period);
+        }
+    }
+
+    private sealed class CountingClock : TimeProvider
+    {
+        private readonly HarnessClock _time = new(split: true);
+        private int _created;
+        private int _disposed;
+
+        internal int Created => Volatile.Read(ref _created);
+
+        internal int Disposed => Volatile.Read(ref _disposed);
+
+        public override DateTimeOffset GetUtcNow() => _time.GetUtcNow();
+
+        public override long GetTimestamp() => _time.GetTimestamp();
+
+        public override long TimestampFrequency => _time.TimestampFrequency;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            Interlocked.Increment(ref _created);
+            return new CountedTimer(this, callback, state);
+        }
+
+        private void TimerDisposed() => Interlocked.Increment(ref _disposed);
+
+        private sealed class CountedTimer : ITimer
+        {
+            private readonly CountingClock _owner;
+            private TimerCallback? _callback;
+            private object? _state;
+            private int _disposed;
+
+            internal CountedTimer(CountingClock owner, TimerCallback callback, object? state)
+            {
+                _owner = owner;
+                _callback = callback;
+                _state = state;
+            }
+
+            public bool Change(TimeSpan dueTime, TimeSpan period) => true;
+
+            public void Dispose()
+            {
+                if (Interlocked.Exchange(ref _disposed, 1) == 0)
+                {
+                    _callback = null;
+                    _state = null;
+                    _owner.TimerDisposed();
+                }
+            }
+
+            public ValueTask DisposeAsync()
+            {
+                Dispose();
+                return ValueTask.CompletedTask;
+            }
         }
     }
 

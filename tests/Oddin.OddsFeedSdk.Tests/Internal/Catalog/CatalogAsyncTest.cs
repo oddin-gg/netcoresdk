@@ -322,6 +322,68 @@ public class CatalogAsyncTest
     }
 
     [Fact]
+    public async Task AFetchThatEndsWithACancellationAtItsDeadlineWithoutATimerBacksOffWithATimeout()
+    {
+        var time = new SilentClock();
+        var clock = FeedClock.Of(time);
+        var fetches = new Counter();
+        var catalog = new Catalog<string, string>(
+            "test catalog",
+            10,
+            RefreshAge,
+            (_, _, scope) =>
+            {
+                fetches.Increment();
+                time.Advance(TimeSpan.FromSeconds(10)); // exactly at the deadline
+                throw new OperationCanceledException();
+            },
+            TimeSpan.FromSeconds(10),
+            clock,
+            () => false);
+        var failure = await Assert.ThrowsAsync<CommunicationException>(
+            () => catalog.GetAsync("k", cancellation: TestContext.Current.CancellationToken).AsTask());
+        Assert.IsType<TimeoutException>(failure.InnerException);
+        Assert.Equal(1, fetches.Value);
+
+        var refused = await Assert.ThrowsAsync<CommunicationException>(
+            () => catalog.GetAsync("k", cancellation: TestContext.Current.CancellationToken).AsTask());
+        Assert.Contains("not fetched again before", refused.Message, StringComparison.Ordinal);
+        var cause = Assert.IsType<CommunicationException>(refused.InnerException);
+        Assert.IsType<TimeoutException>(cause.InnerException);
+        Assert.Equal(1, fetches.Value);
+    }
+
+    [Fact]
+    public async Task AFetchThatEndsWithACancellationBeforeItsDeadlineKeepsItBare()
+    {
+        var time = new SilentClock();
+        var clock = FeedClock.Of(time);
+        var thrown = new OperationCanceledException("the fetch's own cancellation");
+        var fetches = new Counter();
+        var catalog = new Catalog<string, string>(
+            "test catalog",
+            10,
+            RefreshAge,
+            (_, _, scope) =>
+            {
+                fetches.Increment();
+                time.Advance(TimeSpan.FromSeconds(10) - TimeSpan.FromTicks(1)); // one tick before the deadline
+                throw thrown;
+            },
+            TimeSpan.FromSeconds(10),
+            clock,
+            () => false);
+        var failure = await Assert.ThrowsAsync<OperationCanceledException>(
+            () => catalog.GetAsync("k", cancellation: TestContext.Current.CancellationToken).AsTask());
+        Assert.Same(thrown, failure);
+
+        var refused = await Assert.ThrowsAsync<CommunicationException>(
+            () => catalog.GetAsync("k", cancellation: TestContext.Current.CancellationToken).AsTask());
+        Assert.Same(thrown, refused.InnerException);
+        Assert.Equal(1, fetches.Value);
+    }
+
+    [Fact]
     public async Task AFindThatFetchesAndFailsWithAnotherExceptionGetsItAsItIs()
     {
         _answer = _ => Task.FromResult("a,b");
